@@ -118,6 +118,14 @@ pub fn export_from_csv(csv: &str, locale: NumberLocale) -> Result<Vec<u8>, CellE
     worksheet_cell(&mut sheet, 1, 2, locale)?;
     sheet.push_str("</row>");
     for (index, cells) in rows.iter().enumerate() {
+        // Uma linha CSV truncada não pode virar uma célula vazia na planilha.
+        if cells.len() != SHEET_COLUMNS {
+            return Err(error(
+                starts[index] + 1,
+                cells.len().min(SHEET_COLUMNS) + 1,
+                "Quantidade de colunas CSV inválida para exportação XLSX.",
+            ));
+        }
         let row = index + 2;
         write!(sheet, "<row r=\"{row}\">").expect("escrita em String");
         for (column, value) in cells.iter().enumerate() {
@@ -1676,6 +1684,21 @@ mod tests {
         csv.push_str("ITEM;;;;;;;;;;;;00001;=1+1;m;1;2;;\r\n");
         let error = export_from_csv(&csv, NumberLocale::Canonical).unwrap_err();
         assert_eq!((error.row, error.column), (10_002, 14));
+    }
+
+    #[test]
+    fn xlsx_export_rejects_truncated_last_csv_record() {
+        let mut csv = format!("{FORMAT_VERSION}\r\n");
+        csv.push_str(&crate::budget_csv::HEADER.join(";"));
+        csv.push_str("\r\n");
+        for _ in 0..9_999 {
+            csv.push_str("ITEM;;;;;;;;;;;;00001;Descrição;m;1;2;;\r\n");
+        }
+        // A última coluna é obrigatória no transporte, mesmo quando vazia.
+        csv.push_str("ITEM;;;;;;;;;;;;00001;Descrição;m;1;2;\r\n");
+        let err = export_from_csv(&csv, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((err.row, err.column), (10_002, 19));
+        assert!(err.cause.contains("Quantidade de colunas"));
     }
 
     #[test]
