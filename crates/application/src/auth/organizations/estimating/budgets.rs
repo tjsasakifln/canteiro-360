@@ -861,12 +861,29 @@ mod budget_import_diagnostics_tests {
 
     #[test]
     fn malformed_budget_csv_retains_physical_error_coordinates() {
-        let input = "CANTEIRO-ORCAMENTO-CSV-1\ncoluna_invalida";
-        let error = match preview_budget_csv(input, NumberLocale::PtBr) {
-            Ok(_) => panic!("O CSV incompleto deve ser rejeitado."),
-            Err(error) => error,
-        };
-        assert!(error.message().contains("Linha 2, coluna 1"));
+        let header = "tipo;orcamento;revisao;estado;responsavel;variacao;obra;escopo;grupo;etapa;subetapa;id;codigo;descricao;unidade;quantidade;preco;catalogo;edicao";
+        let invalid_header = header.replacen("tipo", "coluna_invalida", 1);
+        let cases = [
+            (
+                "CANTEIRO-ORCAMENTO-CSV-1\ntipo".to_owned(),
+                "Linha 2, coluna 2",
+            ),
+            (
+                format!("CANTEIRO-ORCAMENTO-CSV-1\n{invalid_header}"),
+                "Linha 2, coluna 1",
+            ),
+            (
+                format!("CANTEIRO-ORCAMENTO-CSV-1\n{header}\nMETA;ORC"),
+                "Linha 3, coluna 3",
+            ),
+        ];
+        for (input, coordinate) in cases {
+            let error = match preview_budget_csv(&input, NumberLocale::PtBr) {
+                Ok(_) => panic!("O CSV inválido deve ser rejeitado."),
+                Err(error) => error,
+            };
+            assert!(error.message().contains(coordinate), "{}", error.message());
+        }
     }
 }
 
