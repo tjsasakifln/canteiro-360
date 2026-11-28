@@ -515,6 +515,27 @@ return form.checkValidity();"#,
         .await?;
 
     // A consulta direta deve executar o servidor e manter a revisão da memória.
+    let references = (1..=201)
+        .map(|number| {
+            json!({
+                "id": format!("referencia-{number:03}"),
+                "source": {
+                    "kind": "catalog",
+                    "catalog_id": "historico-e2e",
+                    "edition": 1,
+                    "code": "HIST-01"
+                },
+                "coefficient": "3",
+                "unit": "un",
+                "conversion": {
+                    "from": "m",
+                    "to": "un",
+                    "factor": "2",
+                    "reference": "Referencia inativa de dois metros"
+                }
+            })
+        })
+        .collect::<Vec<_>>();
     h.auth
         .estimating_composition_write(
             &editor.session,
@@ -529,23 +550,7 @@ return form.checkValidity();"#,
                     "description": "Composicao de ensaio",
                     "unit": "un",
                     "cost_mode": {"mode":"informed","cost":"12.50","reason":"Pesquisa de ensaio"},
-                    "lines": [{
-                        "id": "referencia",
-                        "source": {
-                            "kind": "catalog",
-                            "catalog_id": "historico-e2e",
-                            "edition": 1,
-                            "code": "HIST-01"
-                        },
-                        "coefficient": "3",
-                        "unit": "un",
-                        "conversion": {
-                            "from": "m",
-                            "to": "un",
-                            "factor": "2",
-                            "reference": "Referencia inativa de dois metros"
-                        }
-                    }],
+                    "lines": references,
                     "incidences": [],
                     "bdi": "0",
                     "discount": "0"
@@ -604,6 +609,39 @@ return form.checkValidity();"#,
         assert!(report["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
         browser
             .full_screenshot(&h.evidence.join(format!("composition-memory-{width}.png")))
+            .await?;
+        assert_eq!(
+            browser
+                .execute("return document.body.innerText.includes('referencia-001') && !document.body.innerText.includes('referencia-201');")
+                .await?,
+            true
+        );
+        browser
+            .choose("#composition-memory-pagination select[name='page']", 6, "7")
+            .await?;
+        browser.key(TAB).await?;
+        browser.key(ENTER).await?;
+        browser
+            .wait(
+                "return location.search.includes('page=7') && location.search.includes('version=1') && document.body.innerText.includes('referencia-201');",
+                Duration::from_secs(5),
+            )
+            .await?;
+        let last_page = browser
+            .execute(
+                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,first:document.body.innerText.includes('referencia-001'),last:document.body.innerText.includes('referencia-201'),informed:document.body.innerText.includes('Custo unitário informado: R$ 12.500000')};",
+            )
+            .await?;
+        assert_eq!(last_page["width"], width);
+        assert_eq!(last_page["first"], false);
+        assert_eq!(last_page["last"], true);
+        assert_eq!(last_page["informed"], true);
+        assert!(last_page["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
+        browser
+            .full_screenshot(
+                &h.evidence
+                    .join(format!("composition-memory-last-{width}.png")),
+            )
             .await?;
 
         browser
