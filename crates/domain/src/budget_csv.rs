@@ -331,7 +331,7 @@ pub(crate) fn parse_csv(
         if row.len() != columns {
             return Err(err(
                 starts[i],
-                row.len(),
+                row.len() + 1,
                 "Quantidade de colunas incompatível com o formato oficial.",
             ));
         }
@@ -1414,6 +1414,20 @@ mod tests {
         assert!(error.cause.contains("Célula excede"));
         let valid = format!("a;b\nx;{}", "á".repeat(5_000));
         assert!(parse_csv(&valid, 2, 10).is_ok());
+    }
+
+    #[test]
+    fn truncated_record_reports_first_missing_column() {
+        for ending in ["", "\n", "\r\n"] {
+            let input = format!("a;b;c\r\nx;{ending}");
+            let error = parse_csv(&input, 3, 10).unwrap_err();
+            assert_eq!((error.row, error.column), (2, 3));
+
+            let input = format!("a;b;c\r\nx{ending}");
+            let error = parse_csv(&input, 3, 10).unwrap_err();
+            assert_eq!((error.row, error.column), (2, 2));
+        }
+        assert!(parse_csv("a;b;c\r\nx;;", 3, 10).is_ok());
     }
 
     #[test]
