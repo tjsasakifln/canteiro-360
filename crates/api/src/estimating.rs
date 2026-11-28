@@ -420,6 +420,8 @@ struct CompositionMemoryQuery {
     context_version: i64,
     scope_id: String,
     code: String,
+    version: Option<i64>,
+    page: Option<usize>,
 }
 
 async fn composition_memory_page(
@@ -450,10 +452,26 @@ async fn composition_memory_page(
         .estimating_composition_memory(&token, &context, &query.scope_id, &query.code)
         .await
     {
-        Ok((record, memory)) => html_page(
-            canteiro_web::estimating::composition_memory(page, record, memory),
-            StatusCode::OK,
-        ),
+        Ok((record, memory)) => {
+            if query.version.is_some_and(|version| version != record.version) {
+                let mut response = (
+                    StatusCode::CONFLICT,
+                    "A composição mudou desde a consulta. Abra novamente a memória de cálculo.",
+                )
+                    .into_response();
+                private_headers(&mut response);
+                return response;
+            }
+            html_page(
+                canteiro_web::estimating::composition_memory_page(
+                    page,
+                    record,
+                    memory,
+                    query.page.unwrap_or(1),
+                ),
+                StatusCode::OK,
+            )
+        }
         Err(error) => application_failure(error),
     }
 }
