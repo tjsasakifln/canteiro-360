@@ -1094,10 +1094,27 @@ pub fn page(ctx: EstimatingContext) -> String {
     )
 }
 /// Memória autorizada, calculada novamente contra as edições imutáveis das fontes.
+const COMPOSITION_MEMORY_PAGE_SIZE: usize = 30;
+
+fn composition_memory_window(count: usize, requested: usize) -> (usize, usize, usize) {
+    let pages = count.div_ceil(COMPOSITION_MEMORY_PAGE_SIZE).max(1);
+    let page = requested.clamp(1, pages);
+    (page, pages, (page - 1) * COMPOSITION_MEMORY_PAGE_SIZE)
+}
+
 pub fn composition_memory(
     ctx: EstimatingContext,
     record: CompositionRecord,
     memory: CostMemory,
+) -> String {
+    composition_memory_page(ctx, record, memory, 1)
+}
+
+pub fn composition_memory_page(
+    ctx: EstimatingContext,
+    record: CompositionRecord,
+    memory: CostMemory,
+    requested_page: usize,
 ) -> String {
     use canteiro_domain::{
         catalogs::CostCategory,
@@ -1117,13 +1134,43 @@ pub fn composition_memory(
         CostMode::Informed { reason, .. } => format!("Custo informado: {reason}"),
     };
     let informed = memory.informed;
-    let linked_count = record.composition.lines.len();
+    let line_count = if informed {
+        record.composition.lines.len()
+    } else {
+        memory.line_details.len()
+    };
+    let incidence_count = memory.incidence_details.len();
+    let (page, pages, offset) =
+        composition_memory_window(line_count.max(incidence_count), requested_page);
+    let navigation = ctx.context.as_ref().map(|context| {
+        view! {
+            <form action="/orcamentos/composicoes/memoria" method="get" class="record-form" id="composition-memory-pagination">
+                <input type="hidden" name="organization_id" value=context.organization_id.clone()/>
+                <input type="hidden" name="context_version" value=context.context_version.to_string()/>
+                <input type="hidden" name="scope_id" value=record.scope_id.clone()/>
+                <input type="hidden" name="code" value=record.code.clone()/>
+                <input type="hidden" name="version" value=record.version.to_string()/>
+                <label class="record-field">
+                    <span>"Página da memória"</span>
+                    <select name="page">
+                        {(1..=pages).map(|number| view! {
+                            <option value=number.to_string() selected=number == page>
+                                {number.to_string()}
+                            </option>
+                        }).collect_view()}
+                    </select>
+                </label>
+                <button type="submit" class="secondary-button">"Ir para página"</button>
+            </form>
+        }
+    });
     let linked_references = informed.then(|| {
         record
             .composition
             .lines
             .iter()
-            .take(200)
+            .skip(offset)
+            .take(COMPOSITION_MEMORY_PAGE_SIZE)
             .map(|line| {
                 let source = match &line.source {
                     ComponentSource::Catalog {
@@ -1163,6 +1210,8 @@ pub fn composition_memory(
     let lines = memory
         .line_details
         .into_iter()
+        .skip(offset)
+        .take(COMPOSITION_MEMORY_PAGE_SIZE)
         .map(|entry| {
             let source = match &entry.source {
                 ComponentSource::Catalog { catalog_id, edition, code } =>
@@ -1195,6 +1244,8 @@ pub fn composition_memory(
     let incidences = memory
         .incidence_details
         .into_iter()
+        .skip(offset)
+        .take(COMPOSITION_MEMORY_PAGE_SIZE)
         .map(|entry| {
             view! {
                 <article class="record-summary">
@@ -1243,17 +1294,18 @@ pub fn composition_memory(
             </section>
             <section class="foundation-card">
                 <h2>"Insumos e referências"</h2>
+                <p>{format!("Página {page} de {pages} · {line_count} insumos e referências · {incidence_count} incidências")}</p>
+                {(pages > 1).then_some(navigation)}
+                {(offset >= line_count).then(||view!{<p>"Nenhum insumo ou referência nesta página."</p>})}
                 {informed.then(||view!{
                     <p>"As fontes permanecem vinculadas e validadas, mas não foram
                         utilizadas para calcular o preço informado nesta revisão."</p>
                     {linked_references}
-                    {(linked_count > 200).then(||view!{
-                        <p>{format!("Exibidas as primeiras 200 de {linked_count} referências cadastradas.")}</p>
-                    })}
                 })}
                 {lines}
                 {(!informed).then(||view!{
                     <h2>"Incidências e bases utilizadas"</h2>
+                    {(offset >= incidence_count).then(||view!{<p>"Nenhuma incidência nesta página."</p>})}
                 })}
                 {incidences}
                 <p>"Valores unitários são arredondados para exibição após cálculo decimal exato. Composições vinculadas aparecem como serviço nesta memória."</p>
@@ -2131,6 +2183,17 @@ mod competence_tests {
         assert_eq!(super::catalog_page_window(10_000, 334), (334, 334, 9_990));
         assert_eq!(
             super::catalog_page_window(10_000, usize::MAX),
+            (334, 334, 9_990)
+        );
+    }
+
+    #[test]
+    fn composition_memory_pages_cover_all_references_without_overflow() {
+        assert_eq!(super::composition_memory_window(0, 0), (1, 1, 0));
+        assert_eq!(super::composition_memory_window(30, 1), (1, 1, 0));
+        assert_eq!(super::composition_memory_window(201, 7), (7, 7, 180));
+        assert_eq!(
+            super::composition_memory_window(10_000, usize::MAX),
             (334, 334, 9_990)
         );
     }
