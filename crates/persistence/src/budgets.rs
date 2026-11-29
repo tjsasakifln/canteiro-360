@@ -13,6 +13,8 @@ pub struct StoredBudgetVersion {
     pub operation_key: Uuid,
     pub fingerprint: Vec<u8>,
     pub reason: String,
+    pub action: String,
+    pub evidence: String,
     pub created_at: DateTime<Utc>,
 }
 pub struct BudgetWrite<'a> {
@@ -26,23 +28,86 @@ pub struct BudgetWrite<'a> {
     pub payload: &'a str,
     pub state: &'a str,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BudgetTransition {
+    Duplicate,
+    Refresh,
+    Index,
+    CreateVariation,
+    StartReview,
+    ReturnToReview,
+    Finalize,
+    Approve,
+    Deapprove,
+}
+
+impl BudgetTransition {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Duplicate => "duplicate",
+            Self::Refresh => "refresh",
+            Self::Index => "index",
+            Self::CreateVariation => "create_variation",
+            Self::StartReview => "start_review",
+            Self::ReturnToReview => "return_to_review",
+            Self::Finalize => "finalize",
+            Self::Approve => "approve",
+            Self::Deapprove => "deapprove",
+        }
+    }
+}
+
 impl AuthTransaction {
     pub async fn budget_current(
         &mut self,
         tenant: Uuid,
         scope: Uuid,
     ) -> Result<Option<StoredBudgetVersion>, AuthStoreError> {
-        Ok(sqlx::query_as(
-            "SELECT v.scope_id,v.version,v.payload::TEXT AS payload,v.state,
-             v.actor_id,v.operation_key,v.fingerprint,v.reason,v.created_at
-             FROM canteiro.budget_records b JOIN canteiro.budget_versions v
-               ON v.tenant_id=b.tenant_id AND v.scope_id=b.scope_id
-               AND v.version=b.current_version
-             WHERE b.tenant_id=$1 AND b.scope_id=$2 FOR UPDATE OF b",
+        let version: Option<i64> = sqlx::query_scalar(
+            "SELECT current_version FROM canteiro.budget_records
+             WHERE tenant_id=$1 AND scope_id=$2 FOR UPDATE",
         )
         .bind(tenant)
         .bind(scope)
         .fetch_optional(&mut *self.tx)
+        .await?;
+        match version {
+            Some(version) => self.budget_version(tenant, scope, version).await,
+            None => Ok(None),
+        }
+    }
+    pub async fn budget_version(
+        &mut self,
+        tenant: Uuid,
+        scope: Uuid,
+        version: i64,
+    ) -> Result<Option<StoredBudgetVersion>, AuthStoreError> {
+        Ok(sqlx::query_as(
+            "SELECT scope_id,version,payload::TEXT AS payload,state,actor_id,
+                    operation_key,fingerprint,reason,lifecycle_action AS action,
+                    lifecycle_evidence::TEXT AS evidence,created_at
+             FROM canteiro.budget_versions WHERE tenant_id=$1 AND scope_id=$2 AND version=$3",
+        )
+        .bind(tenant)
+        .bind(scope)
+        .bind(version)
+        .fetch_optional(&mut *self.tx)
+        .await?)
+    }
+    pub async fn budget_has_contract_binding(
+        &mut self,
+        tenant: Uuid,
+        scope: Uuid,
+        version: i64,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM canteiro.contract_budget_bindings
+              WHERE tenant_id=$1 AND budget_scope_id=$2 AND budget_version=$3)",
+        )
+        .bind(tenant)
+        .bind(scope)
+        .bind(version)
+        .fetch_one(&mut *self.tx)
         .await?)
     }
     pub async fn budget_list(
@@ -52,7 +117,8 @@ impl AuthTransaction {
     ) -> Result<Vec<StoredBudgetVersion>, AuthStoreError> {
         Ok(sqlx::query_as(
             "SELECT v.scope_id,v.version,v.payload::TEXT AS payload,v.state,
-             v.actor_id,v.operation_key,v.fingerprint,v.reason,v.created_at
+             v.actor_id,v.operation_key,v.fingerprint,v.reason,v.lifecycle_action AS action,
+             v.lifecycle_evidence::TEXT AS evidence,v.created_at
              FROM canteiro.budget_records b JOIN canteiro.budget_versions v
              ON v.tenant_id=b.tenant_id AND v.scope_id=b.scope_id
              AND v.version=b.current_version
@@ -71,7 +137,8 @@ impl AuthTransaction {
     ) -> Result<Vec<StoredBudgetVersion>, AuthStoreError> {
         Ok(sqlx::query_as(
             "SELECT scope_id,version,payload::TEXT AS payload,state,actor_id,
-             operation_key,fingerprint,reason,created_at
+             operation_key,fingerprint,reason,lifecycle_action AS action,
+             lifecycle_evidence::TEXT AS evidence,created_at
              FROM canteiro.budget_versions WHERE tenant_id=$1 AND scope_id=$2
              ORDER BY version DESC LIMIT 200",
         )
@@ -87,7 +154,8 @@ impl AuthTransaction {
     ) -> Result<Option<StoredBudgetVersion>, AuthStoreError> {
         Ok(sqlx::query_as(
             "SELECT scope_id,version,payload::TEXT AS payload,state,actor_id,
-             operation_key,fingerprint,reason,created_at
+             operation_key,fingerprint,reason,lifecycle_action AS action,
+             lifecycle_evidence::TEXT AS evidence,created_at
              FROM canteiro.budget_versions
              WHERE tenant_id=$1 AND operation_key=$2",
         )
@@ -222,6 +290,22 @@ impl AuthTransaction {
         &mut self,
         w: &BudgetWrite<'_>,
     ) -> Result<Option<StoredBudgetVersion>, AuthStoreError> {
+        self.budget_write_inner(w, "legacy", "{}").await
+    }
+    pub async fn budget_write_transition(
+        &mut self,
+        w: &BudgetWrite<'_>,
+        action: BudgetTransition,
+        evidence: &str,
+    ) -> Result<Option<StoredBudgetVersion>, AuthStoreError> {
+        self.budget_write_inner(w, action.key(), evidence).await
+    }
+    async fn budget_write_inner(
+        &mut self,
+        w: &BudgetWrite<'_>,
+        action: &str,
+        evidence: &str,
+    ) -> Result<Option<StoredBudgetVersion>, AuthStoreError> {
         let next = if let Some(expected) = w.expected {
             match expected.checked_add(1) {
                 Some(n) => n,
@@ -259,8 +343,8 @@ impl AuthTransaction {
         sqlx::query(
             "INSERT INTO canteiro.budget_versions(
              tenant_id,scope_id,version,payload,state,policy,actor_id,
-             operation_key,fingerprint,reason)
-             VALUES($1,$2,$3,$4::JSONB,$5,'C360-DECIMAL-1',$6,$7,$8,$9)",
+             operation_key,fingerprint,reason,lifecycle_action,lifecycle_evidence)
+             VALUES($1,$2,$3,$4::JSONB,$5,'C360-DECIMAL-1',$6,$7,$8,$9,$10,$11::JSONB)",
         )
         .bind(w.tenant)
         .bind(w.scope)
@@ -271,6 +355,8 @@ impl AuthTransaction {
         .bind(w.operation_key)
         .bind(w.fingerprint)
         .bind(w.reason)
+        .bind(action)
+        .bind(evidence)
         .execute(&mut *self.tx)
         .await?;
         self.budget_current(w.tenant, w.scope).await

@@ -97,6 +97,50 @@ pub struct NewDocumentUpload<'a> {
 }
 
 impl AuthTransaction {
+    /// Converte um documento do próprio autor em anexo privado permanente.
+    /// Chamar somente na transação em que a proposta verificada será gravada.
+    pub async fn commercial_protect_attachment(
+        &mut self,
+        tenant: Uuid,
+        document: Uuid,
+        version: i64,
+        owner: Uuid,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT canteiro.protect_quote_attachment($1,$2,$3,$4)")
+                .bind(tenant)
+                .bind(document)
+                .bind(version)
+                .bind(owner)
+                .fetch_one(&mut *self.tx)
+                .await?,
+        )
+    }
+
+    /// A aplicação revalida a autorização de consulta e a visibilidade da
+    /// proposta. O banco também limita a leitura à cotação e versão exatas.
+    pub async fn commercial_attachment_for_buyer(
+        &mut self,
+        tenant: Uuid,
+        scope: Uuid,
+        quote: Uuid,
+        document: Uuid,
+        version: i64,
+    ) -> Result<Option<StoredDocumentVersion>, AuthStoreError> {
+        Ok(
+            sqlx::query_as(
+                "SELECT * FROM canteiro.read_quote_attachment_for_buyer($1,$2,$3,$4,$5)",
+            )
+            .bind(tenant)
+            .bind(scope)
+            .bind(quote)
+            .bind(document)
+            .bind(version)
+            .fetch_optional(&mut *self.tx)
+            .await?,
+        )
+    }
+
     pub async fn document(
         &mut self,
         tenant: Uuid,

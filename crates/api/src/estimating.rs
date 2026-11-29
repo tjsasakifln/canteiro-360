@@ -19,8 +19,11 @@ use canteiro_contracts::{estimating::*, reliability::ReliabilityScope};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+mod workflow;
+
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
+        .merge(workflow::routes())
         .route("/api/estimating/context", get(context))
         .route("/api/estimating/catalog", get(catalog))
         .route("/orcamentos/catalogos/consultar", get(catalog_page))

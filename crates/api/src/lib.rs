@@ -2,6 +2,8 @@
 mod access;
 pub mod auth;
 mod calculations;
+mod commercial;
+mod commercial_pages;
 pub mod config;
 mod documents;
 pub mod error;
@@ -48,6 +50,7 @@ pub fn router(config: &Config) -> Router {
         .merge(obligations::routes())
         .merge(notifications::routes())
         .merge(estimating::routes())
+        .merge(commercial::routes())
         .route(
             "/api/prototipo/calculos/rateio",
             axum::routing::post(calculations::allocation)

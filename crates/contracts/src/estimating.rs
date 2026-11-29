@@ -35,6 +35,24 @@ pub struct BudgetRecord {
     pub actor_id: String,
     pub reason: String,
     pub recorded_at: String,
+    #[serde(default)]
+    pub workflow_action: String,
+    #[serde(default)]
+    pub origin: Option<BudgetRevisionOrigin>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct BudgetRevisionOrigin {
+    pub revision: u32,
+    pub documents: Vec<BudgetOriginDocument>,
+    pub catalogs: Vec<(String, u32, String)>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct BudgetOriginDocument {
+    pub id: String,
+    pub version: i64,
+    pub sha256: String,
+    pub name: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CompositionRecord {
@@ -175,6 +193,126 @@ pub struct BudgetReply {
     pub budget: BudgetRecord,
     pub total: BudgetSummary,
     pub repeated: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BudgetWorkflowAction {
+    Duplicate,
+    Refresh {
+        editions: Vec<BudgetEditionChoice>,
+    },
+    Index {
+        source: String,
+        competence: String,
+        factor: canteiro_domain::decimal::ExactDecimal,
+        selection: BudgetIndexSelection,
+    },
+    CreateVariation {
+        variation: canteiro_domain::budgets::BudgetVariation,
+    },
+    BeginReview {
+        responsible_professional: canteiro_domain::EntityId,
+    },
+    Finalize,
+    RequestApproval {
+        obligation_id: canteiro_domain::EntityId,
+    },
+    Approve {
+        obligation_id: canteiro_domain::EntityId,
+    },
+    ReturnToReview,
+    Deapprove,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BudgetEditionChoice {
+    pub catalog_id: String,
+    pub edition: u32,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BudgetIndexSelection {
+    Selected { line_ids: Vec<String> },
+    All,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BudgetWorkflowPreviewInput {
+    pub context: ReliabilityScope,
+    pub scope_id: String,
+    pub expected_version: i64,
+    pub change: BudgetWorkflowAction,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BudgetWorkflowCommand {
+    pub preview: BudgetWorkflowPreviewInput,
+    pub preview_digest: String,
+    pub operation_key: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct BudgetApprovalArtifact {
+    pub approval_id: String,
+    pub approved_hash: String,
+    pub content: serde_json::Value,
+    pub reviewed_budget: BudgetRevision,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct BudgetWorkflowResult {
+    pub budget: BudgetRecord,
+    pub approval_request_id: Option<String>,
+    pub approval: Option<BudgetApprovalArtifact>,
+    pub repeated: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct BudgetWorkflowChoices {
+    pub budget: BudgetRecord,
+    pub professionals: Vec<(String, String)>,
+    pub obligations: Vec<(canteiro_domain::EntityId, String)>,
+    pub works: Vec<(String, String)>,
+    pub approval: Option<BudgetApprovalArtifact>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct BudgetWorkflowPreview {
+    pub input: BudgetWorkflowPreviewInput,
+    pub preview_digest: String,
+    pub before_total: canteiro_domain::decimal::Money,
+    pub after_total: canteiro_domain::decimal::Money,
+    pub changed_lines: usize,
+    pub price_differences: Vec<BudgetPriceDifference>,
+    pub findings: Vec<BudgetWorkflowFinding>,
+    pub responsible_name: Option<String>,
+    pub linked_contract: bool,
+    pub can_apply: bool,
+    pub schedule_days: Option<u32>,
+    pub variation_scopes: Vec<String>,
+    pub authority_request_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct BudgetPriceDifference {
+    pub line_id: String,
+    pub description: String,
+    pub before: canteiro_domain::decimal::UnitPrice,
+    pub after: canteiro_domain::decimal::UnitPrice,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct BudgetWorkflowFinding {
+    pub severity: String,
+    pub message: String,
+    pub line_id: Option<String>,
+    pub correction: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

@@ -1,0 +1,41 @@
+/* Comparação de propostas e ficha do contrato em páginas sem hidratação. */
+.commercial-page .foundation-card { max-inline-size: none; }
+.commercial-page .record-heading p { margin-block: .45rem .8rem; }
+.commercial-page .foundation-card h2 { margin-block-end: .65rem; }
+.commercial-page .record-form { max-inline-size: 48rem; margin-block-start: .75rem; }
+.commercial-page .record-field > label, .commercial-page .record-check { font-weight: 650; }
+.commercial-page .record-form .record-small { margin-block: 0; }
+.commercial-page .record-summary { margin-block: 0; }
+.commercial-page .record-notice { max-inline-size: 48rem; }
+.commercial-page .commercial-scroll {
+  overflow-x: auto;
+  max-inline-size: 100%;
+  overscroll-behavior-inline: contain;
+  border: 1px solid #cbd5e1;
+  border-radius: .45rem;
+}
+.commercial-page .commercial-scroll:focus-visible {
+  outline: 3px solid var(--primary, #1d4ed8);
+  outline-offset: 3px;
+}
+.commercial-page .commercial-table {
+  inline-size: 100%;
+  min-inline-size: 36rem;
+  border-collapse: collapse;
+}
+.commercial-page .commercial-table :is(th, td) {
+  min-inline-size: 6rem;
+  border-block-end: 1px solid #dbe3ed;
+  padding: .55rem .75rem;
+  text-align: start;
+  vertical-align: top;
+}
+.commercial-page .commercial-table th:first-child { min-inline-size: 12rem; }
+.commercial-page .commercial-table thead th { background: #eff4fb; color: #24394e; }
+.commercial-page .commercial-table tbody tr:last-child :is(th, td) { border-block-end: 0; }
+.commercial-page .commercial-table tbody tr:nth-child(even) { background: #f7fafc; }
+.commercial-page .commercial-paging { margin-block-start: .75rem; }
+.commercial-page .commercial-table-hint { display: none; }
+@media (max-width: 800px) {
+  .commercial-page .commercial-table-hint { display: block; margin-block-end: .5rem; }
+}

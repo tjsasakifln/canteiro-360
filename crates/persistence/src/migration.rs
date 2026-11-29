@@ -60,6 +60,8 @@ pub async fn migrate(
         GRANT UPDATE (active_version) ON canteiro.documents TO {role}; \
         GRANT UPDATE (status, reason, content, result_document, result_version) ON canteiro.document_uploads TO {role}; \
         GRANT DELETE ON canteiro.document_download_tickets TO {role}; \
+        GRANT SELECT ON canteiro.quote_attachment_privacy TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.quote_attachment_visible(UUID,UUID), canteiro.quote_attachment_buyer_readable(UUID,UUID,BIGINT), canteiro.protect_quote_attachment(UUID,UUID,BIGINT,UUID), canteiro.read_quote_attachment_for_buyer(UUID,UUID,UUID,UUID,BIGINT) TO {role}; \
         GRANT SELECT, INSERT ON canteiro.parties, canteiro.party_history, canteiro.party_bank_versions, canteiro.registry_operations, canteiro.portfolio_works, canteiro.portfolio_history TO {role}; \
         GRANT UPDATE (kind, tax_id, name, customer, supplier, professional, active, council, registration, uf, valid_from, valid_until, data, version) ON canteiro.parties TO {role}; \
         GRANT SELECT, INSERT, DELETE ON canteiro.portfolio_contract_links TO {role}; \
@@ -72,6 +74,10 @@ pub async fn migrate(
         GRANT SELECT, INSERT ON canteiro.cost_catalogs, canteiro.cost_composition_versions, canteiro.cost_composition_catalog_bindings, canteiro.budget_versions TO {role}; \
         GRANT SELECT, INSERT, UPDATE ON canteiro.cost_catalog_editions, canteiro.cost_compositions, canteiro.budget_records, canteiro.budget_import_batches TO {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON canteiro.cost_catalog_items, canteiro.budget_edit_leases TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.commercial_records, canteiro.commercial_versions TO {role}; \
+        GRANT UPDATE (current_version) ON canteiro.commercial_records TO {role}; \
+        GRANT SELECT ON canteiro.contract_budget_bindings TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.add_contract_budget_binding(UUID,UUID,UUID,BIGINT,UUID,UUID,BIGINT,TEXT,UUID,TEXT) TO {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON canteiro.contract_edit_leases TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.rename_contract_reference(UUID,UUID,UUID,UUID,UUID,BIGINT,TEXT,TEXT,TIMESTAMPTZ), canteiro_meta.consume_contract_notification(), canteiro_meta.consume_user_notice() TO {role}; \
         GRANT UPDATE (revoked_at, version) ON canteiro.access_grants TO {role}; \

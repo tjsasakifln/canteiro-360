@@ -41,7 +41,9 @@ impl AuthTransaction {
             || !matches!(
                 batch.format,
                 canteiro_domain::budget_csv::FORMAT_VERSION
+                    | canteiro_domain::budget_csv::FORMAT_VERSION_WITH_INDEX
                     | canteiro_domain::budget_xlsx::XLSX_VERSION
+                    | canteiro_domain::budget_xlsx::XLSX_VERSION_WITH_INDEX
             )
         {
             return Err(AuthStoreError);
@@ -91,7 +93,7 @@ impl AuthTransaction {
             return Ok(None);
         }
         let difference = if let Some(stored) = current {
-            if stored.state == "approved" {
+            if matches!(stored.state.as_str(), "approved" | "finalized") {
                 return Ok(None);
             }
             let previous: BudgetRevision =
@@ -99,6 +101,9 @@ impl AuthTransaction {
             // A prévia persistida também deve respeitar as operações explícitas
             // exigidas pelo domínio; uma chamada direta não pode contorná-las.
             if revision.validate_catalog_lineage(&previous).is_err()
+                || revision
+                    .validate_adjustment_lineage(Some(&previous))
+                    .is_err()
                 || revision.validate_no_implicit_removals(&previous).is_err()
                 || revision.validate_no_implicit_moves(&previous).is_err()
                 || revision.validate_no_implicit_reschedule(&previous).is_err()
@@ -107,6 +112,9 @@ impl AuthTransaction {
             }
             canteiro_domain::budget_csv::compare(&previous, &revision)
         } else {
+            if revision.validate_adjustment_lineage(None).is_err() {
+                return Ok(None);
+            }
             canteiro_domain::budget_csv::ImportDifference {
                 included: revision.lines.len(),
                 changed: 0,

@@ -8,6 +8,8 @@ use canteiro_domain::{
 };
 use leptos::prelude::*;
 
+pub mod workflow;
+
 fn brazilian_competence() -> String {
     chrono::Utc::now()
         .with_timezone(&chrono_tz::America::Sao_Paulo)
@@ -806,7 +808,7 @@ pub fn page(ctx: EstimatingContext) -> String {
             .as_ref()
             .filter(|_| {
                 scope.is_some_and(|scope| scope.can_edit)
-                    && entry.snapshot.status != BudgetState::Approved
+                    && entry.snapshot.status.is_editable()
             })
             .map(|context| view! {
                 <form action="/orcamentos/servicos/editar" method="get" class="record-form">
@@ -824,7 +826,7 @@ pub fn page(ctx: EstimatingContext) -> String {
             .as_ref()
             .filter(|_| {
                 scope.is_some_and(|scope| scope.can_edit)
-                    && entry.snapshot.status != BudgetState::Approved
+                    && entry.snapshot.status.is_editable()
             })
             .map(|context| {
                 let previous = entry.snapshot.schedule.as_ref();
@@ -879,6 +881,7 @@ pub fn page(ctx: EstimatingContext) -> String {
         let state=match entry.snapshot.status{
             BudgetState::Draft=>"Rascunho",
             BudgetState::Review=>"Em conferência",
+            BudgetState::Finalized=>"Finalizado",
             BudgetState::Approved=>"Aprovado",
         };
         view!{
@@ -890,6 +893,11 @@ pub fn page(ctx: EstimatingContext) -> String {
                 <p>{format!("Valor dos serviços: R$ {}",total
                     .map(|v|v.total.to_string()).unwrap_or_else(||"Inconsistente".into()))}</p>
                 <p>{format!("Última alteração: {}",entry.recorded_at)}</p>
+                {selected.as_ref().map(|context| view! {
+                    <a class="secondary-button" href=workflow::url(context, &entry.scope_id)>
+                        "Revisões e aprovação"
+                    </a>
+                })}
                 {export.map(|url|view!{<a class="secondary-button" href=url>
                     "Exportar CSV editável"</a>})}
                 {export_xlsx.map(|url|view!{<a class="secondary-button" href=url>

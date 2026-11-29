@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 
 pub fn shell(title: &str, body: impl IntoView) -> String {
     let title = title.to_owned();
-    view!{<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>{format!("{title} | Canteiro 360")}</title><link rel="stylesheet" href="/pkg/canteiro-web.css"/><style>{include_str!("../../../style/projects.css")}</style></head><body>
+    view!{<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>{format!("{title} | Canteiro 360")}</title><link rel="stylesheet" href="/pkg/canteiro-web.css"/><style>{include_str!("../../../style/projects.css")}</style><style>{include_str!("../../../style/commercial.css")}</style></head><body>
         <a class="skip-link" href="#conteudo">"Pular para o conteúdo"</a>
-        <header class="site-header"><div class="page-width header-inner"><a class="brand" href="/">"Canteiro 360"</a><nav class="record-navigation" aria-label="Áreas"><a href="/carteira">"Obras"</a><a href="/cadastros">"Cadastros"</a><a href="/projetos">"Projetos"</a><a href="/obrigacoes">"Obrigações"</a><a href="/documentos">"Documentos"</a><a href="/orcamentos">"Orçamentos"</a><a href="/pendencias">"Pendências"</a><a href="/organizacoes">"Empresa"</a></nav></div></header>
+        <header class="site-header"><div class="page-width header-inner"><a class="brand" href="/">"Canteiro 360"</a><nav class="record-navigation" aria-label="Áreas"><a href="/carteira">"Obras"</a><a href="/cadastros">"Cadastros"</a><a href="/projetos">"Projetos"</a><a href="/obrigacoes">"Obrigações"</a><a href="/documentos">"Documentos"</a><a href="/orcamentos">"Orçamentos"</a><a href="/privado/contratacao">"Contratação"</a><a href="/pendencias">"Pendências"</a><a href="/organizacoes">"Empresa"</a></nav></div></header>
         <main id="conteudo" class="page-width record-page" tabindex="-1">{body}</main>
         <footer class="page-width site-footer"><p>"Canteiro 360 · Ambiente em desenvolvimento"</p></footer>
     </body></html>}.to_html()
@@ -25,6 +25,20 @@ pub fn text_field(
 ) -> impl IntoView + use<> {
     view! {<label class="record-field"><span>{label.to_owned()}</span><input type=kind.to_owned() name=name.to_owned() value=value required=required maxlength=max/></label>}
 }
+// Leptos does not escape the contents of textarea on this SSR path.
+// Encode text only, with a leading LF if needed because the HTML parser
+// discards the first LF after the opening textarea tag.
+pub(crate) fn textarea_content(value: &str) -> String {
+    let mut content = value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    if content.starts_with('\n') {
+        content.insert(0, '\n');
+    }
+    content
+}
+
 pub fn area(
     label: &str,
     name: &str,
@@ -32,7 +46,8 @@ pub fn area(
     required: bool,
     max: usize,
 ) -> impl IntoView + use<> {
-    view! {<label class="record-field"><span>{label.to_owned()}</span><textarea name=name.to_owned() required=required maxlength=max rows="3">{value}</textarea></label>}
+    let content = textarea_content(&value);
+    view! {<label class="record-field"><span>{label.to_owned()}</span><textarea name=name.to_owned() required=required maxlength=max rows="3">{content}</textarea></label>}
 }
 pub fn option_list(choices: &[RecordChoice], selected: &str, empty: &str) -> impl IntoView + use<> {
     let selected = selected.to_owned();
@@ -232,6 +247,15 @@ mod tests {
         ] {
             assert!(rendered.contains(expected), "{expected}");
         }
+    }
+    #[test]
+    fn textarea_retains_submitted_text_without_breaking_markup() {
+        let text = "\nInstalação <em execução> & registrada";
+        let rendered = area("Escopo", "scope", text.into(), true, 500).to_html();
+        assert!(
+            rendered.contains(">\n\nInstalação &lt;em execução&gt; &amp; registrada</textarea>")
+        );
+        assert!(!rendered.contains("<em execução>"));
     }
     #[test]
     fn changed_company_preserves_text_without_retargeting_a_form() {

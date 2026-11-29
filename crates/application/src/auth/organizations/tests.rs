@@ -1389,3 +1389,6 @@ async fn unreadable_invitation_mail_records_attempt_and_preserves_other_deliveri
     );
     f.close().await;
 }
+
+#[path = "commercial_tests.rs"]
+mod commercial_tests;
