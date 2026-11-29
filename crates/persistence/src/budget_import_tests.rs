@@ -70,11 +70,11 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
             work_id: EntityId::from_uuid(work).unwrap(),
             scope: "Serviços de teste".into(),
         }],
-        lines: (0..10_000)
+        lines: (0_usize..10_000)
             .map(|index| BudgetLine {
                 id: format!("servico-{index:05}"),
                 variation_id: "v1".into(),
-                group: if index % 2 == 0 {
+                group: if index.is_multiple_of(2) {
                     "Obra"
                 } else {
                     "Acabamento"
@@ -84,13 +84,13 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
                 substage: "Serviços".into(),
                 code: format!("T-{index:05}"),
                 description: "Serviço de verificação".into(),
-                unit: if index % 2 == 0 {
+                unit: if index.is_multiple_of(2) {
                     MeasureUnit::SquareMetre
                 } else {
                     MeasureUnit::CubicMetre
                 },
                 quantity: "1.00".parse().unwrap(),
-                price: if index % 2 == 0 {
+                price: if index.is_multiple_of(2) {
                     "2.50".parse().unwrap()
                 } else {
                     "1234.56".parse().unwrap()
