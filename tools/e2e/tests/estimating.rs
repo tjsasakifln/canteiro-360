@@ -474,6 +474,90 @@ return form.checkValidity();"#,
             .await?;
     }
 
+    // Exercise the real publication confirmation and direct read-only receipt
+    // route, with a distinct immutable catalog for each viewport.
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    for width in [360, 1280] {
+        browser.viewport(width, 900, width == 360).await?;
+        browser
+            .navigate(&format!("{}/orcamentos", h.app_url))
+            .await?;
+        let catalog = format!("recibo-e2e-{width}");
+        let fill = format!(
+            r#"const form=document.querySelector("form[action='/orcamentos/catalogos/conferir']");
+const values={{scope_id:{scope},catalog_id:{catalog},edition:'1',
+published_on:'2026-11-01',source_title:'Tabela de recibo',source_organization:'Fonte de ensaio',
+source_license:'Uso interno',source_locality:'SC',source_tax_regime:'regular',
+source_competence:'2021-11',reason:'Teste de publicacao por teclado',
+csv:'CANTEIRO-CUSTOS-CSV-1\ncodigo;descricao;categoria;unidade;preco\nREC-01;Servico publicado;service;m;1.234,56'}};
+for(const [name,value] of Object.entries(values)) form.elements.namedItem(name).value=value;
+return form.checkValidity();"#,
+            scope = serde_json::to_string(&budget)?,
+            catalog = serde_json::to_string(&catalog)?
+        );
+        assert_eq!(browser.execute(&fill).await?, true);
+        browser
+            .tab_to("form[action='/orcamentos/catalogos/conferir'] button[type='submit']")
+            .await?;
+        browser.key(ENTER).await?;
+        browser
+            .wait(
+                "return !!document.querySelector(\"form[action='/orcamentos/catalogos/publicar-csv']\");",
+                Duration::from_secs(5),
+            )
+            .await?;
+        browser
+            .tab_to("form[action='/orcamentos/catalogos/publicar-csv'] button.primary-button")
+            .await?;
+        browser.key(ENTER).await?;
+        browser
+            .wait(
+                "return document.querySelector('h1')?.textContent.trim()==='Tabela publicada';",
+                Duration::from_secs(5),
+            )
+            .await?;
+        let receipt = browser
+            .execute(
+                r#"const f=document.querySelector("form[action='/orcamentos/catalogos/consultar']");
+return {width:innerWidth,scroll:document.documentElement.scrollWidth,catalog:f?.elements.catalog_id.value,
+edition:f?.elements.edition.value,scope:f?.elements.scope_id.value,method:f?.method,
+historical:document.body.innerText.includes('Base histórica'),
+source:document.body.innerText.includes('Competência: 2021-11')&&document.body.innerText.includes('Localidade: SC')&&document.body.innerText.includes('Regime: regular')};"#,
+            )
+            .await?;
+        assert_eq!(receipt["width"], width);
+        assert_eq!(receipt["catalog"], catalog);
+        assert_eq!(receipt["edition"], "1");
+        assert_eq!(receipt["scope"], budget);
+        assert_eq!(receipt["method"], "get");
+        assert_eq!(receipt["historical"], true);
+        assert_eq!(receipt["source"], true);
+        assert!(receipt["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
+        browser
+            .full_screenshot(&h.evidence.join(format!("catalog-published-{width}.png")))
+            .await?;
+        browser
+            .tab_to("form[action='/orcamentos/catalogos/consultar'] button")
+            .await?;
+        browser.key(ENTER).await?;
+        browser
+            .wait(
+                "return location.pathname==='/orcamentos/catalogos/consultar' && document.body.innerText.includes('REC-01');",
+                Duration::from_secs(5),
+            )
+            .await?;
+        let published = browser
+            .execute(
+                "return {catalog:new URLSearchParams(location.search).get('catalog_id'),text:document.body.innerText};",
+            )
+            .await?;
+        assert_eq!(published["catalog"], catalog);
+        let text = published["text"].as_str().unwrap_or_default();
+        assert!(text.contains("R$ 1234.56"));
+        assert!(text.contains("Consulta somente para leitura"));
+    }
+    tokio::time::sleep(Duration::from_secs(61)).await;
+
     // A memória deve mostrar a regra explícita e o preço histórico antes da conversão.
     h.auth
         .estimating_composition_write(
