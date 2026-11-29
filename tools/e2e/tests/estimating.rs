@@ -1684,7 +1684,7 @@ async fn technical_notice_opens_exact_record_and_revoked_link_reveals_nothing() 
         "number":"",
         "issuer":"",
         "valid_from":"2026-01-01",
-        "valid_until":"2027-01-01",
+        "valid_until":ctx.today,
         "activity_on":"2026-11-01",
         "registered_on":null,
         "rrt_timing":null,
@@ -1715,6 +1715,10 @@ async fn technical_notice_opens_exact_record_and_revoked_link_reveals_nothing() 
     let notices = h.auth.notices_context(&editor.session).await?;
     assert_eq!(notices.notices.len(), 1);
     assert_eq!(notices.notices[0].destination, destination);
+    assert_eq!(
+        notices.notices[0].due_on,
+        saved.obligation.spec.valid_until.map(|day| day.to_string())
+    );
 
     let http = reqwest::Client::new();
     let url = format!("{}/api/notices/context", h.app_url);
@@ -1779,6 +1783,12 @@ async fn technical_notice_opens_exact_record_and_revoked_link_reveals_nothing() 
             .await?;
         assert_eq!(report["width"], width);
         assert!(report["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
+        assert_eq!(
+            browser
+                .execute("return document.body.innerText.includes('Vence hoje') || document.body.innerText.includes('Prazo vencido');")
+                .await?,
+            true
+        );
         browser
             .full_screenshot(&h.evidence.join(format!("notice-destination-{width}.png")))
             .await?;
@@ -1932,6 +1942,7 @@ async fn technical_notice_opens_exact_record_and_revoked_link_reveals_nothing() 
                 "idempotent_obligation_event",
                 "exact_destination_keyboard_360_1280",
                 "persisted_grouping_toggle_keyboard_360_1280",
+                "deadline_reminder_visible_360_1280",
                 "empty_inbox_page_and_return_keyboard_360_1280",
                 "authorized_api_pagination_and_revocation",
                 "get_does_not_confirm",
