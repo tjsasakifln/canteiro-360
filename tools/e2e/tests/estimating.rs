@@ -275,7 +275,11 @@ return {width:innerWidth,scroll:document.documentElement.scrollWidth,
         let mut csv =
             String::from("CANTEIRO-CUSTOS-CSV-1\ncodigo;descricao;categoria;unidade;preco\n");
         for index in 1..=31 {
-            let unit = if edition == 2 && index == 31 { "kg" } else { "m" };
+            let unit = if edition == 2 && index == 31 {
+                "kg"
+            } else {
+                "m"
+            };
             csv.push_str(&format!(
                 "HIST-{index:02};Servico de ensaio;service;{unit};{edition}.00\n"
             ));
