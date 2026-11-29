@@ -307,7 +307,7 @@ pub(crate) fn parse_csv(
             return Err(err(record_start, row.len() + 1, "Célula excede o limite."));
         }
         if rows.len() > max_rows {
-            return Err(err(physical_line, 1, "Limite de linhas excedido."));
+            return Err(err(starts[max_rows], 1, "Limite de linhas excedido."));
         }
     }
     if quoted {
@@ -317,7 +317,8 @@ pub(crate) fn parse_csv(
             "Campo entre aspas não foi fechado.",
         ));
     }
-    if !cell.is_empty() || !row.is_empty() {
+    // Um campo vazio entre aspas é um registro, mesmo no fim sem LF.
+    if closed || !cell.is_empty() || !row.is_empty() {
         row.push(cell);
         rows.push(row);
         starts.push(record_start);
@@ -325,7 +326,7 @@ pub(crate) fn parse_csv(
     // A última linha também conta, mesmo sem quebra de linha no fim.
     // O limite não pode depender de como o editor salvou o arquivo.
     if rows.len() > max_rows {
-        return Err(err(record_start, 1, "Limite de linhas excedido."));
+        return Err(err(starts[max_rows], 1, "Limite de linhas excedido."));
     }
     for (i, row) in rows.iter().enumerate() {
         if row.len() != columns {
@@ -1439,9 +1440,36 @@ mod tests {
         assert_eq!(error.column, 1);
         assert!(error.cause.contains("Limite de linhas"));
 
-        let with_newline = "codigo;descricao\nA;regular\n";
-        assert!(parse_csv(with_newline, 2, 1).is_err());
+        for ending in ["\n", "\r\n"] {
+            let with_newline = format!("{without_newline}{ending}");
+            let error = parse_csv(&with_newline, 2, 1).unwrap_err();
+            assert_eq!((error.row, error.column), (2, 1));
+        }
+        let multiline = "codigo;descricao\nA;\"linha 1\nlinha 2\"\n";
+        let error = parse_csv(multiline, 2, 1).unwrap_err();
+        assert_eq!((error.row, error.column), (2, 1));
         assert_eq!(parse_csv(without_newline, 2, 2).unwrap().0.len(), 2);
+    }
+
+    #[test]
+    fn empty_quoted_final_record_cannot_disappear_without_newline() {
+        for ending in ["", "\n", "\r\n"] {
+            let input = format!("a;b\r\nx;y\r\n\"\"{ending}");
+            let error = parse_csv(&input, 2, 10).unwrap_err();
+            assert_eq!((error.row, error.column), (3, 2));
+        }
+        let (rows, starts) = parse_csv("\"\"", 1, 1).unwrap();
+        assert_eq!(rows, vec![vec![String::new()]]);
+        assert_eq!(starts, vec![1]);
+    }
+
+    #[test]
+    fn malformed_trailing_record_rejects_complete_ten_thousand_service_budget() {
+        let csv = export_csv(&sample(10_000), NumberLocale::Canonical).unwrap();
+        assert!(preview_import(&csv, NumberLocale::Canonical).is_ok());
+        let invalid = format!("{}\r\n\"\"", csv.trim_end_matches(['\r', '\n']));
+        let error = preview_import(&invalid, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((error.row, error.column), (10_005, 2));
     }
 
     #[test]
