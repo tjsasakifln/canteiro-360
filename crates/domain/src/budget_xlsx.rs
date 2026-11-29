@@ -100,12 +100,26 @@ pub fn export_from_csv(csv: &str, locale: NumberLocale) -> Result<Vec<u8>, CellE
         error.row += 1;
         error
     })?;
-    if rows.first().is_none_or(|row| {
-        row.iter()
-            .map(String::as_str)
-            .ne(crate::budget_csv::HEADER.iter().copied())
-    }) {
-        return Err(error(2, 1, "Cabeçalho oficial do orçamento inválido."));
+    let header = rows
+        .first()
+        .ok_or_else(|| error(2, 1, "Cabeçalho oficial do orçamento ausente."))?;
+    if let Some(index) = crate::budget_csv::HEADER
+        .iter()
+        .enumerate()
+        .position(|(index, expected)| header.get(index).map(String::as_str) != Some(*expected))
+    {
+        return Err(error(
+            2,
+            index + 1,
+            "Cabeçalho oficial do orçamento inválido.",
+        ));
+    }
+    if header.len() != SHEET_COLUMNS {
+        return Err(error(
+            2,
+            SHEET_COLUMNS + 1,
+            "Quantidade de colunas do cabeçalho inválida.",
+        ));
     }
     let mut sheet = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">"#,
@@ -1776,6 +1790,22 @@ mod tests {
         csv.push_str("ITEM;;;;;;;;;;;;00001;=1+1;m;1;2;;\r\n");
         let error = export_from_csv(&csv, NumberLocale::Canonical).unwrap_err();
         assert_eq!((error.row, error.column), (10_002, 14));
+    }
+
+    #[test]
+    fn xlsx_export_identifies_invalid_or_missing_header_columns() {
+        let mut header = crate::budget_csv::HEADER.to_vec();
+        header[13] = "campo_invalido";
+        let csv = format!("{FORMAT_VERSION}\r\n{}\r\n", header.join(";"));
+        let err = export_from_csv(&csv, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((err.row, err.column), (2, 14));
+
+        let csv = format!(
+            "{FORMAT_VERSION}\r\n{}\r\n",
+            crate::budget_csv::HEADER[..18].join(";")
+        );
+        let err = export_from_csv(&csv, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((err.row, err.column), (2, 19));
     }
 
     #[test]
