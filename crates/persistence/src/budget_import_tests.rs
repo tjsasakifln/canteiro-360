@@ -148,6 +148,51 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
         .unwrap();
     identity.commit().await.unwrap();
 
+    // The first import has no budget_records row to serialize lease changes.
+    // Confirmation must hold the lease row until the write commits or rolls back.
+    let lease = Uuid::new_v4();
+    let mut reservation = AuthStore::new(database.clone()).begin().await.unwrap();
+    reservation.org_set_actor(actor).await.unwrap();
+    reservation.org_set_tenant(tenant).await.unwrap();
+    assert!(
+        reservation
+            .budget_acquire_lease(tenant, scope, actor, session, lease, 1)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    reservation.commit().await.unwrap();
+    let mut confirmation = AuthStore::new(database.clone()).begin().await.unwrap();
+    confirmation.org_set_actor(actor).await.unwrap();
+    confirmation.org_set_tenant(tenant).await.unwrap();
+    assert!(
+        confirmation
+            .budget_lease_usable(tenant, scope, actor, session, lease, 1)
+            .await
+            .unwrap()
+    );
+    let lock_error = sqlx::query_scalar::<_, i32>(
+        "SELECT 1 FROM canteiro.budget_edit_leases
+         WHERE tenant_id=$1 AND scope_id=$2 FOR UPDATE NOWAIT",
+    )
+    .bind(tenant)
+    .bind(scope)
+    .fetch_one(&fixture.admin)
+    .await
+    .unwrap_err();
+    assert_eq!(
+        lock_error
+            .as_database_error()
+            .and_then(|error| error.code())
+            .as_deref(),
+        Some("55P03")
+    );
+    confirmation
+        .budget_release_lease(tenant, scope, actor, session, lease)
+        .await
+        .unwrap();
+    confirmation.commit().await.unwrap();
+
     let first_json = serde_json::to_string(&parsed).unwrap();
     let revoked_batch = Uuid::new_v4();
     let mut staged = AuthStore::new(database.clone()).begin().await.unwrap();
