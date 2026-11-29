@@ -453,7 +453,10 @@ async fn composition_memory_page(
         .await
     {
         Ok((record, memory)) => {
-            if query.version.is_some_and(|version| version != record.version) {
+            if query
+                .version
+                .is_some_and(|version| version != record.version)
+            {
                 let mut response = (
                     StatusCode::CONFLICT,
                     "A composição mudou desde a consulta. Abra novamente a memória de cálculo.",
