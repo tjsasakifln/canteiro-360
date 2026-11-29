@@ -30,6 +30,10 @@ pub fn page_with_pagination(
     has_more: bool,
 ) -> String {
     let grouped = ctx.preferences.settings.group_by_day;
+    let today = chrono::Utc::now()
+        .with_timezone(&chrono_tz::America::Sao_Paulo)
+        .date_naive();
+    let reminder_days = &ctx.preferences.settings.reminder_days;
     let previous = page.checked_sub(1).filter(|value| *value > 0);
     let next = page.checked_add(1).filter(|_| has_more);
     let mut previous_day = None;
@@ -39,6 +43,7 @@ pub fn page_with_pagination(
         } else {
             None
         };
+        let reminder = deadline_reminder(&row, reminder_days, today);
         let kind=match row.kind{
             NoticeKind::TechnicalObligation=>"Documento técnico",
             NoticeKind::Invitation=>"Convite",
@@ -58,6 +63,7 @@ pub fn page_with_pagination(
                 <h3>{kind}</h3>
                 <p class="record-status">{state}</p>
                 <p>{format!("Prazo: {}",row.due_on.unwrap_or_else(||"não informado".into()))}</p>
+                {reminder.map(|message| view!{<p class="record-status">{message}</p>})}
                 <p>{format!("Tentativas de comunicação: {}",row.attempts)}</p>
                 <a href=row.destination>"Consultar o registro"</a>
             </article>
@@ -131,10 +137,10 @@ pub fn page_with_pagination(
                                 "Agrupar pendências por dia de vencimento"
                             </label>
                             <label class="record-field">
-                                <span>"Avisar com quantos dias de antecedência (separados por vírgula)"</span>
+                                <span>"Destacar na caixa de entrada com quantos dias de antecedência (separados por vírgula)"</span>
                                 <input name="reminder_days" value=draft.reminder_days maxlength="80"/>
                             </label>
-                            <p>"Opções: 0, 1, 2, 3, 5, 7, 10, 14, 21, 30, 45, 60, 90, 180 e 365."</p>
+                            <p>"Opções: 0, 1, 2, 3, 5, 7, 10, 14, 21, 30, 45, 60, 90, 180 e 365. Vencimentos de hoje e atrasos continuam visíveis. O destaque não confirma envio de e-mail."</p>
                             <button type="submit" class="primary-button">"Salvar preferências"</button>
                         </form>
                     })}
@@ -142,6 +148,31 @@ pub fn page_with_pagination(
             </div>
         },
     )
+}
+
+/// O destaque é calculado por data civil e não representa uma nova entrega.
+fn deadline_reminder(
+    row: &NoticeEntry,
+    reminder_days: &[u16],
+    today: chrono::NaiveDate,
+) -> Option<String> {
+    if row.state == NoticeState::Resolved {
+        return None;
+    }
+    let due = chrono::NaiveDate::parse_from_str(row.due_on.as_deref()?, "%Y-%m-%d").ok()?;
+    let days = due.signed_duration_since(today).num_days();
+    match days {
+        days if days < 0 => Some("Prazo vencido".into()),
+        0 => Some("Vence hoje".into()),
+        days if u16::try_from(days).is_ok_and(|day| reminder_days.contains(&day)) => {
+            Some(if days == 1 {
+                "Lembrete: vence amanhã".into()
+            } else {
+                format!("Lembrete: vence em {days} dias")
+            })
+        }
+        _ => None,
+    }
 }
 
 /// A consulta entrega pendências primeiro, por vencimento, e resolvidas ao final.
@@ -165,6 +196,49 @@ fn day_heading(previous: &mut Option<(bool, Option<String>)>, row: &NoticeEntry)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deadline_reminders_follow_preferences_without_hiding_overdue_items() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
+        let mut row = NoticeEntry {
+            event_id: String::new(),
+            kind: NoticeKind::TechnicalObligation,
+            scope_id: String::new(),
+            due_on: Some("2026-12-06".into()),
+            state: NoticeState::Pending,
+            attempts: 0,
+            created_at: String::new(),
+            destination: "/obrigacoes".into(),
+        };
+        assert_eq!(
+            deadline_reminder(&row, &[1, 7], today).as_deref(),
+            Some("Lembrete: vence em 7 dias")
+        );
+        assert_eq!(deadline_reminder(&row, &[1], today), None);
+        row.due_on = Some("2026-11-30".into());
+        assert_eq!(
+            deadline_reminder(&row, &[1], today).as_deref(),
+            Some("Lembrete: vence amanhã")
+        );
+        row.due_on = Some("2026-11-29".into());
+        assert_eq!(
+            deadline_reminder(&row, &[], today).as_deref(),
+            Some("Vence hoje")
+        );
+        row.due_on = Some("2026-11-28".into());
+        row.state = NoticeState::Failed;
+        assert_eq!(
+            deadline_reminder(&row, &[], today).as_deref(),
+            Some("Prazo vencido")
+        );
+        row.state = NoticeState::Resolved;
+        assert_eq!(deadline_reminder(&row, &[1, 7], today), None);
+        row.state = NoticeState::Pending;
+        row.due_on = None;
+        assert_eq!(deadline_reminder(&row, &[1, 7], today), None);
+        row.due_on = Some("2026-02-30".into());
+        assert_eq!(deadline_reminder(&row, &[1, 7], today), None);
+    }
 
     #[test]
     fn grouping_keeps_due_dates_and_resolved_notices_separate() {
