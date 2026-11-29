@@ -2026,6 +2026,15 @@ async fn page(auth: Option<Extension<AuthHttp>>, headers: HeaderMap) -> Response
     }
 }
 
+// Older submitted forms used pt-BR exclusively; reject unknown explicit conventions.
+fn csv_form_locale(data: &BTreeMap<String, String>) -> Result<NumberLocale, ()> {
+    match data.get("locale").map(String::as_str) {
+        None | Some("pt_br") => Ok(NumberLocale::PtBr),
+        Some("canonical") => Ok(NumberLocale::Canonical),
+        _ => Err(()),
+    }
+}
+
 fn catalog_csv_from_form(data: &BTreeMap<String, String>) -> Result<CatalogCsvImportCommand, ()> {
     let context = form_context(data).map_err(|_| ())?;
     let edition = field(data, "edition").parse::<u32>().map_err(|_| ())?;
@@ -2045,7 +2054,7 @@ fn catalog_csv_from_form(data: &BTreeMap<String, String>) -> Result<CatalogCsvIm
         },
         reason: field(data, "reason").to_owned(),
         csv: field(data, "csv").to_owned(),
-        locale: NumberLocale::PtBr,
+        locale: csv_form_locale(data)?,
     })
 }
 
@@ -2200,11 +2209,14 @@ async fn preview_form(
         Ok(value) => value,
         Err(_) => return bad_input(),
     };
+    let Ok(locale) = csv_form_locale(&data) else {
+        return bad_input();
+    };
     let command = BudgetImportPreviewCommand {
         context,
         scope_id: field(&data, "scope_id").to_owned(),
         csv: field(&data, "csv").to_owned(),
-        locale: NumberLocale::PtBr,
+        locale,
     };
     match auth
         .service()
@@ -2261,11 +2273,14 @@ async fn publish_budget_csv_form(
             _ => return bad_input(),
         }
     };
+    let Ok(locale) = csv_form_locale(&data) else {
+        return bad_input();
+    };
     let input = BudgetImportPreviewCommand {
         context: context.clone(),
         scope_id: field(&data, "scope_id").to_owned(),
         csv: field(&data, "csv").to_owned(),
-        locale: NumberLocale::PtBr,
+        locale,
     };
     // Refazer toda a validação no servidor: o resultado mostrado na prévia
     // não é uma autorização para gravar um CSV alterado ou uma revisão antiga.
@@ -2440,7 +2455,25 @@ async fn publish_budget_batch_form(
 
 #[cfg(test)]
 mod budget_import_batch_confirmation_tests {
-    use super::confirmed_import_batch_id;
+    use super::{confirmed_import_batch_id, csv_form_locale};
+    use canteiro_contracts::estimating::NumberLocale;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn csv_form_accepts_only_supported_number_conventions() {
+        let mut data = BTreeMap::new();
+        assert_eq!(csv_form_locale(&data), Ok(NumberLocale::PtBr));
+        for (value, expected) in [
+            ("pt_br", Ok(NumberLocale::PtBr)),
+            ("canonical", Ok(NumberLocale::Canonical)),
+            ("", Err(())),
+            ("auto", Err(())),
+            ("PT_BR", Err(())),
+        ] {
+            data.insert("locale".to_owned(), value.to_owned());
+            assert_eq!(csv_form_locale(&data), expected);
+        }
+    }
 
     #[test]
     fn confirmation_requires_a_canonical_staged_batch_without_fallback() {
