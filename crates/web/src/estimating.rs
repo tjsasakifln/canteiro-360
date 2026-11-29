@@ -966,7 +966,13 @@ pub fn page(ctx: EstimatingContext) -> String {
                         <input type="hidden" name="csrf" value=ctx.csrf.clone()/>
                         <label class="record-field"><span>"Orçamento"</span>
                             <select name="scope_id" required=true>{scope_options}</select></label>
-                        <label class="record-field"><span>"CSV em português brasileiro"</span>
+                        <label class="record-field"><span>"Convenção numérica do CSV"</span>
+                            <select name="locale" required=true>
+                                <option value="pt_br">"Português brasileiro (1.234,56)"</option>
+                                <option value="canonical">"Canônica (1234.56)"</option>
+                            </select>
+                        </label>
+                        <label class="record-field"><span>"CSV no formato oficial"</span>
                             <textarea name="csv" rows="8" maxlength="8500000" required=true></textarea>
                         </label>
                         <button class="primary-button" type="submit">"Conferir arquivo"</button>
@@ -1021,10 +1027,16 @@ pub fn page(ctx: EstimatingContext) -> String {
                             <input type="month" name="source_competence" required=true/></label>
                         <label class="record-field"><span>"Justificativa da publicação"</span>
                             <input type="text" name="reason" maxlength="240" required=true/></label>
+                        <label class="record-field"><span>"Convenção numérica do CSV"</span>
+                            <select name="locale" required=true>
+                                <option value="pt_br">"Português brasileiro (1.234,56)"</option>
+                                <option value="canonical">"Canônica (1234.56)"</option>
+                            </select>
+                        </label>
                         <label class="record-field"><span>"CSV no formato CANTEIRO-CUSTOS-CSV-1"</span>
                             <textarea name="csv" rows="7" maxlength="8000000" required=true
                                 placeholder="CANTEIRO-CUSTOS-CSV-1&#10;codigo;descricao;categoria;unidade;preco&#10;A;Concreto;material;m³;350,00"></textarea></label>
-                        <p>"Categorias: material, labor, equipment, service, transport. Unidades: un, m, m², m³, kg, t, L, h. No arquivo pt-BR, use vírgula decimal. Evite colar fórmulas."</p>
+                        <p>"Categorias: material, labor, equipment, service, transport. Unidades: un, m, m², m³, kg, t, L, h. Escolha a convenção numérica correspondente ao arquivo. Evite colar fórmulas."</p>
                         <button class="primary-button" type="submit">"Conferir preços antes de publicar"</button>
                     </form>
                 })}
@@ -2000,6 +2012,10 @@ pub fn catalog_csv_preview(
     preview: CatalogCsvPreviewReply,
     input: CatalogCsvImportCommand,
 ) -> String {
+    let (locale, convention) = match input.locale {
+        NumberLocale::PtBr => ("pt_br", "Português brasileiro (1.234,56)"),
+        NumberLocale::Canonical => ("canonical", "Canônica (1234.56)"),
+    };
     let previous_competence = preview.previous_competence.as_deref();
     let page = preview.page;
     let pages = preview.pages;
@@ -2078,6 +2094,7 @@ pub fn catalog_csv_preview(
                 {competence_regressed.then(||view! {<p class="record-status">
                     "A competência importada antecede a edição histórica comparada. Confirme a escolha antes de publicar."
                 </p>})}
+                <p>{format!("Convenção numérica: {convention}")}</p>
                 <p>{format!("{} preços examinados",preview.items_total)}</p>
                 <p>{format!("Comparação com edição {}: {} incluídos, {} alterados, {} removidos",
                     preview.previous_edition.map_or("nenhuma".into(),|value|value.to_string()),
@@ -2111,6 +2128,7 @@ pub fn catalog_csv_preview(
                     <input type="hidden" name="source_competence" value=input.source.competence/>
                     <input type="hidden" name="reason" value=input.reason/>
                     <input type="hidden" name="csrf" value=ctx.csrf.clone()/>
+                    <input type="hidden" name="locale" value=locale/>
                     <textarea hidden=true name="csv">{input.csv}</textarea>
                     {(pages > 1).then(|| view! {
                         <label>"Página de diferenças"
