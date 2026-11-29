@@ -1162,7 +1162,11 @@ pub fn composition_memory_snapshot_page(
     } else {
         memory.line_details.len()
     };
-    let incidence_count = memory.incidence_details.len();
+    let incidence_count = if informed {
+        record.composition.incidences.len()
+    } else {
+        memory.incidence_details.len()
+    };
     let (page, pages, offset) =
         composition_memory_window(line_count.max(incidence_count), requested_page);
     let navigation = ctx.context.as_ref().map(|context| {
@@ -1219,6 +1223,24 @@ pub fn composition_memory_snapshot_page(
                         <p>{format!("{} · {} · coeficiente {} {}",
                             line.id, source, line.coefficient, line.unit)}</p>
                         {conversion.map(|description|view!{<p>{description}</p>})}
+                    </article>
+                }
+            })
+            .collect_view()
+    });
+    let inactive_incidences = informed.then(|| {
+        record
+            .composition
+            .incidences
+            .iter()
+            .skip(offset)
+            .take(COMPOSITION_MEMORY_PAGE_SIZE)
+            .map(|incidence| {
+                view! {
+                    <article class="record-summary">
+                        <h3>{format!("Incidência inativa {}", incidence.id)}</h3>
+                        <p>{format!("Base declarada: {}", incidence.base_lines.join(", "))}</p>
+                        <p>{format!("Alíquota declarada {}% · não aplicada", incidence.percent)}</p>
                     </article>
                 }
             })
@@ -1334,6 +1356,11 @@ pub fn composition_memory_snapshot_page(
                     {(offset >= incidence_count).then(||view!{<p>"Nenhuma incidência nesta página."</p>})}
                 })}
                 {incidences}
+                {informed.then(||view!{
+                    <h2>"Incidências declaradas, não aplicadas"</h2>
+                    {(offset >= incidence_count).then(||view!{<p>"Nenhuma incidência declarada nesta página."</p>})}
+                    {inactive_incidences}
+                })}
                 <p>"Valores unitários são arredondados para exibição após cálculo decimal exato. Composições vinculadas aparecem como serviço nesta memória."</p>
             </section>
             <section class="foundation-card">
