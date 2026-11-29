@@ -105,6 +105,9 @@ impl AuthTransaction {
         key: Uuid,
         next_version: i64,
     ) -> Result<Option<DateTime<Utc>>, AuthStoreError> {
+        if !(1..=i64::from(u32::MAX)).contains(&next_version) {
+            return Ok(None);
+        }
         Ok(sqlx::query_scalar(
             "INSERT INTO canteiro.budget_edit_leases AS e
              (tenant_id,scope_id,actor_id,session_id,lease_id,version,expires_at)
@@ -118,6 +121,10 @@ impl AuthTransaction {
                   AND u.verified AND s.password_version=u.password_version
                   AND (NOT (u.privileged OR u.mfa_secret IS NOT NULL) OR s.mfa_verified)
              )
+             AND COALESCE((
+                SELECT b.current_version FROM canteiro.budget_records b
+                WHERE b.tenant_id=$1 AND b.scope_id=$2
+             ),0)=$6-1
              ON CONFLICT (tenant_id,scope_id) DO UPDATE
              SET actor_id=$3,session_id=$4,lease_id=$5,version=$6,
                  expires_at=CASE
@@ -126,6 +133,7 @@ impl AuthTransaction {
                   ELSE EXCLUDED.expires_at END
              WHERE (e.actor_id=$3 AND e.session_id=$4 AND e.lease_id=$5 AND e.version=$6)
                 OR e.expires_at<=clock_timestamp()
+                OR e.version<>$6
                 OR NOT EXISTS (
                   SELECT 1 FROM canteiro_auth.sessions s
                   JOIN canteiro_auth.users u ON u.id=s.user_id
@@ -155,6 +163,9 @@ impl AuthTransaction {
         key: Uuid,
         next_version: i64,
     ) -> Result<bool, AuthStoreError> {
+        if !(1..=i64::from(u32::MAX)).contains(&next_version) {
+            return Ok(false);
+        }
         // Serialize confirmation with a competing lease acquisition, including
         // the first revision where no budget_records row exists to lock.
         Ok(sqlx::query_scalar::<_, bool>(
@@ -164,6 +175,10 @@ impl AuthTransaction {
              WHERE e.tenant_id=$1 AND e.scope_id=$2 AND e.actor_id=$3
              AND e.session_id=$4 AND e.lease_id=$5 AND e.version=$6
              AND e.expires_at>clock_timestamp()
+             AND COALESCE((
+                SELECT b.current_version FROM canteiro.budget_records b
+                WHERE b.tenant_id=$1 AND b.scope_id=$2
+             ),0)=$6-1
              AND s.stage='authenticated'
              AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
              AND s.last_seen_at>clock_timestamp()-interval '30 minutes'
