@@ -36,4 +36,5 @@ pub mod notifications;
 pub mod budget_imports;
 pub mod budgets;
 pub mod catalogs;
+pub mod commercial;
 pub mod compositions;

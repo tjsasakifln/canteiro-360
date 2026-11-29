@@ -1,6 +1,7 @@
 //! Orçamentos mantêm variações, grupos, revisões e calendário reconciliáveis.
 use crate::{
     ActorId, CivilDate, EntityId, UtcInstant,
+    budget_lifecycle::PriceAdjustment,
     decimal::{
         Allocation, AllocationWeight, DecimalError, ExactDecimal, Money, Percent, Quantity,
         UnitPrice, allocate_money, allocate_percentages,
@@ -15,7 +16,13 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum BudgetState {
     Draft,
     Review,
+    Finalized,
     Approved,
+}
+impl BudgetState {
+    pub const fn is_editable(self) -> bool {
+        matches!(self, Self::Draft | Self::Review)
+    }
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,6 +46,8 @@ pub struct BudgetLine {
     pub price: UnitPrice,
     pub catalog_id: Option<String>,
     pub catalog_edition: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_adjustment: Option<PriceAdjustment>,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -124,6 +133,13 @@ impl BudgetLine {
                 .truncate(2)?,
         )?)
     }
+
+    /// Preço original da fonte, mesmo após aplicar um fator rastreável.
+    pub fn catalog_base_price(&self) -> UnitPrice {
+        self.price_adjustment
+            .as_ref()
+            .map_or(self.price, |adjustment| adjustment.base_price)
+    }
 }
 impl BudgetRevision {
     pub fn validate(&self) -> Result<(), BudgetError> {
@@ -158,13 +174,16 @@ impl BudgetRevision {
                 || !bounded(&l.description, 800)
                 || l.catalog_id.is_some() != l.catalog_edition.is_some()
                 || l.catalog_edition == Some(0)
+                || l.price_adjustment
+                    .as_ref()
+                    .is_some_and(|adjustment| adjustment.adjusted_price() != Ok(l.price))
             {
                 return Err(BudgetError::Structure);
             }
         }
         if let Some(schedule) = &self.schedule {
             schedule.validate()?;
-        } else if self.status == BudgetState::Approved {
+        } else if !self.status.is_editable() {
             return Err(BudgetError::Schedule);
         }
         Ok(())
@@ -204,7 +223,7 @@ impl BudgetRevision {
         for line in &self.lines {
             if let (Some(catalog), Some(edition)) = (&line.catalog_id, line.catalog_edition) {
                 let key = (catalog.clone(), edition, line.code.clone());
-                if published.get(&key) != Some(&(line.unit, line.price)) {
+                if published.get(&key) != Some(&(line.unit, line.catalog_base_price())) {
                     return Err(BudgetError::ReferencedItem);
                 }
             }
@@ -226,7 +245,29 @@ impl BudgetRevision {
                     || updated.catalog_edition != old.catalog_edition
                     || updated.code != old.code
                     || updated.unit != old.unit
-                    || updated.price != old.price)
+                    || updated.price != old.price
+                    || updated.price_adjustment != old.price_adjustment)
+            {
+                return Err(BudgetError::ReferencedItem);
+            }
+        }
+        Ok(())
+    }
+    /// Formulário integral e arquivo não podem forjar a memória de um índice.
+    /// Só o comando específico reconstrói e substitui estes dados no servidor.
+    pub fn validate_adjustment_lineage(&self, previous: Option<&Self>) -> Result<(), BudgetError> {
+        let prior = previous
+            .into_iter()
+            .flat_map(|budget| &budget.lines)
+            .map(|line| (line.id.as_str(), line))
+            .collect::<BTreeMap<_, _>>();
+        for line in &self.lines {
+            let old = prior.get(line.id.as_str());
+            if old.and_then(|old| old.price_adjustment.as_ref()) != line.price_adjustment.as_ref()
+                || line.price_adjustment.is_some()
+                    && old.is_none_or(|old| {
+                        old.code != line.code || old.unit != line.unit || old.price != line.price
+                    })
             {
                 return Err(BudgetError::ReferencedItem);
             }
@@ -311,7 +352,7 @@ impl BudgetRevision {
     /// Apenas serviços manuais, sem fonte histórica vinculada, podem ser
     /// excluídos por este comando. O orçamento e o cronograma são atômicos.
     pub fn remove_unlinked_line(&mut self, line_id: &str) -> Result<(), BudgetError> {
-        if self.status == BudgetState::Approved {
+        if !self.status.is_editable() {
             return Err(BudgetError::Definitive);
         }
         let selected = self
@@ -337,7 +378,7 @@ impl BudgetRevision {
         quantity: Quantity,
         price: UnitPrice,
     ) -> Result<(), BudgetError> {
-        if self.status == BudgetState::Approved {
+        if !self.status.is_editable() {
             return Err(BudgetError::Definitive);
         }
         let mut candidate = self.clone();
@@ -346,7 +387,7 @@ impl BudgetRevision {
             .iter_mut()
             .find(|line| line.id == line_id)
             .ok_or(BudgetError::Structure)?;
-        if line.catalog_id.is_some() && line.price != price {
+        if (line.catalog_id.is_some() || line.price_adjustment.is_some()) && line.price != price {
             return Err(BudgetError::ReferencedItem);
         }
         line.quantity = quantity;
@@ -364,7 +405,7 @@ impl BudgetRevision {
         new_id: &str,
         target_variation_id: &str,
     ) -> Result<(), BudgetError> {
-        if self.status == BudgetState::Approved {
+        if !self.status.is_editable() {
             return Err(BudgetError::Definitive);
         }
         if !bounded(new_id, 120)
@@ -399,7 +440,7 @@ impl BudgetRevision {
         line_id: &str,
         target_variation_id: &str,
     ) -> Result<(), BudgetError> {
-        if self.status == BudgetState::Approved {
+        if !self.status.is_editable() {
             return Err(BudgetError::Definitive);
         }
         if !self
@@ -429,7 +470,7 @@ impl BudgetRevision {
         basis: PeriodBasis,
         periods: u32,
     ) -> Result<(), BudgetError> {
-        if self.status == BudgetState::Approved {
+        if !self.status.is_editable() {
             return Err(BudgetError::Definitive);
         }
         let mut candidate = self.clone();
@@ -450,7 +491,7 @@ impl BudgetRevision {
         session: EntityId,
         now: UtcInstant,
     ) -> Result<(), BudgetError> {
-        if self.status == BudgetState::Approved {
+        if !self.status.is_editable() {
             return Err(BudgetError::Definitive);
         }
         if lease.actor != actor
@@ -669,6 +710,7 @@ mod tests {
                     price: "100.000000".parse().unwrap(),
                     catalog_id: Some("ref".into()),
                     catalog_edition: Some(1),
+                    price_adjustment: None,
                 },
                 BudgetLine {
                     id: "l-2".into(),
@@ -683,6 +725,7 @@ mod tests {
                     price: "30".parse().unwrap(),
                     catalog_id: None,
                     catalog_edition: None,
+                    price_adjustment: None,
                 },
             ],
             schedule: Some(

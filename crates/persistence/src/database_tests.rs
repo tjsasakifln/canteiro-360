@@ -35,8 +35,12 @@ mod notice_delivery;
 #[path = "budget_import_tests.rs"]
 mod budget_import;
 
+#[path = "commercial_database_tests.rs"]
+mod commercial;
 #[path = "composition_database_tests.rs"]
 mod composition;
+#[path = "quote_attachment_database_tests.rs"]
+mod quote_attachments;
 
 fn tenant() -> TenantId {
     TenantId::from_uuid(Uuid::new_v4()).unwrap()
@@ -277,7 +281,7 @@ async fn blank_database_migrates_reproducibly_and_runtime_has_no_ddl_privileges(
             .fetch_all(&fixture.admin)
             .await
             .unwrap();
-    assert_eq!(versions, (1..=32).collect::<Vec<_>>());
+    assert_eq!(versions, (1..=34).collect::<Vec<_>>());
     let database = fixture.database(limits()).await;
     let mut connection = database.pool.acquire().await.unwrap();
     let (privileged, owns_schema): (bool, bool) = sqlx::query_as(

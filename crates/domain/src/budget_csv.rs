@@ -1,6 +1,7 @@
 //! Transporte CSV oficial versionado. Nenhum dado é gravado durante análise de lote.
 use crate::{
     ActorId, CivilDate, EntityId,
+    budget_lifecycle::{PriceAdjustment, PriceIndex},
     budgets::{
         BudgetLine, BudgetRevision, BudgetSchedule, BudgetState, BudgetVariation, PeriodBasis,
         SchedulePeriod, bounded,
@@ -15,6 +16,7 @@ use std::{
 };
 
 pub const FORMAT_VERSION: &str = "CANTEIRO-ORCAMENTO-CSV-1";
+pub const FORMAT_VERSION_WITH_INDEX: &str = "CANTEIRO-ORCAMENTO-CSV-2";
 pub(crate) const HEADER: &[&str] = &[
     "tipo",
     "orcamento",
@@ -42,6 +44,7 @@ const MAX_VARIATIONS: usize = 500;
 const MAX_PERIODS: usize = 10_000;
 // Cabeçalho, metadados e cronograma, além dos registros de cada categoria.
 pub(crate) const MAX_RECORDS: usize = 3 + MAX_VARIATIONS + MAX_SERVICES + MAX_PERIODS;
+pub(crate) const MAX_INDEXED_RECORDS: usize = MAX_RECORDS + MAX_SERVICES;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NumberLocale {
@@ -356,11 +359,36 @@ fn fields() -> Vec<String> {
 fn row() -> Vec<String> {
     vec![String::new(); HEADER.len()]
 }
+pub(crate) fn version_and_data(input: &str) -> Option<(&'static str, &str)> {
+    [FORMAT_VERSION, FORMAT_VERSION_WITH_INDEX]
+        .into_iter()
+        .find_map(|version| {
+            input
+                .strip_prefix(version)
+                .and_then(|s| s.strip_prefix("\r\n").or_else(|| s.strip_prefix('\n')))
+                .map(|data| (version, data))
+        })
+}
+
+pub fn import_format(input: &str) -> Option<&'static str> {
+    version_and_data(input.strip_prefix('\u{feff}').unwrap_or(input)).map(|(version, _)| version)
+}
+
 pub fn export_csv(value: &BudgetRevision, locale: NumberLocale) -> Result<String, CellError> {
     if value.variations.len() > MAX_VARIATIONS || value.lines.len() > MAX_SERVICES {
         return Err(err(1, 1, "Limite de variações ou serviços excedido."));
     }
-    let mut out = String::from(FORMAT_VERSION);
+    let version = if value.status == BudgetState::Finalized
+        || value
+            .lines
+            .iter()
+            .any(|line| line.price_adjustment.is_some())
+    {
+        FORMAT_VERSION_WITH_INDEX
+    } else {
+        FORMAT_VERSION
+    };
+    let mut out = String::from(version);
     out.push_str("\r\n");
     csv_row(&fields(), &mut out);
     let mut meta = row();
@@ -370,6 +398,7 @@ pub fn export_csv(value: &BudgetRevision, locale: NumberLocale) -> Result<String
     meta[3] = match value.status {
         BudgetState::Draft => "draft",
         BudgetState::Review => "review",
+        BudgetState::Finalized => "finalized",
         BudgetState::Approved => "approved",
     }
     .into();
@@ -383,7 +412,8 @@ pub fn export_csv(value: &BudgetRevision, locale: NumberLocale) -> Result<String
         r[7] = v.scope.clone();
         export_row(&r, &mut out, 4 + index)?;
     }
-    for (index, line) in value.lines.iter().enumerate() {
+    let mut position = 4 + value.variations.len();
+    for line in &value.lines {
         let mut r = row();
         r[0] = "ITEM".into();
         r[5] = line.variation_id.clone();
@@ -401,7 +431,20 @@ pub fn export_csv(value: &BudgetRevision, locale: NumberLocale) -> Result<String
             .catalog_edition
             .map(|v| v.to_string())
             .unwrap_or_default();
-        export_row(&r, &mut out, 4 + value.variations.len() + index)?;
+        export_row(&r, &mut out, position)?;
+        position += 1;
+        if let Some(adjustment) = &line.price_adjustment {
+            let mut r = row();
+            r[0] = "PRICE_INDEX".into();
+            r[1] = canonical_to_locale(adjustment.base_price.to_string(), locale);
+            r[2] = canonical_to_locale(adjustment.previous_price.to_string(), locale);
+            r[3] = adjustment.index.competence.clone();
+            r[4] = adjustment.index.source.clone();
+            r[11] = line.id.clone();
+            r[16] = canonical_to_locale(adjustment.index.factor.to_string(), locale);
+            export_row(&r, &mut out, position)?;
+            position += 1;
+        }
     }
     if let Some(schedule) = &value.schedule {
         let mut entry = row();
@@ -413,29 +456,21 @@ pub fn export_csv(value: &BudgetRevision, locale: NumberLocale) -> Result<String
             PeriodBasis::CivilMonths => "civil_months",
         }
         .into();
-        export_row(
-            &entry,
-            &mut out,
-            4 + value.variations.len() + value.lines.len(),
-        )?;
+        export_row(&entry, &mut out, position)?;
         for (index, period) in schedule.periods.iter().enumerate() {
             let mut entry = row();
             entry[0] = "PERIOD".into();
             entry[5] = period.id.clone();
             entry[6] = period.position.to_string();
             entry[15] = canonical_to_locale(period.percentage.to_string(), locale);
-            export_row(
-                &entry,
-                &mut out,
-                5 + value.variations.len() + value.lines.len() + index,
-            )?;
+            export_row(&entry, &mut out, position + 1 + index)?;
         }
     }
     // Conferir a segurança de cada célula primeiro preserva o endereço exato
     // do campo ofensivo. A validação estrutural segue obrigatória antes de
     // devolver qualquer arquivo, inclusive quando não há conteúdo executável.
-    if value.status == BudgetState::Approved && value.schedule.is_none() {
-        return Err(err(3, 4, "Orçamento aprovado exige cronograma."));
+    if !value.status.is_editable() && value.schedule.is_none() {
+        return Err(err(3, 4, required_schedule(value.status)));
     }
     value.validate().map_err(|e| err(1, 1, &e.to_string()))?;
     if out.len() > MAX_BYTES {
@@ -449,13 +484,17 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<BudgetRevisio
         return Err(err(1, 1, "Arquivo acima do limite de 8 MiB."));
     }
     let input = input.strip_prefix('\u{feff}').unwrap_or(input);
-    let rest = input
-        .strip_prefix(FORMAT_VERSION)
-        .and_then(|s| s.strip_prefix("\r\n").or_else(|| s.strip_prefix('\n')))
-        .ok_or_else(|| err(1, 1, "Versão de formato não reconhecida."))?;
+    let (version, rest) =
+        version_and_data(input).ok_or_else(|| err(1, 1, "Versão de formato não reconhecida."))?;
+    let with_index = version == FORMAT_VERSION_WITH_INDEX;
+    let max_records = if with_index {
+        MAX_INDEXED_RECORDS
+    } else {
+        MAX_RECORDS
+    };
     // A linha da versão foi removida antes de chamar o leitor de dados.
     // Ajuste o diagnóstico para corresponder à linha física do arquivo.
-    let (data, starts) = parse_csv(rest, HEADER.len(), MAX_RECORDS).map_err(|mut error| {
+    let (data, starts) = parse_csv(rest, HEADER.len(), max_records).map_err(|mut error| {
         error.row += 1;
         error
     })?;
@@ -464,6 +503,7 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<BudgetRevisio
     }
     let mut budget: Option<BudgetRevision> = None;
     let mut seen = BTreeSet::new();
+    let mut adjustments = BTreeMap::new();
     for (index, r) in data.iter().enumerate().skip(1) {
         // A versão fica na primeira linha física, antes dos registros CSV.
         let num = starts[index] + 1;
@@ -473,6 +513,7 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<BudgetRevisio
             "META" => &[0, 1, 2, 3, 4],
             "VAR" => &[0, 5, 6, 7],
             "ITEM" => &[0, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+            "PRICE_INDEX" if with_index => &[0, 1, 2, 3, 4, 11, 16],
             "SCHEDULE" => &[0, 1, 2, 3],
             "PERIOD" => &[0, 5, 6, 15],
             _ => return Err(err(num, 1, "Tipo de registro não reconhecido.")),
@@ -495,6 +536,7 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<BudgetRevisio
                 let status = match r[3].as_str() {
                     "draft" => BudgetState::Draft,
                     "review" => BudgetState::Review,
+                    "finalized" if with_index => BudgetState::Finalized,
                     "approved" => BudgetState::Approved,
                     _ => return Err(err(num, 4, "Estado inválido.")),
                 };
@@ -561,7 +603,44 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<BudgetRevisio
                                 .map_err(|_| err(num, 19, "Edição inválida."))?,
                         )
                     },
+                    price_adjustment: None,
                 });
+            }
+            "PRICE_INDEX" => {
+                if budget.is_none() {
+                    return Err(err(num, 1, "Metadados precisam vir primeiro."));
+                }
+                if !bounded(&r[11], 120) || adjustments.len() >= MAX_SERVICES {
+                    return Err(err(
+                        num,
+                        12,
+                        "Identificação ou limite de serviços inválido.",
+                    ));
+                }
+                let adjustment = PriceAdjustment {
+                    base_price: locale_number(&r[1], locale, num, 2)?
+                        .parse()
+                        .map_err(|_| err(num, 2, "Preço de origem inválido."))?,
+                    previous_price: locale_number(&r[2], locale, num, 3)?
+                        .parse()
+                        .map_err(|_| err(num, 3, "Preço anterior inválido."))?,
+                    index: PriceIndex {
+                        source: r[4].clone(),
+                        competence: r[3].clone(),
+                        factor: locale_number(&r[16], locale, num, 17)?
+                            .parse()
+                            .map_err(|_| err(num, 17, "Fator inválido."))?,
+                    },
+                };
+                adjustment
+                    .adjusted_price()
+                    .map_err(|_| err(num, 17, "Confira o preço, o índice e a competência."))?;
+                if adjustments
+                    .insert(r[11].clone(), (num, adjustment))
+                    .is_some()
+                {
+                    return Err(err(num, 12, "Índice repetido para o mesmo serviço."));
+                }
             }
             "SCHEDULE" => {
                 let b = budget
@@ -610,7 +689,18 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<BudgetRevisio
             _ => return Err(err(num, 1, "Tipo de registro não reconhecido.")),
         }
     }
-    let result = budget.ok_or_else(|| err(3, 1, "Metadados ausentes."))?;
+    let mut result = budget.ok_or_else(|| err(3, 1, "Metadados ausentes."))?;
+    for line in &mut result.lines {
+        if let Some((num, adjustment)) = adjustments.remove(&line.id) {
+            if adjustment.adjusted_price() != Ok(line.price) {
+                return Err(err(num, 17, "Índice não corresponde ao preço adotado."));
+            }
+            line.price_adjustment = Some(adjustment);
+        }
+    }
+    if let Some((num, _)) = adjustments.values().next() {
+        return Err(err(*num, 12, "Serviço do índice não encontrado."));
+    }
     // Os tipos numéricos e o formato já foram conferidos em todas as células.
     // Agora localizar a primeira falha estrutural na linha física do CSV, em vez
     // de atribuir toda falha de uma importação extensa aos metadados da linha 3.
@@ -769,12 +859,20 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<BudgetRevisio
             ));
         }
     }
-    if result.status == BudgetState::Approved && result.schedule.is_none() {
-        return Err(err(3, 4, "Orçamento aprovado exige cronograma."));
+    if !result.status.is_editable() && result.schedule.is_none() {
+        return Err(err(3, 4, required_schedule(result.status)));
     }
     result.validate().map_err(|e| err(3, 1, &e.to_string()))?;
     result.summarize().map_err(|e| err(3, 1, &e.to_string()))?;
     Ok(result)
+}
+
+fn required_schedule(status: BudgetState) -> &'static str {
+    if status == BudgetState::Approved {
+        "Orçamento aprovado exige cronograma."
+    } else {
+        "Orçamento finalizado exige cronograma."
+    }
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ImportDifference {
@@ -896,6 +994,9 @@ pub fn compare_details_page(
                 if a.catalog_edition != b.catalog_edition {
                     fields.push("edição");
                 }
+                if a.price_adjustment != b.price_adjustment {
+                    fields.push("memória de atualização do preço");
+                }
                 ("changed", fields)
             }
             (None, None) => continue,
@@ -992,6 +1093,7 @@ mod tests {
                 price: "78.90".parse().unwrap(),
                 catalog_id: Some("ref-2021".into()),
                 catalog_edition: Some(3),
+                price_adjustment: None,
             });
         }
         v

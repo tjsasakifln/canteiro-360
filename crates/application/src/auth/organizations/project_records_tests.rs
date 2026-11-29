@@ -567,3 +567,361 @@ async fn technical_exception_requires_separate_approver_and_unchanged_proposal()
     assert_eq!(confirmed.spec, draft.spec);
     f.close().await;
 }
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local"]
+async fn budget_workflow_binds_preview_quorum_and_technical_evidence_to_exact_version() {
+    use canteiro_contracts::{access::AccessCommand, estimating::*};
+    use canteiro_domain::{
+        ActorId,
+        budgets::{BudgetLine, BudgetVariation, PeriodBasis},
+    };
+    let f = Fixture::new(8).await;
+    let owner = f.person("budget-editor", true).await;
+    let approver = f.person("budget-authority", true).await;
+    let ctx = setup(&f, &owner).await;
+    let approver_ctx = member(&f, &owner, &approver, &ctx).await;
+    let responsible = professional(&f, &owner, None).await;
+    let tenant = Uuid::parse_str(&ctx.organization_id).unwrap();
+    let work = Uuid::new_v4();
+    let contract = Uuid::new_v4();
+    let budget = Uuid::new_v4();
+    for (scope, kind, parent) in [
+        (work, "work", None),
+        (contract, "contract", Some(work)),
+        (budget, "budget", Some(contract)),
+    ] {
+        sqlx::query("INSERT INTO canteiro.access_scopes(tenant_id,id,kind,name,parent_id,created_by) VALUES($1,$2,$3,'Escopo fictício',$4,$5)")
+            .bind(tenant).bind(scope).bind(kind).bind(parent).bind(owner.id).execute(&f.admin).await.unwrap();
+    }
+    let scope = budget.to_string();
+    grant(
+        &f,
+        &ctx,
+        &scope,
+        &owner,
+        &owner,
+        "budgeter",
+        &["view", "edit_budget", "review_budget"],
+    )
+    .await;
+    grant(
+        &f,
+        &ctx,
+        &scope,
+        &owner,
+        &owner,
+        "technical_responsible",
+        &["view", "manage_technical_obligations"],
+    )
+    .await;
+    let approval_grant = sqlx::query_scalar::<_,Uuid>(
+        "INSERT INTO canteiro.access_grants(tenant_id,id,scope_id,user_id,role,actions,max_amount,valid_from,created_by)
+         VALUES($1,gen_random_uuid(),$2,$3,'approver',ARRAY['view','approve_budget'],1000,clock_timestamp(),$4) RETURNING id"
+    ).bind(tenant).bind(budget).bind(approver.id).bind(owner.id).fetch_one(&f.admin).await.unwrap();
+    sqlx::query("INSERT INTO canteiro.access_policies(tenant_id,scope_id,action,threshold,approvals_above_threshold,segregate_proposer) VALUES($1,$2,'approve_budget',1000,2,true)")
+        .bind(tenant).bind(budget).execute(&f.admin).await.unwrap();
+    let draft = BudgetRevision {
+        budget_id: scope.clone(),
+        revision: 1,
+        status: BudgetState::Draft,
+        responsible_id: ActorId::from_uuid(owner.id).unwrap(),
+        variations: vec![BudgetVariation {
+            id: "v1".into(),
+            work_id: EntityId::from_uuid(work).unwrap(),
+            scope: "Ampliação de escola".into(),
+        }],
+        lines: vec![BudgetLine {
+            id: "s1".into(),
+            variation_id: "v1".into(),
+            group: "Estrutura".into(),
+            stage: "Fundação".into(),
+            substage: "Armação".into(),
+            code: "MAN1".into(),
+            description: "Serviço manual".into(),
+            unit: "m".parse().unwrap(),
+            quantity: "2".parse().unwrap(),
+            price: "10".parse().unwrap(),
+            catalog_id: None,
+            catalog_edition: None,
+            price_adjustment: None,
+        }],
+        schedule: Some(
+            BudgetSchedule::linear(
+                "2027-01-01".parse().unwrap(),
+                30,
+                PeriodBasis::Fixed30Days,
+                1,
+            )
+            .unwrap(),
+        ),
+    };
+    let mut seed = f.admin.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO canteiro.budget_records(tenant_id,scope_id,current_version) VALUES($1,$2,1)",
+    )
+    .bind(tenant)
+    .bind(budget)
+    .execute(&mut *seed)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO canteiro.budget_versions(tenant_id,scope_id,version,payload,state,policy,actor_id,operation_key,fingerprint,reason)
+        VALUES($1,$2,1,$3::JSONB,'draft','C360-DECIMAL-1',$4,gen_random_uuid(),$5,'Orçamento fictício')")
+        .bind(tenant).bind(budget).bind(serde_json::to_string(&draft).unwrap()).bind(owner.id).bind(vec![13u8;32]).execute(&mut *seed).await.unwrap();
+    seed.commit().await.unwrap();
+    let intent =
+        |context: &ReliabilityScope, expected_version, change| BudgetWorkflowPreviewInput {
+            context: context.clone(),
+            scope_id: scope.clone(),
+            expected_version,
+            change,
+        };
+    let confirm = |preview: BudgetWorkflowPreview| BudgetWorkflowCommand {
+        preview: preview.input,
+        preview_digest: preview.preview_digest,
+        operation_key: Uuid::new_v4().to_string(),
+        reason: "Conferência documentada da revisão".into(),
+    };
+    let initial = f
+        .service
+        .estimating_budget_workflow_preview(
+            &owner.token,
+            intent(
+                &ctx,
+                1,
+                BudgetWorkflowAction::BeginReview {
+                    responsible_professional: responsible,
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    let mut forged = confirm(initial.clone());
+    forged.preview_digest.push('x');
+    rejected(
+        f.service
+            .estimating_budget_workflow_apply(&owner.token, forged)
+            .await,
+        "version_conflict",
+    );
+    let start = confirm(initial);
+    let review = f
+        .service
+        .estimating_budget_workflow_apply(&owner.token, start.clone())
+        .await
+        .unwrap();
+    assert_eq!(review.budget.snapshot.status, BudgetState::Review);
+    assert!(
+        f.service
+            .estimating_budget_workflow_apply(&owner.token, start)
+            .await
+            .unwrap()
+            .repeated
+    );
+    let fin = f
+        .service
+        .estimating_budget_workflow_preview(
+            &owner.token,
+            intent(&ctx, 2, BudgetWorkflowAction::Finalize),
+        )
+        .await
+        .unwrap();
+    assert!(fin.can_apply);
+    assert!(fin.findings.iter().any(|x| x.severity == "Impede aprovar"));
+    let finalized = f
+        .service
+        .estimating_budget_workflow_apply(&owner.token, confirm(fin))
+        .await
+        .unwrap();
+    assert_eq!(finalized.budget.snapshot.status, BudgetState::Finalized);
+    assert!(
+        f.service
+            .estimating_budget_workflow_apply(
+                &owner.token,
+                BudgetWorkflowCommand {
+                    preview: intent(&ctx, 2, BudgetWorkflowAction::Finalize),
+                    preview_digest: "stale".into(),
+                    operation_key: Uuid::new_v4().to_string(),
+                    reason: "Confirmação fora da versão".into()
+                }
+            )
+            .await
+            .is_err()
+    );
+    rejected(
+        f.service
+            .estimating_budget_execute(
+                &approver.token,
+                BudgetCommand {
+                    context: approver_ctx.clone(),
+                    scope_id: scope.clone(),
+                    operation_key: Uuid::new_v4().to_string(),
+                    expected_version: Some(3),
+                    lease_key: None,
+                    reason: "Aprovação fora da conferência".into(),
+                    change: BudgetChange::Approve,
+                },
+            )
+            .await,
+        "invalid_input",
+    );
+
+    let doc = evidence(&f, &owner, &ctx, &scope, "ART de orçamento").await;
+    let mut spec = obligation(responsible, doc);
+    spec.activity = TechnicalActivity::Budget;
+    spec.valid_from = "2020-01-01".parse().unwrap();
+    spec.valid_until = None;
+    spec.registered_on = Some("2020-01-02".parse().unwrap());
+    let technical = f
+        .service
+        .obligations_execute(&owner.token, obligation_command(&ctx, &scope, spec))
+        .await
+        .unwrap()
+        .obligation;
+    let obligation_id = technical.id.parse().unwrap();
+    let approval_intent = intent(
+        &approver_ctx,
+        3,
+        BudgetWorkflowAction::Approve { obligation_id },
+    );
+    let blocked = f
+        .service
+        .estimating_budget_workflow_preview(&approver.token, approval_intent.clone())
+        .await
+        .unwrap();
+    assert!(!blocked.can_apply);
+    let request = f
+        .service
+        .estimating_budget_workflow_preview(
+            &owner.token,
+            intent(
+                &ctx,
+                3,
+                BudgetWorkflowAction::RequestApproval { obligation_id },
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(request.can_apply, "{:?}", request.findings);
+    let request = confirm(request);
+    let outcome = f
+        .service
+        .estimating_budget_workflow_apply(&owner.token, request.clone())
+        .await
+        .unwrap();
+    let request_id = outcome.approval_request_id.unwrap();
+    assert!(
+        f.service
+            .estimating_budget_workflow_apply(&owner.token, request)
+            .await
+            .unwrap()
+            .repeated
+    );
+    f.service
+        .access_execute(
+            &approver.token,
+            AccessCommand::Decide {
+                context: f.current_scope(&approver).await,
+                request_id: request_id.clone(),
+                request_version: 1,
+                grant_id: approval_grant.to_string(),
+                grant_version: 1,
+                approve: true,
+            },
+        )
+        .await
+        .unwrap();
+    let done = f
+        .service
+        .estimating_budget_workflow_preview(&approver.token, approval_intent)
+        .await
+        .unwrap();
+    assert!(done.can_apply, "{:?}", done.findings);
+    let approved = f
+        .service
+        .estimating_budget_workflow_apply(&approver.token, confirm(done))
+        .await
+        .unwrap();
+    assert_eq!(approved.budget.snapshot.status, BudgetState::Approved);
+    assert_eq!(approved.budget.version, 4);
+    let artifact = f
+        .service
+        .estimating_budget_approval_artifact(&approver.token, &approver_ctx, &scope, 4)
+        .await
+        .unwrap();
+    assert_eq!(artifact.approval_id, request_id);
+    assert_eq!(artifact.approved_hash.len(), 64);
+    assert_eq!(
+        artifact.content["review"]["responsible"]["id"],
+        responsible.to_string()
+    );
+    assert_eq!(
+        artifact.content["review"]["obligation"]["document_version"],
+        1
+    );
+    assert_eq!(artifact.reviewed_budget.status, BudgetState::Finalized);
+    assert_eq!(artifact.reviewed_budget.revision, 3);
+    let forbidden_index = intent(
+        &ctx,
+        4,
+        BudgetWorkflowAction::Index {
+            source: "Fator sintético".into(),
+            competence: "2026-11".into(),
+            factor: "1.10".parse().unwrap(),
+            selection: BudgetIndexSelection::All,
+        },
+    );
+    assert!(
+        f.service
+            .estimating_budget_workflow_preview(&owner.token, forbidden_index.clone())
+            .await
+            .is_err()
+    );
+    let duplicate = f
+        .service
+        .estimating_budget_workflow_preview(
+            &owner.token,
+            intent(&ctx, 4, BudgetWorkflowAction::Duplicate),
+        )
+        .await
+        .unwrap();
+    assert_eq!(duplicate.before_total, duplicate.after_total);
+    let draft_again = f
+        .service
+        .estimating_budget_workflow_apply(&owner.token, confirm(duplicate))
+        .await
+        .unwrap();
+    assert_eq!(draft_again.budget.version, 5);
+    assert_eq!(draft_again.budget.snapshot.status, BudgetState::Draft);
+    assert_eq!(draft_again.budget.origin.unwrap().revision, 4);
+    assert!(draft_again.approval.is_none());
+    let mut index_intent = forbidden_index;
+    index_intent.expected_version = 5;
+    let index = f
+        .service
+        .estimating_budget_workflow_preview(&owner.token, index_intent)
+        .await
+        .unwrap();
+    assert_eq!(index.changed_lines, 1);
+    assert_eq!(index.after_total, "22.00".parse().unwrap());
+    let changed = f
+        .service
+        .estimating_budget_workflow_apply(&owner.token, confirm(index))
+        .await
+        .unwrap();
+    assert_eq!(
+        changed.budget.snapshot.lines[0].price,
+        "11".parse().unwrap()
+    );
+    let original = f
+        .service
+        .estimating_budget_approval_artifact(&approver.token, &approver_ctx, &scope, 4)
+        .await
+        .unwrap();
+    assert_eq!(original.approved_hash, artifact.approved_hash);
+    assert_eq!(
+        original.reviewed_budget.lines[0].price,
+        "10".parse().unwrap()
+    );
+    f.close().await;
+}

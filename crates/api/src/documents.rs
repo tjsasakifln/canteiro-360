@@ -193,6 +193,12 @@ async fn download(
         Ok(v) => v,
         Err(e) => return application_failure(e),
     };
+    download_response(download)
+}
+
+pub(crate) fn download_response(
+    download: canteiro_application::auth::organizations::documents::DocumentDownload,
+) -> Response {
     let mut response = download.content.into_response();
     let content_type = HeaderValue::from_str(&download.content_type)
         .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"));

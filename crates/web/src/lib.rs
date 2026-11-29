@@ -15,6 +15,8 @@ use leptos_router::{
 mod access;
 mod auth;
 mod calculations;
+#[cfg(feature = "ssr")]
+pub mod commercial;
 mod documents;
 #[cfg(feature = "ssr")]
 pub mod estimating;

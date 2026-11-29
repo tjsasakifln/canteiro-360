@@ -1,11 +1,13 @@
 //! Exportação XLSX oficial, sem fórmulas, macros, relações externas ou perda decimal.
 //! Exporta ZIP armazenado e admite também DEFLATE limitado, com partes fixas.
 use crate::budget_csv::{
-    CellError, FORMAT_VERSION, MAX_BYTES, MAX_RECORDS, NumberLocale, parse_csv, safe,
+    CellError, FORMAT_VERSION, FORMAT_VERSION_WITH_INDEX, MAX_BYTES, MAX_INDEXED_RECORDS,
+    MAX_RECORDS, NumberLocale, parse_csv, safe, version_and_data,
 };
 use std::fmt::Write;
 
 pub const XLSX_VERSION: &str = "CANTEIRO-ORCAMENTO-XLSX-1";
+pub const XLSX_VERSION_WITH_INDEX: &str = "CANTEIRO-ORCAMENTO-XLSX-2";
 const MAX_XML: usize = 64 * 1024 * 1024;
 pub const MAX_PACKAGE_BYTES: usize = MAX_XML + 8192;
 const CONTENT_TYPES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#;
@@ -91,11 +93,15 @@ pub fn export_from_csv(csv: &str, locale: NumberLocale) -> Result<Vec<u8>, CellE
     if csv.len() > MAX_BYTES {
         return Err(error(1, 1, "Exportação acima do limite de 8 MiB."));
     }
-    let rest = csv
-        .strip_prefix(FORMAT_VERSION)
-        .and_then(|s| s.strip_prefix("\r\n"))
+    let (csv_version, rest) = version_and_data(csv)
         .ok_or_else(|| error(1, 1, "Versão CSV inválida para exportação XLSX."))?;
-    let (rows, starts) = parse_csv(rest, SHEET_COLUMNS, MAX_RECORDS).map_err(|mut error| {
+    let with_index = csv_version == FORMAT_VERSION_WITH_INDEX;
+    let max_records = if with_index {
+        MAX_INDEXED_RECORDS
+    } else {
+        MAX_RECORDS
+    };
+    let (rows, starts) = parse_csv(rest, SHEET_COLUMNS, max_records).map_err(|mut error| {
         // A linha da versão também ocupa a primeira linha do transporte.
         error.row += 1;
         error
@@ -110,7 +116,12 @@ pub fn export_from_csv(csv: &str, locale: NumberLocale) -> Result<Vec<u8>, CellE
     let mut sheet = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">"#,
     );
-    worksheet_cell(&mut sheet, 1, 1, XLSX_VERSION)?;
+    let xlsx_version = if with_index {
+        XLSX_VERSION_WITH_INDEX
+    } else {
+        XLSX_VERSION
+    };
+    worksheet_cell(&mut sheet, 1, 1, xlsx_version)?;
     let locale = match locale {
         NumberLocale::Canonical => "canonical",
         NumberLocale::PtBr => "pt_br",
@@ -474,6 +485,7 @@ fn official_sheet(bytes: &[u8]) -> Result<String, CellError> {
 const SHEET_START: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#;
 // O marcador de versão ocupa uma linha adicional em relação aos registros CSV.
 const MAX_SHEET_ROWS: usize = MAX_RECORDS + 1;
+const MAX_INDEXED_SHEET_ROWS: usize = MAX_INDEXED_RECORDS + 1;
 const SHEET_COLUMNS: usize = 19;
 
 // Metadata is advisory only: never use it to allocate or to skip cells.
@@ -485,12 +497,12 @@ fn bounded_index(raw: &str, maximum: usize) -> Option<usize> {
     (1..=maximum).contains(&value).then_some(value)
 }
 
-fn read_dimension(rest: &mut &str) -> Option<Option<usize>> {
+fn read_dimension(rest: &mut &str, maximum: usize) -> Option<Option<usize>> {
     let Some(tail) = rest.strip_prefix(r#"<dimension ref="A1:S"#) else {
         return Some(None);
     };
     let (last_row, tail) = tail.split_once(r#""/>"#)?;
-    let last_row = bounded_index(last_row, MAX_SHEET_ROWS)?;
+    let last_row = bounded_index(last_row, maximum)?;
     *rest = tail;
     Some(Some(last_row))
 }
@@ -681,7 +693,10 @@ fn native_number(
     index: usize,
     locale: NumberLocale,
 ) -> Option<String> {
-    let decimal = matches!((record_type, index), ("ITEM", 15 | 16) | ("PERIOD", 15));
+    let decimal = matches!(
+        (record_type, index),
+        ("ITEM", 15 | 16) | ("PERIOD", 15) | ("PRICE_INDEX", 1 | 2 | 16)
+    );
     let integer = matches!(
         (record_type, index),
         ("META" | "SCHEDULE", 2) | ("ITEM", 18) | ("PERIOD", 6)
@@ -885,20 +900,37 @@ pub fn preview_import(bytes: &[u8]) -> Result<crate::budgets::BudgetRevision, Ce
 pub fn preview_import_with_locale(
     bytes: &[u8],
 ) -> Result<(crate::budgets::BudgetRevision, NumberLocale), CellError> {
+    preview_import_with_format(bytes).map(|(snapshot, locale, _)| (snapshot, locale))
+}
+
+/// Conserve o marcador real da planilha no recibo de uma importação autorizada.
+pub fn preview_import_with_format(
+    bytes: &[u8],
+) -> Result<(crate::budgets::BudgetRevision, NumberLocale, &'static str), CellError> {
     let (sheet, shared) = official_workbook(bytes)?;
     let mut rest = xml_body(&sheet)
         .strip_prefix(xml_body(SHEET_START))
         .ok_or_else(|| error(1, 1, "Cabeçalho XML não reconhecido."))?;
     rest = xml_space(rest);
-    let declared_last_row =
-        read_dimension(&mut rest).ok_or_else(|| error(1, 1, "Dimensão XLSX inválida."))?;
+    let declared_last_row = read_dimension(&mut rest, MAX_INDEXED_SHEET_ROWS)
+        .ok_or_else(|| error(1, 1, "Dimensão XLSX inválida."))?;
     rest = xml_space(rest)
         .strip_prefix("<sheetData>")
         .ok_or_else(|| error(1, 1, "Dados XML não reconhecidos."))?;
     rest = xml_space(rest);
     let version = read_row(&mut rest, 1, NumberLocale::Canonical, &shared)?;
-    if version[0] != XLSX_VERSION {
-        return Err(error(1, 1, "Versão XLSX inválida."));
+    let (xlsx_version, csv_version) = match version[0].as_str() {
+        XLSX_VERSION => (XLSX_VERSION, FORMAT_VERSION),
+        XLSX_VERSION_WITH_INDEX => (XLSX_VERSION_WITH_INDEX, FORMAT_VERSION_WITH_INDEX),
+        _ => return Err(error(1, 1, "Versão XLSX inválida.")),
+    };
+    let max_sheet_rows = if xlsx_version == XLSX_VERSION_WITH_INDEX {
+        MAX_INDEXED_SHEET_ROWS
+    } else {
+        MAX_SHEET_ROWS
+    };
+    if declared_last_row.is_some_and(|last| last > max_sheet_rows) {
+        return Err(error(1, 1, "Dimensão XLSX inválida."));
     }
     if let Some(index) = version[2..].iter().position(|value| !value.is_empty()) {
         return Err(error(1, index + 3, "Campo reservado do cabeçalho XLSX."));
@@ -908,7 +940,7 @@ pub fn preview_import_with_locale(
         "pt_br" => NumberLocale::PtBr,
         _ => return Err(error(1, 2, "Convenção decimal XLSX inválida.")),
     };
-    let mut csv = format!("{FORMAT_VERSION}\r\n");
+    let mut csv = format!("{csv_version}\r\n");
     let mut starts = vec![1];
     let mut physical = 2;
     let mut row = 2;
@@ -920,7 +952,7 @@ pub fn preview_import_with_locale(
         {
             break;
         }
-        if row > MAX_SHEET_ROWS {
+        if row > max_sheet_rows {
             return Err(error(row, 1, "Limite de registros XLSX excedido."));
         }
         let cells = read_row(&mut rest, row, locale, &shared)?;
@@ -950,7 +982,7 @@ pub fn preview_import_with_locale(
         validate_budget_cell(value, 1, 1)?;
     }
     crate::budget_csv::preview_import(&csv, locale)
-        .map(|snapshot| (snapshot, locale))
+        .map(|snapshot| (snapshot, locale, xlsx_version))
         .map_err(|mut err| {
             err.row = starts.partition_point(|&start| start <= err.row).max(1);
             err
@@ -1278,6 +1310,7 @@ mod tests {
                     price: "78.90".parse().unwrap(),
                     catalog_id: Some("ref-2021".into()),
                     catalog_edition: Some(3),
+                    price_adjustment: None,
                 })
                 .collect(),
             schedule: None,
@@ -1383,6 +1416,7 @@ mod tests {
                     price: "78.90".parse().unwrap(),
                     catalog_id: Some("ref-2021".into()),
                     catalog_edition: Some(3),
+                    price_adjustment: None,
                 })
                 .collect(),
             schedule: None,
@@ -1525,11 +1559,17 @@ mod tests {
     #[test]
     fn worksheet_metadata_is_bounded_and_never_hides_cells() {
         let mut rest = r#"<dimension ref="A1:S10004"/><sheetData>"#;
-        assert_eq!(read_dimension(&mut rest), Some(Some(10_004)));
+        assert_eq!(
+            read_dimension(&mut rest, MAX_SHEET_ROWS),
+            Some(Some(10_004))
+        );
         assert_eq!(rest, "<sheetData>");
         assert_eq!(MAX_SHEET_ROWS, 110_504);
         let mut maximum = r#"<dimension ref="A1:S110504"/><sheetData>"#;
-        assert_eq!(read_dimension(&mut maximum), Some(Some(MAX_SHEET_ROWS)));
+        assert_eq!(
+            read_dimension(&mut maximum, MAX_SHEET_ROWS),
+            Some(Some(MAX_SHEET_ROWS))
+        );
         for malformed in [
             r#"<dimension ref="A1:S0"/>"#,
             r#"<dimension ref="A1:S110505"/>"#,
@@ -1537,7 +1577,7 @@ mod tests {
             r#"<dimension ref="A1:S3" evil="1"/>"#,
         ] {
             let mut malformed = malformed;
-            assert_eq!(read_dimension(&mut malformed), None);
+            assert_eq!(read_dimension(&mut malformed, MAX_SHEET_ROWS), None);
         }
         let mut row =
             r#"<row r="3" spans="1:19"><c r="A3" t="inlineStr"><is><t>ITEM</t></is></c></row>"#;

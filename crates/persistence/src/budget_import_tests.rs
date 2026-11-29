@@ -84,6 +84,7 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
                 price: "2.50".parse().unwrap(),
                 catalog_id: None,
                 catalog_edition: None,
+                price_adjustment: None,
             })
             .collect(),
         schedule: None,

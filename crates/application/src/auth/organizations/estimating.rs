@@ -7,7 +7,7 @@ use super::{
 };
 use canteiro_contracts::{access::AccessAction, estimating::*, reliability::ReliabilityScope};
 use canteiro_domain::{
-    budget_csv::{FORMAT_VERSION, compare, export_csv, preview_import},
+    budget_csv::{compare, export_csv, preview_import},
     budgets::{BudgetRevision, BudgetState},
     catalogs::{CatalogEdition, CatalogItem, CatalogLibrary, CostCategory, CostSource},
     compositions::{ComponentSource, Composition, CompositionBook},
@@ -22,6 +22,7 @@ use std::collections::BTreeSet;
 mod budgets;
 mod catalogs;
 mod compositions;
+mod workflow;
 
 fn require_budget(
     access: &RecordAccess,
@@ -46,6 +47,27 @@ fn budget_view(row: StoredBudgetVersion) -> Result<BudgetRecord, AuthError> {
     {
         return Err(AuthError::unavailable());
     }
+    let origin = if matches!(
+        row.action.as_str(),
+        "duplicate" | "refresh" | "index" | "create_variation"
+    ) {
+        let value: serde_json::Value =
+            serde_json::from_str(&row.evidence).map_err(|_| AuthError::unavailable())?;
+        Some(BudgetRevisionOrigin {
+            revision: serde_json::from_value(value["source_revision"].clone())
+                .map_err(|_| AuthError::unavailable())?,
+            documents: serde_json::from_value(value["source_documents"].clone())
+                .map_err(|_| AuthError::unavailable())?,
+            catalogs: if value.get("catalog_sources").is_some() {
+                serde_json::from_value(value["catalog_sources"].clone())
+                    .map_err(|_| AuthError::unavailable())?
+            } else {
+                Vec::new()
+            },
+        })
+    } else {
+        None
+    };
     Ok(BudgetRecord {
         scope_id: row.scope_id.to_string(),
         version: row.version,
@@ -54,6 +76,8 @@ fn budget_view(row: StoredBudgetVersion) -> Result<BudgetRecord, AuthError> {
         actor_id: row.actor_id.to_string(),
         reason: row.reason,
         recorded_at: row.created_at.to_rfc3339(),
+        workflow_action: row.action,
+        origin,
     })
 }
 fn composition_view(row: StoredCompositionVersion) -> Result<CompositionRecord, AuthError> {

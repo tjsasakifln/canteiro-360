@@ -191,6 +191,10 @@ impl Snapshot {
             .and_then(|id| self.right_index.get(&id))
             .and_then(|i| self.rights.get(*i))
     }
+    pub(super) fn commercial_rights(&self) -> &[rules::AccessGrant] {
+        &self.rights
+    }
+
     pub(super) fn permits(
         &self,
         user: Uuid,

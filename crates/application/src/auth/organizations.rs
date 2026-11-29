@@ -10,6 +10,7 @@ use canteiro_persistence::{
 use chrono::{DateTime, Duration, Utc};
 use uuid::Uuid;
 mod access;
+mod commercial;
 pub mod documents;
 mod estimating;
 mod notifications;

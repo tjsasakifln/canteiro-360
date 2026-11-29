@@ -58,22 +58,22 @@ enum BudgetImportSource {
 impl BudgetImportSource {
     fn parse(self) -> Result<(BudgetRevision, NumberLocale, &'static str, [u8; 32]), AuthError> {
         match self {
-            Self::Csv(csv, locale) => Ok((
-                preview_budget_csv(&csv, locale)?,
-                locale,
-                FORMAT_VERSION,
-                Sha256::digest(csv.as_bytes()).into(),
-            )),
-            Self::Xlsx(bytes) => {
-                let (snapshot, locale) =
-                    canteiro_domain::budget_xlsx::preview_import_with_locale(&bytes)
-                        .map_err(|error| invalid(error.to_string()))?;
+            Self::Csv(csv, locale) => {
+                let snapshot = preview_budget_csv(&csv, locale)?;
+                let format = canteiro_domain::budget_csv::import_format(&csv)
+                    .ok_or_else(AuthError::unavailable)?;
                 Ok((
                     snapshot,
                     locale,
-                    canteiro_domain::budget_xlsx::XLSX_VERSION,
-                    Sha256::digest(bytes).into(),
+                    format,
+                    Sha256::digest(csv.as_bytes()).into(),
                 ))
+            }
+            Self::Xlsx(bytes) => {
+                let (snapshot, locale, format) =
+                    canteiro_domain::budget_xlsx::preview_import_with_format(&bytes)
+                        .map_err(|error| invalid(error.to_string()))?;
+                Ok((snapshot, locale, format, Sha256::digest(bytes).into()))
             }
         }
     }
@@ -166,7 +166,10 @@ impl AuthService {
         let scope = id(&input.scope_id)?;
         require_budget(&a, scope, AccessAction::EditBudget, tx.now().await?)?;
         let current = tx.budget_current(a.tenant, scope).await?;
-        if current.as_ref().is_some_and(|v| v.state == "approved") {
+        if current
+            .as_ref()
+            .is_some_and(|v| matches!(v.state.as_str(), "approved" | "finalized"))
+        {
             return Err(invalid(
                 "Este orçamento já foi aprovado. Abra uma alteração formal para uma nova revisão.",
             ));
@@ -210,13 +213,13 @@ impl AuthService {
         self.limit("estimating-budget-write", token, 60, 60).await?;
         let key = operation_id(&input.operation_key)?;
         let reason = reason(&input.reason)?;
-        let approving = matches!(&input.change, BudgetChange::Approve);
+        if matches!(&input.change, BudgetChange::Approve) {
+            return Err(invalid(
+                "Use a conferência da revisão para aprovar o orçamento.",
+            ));
+        }
         let importing = matches!(&input.change, BudgetChange::ApplyImport {});
-        let action = if approving {
-            AccessAction::ApproveBudget
-        } else {
-            AccessAction::EditBudget
-        };
+        let action = AccessAction::EditBudget;
         let fingerprint = crypto::hash(
             "budget-command",
             &serde_json::to_string(&input).map_err(|_| AuthError::unavailable())?,
@@ -289,8 +292,10 @@ impl AuthService {
                     }
                     _ => return Err(AuthError::unavailable()),
                 };
-                if current.as_ref().is_some_and(|r| r.state == "approved")
-                    || snapshot.status == BudgetState::Approved
+                if current
+                    .as_ref()
+                    .is_some_and(|r| matches!(r.state.as_str(), "approved" | "finalized"))
+                    || snapshot.status != BudgetState::Draft
                 {
                     return Err(invalid(
                         "Não edite diretamente uma revisão definitiva ou aprovada.",
@@ -318,6 +323,15 @@ impl AuthService {
                         "Sua reserva de edição expirou ou pertence a outra sessão. O rascunho deve ser preservado.",
                     ));
                 }
+                let prior_snapshot = current
+                    .as_ref()
+                    .map(|row| budget_view(row.clone()))
+                    .transpose()?;
+                snapshot
+                    .validate_adjustment_lineage(prior_snapshot.as_ref().map(|r| &r.snapshot))
+                    .map_err(|_| {
+                        invalid("Use a revisão com índice para alterar a origem do preço.")
+                    })?;
                 if let Some(previous) = &current {
                     let old = budget_view(previous.clone())?.snapshot;
                     snapshot.validate_catalog_lineage(&old).map_err(|_| {
@@ -339,7 +353,7 @@ impl AuthService {
             }
             BudgetChange::RemoveLine { line_id } => {
                 let previous = current.as_ref().ok_or_else(record_denied)?;
-                if previous.state == "approved" {
+                if matches!(previous.state.as_str(), "approved" | "finalized") {
                     return Err(invalid("Uma revisão aprovada não pode ser excluída."));
                 }
                 let lease = input
@@ -378,7 +392,7 @@ impl AuthService {
             | BudgetChange::MoveLine { .. }
             | BudgetChange::RescheduleLinear { .. } => {
                 let previous = current.as_ref().ok_or_else(record_denied)?;
-                if previous.state == "approved" {
+                if matches!(previous.state.as_str(), "approved" | "finalized") {
                     return Err(invalid(
                         "Uma revisão aprovada não admite alterações de serviços ou cronograma.",
                     ));
@@ -436,26 +450,7 @@ impl AuthService {
                 next.status = BudgetState::Draft;
                 next
             }
-            BudgetChange::Approve => {
-                let previous = current.as_ref().ok_or_else(record_denied)?;
-                if previous.state != "review" || previous.actor_id == a.actor.id {
-                    return Err(AuthError::new(
-                        AuthErrorKind::Forbidden,
-                        "self_approval",
-                        "A aprovação exige conferência anterior e pessoa diferente de quem preparou a revisão.",
-                    ));
-                }
-                let mut prior = budget_view(previous.clone())?.snapshot;
-                if prior.schedule.is_none() {
-                    return Err(invalid(
-                        "Defina o cronograma orçamentário antes de aprovar a revisão.",
-                    ));
-                }
-                prior.revision = u32::try_from(next_version)
-                    .map_err(|_| invalid("Limite de revisões alcançado."))?;
-                prior.status = BudgetState::Approved;
-                prior
-            }
+            BudgetChange::Approve => return Err(AuthError::unavailable()),
         };
         if snapshot.budget_id != scope.to_string() || i64::from(snapshot.revision) != next_version {
             return Err(invalid(
@@ -468,22 +463,20 @@ impl AuthService {
         let summary = snapshot.summarize().map_err(|_| {
             invalid("Não foi possível reconciliar o orçamento com os valores informados.")
         })?;
-        if !approving {
-            for variation in &snapshot.variations {
-                let work = variation.work_id.as_uuid();
-                a.require(work, AccessAction::View, tx.now().await?)?;
-                if !tx.project_work_exists(a.tenant, work).await? {
-                    return Err(invalid(
-                        "Uma variação está vinculada a obra inexistente nesta empresa.",
-                    ));
-                }
+        for variation in &snapshot.variations {
+            let work = variation.work_id.as_uuid();
+            a.require(work, AccessAction::View, tx.now().await?)?;
+            if !tx.project_work_exists(a.tenant, work).await? {
+                return Err(invalid(
+                    "Uma variação está vinculada a obra inexistente nesta empresa.",
+                ));
             }
-            require_catalog_snapshot(&mut tx, a.tenant, scope, &snapshot).await?;
         }
+        require_catalog_snapshot(&mut tx, a.tenant, scope, &snapshot).await?;
         let state = match snapshot.status {
             BudgetState::Draft => "draft",
             BudgetState::Review => "review",
-            BudgetState::Approved => "approved",
+            BudgetState::Finalized | BudgetState::Approved => return Err(AuthError::unavailable()),
         };
         let payload = serde_json::to_string(&snapshot).map_err(|_| AuthError::unavailable())?;
         let saved = tx
@@ -514,7 +507,7 @@ impl AuthService {
         {
             return Err(record_conflict());
         }
-        if !approving && let Some(lease) = input.lease_key.as_deref() {
+        if let Some(lease) = input.lease_key.as_deref() {
             let lease = operation_id(lease)?;
             tx.budget_release_lease(a.tenant, scope, a.actor.id, a.actor.session, lease)
                 .await?;
@@ -522,11 +515,7 @@ impl AuthService {
         tx.org_audit(
             a.tenant,
             a.actor.id,
-            if approving {
-                "budget_approved"
-            } else {
-                "budget_revision"
-            },
+            "budget_revision",
             Some(scope),
             &format!("version:{};state:{}", next_version, state),
         )
@@ -580,7 +569,10 @@ impl AuthService {
         let scope = id(scope_id)?;
         require_budget(&a, scope, AccessAction::EditBudget, tx.now().await?)?;
         let current = tx.budget_current(a.tenant, scope).await?;
-        if current.as_ref().is_some_and(|r| r.state == "approved") {
+        if current
+            .as_ref()
+            .is_some_and(|r| matches!(r.state.as_str(), "approved" | "finalized"))
+        {
             return Err(invalid(
                 "O orçamento definitivo exige uma alteração formal; não é editável por importação.",
             ));
@@ -605,7 +597,10 @@ impl AuthService {
         let a = access.ok_or_else(record_denied)?;
         require_budget(&a, scope, AccessAction::EditBudget, tx.now().await?)?;
         let current = tx.budget_current(a.tenant, scope).await?;
-        if current.as_ref().is_some_and(|r| r.state == "approved") {
+        if current
+            .as_ref()
+            .is_some_and(|r| matches!(r.state.as_str(), "approved" | "finalized"))
+        {
             return Err(invalid(
                 "O orçamento definitivo exige uma alteração formal; não é editável por importação.",
             ));
@@ -626,6 +621,11 @@ impl AuthService {
         require_catalog_snapshot(&mut tx, a.tenant, scope, &snapshot).await?;
         let (difference, change_details) = if let Some(old) = current {
             let before = budget_view(old)?;
+            snapshot
+                .validate_adjustment_lineage(Some(&before.snapshot))
+                .map_err(|_| {
+                    invalid("O arquivo não pode alterar índices fora da revisão de preços.")
+                })?;
             snapshot
                 .validate_catalog_lineage(&before.snapshot)
                 .map_err(|_| invalid("A referência histórica do serviço não pode ser alterada."))?;
@@ -651,6 +651,9 @@ impl AuthService {
                 compare_details(Some(&before.snapshot), &snapshot),
             )
         } else {
+            snapshot
+                .validate_adjustment_lineage(None)
+                .map_err(|_| invalid("Cadastre índices em uma revisão posterior à importação."))?;
             (
                 ImportDifference {
                     included: snapshot.lines.len(),
