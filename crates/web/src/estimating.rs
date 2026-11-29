@@ -3,6 +3,7 @@ use crate::projects::shell;
 use canteiro_contracts::estimating::*;
 use canteiro_domain::{
     budgets::{BudgetLine, BudgetSchedule, PeriodBasis},
+    catalogs::CatalogItemChange,
     decimal::Money,
 };
 use leptos::prelude::*;
@@ -1856,6 +1857,27 @@ pub fn catalog_edition_page(
     )
 }
 
+/// Compara preços somente quando a unidade permanece a mesma.
+fn catalog_price_change(item: &CatalogItemChange) -> String {
+    if item.before.unit != item.after.unit {
+        return "Unidades diferentes: não há variação de preço comparável sem conversão explícita."
+            .into();
+    }
+    match item
+        .after
+        .price
+        .value()
+        .checked_sub(item.before.price.value())
+    {
+        Ok(delta) if delta.is_zero() => "Preço unitário sem alteração.".into(),
+        Ok(delta) => format!(
+            "Variação do preço unitário (depois menos antes): R$ {} por {}.",
+            delta, item.after.unit
+        ),
+        Err(_) => "Não foi possível calcular a variação de preço unitário.".into(),
+    }
+}
+
 pub fn catalog_comparison(
     ctx: EstimatingContext,
     result: CatalogComparison,
@@ -1937,6 +1959,7 @@ pub fn catalog_comparison(
                     <p>{format!("Categoria anterior: {:?} · categoria posterior: {:?}",item.before.category,item.after.category)}</p>
                     <p>{format!("Depois: {} · {} · R$ {}",
                         item.after.description,item.after.unit,item.after.price)}</p>
+                    <p>{catalog_price_change(&item)}</p>
                 </article>
             }
         })
@@ -2058,6 +2081,7 @@ pub fn catalog_csv_preview(
                     item.before.description,item.before.category,item.before.unit,item.before.price)}</p>
                 <p>{format!("Depois: {} · {:?} · {} · R$ {}",
                     item.after.description,item.after.category,item.after.unit,item.after.price)}</p>
+                <p>{catalog_price_change(&item)}</p>
             </article>
         })
         .collect_view();
@@ -2231,6 +2255,45 @@ pub fn budget_csv_published(ctx: EstimatingContext, result: BudgetReply) -> Stri
 
 #[cfg(test)]
 mod competence_tests {
+    #[test]
+    fn price_change_uses_exact_values_and_never_compares_different_units() {
+        use canteiro_domain::{
+            catalogs::{CatalogItem, CatalogItemChange, CostCategory},
+            units::MeasureUnit,
+        };
+
+        let before = CatalogItem {
+            code: "A".into(),
+            description: "Serviço fictício".into(),
+            category: CostCategory::Service,
+            unit: MeasureUnit::SquareMetre,
+            price: "100.000001".parse().unwrap(),
+        };
+        let mut item = CatalogItemChange {
+            before: before.clone(),
+            after: before,
+        };
+        assert_eq!(
+            super::catalog_price_change(&item),
+            "Preço unitário sem alteração."
+        );
+        item.after.price = "100.000002".parse().unwrap();
+        assert_eq!(
+            super::catalog_price_change(&item),
+            "Variação do preço unitário (depois menos antes): R$ 0.000001 por m²."
+        );
+        item.after.price = "100.000000".parse().unwrap();
+        assert_eq!(
+            super::catalog_price_change(&item),
+            "Variação do preço unitário (depois menos antes): R$ -0.000001 por m²."
+        );
+        item.after.unit = MeasureUnit::Kilogram;
+        assert!(
+            super::catalog_price_change(&item)
+                .starts_with("Unidades diferentes:")
+        );
+    }
+
     #[test]
     fn schedule_pages_cover_all_periods_without_overflow() {
         assert_eq!(super::schedule_page_window(0, 0), (1, 1, 0));
