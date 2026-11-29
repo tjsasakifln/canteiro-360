@@ -680,7 +680,11 @@ source:document.body.innerText.includes('Competência: 2021-11')&&document.body.
                     "unit": "un",
                     "cost_mode": {"mode":"informed","cost":"12.50","reason":"Pesquisa de ensaio"},
                     "lines": references,
-                    "incidences": [],
+                    "incidences": (1..=201).map(|number| json!({
+                        "id": format!("taxa-{number:03}"),
+                        "percent": "5",
+                        "base_lines": [format!("referencia-{number:03}")]
+                    })).collect::<Vec<_>>(),
                     "bdi": "0",
                     "discount": "0"
                 }
@@ -724,7 +728,48 @@ source:document.body.innerText.includes('Competência: 2021-11')&&document.body.
             .await?;
         let report = browser
             .execute(
-                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,revision:document.body.innerText.includes('revisão 1'),reason:document.body.innerText.includes('Pesquisa de ensaio'),conversion:document.body.innerText.includes('Referencia inativa de dois metros'),source:document.body.innerText.includes('HIST-01'),informed:document.body.innerText.includes('Custo unitário informado: R$ 12.500000'),inactive:document.body.innerText.includes('utilizadas para calcular o preço informado'),noCalculatedCost:!document.body.innerText.includes('parcela R$')};",
+                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,revision:document.body.innerText.includes('revisão 1'),reason:document.body.innerText.includes('Pesquisa de ensaio'),conversion:document.body.innerText.includes('Referencia inativa de dois metros'),source:document.body.innerText.includes('HIST-01'),informed:document.body.innerText.includes('Custo unitário informado: R$ 12.500000'),inactive:document.body.innerText.includes('utilizadas para calcular o preço informado'),noCalculatedCost:!document.body.innerText.includes('parcela R};",
+            )
+            .await?;
+        assert_eq!(report["width"], width);
+        assert_eq!(report["revision"], true);
+        assert_eq!(report["reason"], true);
+        assert_eq!(report["conversion"], true);
+        assert_eq!(report["source"], true);
+        assert_eq!(report["informed"], true);
+        assert_eq!(report["inactive"], true);
+        assert_eq!(report["noCalculatedCost"], true);
+        assert_eq!(report["declaredIncidence"], true);
+        assert!(report["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
+        browser
+            .full_screenshot(&h.evidence.join(format!("composition-memory-{width}.png")))
+            .await?;
+        assert_eq!(
+            browser
+                .execute("return document.body.innerText.includes('referencia-001') && !document.body.innerText.includes('referencia-201');")
+                .await?,
+            true
+        );
+        browser
+            .choose("#composition-memory-pagination select[name='page']", 6, "7")
+            .await?;
+        browser.key(TAB).await?;
+        browser.key(ENTER).await?;
+        browser
+            .wait(
+                "return location.search.includes('page=7') && location.search.includes('version=1') && document.body.innerText.includes('referencia-201');",
+                Duration::from_secs(5),
+            )
+            .await?;
+        let last_page = browser
+            .execute(
+                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,first:document.body.innerText.includes('referencia-001'),last:document.body.innerText.includes('referencia-201'),lastIncidence:document.body.innerText.includes('Incidência inativa taxa-201') && !document.body.innerText.includes('Incidência inativa taxa-001'),informed:document.body.innerText.includes('Custo unitário informado: R$ 12.500000')};",
+            )
+            .await?;
+        assert_eq!(last_page["width"], width);
+        assert_eq!(last_page["first"], false);
+        assert_eq!(last_page["last"], true);
+        assert_eq!(last_page["lastIncidence"], true);),declaredIncidence:document.body.innerText.includes('Incidência inativa taxa-001') && document.body.innerText.includes('Base declarada: referencia-001') && document.body.innerText.includes('Alíquota declarada 5') && document.body.innerText.includes('não aplicada')};",
             )
             .await?;
         assert_eq!(report["width"], width);
