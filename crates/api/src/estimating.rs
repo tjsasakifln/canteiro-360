@@ -454,12 +454,13 @@ async fn composition_memory_page(
         .await
     {
         Ok((record, memory)) => {
-            let fingerprint = match canteiro_application::auth::AuthService::composition_memory_fingerprint(
-                &memory,
-            ) {
-                Ok(value) => value,
-                Err(error) => return application_failure(error),
-            };
+            let fingerprint =
+                match canteiro_application::auth::AuthService::composition_memory_fingerprint(
+                    &memory,
+                ) {
+                    Ok(value) => value,
+                    Err(error) => return application_failure(error),
+                };
             if query
                 .version
                 .is_some_and(|version| version != record.version)
