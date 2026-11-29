@@ -2288,10 +2288,7 @@ mod competence_tests {
             "Variação do preço unitário (depois menos antes): R$ -0.000001 por m²."
         );
         item.after.unit = MeasureUnit::Kilogram;
-        assert!(
-            super::catalog_price_change(&item)
-                .starts_with("Unidades diferentes:")
-        );
+        assert!(super::catalog_price_change(&item).starts_with("Unidades diferentes:"));
     }
 
     #[test]
