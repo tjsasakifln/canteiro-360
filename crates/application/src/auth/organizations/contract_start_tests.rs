@@ -324,6 +324,33 @@ impl StartGraph {
     }
 
     async fn seed_instrument(f: &Fixture, regime: ContractRegime, with_baseline: bool) -> Self {
+        Self::seed_instrument_with_adjustment(f, regime, with_baseline, |_| AdjustmentPolicy::None)
+            .await
+    }
+
+    async fn seed_instrument_with_adjustment(
+        f: &Fixture,
+        regime: ContractRegime,
+        with_baseline: bool,
+        adjustment: impl FnOnce(CivilDate) -> AdjustmentPolicy,
+    ) -> Self {
+        Self::seed_instrument_priced(
+            f,
+            regime,
+            with_baseline,
+            adjustment,
+            ("1", "123.45", "123.45", 500),
+        )
+        .await
+    }
+
+    async fn seed_instrument_priced(
+        f: &Fixture,
+        regime: ContractRegime,
+        with_baseline: bool,
+        adjustment: impl FnOnce(CivilDate) -> AdjustmentPolicy,
+        (quantity, price, total, limit): (&str, &str, &str, i64),
+    ) -> Self {
         let owner = f.person("os-manager", true).await;
         let approver = f.person("os-approver", true).await;
         let supplier = f.person("os-contractor-account", false).await;
@@ -433,7 +460,7 @@ impl StartGraph {
             &owner,
             &approver,
             contract,
-            ("approver", &["view", "authorize_contract_start"], 500),
+            ("approver", &["view", "authorize_contract_start"], limit),
         )
         .await;
 
@@ -526,8 +553,8 @@ impl StartGraph {
                 code: "INF-001".into(),
                 description: "Execução sintética".into(),
                 unit: "un".parse().unwrap(),
-                quantity: "1".parse().unwrap(),
-                price: "123.45".parse().unwrap(),
+                quantity: quantity.parse().unwrap(),
+                price: price.parse().unwrap(),
                 catalog_id: None,
                 catalog_edition: None,
                 price_adjustment: None,
@@ -588,7 +615,7 @@ impl StartGraph {
                     calendar: CalendarPolicy::FixedDays,
                     calculation: CalculationPolicy::default(),
                     authority: scoped(tenant, contract),
-                    adjustment: AdjustmentPolicy::None,
+                    adjustment: adjustment(starts),
                     retention: RetentionPolicy::None,
                     signature: SignaturePolicy::Physical,
                 },
@@ -596,7 +623,7 @@ impl StartGraph {
                     work: scoped(tenant, work),
                     declared_percent: "100".parse().unwrap(),
                 }],
-                declared_value: "123.45".parse().unwrap(),
+                declared_value: total.parse().unwrap(),
             },
         )
         .unwrap();
@@ -854,7 +881,35 @@ pub(super) async fn seed_global_planned(f: &Fixture) -> StartedFixture {
 }
 
 pub(super) async fn seed_started(f: &Fixture) -> StartedFixture {
-    let graph = StartGraph::seed(f).await;
+    seed_started_with_adjustment(f, |_| AdjustmentPolicy::None).await
+}
+
+pub(super) async fn seed_started_with_adjustment(
+    f: &Fixture,
+    adjustment: impl FnOnce(CivilDate) -> AdjustmentPolicy,
+) -> StartedFixture {
+    let graph =
+        StartGraph::seed_instrument_with_adjustment(f, ContractRegime::UnitPrice, true, adjustment)
+            .await;
+    start_seeded(f, graph).await
+}
+
+pub(super) async fn seed_started_for_progress(
+    f: &Fixture,
+    adjustment: impl FnOnce(CivilDate) -> AdjustmentPolicy,
+) -> StartedFixture {
+    let graph = StartGraph::seed_instrument_priced(
+        f,
+        ContractRegime::UnitPrice,
+        true,
+        adjustment,
+        ("100", "10", "1000", 2000),
+    )
+    .await;
+    start_seeded(f, graph).await
+}
+
+async fn start_seeded(f: &Fixture, graph: StartGraph) -> StartedFixture {
     let professional = party(
         f,
         &graph.owner,

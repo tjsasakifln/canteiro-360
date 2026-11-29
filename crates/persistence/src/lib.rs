@@ -44,7 +44,11 @@ pub mod execution_planning;
 pub mod work_diary;
 
 pub mod execution_pause;
+pub mod measurement_adjustment;
+pub mod measurement_book;
+pub mod measurement_finalization;
 pub mod measurement_records;
 pub mod measurement_review;
 pub mod measurement_workbench;
+pub mod pre_amendments;
 pub mod work_quality;

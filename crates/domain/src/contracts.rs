@@ -380,6 +380,7 @@ pub enum ExecutionState {
     Authorized,
     InProgress,
     Paused,
+    Completed,
 }
 
 impl ExecutionState {
@@ -389,6 +390,7 @@ impl ExecutionState {
             Self::Authorized => "Início autorizado, data futura",
             Self::InProgress => "Em andamento",
             Self::Paused => "Paralisado",
+            Self::Completed => "Execução concluída, recebimento separado",
         }
     }
 }

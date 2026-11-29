@@ -12,6 +12,9 @@ mod estimating;
 mod execution_pause;
 mod execution_planning;
 mod forms;
+mod measurement_adjustment;
+mod measurement_book;
+mod measurement_finalization;
 mod measurement_records;
 mod measurement_review;
 mod measurement_workbench;
@@ -20,6 +23,7 @@ mod obligations;
 mod organizations;
 mod parties;
 mod portfolio;
+mod pre_amendments;
 mod projects;
 mod reliability;
 mod work_diary;
@@ -62,6 +66,10 @@ pub fn router(config: &Config) -> Router {
         .merge(contract_start::routes())
         .merge(work_diary::routes())
         .merge(work_quality::routes())
+        .merge(measurement_adjustment::routes())
+        .merge(pre_amendments::routes())
+        .merge(measurement_book::routes())
+        .merge(measurement_finalization::routes())
         .merge(measurement_records::routes())
         .merge(measurement_review::routes())
         .merge(measurement_workbench::routes(options.clone()))

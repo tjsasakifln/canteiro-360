@@ -90,6 +90,9 @@ pub async fn migrate(
         GRANT UPDATE (current_version) ON canteiro.measurement_records TO {role}; \
         GRANT SELECT ON canteiro.measurement_dependents TO {role}; \
         GRANT SELECT, INSERT ON canteiro.measurement_commission_versions, canteiro.measurement_review_events, canteiro.measurement_technical_positions TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.measurement_adjustment_events, canteiro.measurement_finalizations, canteiro.measurement_final_decisions, canteiro.measurement_final_releases, canteiro.measurement_final_operations, canteiro.pre_amendment_versions, canteiro.pre_amendment_policies, canteiro.measurement_book_jobs, canteiro.measurement_book_operations TO {role}; \
+        GRANT SELECT ON canteiro.measurement_book_events, canteiro.measurement_book_artifacts TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro_meta.claim_measurement_book(), canteiro_meta.finish_measurement_book(UUID,UUID,UUID,BYTEA,BYTEA,TEXT) TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.measurement_chain_lock(UUID,UUID,UUID), canteiro.frozen_global_measurement_plan(UUID,UUID) TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.add_contract_budget_binding(UUID,UUID,UUID,BIGINT,UUID,UUID,BIGINT,TEXT,UUID,TEXT) TO {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON canteiro.contract_edit_leases TO {role}; \

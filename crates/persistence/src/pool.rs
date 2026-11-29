@@ -145,8 +145,19 @@ async fn validate_runtime(
                        'canteiro.measurement_versions'::regclass,'canteiro.measurement_diary_refs'::regclass, \
                        'canteiro.measurement_operations'::regclass,'canteiro.measurement_dependents'::regclass, \
                        'canteiro.measurement_commission_versions'::regclass,'canteiro.measurement_review_events'::regclass, \
-                       'canteiro.measurement_technical_positions'::regclass) \
+                       'canteiro.measurement_technical_positions'::regclass, \
+                       'canteiro.measurement_adjustment_events'::regclass,'canteiro.measurement_finalizations'::regclass, \
+                       'canteiro.measurement_final_decisions'::regclass,'canteiro.measurement_final_releases'::regclass, \
+                       'canteiro.measurement_final_operations'::regclass,'canteiro.pre_amendment_versions'::regclass, \
+                       'canteiro.pre_amendment_policies'::regclass,'canteiro.measurement_book_jobs'::regclass, \
+                       'canteiro.measurement_book_operations'::regclass,'canteiro.measurement_book_events'::regclass, \
+                       'canteiro.measurement_book_artifacts'::regclass) \
                        AND (has_table_privilege(current_user,oid,'UPDATE,DELETE,TRUNCATE') OR has_any_column_privilege(current_user,oid,'UPDATE'))) \
+         AND NOT has_any_column_privilege(current_user,'canteiro.measurement_book_events','INSERT') \
+         AND NOT has_any_column_privilege(current_user,'canteiro.measurement_book_artifacts','INSERT') \
+         AND NOT has_table_privilege(current_user,'canteiro_meta.measurement_book_queue','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') \
+         AND NOT has_any_column_privilege(current_user,'canteiro_meta.measurement_book_queue','SELECT,INSERT,UPDATE,REFERENCES') \
+         AND NOT has_function_privilege(current_user,'canteiro_meta.enqueue_measurement_book()','EXECUTE') \
          AND NOT has_any_column_privilege(current_user,'canteiro.measurement_dependents','INSERT') \
          AND NOT has_any_column_privilege(current_user, 'canteiro.access_scopes', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.access_grants', 'user_id', 'UPDATE') \

@@ -350,6 +350,14 @@ pub fn page(
             money(v.remaining)
         )
     });
+    let definitive = workspace.definitive;
+    let final_url = format!(
+        "/privado/medicoes/definitiva?obra={}&contrato={}&medicao={}&versao={}",
+        workspace.scope.work_id,
+        workspace.scope.contract_id,
+        workspace.measurement,
+        workspace.version
+    );
     let confirmation = entry.preview.map(|p| p.confirmation.clone());
     let save_button = |is_group| {
         confirmation.clone().filter(|_|group_mode==is_group).map(|proof|view!{
@@ -416,14 +424,15 @@ pub fn page(
         view! {
             <div id="measurement-workbench">
                 <section class="record-heading"><p class="eyebrow">{company}</p><h1>{heading.clone()}</h1>
-                    <p>{period}</p><p>"A prévia não consolida a medição, não reconhece valores e não autoriza cobrança. O servidor confere a referência e o cálculo."</p>
+                    <p>{period}</p><p>{if definitive {"Esta é a posição consolidada dos serviços, após a conferência técnica. O reajuste, a aprovação e a parcela ficam no cálculo definitivo."} else {"A prévia não consolida a medição, não reconhece valores e não autoriza cobrança. O servidor confere a referência e o cálculo."}}</p>
                     <p><a href=back>"Voltar à capa e ao histórico"</a></p>
-                    {saved.is_some().then(||view!{<p><a href=review>"Abrir conferência técnica deste rascunho"</a></p>})}
+                    {(saved.is_some() && !definitive).then(||view!{<p><a href=review>"Abrir conferência técnica deste rascunho"</a></p>})}
+                    {definitive.then(||view!{<p><a href=final_url>"Abrir cálculo definitivo"</a></p>})}
                 </section>
                 {entry.notice.map(|v|view!{<article class="record-notice" role="alert"><p>{v}</p></article>})}
                 {approved_result.map(|v|view!{
                     <section class="foundation-card" id="resultado" aria-label="Resultado do servidor">
-                        <h2>{if entry.preview.is_some(){"Prévia calculada no servidor"}else{"Cálculo salvo no rascunho"}}</h2>
+                        <h2>{if definitive {"Posição definitiva dos serviços"} else if entry.preview.is_some(){"Prévia calculada no servidor"}else{"Cálculo salvo no rascunho"}}</h2>
                         <p>{v}</p>
                     </section>
                 })}

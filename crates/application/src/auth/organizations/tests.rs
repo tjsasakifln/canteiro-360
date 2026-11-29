@@ -1414,3 +1414,15 @@ mod measurement_records_tests;
 
 #[path = "measurement_review/tests.rs"]
 mod measurement_review_tests;
+
+#[path = "measurement_adjustment/tests.rs"]
+mod measurement_adjustment_tests;
+
+#[path = "measurement_finalization/tests.rs"]
+mod measurement_finalization_tests;
+
+#[path = "measurement_book/tests.rs"]
+mod measurement_book_tests;
+
+#[path = "pre_amendments/tests.rs"]
+mod pre_amendments_tests;

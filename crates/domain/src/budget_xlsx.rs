@@ -185,6 +185,30 @@ fn stored_zip(parts: &[(&str, &[u8])]) -> Vec<u8> {
     zip_package(&entries)
 }
 
+/// Contêiner ZIP32 para exportações próprias de planilha, com partes e limites
+/// aprovados pelo chamador. Nunca usar com nomes fornecidos por usuários.
+pub fn store_worksheet_parts(parts: &[(&str, &[u8])]) -> Option<Vec<u8>> {
+    let mut names = std::collections::BTreeSet::new();
+    if parts.is_empty()
+        || parts.len() > 24
+        || parts.iter().any(|(name, data)| {
+            name.len() > 128
+                || !names.insert(*name)
+                || data.len() > MAX_XML
+                || name
+                    .split('/')
+                    .any(|segment| segment.is_empty() || matches!(segment, "." | ".."))
+                || !name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"/_.[]-".contains(&c))
+        })
+        || parts.iter().map(|(_, data)| data.len()).sum::<usize>() > MAX_XML
+    {
+        return None;
+    }
+    Some(stored_zip(parts))
+}
+
 fn zip_package(parts: &[(&str, &[u8], &[u8], u16)]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut central = Vec::new();

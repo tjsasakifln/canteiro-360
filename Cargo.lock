@@ -501,6 +501,7 @@ dependencies = [
  "canteiro-domain",
  "canteiro-persistence",
  "data-encoding",
+ "flate2",
  "hmac 0.12.1",
  "lopdf",
  "rand_core 0.6.4",
@@ -576,6 +577,7 @@ dependencies = [
 name = "canteiro-jobs"
 version = "0.1.0"
 dependencies = [
+ "canteiro-application",
  "canteiro-persistence",
  "tokio",
  "tracing",

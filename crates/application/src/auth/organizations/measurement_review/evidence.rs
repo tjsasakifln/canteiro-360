@@ -43,17 +43,19 @@ pub(super) async fn instrument(
     Ok(saved.contract)
 }
 
-pub(super) fn direct(contract: &Contract) -> bool {
+pub(in crate::auth::organizations) fn direct(contract: &Contract) -> bool {
     contract.draft().regime == ContractRegime::DirectAdministration
 }
 
-pub(super) fn contract_needs_consultant(contract: &Contract) -> bool {
+pub(in crate::auth::organizations) fn contract_needs_consultant(contract: &Contract) -> bool {
     // Nessa modalidade há representante próprio. Nos demais contratos, a
     // presença de consultoria pode ser declarada com designação comprovada.
     contract.draft().kind == ContractKind::Supervision
 }
 
-pub(super) fn verified_document(doc: StoredReviewDocument) -> Result<VerifiedDocument, AuthError> {
+pub(in crate::auth::organizations) fn verified_document(
+    doc: StoredReviewDocument,
+) -> Result<VerifiedDocument, AuthError> {
     Ok(VerifiedDocument {
         reference: EvidenceDocument {
             id: entity_id(doc.id)?,
@@ -159,7 +161,7 @@ fn confirmed_art(
     Ok(spec)
 }
 
-pub(super) async fn member(
+pub(in crate::auth::organizations) async fn member(
     tx: &mut AuthTransaction,
     scope: ReviewScope,
     contract: &Contract,
@@ -257,7 +259,7 @@ pub(super) async fn member(
     })
 }
 
-pub(super) async fn check_commission(
+pub(in crate::auth::organizations) async fn check_commission(
     tx: &mut AuthTransaction,
     s: ReviewScope,
     contract: &Contract,
@@ -279,7 +281,7 @@ pub(super) async fn check_commission(
     Ok(())
 }
 
-pub(super) async fn responsibility_choices(
+pub(in crate::auth::organizations) async fn responsibility_choices(
     tx: &mut AuthTransaction,
     s: ReviewScope,
     day: CivilDate,

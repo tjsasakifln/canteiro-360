@@ -22,6 +22,7 @@ data-encoding = "=2.9.0"
 zeroize = "=1.9.1"
 subtle = "=2.6.1"
 base64.workspace = true
+flate2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

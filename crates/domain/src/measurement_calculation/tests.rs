@@ -14,7 +14,7 @@ use crate::{
     execution_planning::{GlobalPlan, StageInput, StageItemInput, contract_groups},
 };
 
-fn entity(n: u8) -> EntityId {
+pub(crate) fn entity(n: u8) -> EntityId {
     format!("f6826701-880d-413e-a5db-958ff3feef{n:02x}")
         .parse()
         .unwrap()
@@ -47,7 +47,7 @@ fn q(s: &str) -> Quantity {
     s.parse().unwrap()
 }
 
-fn line(key: &str, group: &str, quantity: &str, price: &str) -> BudgetLine {
+pub(crate) fn line(key: &str, group: &str, quantity: &str, price: &str) -> BudgetLine {
     BudgetLine {
         id: key.to_owned(),
         variation_id: "Principal".into(),
@@ -75,7 +75,7 @@ fn rule(key: &str, rate: &str, titles: &[&str], include_percentage: bool) -> Inc
     }
 }
 
-fn contract(
+pub(crate) fn contract(
     regime: ContractRegime,
     lines: Vec<BudgetLine>,
     rules: Vec<IncidenceInput>,

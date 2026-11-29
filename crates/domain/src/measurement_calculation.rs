@@ -18,7 +18,7 @@ mod incidence;
 
 pub use basis::{SupplementalUnit, physical_percent, unit_input};
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum MeasurementError {
