@@ -948,7 +948,10 @@ async fn invitation_mail_is_encrypted_retried_and_cancelled_on_replacement() {
     .execute(&f.admin)
     .await;
     assert!(unclaimed.is_err());
-    let mut first = f.service.pending_mail(1).await.unwrap();
+    // Dois consumidores disputam a mesma mensagem sem duplicar a reserva.
+    let (left, right) = tokio::join!(f.service.pending_mail(1), f.service.pending_mail(1));
+    let mut first = left.unwrap();
+    first.extend(right.unwrap());
     assert_eq!(first.len(), 1);
     let first = first.remove(0);
     assert_eq!(first.kind, "organization_invitation");
@@ -1327,7 +1330,7 @@ async fn unreadable_invitation_mail_records_attempt_and_preserves_other_deliveri
     f.invite(&admin, &damaged, OrganizationRole::Member).await;
     let (damaged_id, ciphertext): (Uuid, Vec<u8>) = sqlx::query_as(
         "UPDATE canteiro_auth.mail_outbox
-         SET payload=set_byte(payload,0,0)
+         SET payload=set_byte(payload,0,get_byte(payload,0) # 1)
          WHERE invitation_id IS NOT NULL RETURNING id,payload",
     )
     .fetch_one(&f.admin)
