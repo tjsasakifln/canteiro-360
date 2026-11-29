@@ -944,6 +944,19 @@ pub fn preview_import_with_locale(
             return Err(error(row, 1, "Limite de registros XLSX excedido."));
         }
         let cells = read_row(&mut rest, row, locale, &shared)?;
+        // Recuse o cabeçalho incompatível antes de processar milhares de serviços.
+        if row == 2
+            && let Some(index) = cells
+                .iter()
+                .zip(crate::budget_csv::HEADER)
+                .position(|(actual, expected)| actual.as_str() != *expected)
+        {
+            return Err(error(
+                row,
+                index + 1,
+                "Cabeçalho oficial do orçamento inválido.",
+            ));
+        }
         starts.push(physical);
         physical += cells
             .iter()
@@ -1634,6 +1647,37 @@ mod tests {
         let mut formula = r#"<row r="3"> <c r="Q3"><f>1+1</f></c> </row>"#;
         let err = read_row(&mut formula, 3, NumberLocale::Canonical, &[]).unwrap_err();
         assert_eq!((err.row, err.column), (3, 17));
+    }
+
+    #[test]
+    fn invalid_xlsx_header_is_reported_before_later_corrupt_cells() {
+        let mut csv = format!("{FORMAT_VERSION}\r\n");
+        csv.push_str(&crate::budget_csv::HEADER.join(";"));
+        csv.push_str("\r\n");
+        for _ in 0..10_000 {
+            csv.push_str("ITEM;;;;;;;;;;;;00001;Descrição;m;1;2;;\r\n");
+        }
+        let bytes = export_from_csv(&csv, NumberLocale::Canonical).unwrap();
+        let mut parts = unpack_official(&bytes).unwrap();
+        let sheet = String::from_utf8(parts[4].clone()).unwrap();
+        let sheet = sheet
+            .replacen(">descricao<", ">descrição incorreta<", 1)
+            .replacen(
+                r#"<c r="Q10002" t="inlineStr"><is><t xml:space="preserve">2</t></is></c>"#,
+                r#"<c r="Q10002"><f>1+1</f></c>"#,
+                1,
+            );
+        assert!(sheet.contains(">descrição incorreta<"));
+        assert!(sheet.contains(r#"<c r="Q10002"><f>1+1</f></c>"#));
+        parts[4] = sheet.into_bytes();
+        let named: Vec<_> = PART_NAMES
+            .iter()
+            .zip(&parts)
+            .map(|(name, part)| (*name, part.as_slice()))
+            .collect();
+        let err = preview_import(&stored_zip(&named)).unwrap_err();
+        assert_eq!((err.row, err.column), (2, 14));
+        assert_eq!(err.cause, "Cabeçalho oficial do orçamento inválido.");
     }
 
     #[test]
