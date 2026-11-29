@@ -161,6 +161,16 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
                 .is_none()
         );
     }
+    // A sessão válida também não pode reservar uma revisão que ainda não existe.
+    for version in [0, 2, i64::from(u32::MAX) + 1] {
+        assert!(
+            invalid
+                .budget_acquire_lease(tenant, scope, actor, session, Uuid::new_v4(), version)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
     let stale_lease = Uuid::new_v4();
     assert!(
         invalid
@@ -529,6 +539,60 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
     .await
     .unwrap();
     assert_eq!(first_status, "applied");
+
+    // Uma reserva da primeira revisão não pode ser confirmada após sua gravação.
+    // Reproduz uma reserva remanescente de outro comando que avançou a revisão.
+    let superseded = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO canteiro.budget_edit_leases
+         (tenant_id,scope_id,actor_id,session_id,lease_id,version,expires_at)
+         VALUES($1,$2,$3,$4,$5,1,clock_timestamp()+interval '2 minutes')",
+    )
+    .bind(tenant)
+    .bind(scope)
+    .bind(actor)
+    .bind(session)
+    .bind(superseded)
+    .execute(&fixture.admin)
+    .await
+    .unwrap();
+    let mut next_lease = AuthStore::new(database.clone()).begin().await.unwrap();
+    next_lease.org_set_actor(actor).await.unwrap();
+    next_lease.org_set_tenant(tenant).await.unwrap();
+    assert!(
+        !next_lease
+            .budget_lease_usable(tenant, scope, actor, session, superseded, 1)
+            .await
+            .unwrap()
+    );
+    for version in [1, 3] {
+        assert!(
+            next_lease
+                .budget_acquire_lease(tenant, scope, actor, session, superseded, version)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+    let current_lease = Uuid::new_v4();
+    assert!(
+        next_lease
+            .budget_acquire_lease(tenant, scope, actor, session, current_lease, 2)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        next_lease
+            .budget_lease_usable(tenant, scope, actor, session, current_lease, 2)
+            .await
+            .unwrap()
+    );
+    next_lease
+        .budget_release_lease(tenant, scope, actor, session, current_lease)
+        .await
+        .unwrap();
+    next_lease.commit().await.unwrap();
 
     original.revision = 2;
     original.lines[9_999].quantity = "3.00".parse().unwrap();
