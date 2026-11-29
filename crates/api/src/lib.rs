@@ -5,9 +5,11 @@ mod calculations;
 mod commercial;
 mod commercial_pages;
 pub mod config;
+mod contract_start;
 mod documents;
 pub mod error;
 mod estimating;
+mod execution_planning;
 mod forms;
 mod notifications;
 mod obligations;
@@ -16,6 +18,8 @@ mod parties;
 mod portfolio;
 mod projects;
 mod reliability;
+mod work_diary;
+mod work_quality;
 
 use axum::{
     Json, Router,
@@ -51,6 +55,10 @@ pub fn router(config: &Config) -> Router {
         .merge(notifications::routes())
         .merge(estimating::routes())
         .merge(commercial::routes())
+        .merge(contract_start::routes())
+        .merge(work_diary::routes())
+        .merge(work_quality::routes())
+        .merge(execution_planning::routes())
         .route(
             "/api/prototipo/calculos/rateio",
             axum::routing::post(calculations::allocation)

@@ -11,6 +11,7 @@ use chrono::{DateTime, Duration, Utc};
 use uuid::Uuid;
 mod access;
 mod commercial;
+mod contract_start;
 pub mod documents;
 mod estimating;
 mod notifications;
@@ -1268,3 +1269,9 @@ fn tsv(value: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+mod execution_planning;
+
+mod work_diary;
+
+mod work_quality;

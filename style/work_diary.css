@@ -1,0 +1,60 @@
+/* Página de campo: contexto curto e formulários utilizáveis com toque e teclado. */
+.work-diary {
+  display: grid;
+  gap: .9rem;
+}
+.work-diary .section-card {
+  min-inline-size: 0;
+  padding: clamp(.85rem, 2vw, 1.25rem);
+}
+.work-diary :is(h1,h2,h3,p) {
+  margin-block: .25rem .6rem;
+  overflow-wrap: anywhere;
+}
+.work-diary .diary-current {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .15rem .75rem;
+  padding: .55rem .8rem;
+  border: 1px solid #cbd5e1;
+  border-radius: .45rem;
+  background: #f8fafc;
+  overflow-wrap: anywhere;
+}
+.work-diary .diary-current span {
+  color: #475569;
+}
+.work-diary :is(:focus-visible,.diary-photo) {
+  scroll-margin-block-start: 5.5rem;
+}
+.work-diary .record-form {
+  gap: .6rem;
+}
+.work-diary .record-field,
+.work-diary .section-card > .record-form > * + * {
+  margin-block: 0;
+}
+.work-diary details summary {
+  display: list-item;
+  align-content: center;
+}
+.work-diary .diary-extra {
+  margin: 0;
+  padding: .35rem 0 0;
+}
+.work-diary .diary-extra .record-field {
+  margin-block-end: .6rem;
+}
+.work-diary .record-list {
+  padding-inline-start: 1.2rem;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 800px) {
+  .work-diary .diary-photo > form {
+    max-inline-size: 42rem;
+  }
+}

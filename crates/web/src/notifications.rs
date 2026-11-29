@@ -45,6 +45,7 @@ pub fn page_with_pagination(
             NoticeKind::Approval=>"Aprovação",
             NoticeKind::Deadline=>"Prazo",
             NoticeKind::AssignedTask=>"Atividade",
+            NoticeKind::ContractStart=>"Ordem de início",
         };
         let state=match row.state{
             NoticeState::Pending=>"Pendente",

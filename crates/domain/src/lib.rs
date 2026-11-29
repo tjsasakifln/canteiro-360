@@ -26,6 +26,12 @@ pub mod budgets;
 pub mod catalog_csv;
 pub mod catalogs;
 pub mod compositions;
+pub mod contract_start;
 pub mod contracts;
+pub mod execution_planning;
 pub mod notifications;
 pub mod quotes;
+
+pub mod work_diary;
+
+pub mod work_quality;

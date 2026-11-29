@@ -557,6 +557,7 @@ impl AuthService {
             .await?
             .ok_or_else(record_denied)?;
         let mut stored: ContractStored = decode(&row.payload)?;
+        let order = tx.contract_start_order(a.tenant, id).await?;
         if stored.contract.id() != scope || stored.contract.tenant().as_uuid() != a.tenant {
             return Err(AuthError::unavailable());
         }
@@ -571,9 +572,17 @@ impl AuthService {
             .map_err(contract_error)?;
         let editable = a.permits(id, AccessAction::EditContractRecord, now)
             && stored.contract.managers().contains(&typed(a.actor.id)?);
+        use canteiro_domain::contracts::ExecutionState;
+        let day = super::super::contract_start::today(now)?.as_naive_date();
+        let execution_state = match order {
+            Some(order) if order.starts_on <= day => ExecutionState::InProgress,
+            Some(_) => ExecutionState::Authorized,
+            None => ExecutionState::NotStarted,
+        };
         tx.commit().await?;
         Ok(ContractView {
             version: row.version,
+            execution_state,
             contract: stored.contract,
             source_quote: stored.quote,
             editable,

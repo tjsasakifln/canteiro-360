@@ -82,9 +82,12 @@ impl AuthHttp {
             let mut interval = tokio::time::interval(Duration::from_secs(2));
             loop {
                 interval.tick().await;
-                let Ok(messages) = service.pending_mail(1).await else {
-                    tracing::warn!("Não foi possível consultar a fila de acesso.");
-                    continue;
+                let messages = match service.pending_mail(1).await {
+                    Ok(messages) => messages,
+                    Err(_) => {
+                        tracing::warn!("Não foi possível consultar a fila de acesso.");
+                        Vec::new()
+                    }
                 };
                 for message in messages {
                     match service.mail_ready_to_send(&message.id).await {
@@ -116,6 +119,11 @@ impl AuthHttp {
                         );
                     }
                 }
+                let transport = &delivery;
+                crate::work_quality::deliver_queued(&service, |message| async move {
+                    transport.send(&message).await
+                })
+                .await;
             }
         })))
     }
@@ -422,7 +430,7 @@ impl MailTransport {
     async fn send(&self, message: &canteiro_application::auth::MailDelivery) -> Option<String> {
         if !matches!(
             message.kind.as_str(),
-            "verify_email" | "reset_password" | "organization_invitation"
+            "verify_email" | "reset_password" | "organization_invitation" | "work_quality_warning"
         ) {
             return None;
         }
@@ -466,6 +474,13 @@ impl MailTransport {
     // Contrato oficial POST /emails da Resend. O corpo é determinístico em
     // todas as tentativas da mesma mensagem para preservar a idempotência.
     fn payload(&self, message: &canteiro_application::auth::MailDelivery) -> serde_json::Value {
+        if message.kind == "work_quality_warning" {
+            let body = format!(
+                "Há uma advertência contratual, revisão {}, destinada a sua conta. Entre em {} e abra Qualidade para ler o relatório e responder. Nenhum anexo foi enviado por e-mail.",
+                message.token, self.access_url,
+            );
+            return serde_json::json!({ "from": self.sender, "to": [message.email], "subject": "Advertência contratual no Canteiro 360", "text": body });
+        }
         if message.kind == "organization_invitation" {
             let body = format!(
                 "Você recebeu um convite para participar de uma organização no Canteiro 360.\n\nCódigo: {}\n\nAbra {}, entre com o e-mail que recebeu este convite e selecione a opção de aceitar convite em Organizações. Cole o código completo; não o coloque no endereço da página.\n\nExpiração: {}. Confira a organização e o papel antes de aceitar. O convite não concede acesso automaticamente. Se não reconhecer a solicitação, ignore a mensagem.\n\nCanteiro 360",

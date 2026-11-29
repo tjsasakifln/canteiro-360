@@ -155,6 +155,7 @@ pub enum QuoteView {
 pub struct ContractView {
     pub version: i64,
     pub contract: Contract,
+    pub execution_state: canteiro_domain::contracts::ExecutionState,
     pub source_quote: Option<SelectedQuoteRef>,
     pub editable: bool,
 }

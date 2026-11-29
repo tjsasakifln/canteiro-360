@@ -130,6 +130,17 @@ async fn validate_runtime(
                        'canteiro.project_versions'::regclass, 'canteiro.project_party_links'::regclass, 'canteiro.project_work_links'::regclass, 'canteiro.obligation_versions'::regclass, 'canteiro.obligation_replacements'::regclass, 'canteiro.user_notice_delivery_history'::regclass, \
                        'canteiro.commercial_versions'::regclass, 'canteiro.contract_budget_bindings'::regclass, 'canteiro.budget_versions'::regclass, 'canteiro.quote_attachment_privacy'::regclass) \
                        AND (has_table_privilege(current_user,oid,'UPDATE,DELETE,TRUNCATE') OR has_any_column_privilege(current_user,oid,'UPDATE'))) \
+         AND NOT EXISTS (SELECT 1 FROM pg_class WHERE oid IN ('canteiro.contract_global_plans'::regclass, 'canteiro.contract_execution_schedules'::regclass, \
+                       'canteiro.contract_execution_schedule_approvals'::regclass, 'canteiro.contract_planning_operations'::regclass, \
+                       'canteiro.contract_start_orders'::regclass, 'canteiro.contract_start_order_works'::regclass, \
+                       'canteiro.work_diary_versions'::regclass, 'canteiro.work_diary_photo_links'::regclass, \
+                       'canteiro.work_quality_versions'::regclass, 'canteiro.work_quality_operations'::regclass, \
+                       'canteiro.work_quality_dispatches'::regclass, 'canteiro.work_quality_answers'::regclass, \
+                       'canteiro.work_quality_delivery_attempts'::regclass) \
+                       AND (has_table_privilege(current_user,oid,'UPDATE,DELETE,TRUNCATE') OR has_any_column_privilege(current_user,oid,'UPDATE'))) \
+         AND NOT has_table_privilege(current_user,'canteiro_meta.work_quality_mail_queue','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') \
+         AND NOT has_any_column_privilege(current_user,'canteiro_meta.work_quality_mail_queue','SELECT,INSERT,UPDATE,REFERENCES') \
+         AND NOT has_function_privilege(current_user,'canteiro_meta.enqueue_work_quality_mail()','EXECUTE') \
          AND NOT has_any_column_privilege(current_user, 'canteiro.access_scopes', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.access_grants', 'user_id', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.access_grants', 'scope_id', 'UPDATE') \

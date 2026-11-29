@@ -106,6 +106,9 @@ impl AuthTransaction {
         version: i64,
         owner: Uuid,
     ) -> Result<bool, AuthStoreError> {
+        if self.document_is_field_photo(tenant, document).await? {
+            return Ok(false);
+        }
         Ok(
             sqlx::query_scalar("SELECT canteiro.protect_quote_attachment($1,$2,$3,$4)")
                 .bind(tenant)
@@ -166,8 +169,23 @@ impl AuthTransaction {
         scope: Uuid,
         before: Option<DateTime<Utc>>,
     ) -> Result<Vec<StoredDocumentMetadata>, AuthStoreError> {
-        Ok(sqlx::query_as("SELECT v.document_id,v.version,d.active_version,v.sha256,v.content_type,octet_length(v.content)::bigint AS size,v.file_name,v.description,v.category,u.email AS author,v.created_at FROM canteiro.document_versions v JOIN canteiro.documents d ON d.tenant_id=v.tenant_id AND d.id=v.document_id JOIN canteiro_auth.users u ON u.id=v.created_by WHERE v.tenant_id=$1 AND d.scope_id=$2 AND ($3::timestamptz IS NULL OR v.created_at<$3) ORDER BY v.created_at DESC,v.document_id,v.version DESC LIMIT 101")
+        Ok(sqlx::query_as("SELECT v.document_id,v.version,d.active_version,v.sha256,v.content_type,octet_length(v.content)::bigint AS size,v.file_name,v.description,v.category,u.email AS author,v.created_at FROM canteiro.document_versions v JOIN canteiro.documents d ON d.tenant_id=v.tenant_id AND d.id=v.document_id JOIN canteiro_auth.users u ON u.id=v.created_by WHERE v.tenant_id=$1 AND d.scope_id=$2 AND v.category<>'field_photo' AND ($3::timestamptz IS NULL OR v.created_at<$3) ORDER BY v.created_at DESC,v.document_id,v.version DESC LIMIT 101")
             .bind(tenant).bind(scope).bind(before).fetch_all(&mut *self.tx).await?)
+    }
+
+    pub async fn document_is_field_photo(
+        &mut self,
+        tenant: Uuid,
+        document: Uuid,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM canteiro.document_versions
+             WHERE (tenant_id,document_id,version)=($1,$2,1) AND category='field_photo')",
+        )
+        .bind(tenant)
+        .bind(document)
+        .fetch_one(&mut *self.tx)
+        .await?)
     }
 
     pub async fn document_upload_by_key(

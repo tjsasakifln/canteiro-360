@@ -427,14 +427,14 @@ pub fn DocumentsPage() -> impl IntoView {
             <Show when=move ||!docs.selected.get().is_empty()>
                 <Show when=move ||docs.can_upload()>
                     <form class="section-card" on:submit=move |e|{e.prevent_default();docs.upload();}>
-                        <h2>"Enviar documento"</h2><p>"PDF sem conteúdo ativo, PNG, TXT ou CSV, até 5 MiB. O arquivo só fica disponível após a verificação de segurança."</p>
+                        <h2>"Enviar documento"</h2><p>"PDF sem conteúdo ativo, PNG, JPEG sem metadados, TXT ou CSV, até 5 MiB. Para fotos originais com dados da câmera, use o Diário de obra. O arquivo só fica disponível após a verificação de segurança."</p>
                         <label for="documents-target">"Documento"</label><select id="documents-target" prop:value=move ||docs.target.get() disabled=move ||docs.busy.get() on:change=move |e|{docs.target.set(event_target_value(&e));docs.changed();}>
                             <option value="">"Novo documento"</option>
                             {move ||docs.list.get().map(|l|l.versions.into_iter().filter(|v|v.active).map(|v|view!{<option value=format!("{}@{}",v.document_id,v.version)>{format!("Nova versão de {} (atual: {})",v.file_name,v.version)}</option>}).collect_view())}
                         </select>
                         <label for="documents-description">"Descrição"</label><input id="documents-description" required minlength="2" maxlength="500" prop:value=move ||docs.description.get() disabled=move ||docs.busy.get() on:input=move |e|{docs.description.set(event_target_value(&e));docs.changed();}/>
                         <label for="documents-category">"Categoria"</label><select id="documents-category" prop:value=move ||docs.category.get() disabled=move ||docs.busy.get() on:change=move |e|{docs.category.set(event_target_value(&e));docs.changed();}><option value="technical">"Técnico"</option><option value="contractual">"Contratual"</option><option value="budget">"Orçamento"</option><option value="evidence">"Evidência"</option><option value="other">"Outro"</option></select>
-                        <label for="documents-file">"Arquivo"</label><input id="documents-file" type="file" accept=".pdf,.png,.txt,.csv" disabled=move ||docs.busy.get() on:change=move |event|{
+                        <label for="documents-file">"Arquivo"</label><input id="documents-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.txt,.csv" disabled=move ||docs.busy.get() on:change=move |event|{
                             #[cfg(feature="hydrate")]
                             {
                                 use wasm_bindgen::JsCast;
