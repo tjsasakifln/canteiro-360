@@ -2134,6 +2134,20 @@ pub fn catalog_csv_preview(
 }
 
 pub fn catalog_csv_published(ctx: EstimatingContext, header: CatalogHeader) -> String {
+    let (historical, _) =
+        competence_flags(&header.source.competence, None, &brazilian_competence());
+    let consultation = ctx.context.as_ref().map(|context| {
+        view! {
+            <form action="/orcamentos/catalogos/consultar" method="get" class="record-form">
+                <input type="hidden" name="organization_id" value=context.organization_id.clone()/>
+                <input type="hidden" name="context_version" value=context.context_version.to_string()/>
+                <input type="hidden" name="scope_id" value=header.scope_id.clone()/>
+                <input type="hidden" name="catalog_id" value=header.catalog_id.clone()/>
+                <input type="hidden" name="edition" value=header.edition.to_string()/>
+                <button type="submit" class="primary-button">"Consultar edição publicada"</button>
+            </form>
+        }
+    });
     shell(
         "Tabela de preços publicada",
         view! {
@@ -2141,10 +2155,16 @@ pub fn catalog_csv_published(ctx: EstimatingContext, header: CatalogHeader) -> S
                 <h1>"Tabela publicada"</h1>
                 <p>{format!("A tabela {} · edição {} foi publicada integralmente.",
                     header.catalog_id,header.edition)}</p>
-                <p>{format!("Fonte: {} · competência {} · licença {}",
-                    header.source.organization,header.source.competence,header.source.license)}</p>
+                <p>{format!("Fonte: {} / {}",header.source.organization,header.source.title)}</p>
+                <p>{format!("Competência: {} · Localidade: {} · Regime: {}",
+                    header.source.competence,header.source.locality,header.source.tax_regime)}</p>
+                <p>{format!("Licença: {} · Publicação: {}",header.source.license,header.published_on)}</p>
+                {historical.then(||view! {<p class="record-status">
+                    "Base histórica. Os valores não representam preços da competência atual."
+                </p>})}
                 <p>{format!("Empresa: {}",ctx.organization_name)}</p>
-                <a class="primary-button" href="/orcamentos">"Ver tabelas e comparar edições"</a>
+                {consultation}
+                <a class="secondary-button" href="/orcamentos">"Ver tabelas e comparar edições"</a>
             </section>
         },
     )
