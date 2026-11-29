@@ -2111,17 +2111,24 @@ async fn catalog_csv_publish_form(
     let Ok(input) = catalog_csv_from_form(&data) else {
         return bad_input();
     };
+    let expected_context = input.context.clone();
     match auth
         .service()
         .estimating_catalog_csv_publish(&token, input)
         .await
     {
         Ok(header) => match auth.service().estimating_context(&token).await {
-            Ok(ctx) => html_page(
+            Ok(ctx) if ctx.context.as_ref() == Some(&expected_context) => html_page(
                 canteiro_web::estimating::catalog_csv_published(ctx, header),
                 StatusCode::OK,
             ),
-            Err(error) => application_failure(error),
+            _ => {
+                tracing::warn!("Publicação concluída sem contexto confirmado para o recibo.");
+                html_page(
+                    canteiro_web::estimating::catalog_csv_published_without_context(),
+                    StatusCode::OK,
+                )
+            }
         },
         Err(error) => application_failure(error),
     }
