@@ -795,7 +795,16 @@ pub(crate) fn contract(
     let editable = view.editable;
     let is_draft = contract.instrument_state() == InstrumentState::Draft;
     page.details.push(Detail {
-        links: vec![],
+        links: vec![
+            (
+                format!("/privado/planejamento?contract={id}"),
+                "Planejamento contratual".into(),
+            ),
+            (
+                format!("/privado/inicio?contrato={id}"),
+                "Ordem de início".into(),
+            ),
+        ],
         title: code,
         facts: facts(&[
             ("Objeto", draft.object.clone()),
@@ -803,7 +812,7 @@ pub(crate) fn contract(
                 "Instrumento",
                 if is_draft { "Rascunho" } else { "Formalizado" }.into(),
             ),
-            ("Execução", "A iniciar".into()),
+            ("Execução", view.execution_state.label().into()),
             ("Versão", view.version.to_string()),
             (
                 "Perspectiva",
@@ -858,8 +867,11 @@ pub(crate) fn contract(
         message: Some(
             if is_draft {
                 "Nenhuma execução, medição ou cobrança autorizada por este rascunho."
+            } else if view.execution_state == canteiro_domain::contracts::ExecutionState::NotStarted
+            {
+                "A execução começa somente após uma ordem de início."
             } else {
-                "Para autorizar o início da execução, será necessário um ato próprio."
+                "Consulte as datas e os documentos na ordem de início vinculada."
             }
             .into(),
         ),

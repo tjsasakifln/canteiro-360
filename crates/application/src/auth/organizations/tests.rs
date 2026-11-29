@@ -1389,3 +1389,15 @@ async fn unreadable_invitation_mail_records_attempt_and_preserves_other_deliveri
 
 #[path = "commercial_tests.rs"]
 mod commercial_tests;
+
+#[path = "contract_start_tests.rs"]
+mod contract_start_tests;
+
+#[path = "work_diary/tests.rs"]
+mod work_diary_tests;
+
+#[path = "execution_planning/tests.rs"]
+mod execution_planning_tests;
+
+#[path = "work_quality/application_tests.rs"]
+mod work_quality_tests;

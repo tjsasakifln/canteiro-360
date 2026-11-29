@@ -17,9 +17,13 @@ mod auth;
 mod calculations;
 #[cfg(feature = "ssr")]
 pub mod commercial;
+#[cfg(feature = "ssr")]
+pub mod contract_start;
 mod documents;
 #[cfg(feature = "ssr")]
 pub mod estimating;
+#[cfg(feature = "ssr")]
+pub mod execution_planning;
 pub mod form_components;
 mod http;
 #[cfg(feature = "ssr")]
@@ -33,6 +37,10 @@ mod portfolio;
 pub mod projects;
 mod prototype;
 mod reliability;
+#[cfg(feature = "ssr")]
+pub mod work_diary;
+#[cfg(feature = "ssr")]
+pub mod work_quality;
 pub use prototype::is_supported_prototype_route;
 
 /// Complete document rendered by the server. Only Leptos generates bootstrap JS.

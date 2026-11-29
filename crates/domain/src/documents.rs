@@ -8,6 +8,7 @@ pub const MAX_DOCUMENT_BYTES: usize = 5 * 1024 * 1024;
 pub enum DocumentFormat {
     Pdf,
     Png,
+    Jpeg,
     Text,
     Csv,
 }
@@ -17,6 +18,7 @@ impl DocumentFormat {
         match self {
             Self::Pdf => "application/pdf",
             Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
             Self::Text => "text/plain; charset=utf-8",
             Self::Csv => "text/csv; charset=utf-8",
         }
@@ -30,7 +32,7 @@ pub enum DocumentError {
     #[error("Use um nome simples, sem pastas, com até 180 caracteres.")]
     Name,
     #[error(
-        "Use PDF sem conteúdo ativo, PNG, TXT ou CSV. O conteúdo deve corresponder à extensão."
+        "Use PDF sem conteúdo ativo, PNG, JPEG, TXT ou CSV. O conteúdo deve corresponder à extensão."
     )]
     Format,
     #[error(
@@ -82,6 +84,9 @@ pub fn inspect_content(name: &str, bytes: &[u8]) -> Result<DocumentFormat, Docum
     match extension.as_deref() {
         Some("pdf") => inspect_pdf(bytes).map(|()| DocumentFormat::Pdf),
         Some("png") => inspect_png(bytes).map(|()| DocumentFormat::Png),
+        Some("jpg" | "jpeg") => {
+            crate::work_diary::jpeg::validate(bytes).map(|()| DocumentFormat::Jpeg)
+        }
         Some("txt") | Some("csv") => {
             let text = std::str::from_utf8(bytes).map_err(|_| DocumentError::Format)?;
             if text

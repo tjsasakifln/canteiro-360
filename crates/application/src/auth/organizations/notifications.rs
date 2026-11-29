@@ -16,6 +16,10 @@ fn notice_view(row: StoredNotice) -> Result<NoticeEntry, AuthError> {
         "approval" => (NoticeKind::Approval, "/permissoes".into()),
         "deadline" => (NoticeKind::Deadline, "/carteira".into()),
         "assigned_task" => (NoticeKind::AssignedTask, "/projetos".into()),
+        "contract_start" => (
+            NoticeKind::ContractStart,
+            format!("/privado/inicio?contrato={}", row.target_id),
+        ),
         _ => return Err(AuthError::unavailable()),
     };
     let state = match row.state.as_str() {

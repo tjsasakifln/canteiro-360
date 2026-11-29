@@ -40,7 +40,7 @@ fn content_error(error: DocumentError) -> AuthError {
             "Use um nome de arquivo simples, sem pastas, com até 180 caracteres."
         }
         DocumentError::Format => {
-            "Use PDF sem conteúdo ativo, PNG, TXT ou CSV. A extensão precisa corresponder ao conteúdo."
+            "Use PDF sem conteúdo ativo, PNG, JPEG, TXT ou CSV. A extensão precisa corresponder ao conteúdo."
         }
         DocumentError::Prohibited => {
             "O arquivo contém conteúdo ativo ou não permitido. Obtenha uma cópia segura com o emissor e preserve o original assinado."
@@ -303,7 +303,13 @@ impl AuthService {
         self.limit("documents-upload", token, 30, 60).await?;
         // Autorizar antes de decodificar ou analisar conteúdo controlado pelo cliente.
         // A transação é encerrada para não bloquear a organização durante a análise.
-        let (tx, _) = self.document_access(token, &input.scope, true).await?;
+        let (tx, access) = self.document_access(token, &input.scope, true).await?;
+        let field_photo = input.category == "field_photo";
+        if field_photo && (access.kind != "work" || input.document_id.is_some()) {
+            return Err(invalid(
+                "Envie uma nova foto diretamente no diário da obra.",
+            ));
+        }
         tx.commit().await?;
         if input.content_base64.len() > MAX_DOCUMENT_BYTES.div_ceil(3) * 4 {
             return Err(content_error(DocumentError::Size));
@@ -312,6 +318,23 @@ impl AuthService {
             invalid("O envio está incompleto. Selecione o arquivo e tente novamente.")
         })?;
         let format = inspect_content(&input.file_name, &bytes).map_err(content_error)?;
+        if field_photo
+            && !matches!(
+                format,
+                canteiro_domain::documents::DocumentFormat::Jpeg
+                    | canteiro_domain::documents::DocumentFormat::Png
+            )
+        {
+            return Err(invalid("Use uma foto JPEG ou PNG."));
+        }
+        if !field_photo
+            && format == canteiro_domain::documents::DocumentFormat::Jpeg
+            && canteiro_domain::work_diary::jpeg::has_metadata(&bytes).map_err(content_error)?
+        {
+            return Err(invalid(
+                "Para preservar uma foto com metadados da câmera, envie o original no Diário de obra. Em Documentos, use uma cópia sem metadados.",
+            ));
+        }
         if format == canteiro_domain::documents::DocumentFormat::Pdf {
             pdf::validate_bounded(&bytes).await.map_err(content_error)?;
         }
@@ -325,7 +348,7 @@ impl AuthService {
         }
         if !matches!(
             input.category.as_str(),
-            "technical" | "contractual" | "budget" | "evidence" | "other"
+            "technical" | "contractual" | "budget" | "evidence" | "other" | "field_photo"
         ) {
             return Err(invalid("Selecione a categoria do documento."));
         }
@@ -375,6 +398,9 @@ impl AuthService {
                     .ok_or_else(unavailable_document)?;
                 if doc.active_version != input.expected_version {
                     return Err(stale());
+                }
+                if tx.document_is_field_photo(access.tenant, target).await? {
+                    return Err(invalid("O original fotográfico não pode ser substituído."));
                 }
             }
             if tx.document_quarantine_bytes(access.tenant).await? + bytes.len() as i64
@@ -519,16 +545,19 @@ impl AuthService {
         let row = tx
             .document_version(access.tenant, document, input.version)
             .await?
-            .filter(|v| v.scope_id == access.scope)
+            .filter(|v| v.scope_id == access.scope && v.category != "field_photo")
             .ok_or_else(unavailable_document)?;
         if input.preview
             && !matches!(
                 row.content_type.as_str(),
-                "image/png" | "text/plain; charset=utf-8" | "text/csv; charset=utf-8"
+                "image/png"
+                    | "image/jpeg"
+                    | "text/plain; charset=utf-8"
+                    | "text/csv; charset=utf-8"
             )
         {
             return Err(invalid(
-                "A prévia está disponível para imagens PNG e textos. Baixe o PDF para consultar o arquivo verificado.",
+                "A prévia está disponível para imagens e textos. Baixe o PDF para consultar o arquivo verificado.",
             ));
         }
         let ticket = crypto::random_token();
@@ -578,7 +607,7 @@ impl AuthService {
         let row = tx
             .document_version(access.tenant, ticket.document_id, ticket.version)
             .await?
-            .filter(|v| v.scope_id == access.scope)
+            .filter(|v| v.scope_id == access.scope && v.category != "field_photo")
             .ok_or_else(unavailable_document)?;
         if format!("{:x}", Sha256::digest(&row.content)) != row.sha256 {
             return Err(AuthError::unavailable());
@@ -608,7 +637,7 @@ impl AuthService {
         let row = tx
             .document_version(access.tenant, document, input.version)
             .await?
-            .filter(|v| v.scope_id == access.scope)
+            .filter(|v| v.scope_id == access.scope && v.category != "field_photo")
             .ok_or_else(unavailable_document)?;
         if row.sha256 != input.sha256 {
             return Err(invalid(

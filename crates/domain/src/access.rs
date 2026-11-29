@@ -108,6 +108,7 @@ impl AccessRole {
                     | A::AuthorizePayment
                     | A::ApproveProjectScope
                     | A::ApproveTechnicalException
+                    | A::AuthorizeContractStart
             ),
             Self::Finance => matches!(action, A::RecordPayment),
             Self::Supplier => matches!(action, A::RecordExecution | A::ProposeChange),
@@ -135,10 +136,11 @@ pub enum AccessAction {
     ApproveProjectScope,
     ManageTechnicalObligations,
     ApproveTechnicalException,
+    AuthorizeContractStart,
 }
 
 impl AccessAction {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::View,
         Self::EditBudget,
         Self::ReviewBudget,
@@ -156,6 +158,7 @@ impl AccessAction {
         Self::ApproveProjectScope,
         Self::ManageTechnicalObligations,
         Self::ApproveTechnicalException,
+        Self::AuthorizeContractStart,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -177,6 +180,7 @@ impl AccessAction {
             Self::ApproveProjectScope => "approve_project_scope",
             Self::ManageTechnicalObligations => "manage_technical_obligations",
             Self::ApproveTechnicalException => "approve_technical_exception",
+            Self::AuthorizeContractStart => "authorize_contract_start",
         }
     }
 
@@ -199,6 +203,7 @@ impl AccessAction {
             Self::ApproveProjectScope => "Aprovar escopo",
             Self::ManageTechnicalObligations => "Gerir obrigações técnicas",
             Self::ApproveTechnicalException => "Aprovar exceção técnica",
+            Self::AuthorizeContractStart => "Autorizar início do contrato",
         }
     }
 
@@ -218,7 +223,9 @@ impl AccessAction {
     /// Um vínculo concedido em uma obra nunca libera outro escopo por herança.
     pub const fn applies_to(self, kind: ScopeKind) -> bool {
         match self {
-            Self::EditContractRecord => matches!(kind, ScopeKind::Contract),
+            Self::EditContractRecord | Self::AuthorizeContractStart => {
+                matches!(kind, ScopeKind::Contract)
+            }
             Self::ManagePortfolio => matches!(kind, ScopeKind::Work),
             Self::EditProject | Self::ApproveProjectScope => matches!(kind, ScopeKind::Project),
             _ => true,

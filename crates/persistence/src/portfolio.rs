@@ -66,14 +66,16 @@ impl AuthTransaction {
         contracts: &[Uuid],
     ) -> Result<(), AuthStoreError> {
         sqlx::query(
-            "DELETE FROM canteiro.portfolio_contract_links WHERE tenant_id=$1 AND work_id=$2",
+            "DELETE FROM canteiro.portfolio_contract_links WHERE tenant_id=$1 AND work_id=$2
+             AND NOT (contract_id=ANY($3::UUID[]))",
         )
         .bind(tenant)
         .bind(work)
+        .bind(contracts)
         .execute(&mut *self.tx)
         .await?;
         for contract in contracts {
-            sqlx::query("INSERT INTO canteiro.portfolio_contract_links(tenant_id,work_id,contract_id) VALUES($1,$2,$3)").bind(tenant).bind(work).bind(contract).execute(&mut *self.tx).await?;
+            sqlx::query("INSERT INTO canteiro.portfolio_contract_links(tenant_id,work_id,contract_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING").bind(tenant).bind(work).bind(contract).execute(&mut *self.tx).await?;
         }
         Ok(())
     }

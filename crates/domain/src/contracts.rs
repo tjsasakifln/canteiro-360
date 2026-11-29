@@ -130,6 +130,19 @@ pub enum TermDuration {
     Years(u32),
 }
 
+impl TermDuration {
+    pub fn end_from(self, start: CivilDate) -> Result<CivilDate, CalendarError> {
+        match self {
+            Self::Days(days) => execution_end(start, days),
+            Self::Months(months) => civil_months_after(start, months),
+            Self::Years(years) => civil_months_after(
+                start,
+                years.checked_mul(12).ok_or(CalendarError::DateRange)?,
+            ),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlannedExecution {
@@ -140,14 +153,7 @@ pub struct PlannedExecution {
 
 impl PlannedExecution {
     pub fn equivalent_days(self) -> Result<u32, ContractError> {
-        let end = match self.duration {
-            TermDuration::Days(days) => execution_end(self.start_on, days)?,
-            TermDuration::Months(months) => civil_months_after(self.start_on, months)?,
-            TermDuration::Years(years) => civil_months_after(
-                self.start_on,
-                years.checked_mul(12).ok_or(CalendarError::DateRange)?,
-            )?,
-        };
+        let end = self.duration.end_from(self.start_on)?;
         if end != self.formal_end_on {
             return Err(ContractError::FormalTerm);
         }
@@ -371,6 +377,18 @@ pub enum InstrumentState {
 #[serde(rename_all = "snake_case")]
 pub enum ExecutionState {
     NotStarted,
+    Authorized,
+    InProgress,
+}
+
+impl ExecutionState {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::NotStarted => "A iniciar",
+            Self::Authorized => "Início autorizado, data futura",
+            Self::InProgress => "Em andamento",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

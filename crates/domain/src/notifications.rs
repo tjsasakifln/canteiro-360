@@ -11,6 +11,7 @@ pub enum NoticeKind {
     Approval,
     Deadline,
     AssignedTask,
+    ContractStart,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

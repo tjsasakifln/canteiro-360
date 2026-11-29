@@ -77,6 +77,13 @@ pub async fn migrate(
         GRANT SELECT, INSERT ON canteiro.commercial_records, canteiro.commercial_versions TO {role}; \
         GRANT UPDATE (current_version) ON canteiro.commercial_records TO {role}; \
         GRANT SELECT ON canteiro.contract_budget_bindings TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro_meta.claim_work_quality_mail(), canteiro_meta.work_quality_mail_ready(UUID,UUID,UUID), canteiro_meta.finish_work_quality_mail(UUID,UUID,UUID,TEXT,TEXT) TO {role}; \
+        GRANT SELECT ON canteiro.work_quality_delivery_attempts TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.work_quality_versions, canteiro.work_quality_operations, canteiro.work_quality_dispatches, canteiro.work_quality_answers TO {role}; \
+        GRANT UPDATE (current_version) ON canteiro.work_diaries TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.work_diaries, canteiro.work_diary_versions, canteiro.work_diary_photo_links TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.contract_global_plans, canteiro.contract_execution_schedules, canteiro.contract_execution_schedule_approvals, canteiro.contract_planning_operations TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.contract_start_orders, canteiro.contract_start_order_works TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.add_contract_budget_binding(UUID,UUID,UUID,BIGINT,UUID,UUID,BIGINT,TEXT,UUID,TEXT) TO {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON canteiro.contract_edit_leases TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.rename_contract_reference(UUID,UUID,UUID,UUID,UUID,BIGINT,TEXT,TEXT,TIMESTAMPTZ), canteiro_meta.consume_contract_notification(), canteiro_meta.consume_user_notice() TO {role}; \
