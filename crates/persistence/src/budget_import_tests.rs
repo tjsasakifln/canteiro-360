@@ -265,7 +265,7 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
         Some("55P03")
     );
     confirmation
-        .budget_release_lease(tenant, scope, actor, session, lease)
+        .budget_release_lease(tenant, scope, actor, session, lease, 1)
         .await
         .unwrap();
     confirmation.commit().await.unwrap();
@@ -616,10 +616,27 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
             .await
             .unwrap()
     );
+    // A liberação atrasada da primeira revisão não pode apagar a segunda.
     next_lease
-        .budget_release_lease(tenant, scope, actor, session, current_lease)
+        .budget_release_lease(tenant, scope, actor, session, current_lease, 1)
         .await
         .unwrap();
+    assert!(
+        next_lease
+            .budget_lease_usable(tenant, scope, actor, session, current_lease, 2)
+            .await
+            .unwrap()
+    );
+    next_lease
+        .budget_release_lease(tenant, scope, actor, session, current_lease, 2)
+        .await
+        .unwrap();
+    assert!(
+        !next_lease
+            .budget_lease_usable(tenant, scope, actor, session, current_lease, 2)
+            .await
+            .unwrap()
+    );
     next_lease.commit().await.unwrap();
 
     original.revision = 2;

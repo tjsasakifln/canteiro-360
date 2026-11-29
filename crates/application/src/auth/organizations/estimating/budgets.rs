@@ -516,8 +516,15 @@ impl AuthService {
         }
         if !approving && let Some(lease) = input.lease_key.as_deref() {
             let lease = operation_id(lease)?;
-            tx.budget_release_lease(a.tenant, scope, a.actor.id, a.actor.session, lease)
-                .await?;
+            tx.budget_release_lease(
+                a.tenant,
+                scope,
+                a.actor.id,
+                a.actor.session,
+                lease,
+                next_version,
+            )
+            .await?;
         }
         tx.org_audit(
             a.tenant,

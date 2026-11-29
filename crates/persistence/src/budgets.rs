@@ -206,17 +206,19 @@ impl AuthTransaction {
         actor: Uuid,
         session: Uuid,
         key: Uuid,
+        version: i64,
     ) -> Result<(), AuthStoreError> {
         sqlx::query(
             "DELETE FROM canteiro.budget_edit_leases
              WHERE tenant_id=$1 AND scope_id=$2 AND actor_id=$3 AND session_id=$4
-             AND lease_id=$5",
+             AND lease_id=$5 AND version=$6",
         )
         .bind(tenant)
         .bind(scope)
         .bind(actor)
         .bind(session)
         .bind(key)
+        .bind(version)
         .execute(&mut *self.tx)
         .await?;
         Ok(())
