@@ -201,11 +201,21 @@ return {width:innerWidth,scroll:document.documentElement.scrollWidth,
         assert_eq!(
             browser
                 .execute(
+                    "return document.activeElement?.matches(\"form[action='/orcamentos/conferir-csv'] select[name='locale']\");"
+                )
+                .await?,
+            true,
+            "A convenção numérica deve seguir o orçamento"
+        );
+        browser.key(TAB).await?;
+        assert_eq!(
+            browser
+                .execute(
                     "return document.activeElement?.matches(\"form[action='/orcamentos/conferir-csv'] textarea[name='csv']\");"
                 )
                 .await?,
             true,
-            "The CSV editor must follow the budget selector in keyboard order"
+            "O campo CSV deve seguir a convenção numérica"
         );
         browser.key(TAB).await?;
         assert_eq!(
@@ -232,8 +242,18 @@ return {width:innerWidth,scroll:document.documentElement.scrollWidth,
             "O identificador da fonte deve vir após o escopo, inclusive no mobile"
         );
         browser
-            .tab_to("form[action='/orcamentos/catalogos/conferir'] textarea[name='csv']")
+            .tab_to("form[action='/orcamentos/catalogos/conferir'] select[name='locale']")
             .await?;
+        browser.key(TAB).await?;
+        assert_eq!(
+            browser
+                .execute(
+                    "return document.activeElement?.matches(\"form[action='/orcamentos/catalogos/conferir'] textarea[name='csv']\");"
+                )
+                .await?,
+            true,
+            "O CSV de preços deve seguir a convenção numérica"
+        );
         browser.key(TAB).await?;
         assert_eq!(
             browser
@@ -483,13 +503,18 @@ return form.checkValidity();"#,
             .navigate(&format!("{}/orcamentos", h.app_url))
             .await?;
         let catalog = format!("recibo-e2e-{width}");
+        let (locale, price) = if width == 360 {
+            ("pt_br", "1.234,56")
+        } else {
+            ("canonical", "1234.56")
+        };
         let fill = format!(
             r#"const form=document.querySelector("form[action='/orcamentos/catalogos/conferir']");
 const values={{scope_id:{scope},catalog_id:{catalog},edition:'1',
 published_on:'2026-11-01',source_title:'Tabela de recibo',source_organization:'Fonte de ensaio',
 source_license:'Uso interno',source_locality:'SC',source_tax_regime:'regular',
-source_competence:'2021-11',reason:'Teste de publicacao por teclado',
-csv:'CANTEIRO-CUSTOS-CSV-1\ncodigo;descricao;categoria;unidade;preco\nREC-01;Servico publicado;service;m;1.234,56'}};
+source_competence:'2021-11',reason:'Teste de publicacao por teclado',locale:'{locale}',
+csv:'CANTEIRO-CUSTOS-CSV-1\ncodigo;descricao;categoria;unidade;preco\nREC-01;Servico publicado;service;m;{price}'}};
 for(const [name,value] of Object.entries(values)) form.elements.namedItem(name).value=value;
 return form.checkValidity();"#,
             scope = serde_json::to_string(&budget)?,
@@ -506,6 +531,19 @@ return form.checkValidity();"#,
                 Duration::from_secs(5),
             )
             .await?;
+        let preview = browser
+            .execute(
+                r#"const f=document.querySelector("form[action='/orcamentos/catalogos/publicar-csv']");
+return {locale:f?.elements.locale.value,text:document.body.innerText};"#,
+            )
+            .await?;
+        assert_eq!(preview["locale"], locale);
+        assert!(
+            preview["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("R$ 1234.56")
+        );
         browser
             .tab_to("form[action='/orcamentos/catalogos/publicar-csv'] button.primary-button")
             .await?;
