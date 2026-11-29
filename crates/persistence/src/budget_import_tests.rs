@@ -148,6 +148,53 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
         .unwrap();
     identity.commit().await.unwrap();
 
+    // Uma sessão inválida não pode ocupar a reserva, ainda que exista no banco.
+    let mut invalid = AuthStore::new(database.clone()).begin().await.unwrap();
+    invalid.org_set_actor(actor).await.unwrap();
+    invalid.org_set_tenant(tenant).await.unwrap();
+    for invalid_session in [revoked_session, anonymous_session, Uuid::new_v4()] {
+        assert!(
+            invalid
+                .budget_acquire_lease(tenant, scope, actor, invalid_session, Uuid::new_v4(), 1)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+    let stale_lease = Uuid::new_v4();
+    assert!(
+        invalid
+            .budget_acquire_lease(tenant, scope, actor, revoked_after_preview, stale_lease, 1)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    invalid.commit().await.unwrap();
+    // Uma sessão cuja versão de senha diverge não pode confirmar nem bloquear
+    // a edição de uma sessão válida até o fim dos dois minutos de reserva.
+    sqlx::query("UPDATE canteiro_auth.sessions SET password_version=2 WHERE id=$1")
+        .bind(revoked_after_preview)
+        .execute(&fixture.admin)
+        .await
+        .unwrap();
+    let mut stale = AuthStore::new(database.clone()).begin().await.unwrap();
+    stale.org_set_actor(actor).await.unwrap();
+    stale.org_set_tenant(tenant).await.unwrap();
+    assert!(
+        !stale
+            .budget_lease_usable(tenant, scope, actor, revoked_after_preview, stale_lease, 1)
+            .await
+            .unwrap()
+    );
+    assert!(
+        stale
+            .budget_acquire_lease(tenant, scope, actor, revoked_after_preview, stale_lease, 1)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    stale.commit().await.unwrap();
+
     // The first import has no budget_records row to serialize lease changes.
     // Confirmation must hold the lease row until the write commits or rolls back.
     let lease = Uuid::new_v4();
@@ -192,6 +239,12 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
         .await
         .unwrap();
     confirmation.commit().await.unwrap();
+    // Restabelece a sessão da fixture para o ensaio de revogação posterior.
+    sqlx::query("UPDATE canteiro_auth.sessions SET password_version=1 WHERE id=$1")
+        .bind(revoked_after_preview)
+        .execute(&fixture.admin)
+        .await
+        .unwrap();
 
     let first_json = serde_json::to_string(&parsed).unwrap();
     let revoked_batch = Uuid::new_v4();
