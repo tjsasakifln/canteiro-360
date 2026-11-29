@@ -74,14 +74,27 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
             .map(|index| BudgetLine {
                 id: format!("servico-{index:05}"),
                 variation_id: "v1".into(),
-                group: "Obra".into(),
+                group: if index % 2 == 0 {
+                    "Obra"
+                } else {
+                    "Acabamento"
+                }
+                .into(),
                 stage: "Execução".into(),
                 substage: "Serviços".into(),
                 code: format!("T-{index:05}"),
                 description: "Serviço de verificação".into(),
-                unit: MeasureUnit::SquareMetre,
+                unit: if index % 2 == 0 {
+                    MeasureUnit::SquareMetre
+                } else {
+                    MeasureUnit::CubicMetre
+                },
                 quantity: "1.00".parse().unwrap(),
-                price: "2.50".parse().unwrap(),
+                price: if index % 2 == 0 {
+                    "2.50".parse().unwrap()
+                } else {
+                    "1234.56".parse().unwrap()
+                },
                 catalog_id: None,
                 catalog_edition: None,
             })
@@ -93,6 +106,13 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
     let parsed = preview_import(&csv, NumberLocale::PtBr).unwrap();
     assert_eq!(parsed, original);
     assert_eq!(parsed.lines.len(), 10_000);
+    let summary = parsed.summarize().unwrap();
+    assert_eq!(summary.total.to_string(), "6185300.00");
+    assert_eq!(summary.groups.len(), 2);
+    assert_eq!(summary.groups[0].group, "Acabamento");
+    assert_eq!(summary.groups[0].amount.to_string(), "6172800.00");
+    assert_eq!(summary.groups[1].group, "Obra");
+    assert_eq!(summary.groups[1].amount.to_string(), "12500.00");
     let fingerprint = [17_u8; 32];
 
     // Uma sessão efetiva, e não apenas o ator, é parte da chave do lote.
@@ -1048,6 +1068,13 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
     assert_eq!(current.version, 2);
     let stored: BudgetRevision = serde_json::from_str(&current.payload).unwrap();
     assert_eq!(stored, original);
+    let summary = stored.summarize().unwrap();
+    assert_eq!(summary.total.to_string(), "6187769.12");
+    assert_eq!(summary.groups.len(), 2);
+    assert_eq!(summary.groups[0].group, "Acabamento");
+    assert_eq!(summary.groups[0].amount.to_string(), "6175269.12");
+    assert_eq!(summary.groups[1].group, "Obra");
+    assert_eq!(summary.groups[1].amount.to_string(), "12500.00");
     let historical = inspect.budget_history(tenant, scope).await.unwrap();
     assert_eq!(historical.len(), 2);
     assert_eq!(
