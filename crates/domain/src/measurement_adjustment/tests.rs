@@ -192,7 +192,10 @@ fn crossing_cycle_never_splits_by_days_and_reconciles_documented_parts() {
         &BTreeMap::new(),
     )
     .unwrap();
-    assert_eq!(pending.awaiting_allocations, [b.clone()]);
+    assert_eq!(
+        pending.awaiting_allocations.as_slice(),
+        std::slice::from_ref(&b)
+    );
     assert!(pending.lines.is_empty());
     let allocation = AllocationEvidence {
         parts: vec![
