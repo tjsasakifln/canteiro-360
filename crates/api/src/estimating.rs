@@ -422,6 +422,7 @@ struct CompositionMemoryQuery {
     code: String,
     version: Option<i64>,
     page: Option<usize>,
+    fingerprint: Option<String>,
 }
 
 async fn composition_memory_page(
@@ -453,9 +454,19 @@ async fn composition_memory_page(
         .await
     {
         Ok((record, memory)) => {
+            let fingerprint = match canteiro_application::auth::AuthService::composition_memory_fingerprint(
+                &memory,
+            ) {
+                Ok(value) => value,
+                Err(error) => return application_failure(error),
+            };
             if query
                 .version
                 .is_some_and(|version| version != record.version)
+                || query
+                    .fingerprint
+                    .as_ref()
+                    .is_some_and(|expected| expected != &fingerprint)
             {
                 let mut response = (
                     StatusCode::CONFLICT,
@@ -466,11 +477,12 @@ async fn composition_memory_page(
                 return response;
             }
             html_page(
-                canteiro_web::estimating::composition_memory_page(
+                canteiro_web::estimating::composition_memory_snapshot_page(
                     page,
                     record,
                     memory,
                     query.page.unwrap_or(1),
+                    Some(fingerprint),
                 ),
                 StatusCode::OK,
             )
