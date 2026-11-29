@@ -109,6 +109,7 @@ impl AccessRole {
                     | A::ApproveProjectScope
                     | A::ApproveTechnicalException
                     | A::AuthorizeContractStart
+                    | A::ApproveMeasurement
             ),
             Self::Finance => matches!(action, A::RecordPayment),
             Self::Supplier => matches!(action, A::RecordExecution | A::ProposeChange),
@@ -137,10 +138,11 @@ pub enum AccessAction {
     ManageTechnicalObligations,
     ApproveTechnicalException,
     AuthorizeContractStart,
+    ApproveMeasurement,
 }
 
 impl AccessAction {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::View,
         Self::EditBudget,
         Self::ReviewBudget,
@@ -159,6 +161,7 @@ impl AccessAction {
         Self::ManageTechnicalObligations,
         Self::ApproveTechnicalException,
         Self::AuthorizeContractStart,
+        Self::ApproveMeasurement,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -181,6 +184,7 @@ impl AccessAction {
             Self::ManageTechnicalObligations => "manage_technical_obligations",
             Self::ApproveTechnicalException => "approve_technical_exception",
             Self::AuthorizeContractStart => "authorize_contract_start",
+            Self::ApproveMeasurement => "approve_measurement",
         }
     }
 
@@ -204,6 +208,7 @@ impl AccessAction {
             Self::ManageTechnicalObligations => "Gerir obrigações técnicas",
             Self::ApproveTechnicalException => "Aprovar exceção técnica",
             Self::AuthorizeContractStart => "Autorizar início do contrato",
+            Self::ApproveMeasurement => "Aprovar medição definitiva",
         }
     }
 
@@ -216,6 +221,7 @@ impl AccessAction {
                 | Self::TechnicalAccept
                 | Self::ApproveProjectScope
                 | Self::ApproveTechnicalException
+                | Self::ApproveMeasurement
         )
     }
 
@@ -226,7 +232,7 @@ impl AccessAction {
             Self::EditContractRecord | Self::AuthorizeContractStart => {
                 matches!(kind, ScopeKind::Contract)
             }
-            Self::ManagePortfolio => matches!(kind, ScopeKind::Work),
+            Self::ManagePortfolio | Self::ApproveMeasurement => matches!(kind, ScopeKind::Work),
             Self::EditProject | Self::ApproveProjectScope => matches!(kind, ScopeKind::Project),
             _ => true,
         }

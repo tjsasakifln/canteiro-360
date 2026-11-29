@@ -1,4 +1,6 @@
 //! Verificação autenticada de execução e medição no navegador, com dados fictícios.
+#[path = "measurements/closing_journey.rs"]
+mod closing_journey;
 #[allow(dead_code)]
 mod support;
 

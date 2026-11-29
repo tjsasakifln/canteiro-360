@@ -35,7 +35,7 @@ fn next_key() -> String {
     Uuid::new_v4().to_string()
 }
 
-async fn inspection(
+pub(super) async fn inspection(
     f: &Fixture,
     g: &StartedFixture,
     tenant: TenantId,
@@ -133,6 +133,18 @@ async fn outside_photo(
     ctx: &ReliabilityScope,
     group: String,
 ) -> ReviewPhotoRef {
+    let past = CivilDate::from_naive_date(g.day.as_naive_date().previous_day().unwrap()).unwrap();
+    review_photo(f, g, ctx, group, (g.day, past)).await
+}
+
+pub(super) async fn review_photo(
+    f: &Fixture,
+    g: &StartedFixture,
+    ctx: &ReliabilityScope,
+    group: String,
+    dates: (CivilDate, CivilDate),
+) -> ReviewPhotoRef {
+    let (diary_day, capture) = dates;
     let content = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../domain/src/work_diary/no_gps.jpg"
@@ -161,7 +173,7 @@ async fn outside_photo(
     let document_id = EntityId::from_uuid(doc).unwrap();
     let command = |v, change| WorkDiaryCommand {
         context: ctx.clone(),
-        day: g.day,
+        day: diary_day,
         work_id: g.work,
         contract_id: g.contract,
         expected_version: v,
@@ -186,7 +198,6 @@ async fn outside_photo(
         )
         .await
         .unwrap();
-    let past = CivilDate::from_naive_date(g.day.as_naive_date().previous_day().unwrap()).unwrap();
     f.service
         .work_diary_execute(
             &g.owner.token,
@@ -200,7 +211,7 @@ async fn outside_photo(
                         place: "Setor em conferência".into(),
                         group,
                         service_id: String::new(),
-                        captured_on: past,
+                        captured_on: capture,
                     },
                 },
             ),

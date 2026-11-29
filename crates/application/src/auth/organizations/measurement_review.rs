@@ -29,7 +29,7 @@ use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
-mod evidence;
+pub(super) mod evidence;
 mod view;
 
 fn decode<T: DeserializeOwned>(raw: &str) -> Result<T, AuthError> {
@@ -586,4 +586,113 @@ impl AuthService {
             repeated: false,
         })
     }
+}
+
+pub(super) struct FinalReview {
+    pub commission: ReviewCommission,
+    pub review_version: EntityVersion,
+    pub events: Vec<canteiro_contracts::measurement_finalization::BoundReviewEvent>,
+    pub position: canteiro_domain::measurement_calculation::MeasurementResult,
+}
+
+/// Preserva a conclusão técnica da edição exata. O ato definitivo revalida
+/// escopo, vigência e o recálculo, sem promover o resultado bruto do rascunho.
+pub(super) async fn review_for_finalization(
+    tx: &mut AuthTransaction,
+    row: &StoredMeasurementVersion,
+    day: CivilDate,
+) -> Result<FinalReview, AuthError> {
+    use canteiro_contracts::measurement_finalization::BoundReviewEvent;
+    let s = ReviewScope {
+        tenant: row.tenant_id,
+        contract: row.contract_id,
+        work: row.work_id,
+    };
+    let k = ReviewKey {
+        scope: s,
+        measurement: row.id,
+        measurement_version: row.version,
+    };
+    let rows = tx.measurement_review_history(k).await?;
+    let last = rows.last().ok_or_else(|| {
+        invalid("Valide a conferência técnica da revisão atual antes de consolidar.")
+    })?;
+    if !matches!(
+        decode::<ReviewEvent>(&last.payload)?,
+        ReviewEvent::Validated { .. }
+    ) {
+        return Err(invalid(
+            "Valide a conferência técnica da revisão atual antes de consolidar.",
+        ));
+    }
+    let current_commission = tx
+        .measurement_commission(s, None)
+        .await?
+        .ok_or_else(|| invalid("Configure uma comissão válida para a conferência."))?;
+    if last.commission_version != current_commission.version {
+        return Err(invalid(
+            "A comissão mudou depois da validação técnica. Refaça a apuração e a conferência antes de consolidar.",
+        ));
+    }
+    let commission = commission_projection(current_commission)?;
+    let contract = evidence::instrument(tx, s, row.contract_version).await?;
+    let period = dates(row)?;
+    evidence::check_commission(
+        tx,
+        s,
+        &contract,
+        &commission.value,
+        (period.0, period.1, day),
+    )
+    .await?;
+    let items = items(row)?;
+    let mut state = ReviewState::default();
+    let review_version = version(last.version)?;
+    let mut events = Vec::with_capacity(rows.len());
+    for e in rows {
+        let event: ReviewEvent = decode(&e.payload)?;
+        state
+            .apply(event.clone(), &items, period.0, period.1)
+            .map_err(|_| AuthError::unavailable())?;
+        events.push(BoundReviewEvent {
+            version: version(e.version)?,
+            actor_id: actor_id(e.actor_id)?,
+            recorded_at: e.recorded_at.to_rfc3339(),
+            event,
+        });
+    }
+    let summary = state.summary(&items, period.0, period.1, Some(commission.version));
+    if state.status != ReviewStatus::Validated
+        || summary.pending != 0
+        || items.is_empty()
+        || !summary.groups_without_evidence.is_empty()
+    {
+        return Err(invalid(
+            "A conferência não cobre todos os itens e evidências exigidos.",
+        ));
+    }
+    let glosed = state
+        .evaluations
+        .iter()
+        .filter(|(_, v)| {
+            v.commission_version == commission.version && v.decision == Decision::Rejected
+        })
+        .map(|(id, _)| id.clone())
+        .collect::<BTreeSet<_>>();
+    let reread = recalculate_review(tx, row, &glosed).await?;
+    let raw = tx
+        .measurement_technical_position(s.tenant, s.contract, s.work, row.id, row.version)
+        .await?
+        .ok_or_else(record_conflict)?;
+    if decode::<canteiro_domain::measurement_calculation::MeasurementResult>(&raw)? != reread {
+        return Err(invalid(
+            "A base de cálculo mudou depois da conferência. Refaça a apuração e a validação técnica.",
+        ));
+    }
+    Ok(FinalReview {
+        commission,
+        review_version,
+        events,
+        position: reread,
+    })
 }

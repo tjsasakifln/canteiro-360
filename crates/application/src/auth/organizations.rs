@@ -1276,7 +1276,11 @@ mod execution_planning;
 mod work_diary;
 
 mod execution_pause;
+mod measurement_adjustment;
+pub(crate) mod measurement_book;
+mod measurement_finalization;
 mod measurement_records;
 mod measurement_review;
 mod measurement_workbench;
+mod pre_amendments;
 mod work_quality;

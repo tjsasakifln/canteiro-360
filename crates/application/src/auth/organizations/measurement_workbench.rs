@@ -98,14 +98,13 @@ async fn sources(
                 .await?
                 .filter(|v| v.state == "definitive")
                 .ok_or_else(AuthError::unavailable)?;
-            let calculated = former
-                .version
-                .checked_sub(1)
-                .ok_or_else(AuthError::unavailable)?;
-            let technical = tx.measurement_technical_position(
-                former.tenant_id, former.contract_id, former.work_id, former.id, calculated,
-            ).await?.ok_or_else(|| invalid("A medição anterior precisa da posição técnica exata vinculada ao reconhecimento financeiro. Confira o histórico antes de continuar."))?;
-            Some(decode(&technical)?)
+            let definitive = tx
+                .measurement_finalization(former.tenant_id, former.contract_id, former.work_id, former.id, former.version)
+                .await?
+                .ok_or_else(|| invalid("A medição anterior precisa da posição técnica vinculada ao cálculo definitivo. Confira o histórico antes de continuar."))?;
+            let snapshot: canteiro_contracts::measurement_finalization::FinalizationSnapshot =
+                decode(&definitive.payload)?;
+            Some(snapshot.position)
         }
         (None, None) => None,
         _ => return Err(AuthError::unavailable()),
@@ -323,7 +322,23 @@ impl AuthService {
             ));
         }
         let (basis, previous) = sources(&mut tx, &row).await?;
-        let saved = saved(&row)?;
+        let mut saved = saved(&row)?;
+        let definitive = row.state == "definitive";
+        if definitive {
+            let memory = tx
+                .measurement_finalization(
+                    row.tenant_id,
+                    row.contract_id,
+                    row.work_id,
+                    row.id,
+                    row.version,
+                )
+                .await?
+                .ok_or_else(AuthError::unavailable)?;
+            let consolidated: canteiro_contracts::measurement_finalization::FinalizationSnapshot =
+                decode(&memory.payload)?;
+            saved.as_mut().ok_or_else(AuthError::unavailable)?.result = consolidated.position;
+        }
         self.locked(&mut tx, token).await?;
         let now = tx.now().await?;
         staff(&a, scope, now, false)?;
@@ -339,6 +354,7 @@ impl AuthService {
             starts: date(row.starts_on)?,
             ends: date(row.ends_on)?,
             editable,
+            definitive,
             basis,
             previous,
             saved,

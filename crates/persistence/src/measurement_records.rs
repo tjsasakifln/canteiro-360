@@ -151,6 +151,23 @@ impl<'a> MeasurementVersionWrite<'a> {
         }
     }
 
+    pub fn definitive(row: &'a StoredMeasurementVersion, actor: Uuid, why: &'a str) -> Self {
+        Self {
+            action: "definitive",
+            state: "definitive",
+            ..Self::from_row(row, actor, why)
+        }
+    }
+
+    pub fn reopen(row: &'a StoredMeasurementVersion, actor: Uuid, why: &'a str) -> Self {
+        Self {
+            action: "reopen",
+            state: "draft",
+            calculation: None,
+            ..Self::from_row(row, actor, why)
+        }
+    }
+
     pub fn supersede(
         row: &'a StoredMeasurementVersion,
         actor: Uuid,

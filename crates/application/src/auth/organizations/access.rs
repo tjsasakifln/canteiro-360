@@ -600,9 +600,17 @@ impl AuthService {
                 expected_version,
                 ..
             } => {
-                proposer_action(action)?;
                 let scope_id = id(&scope_id)?;
-                data.scope(scope_id)?;
+                let scope = data.scope(scope_id)?;
+                if action == AccessAction::ApproveMeasurement {
+                    if scope.kind != rules::ScopeKind::Work || !segregate_proposer {
+                        return Err(invalid(
+                            "Defina essa aprovação na obra e mantenha a segregação de quem prepara e confere a medição.",
+                        ));
+                    }
+                } else {
+                    proposer_action(action)?;
+                }
                 rules::ApprovalRule {
                     threshold,
                     approvals_above_threshold,

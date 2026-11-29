@@ -239,7 +239,7 @@ async fn measurement_records_concurrent_independent_headers_and_zero_receipts() 
 
 #[tokio::test]
 #[ignore = "requer PostgreSQL local isolado e papéis distintos"]
-async fn measurement_records_financial_zero_and_reopen_after_successor_blocked_under_lock() {
+async fn measurement_records_blocks_zero_and_missing_technical_snapshot() {
     let f = Fixture::new(8).await;
     let started = seed_started(&f).await;
     let context = recorder(&f, &started).await;
@@ -340,59 +340,10 @@ async fn measurement_records_financial_zero_and_reopen_after_successor_blocked_u
     write.action = "definitive";
     write.state = "definitive";
     assert!(tx.measurement_append(&write).await.unwrap());
-    tx.commit().await.unwrap();
+    // A restrição diferida protege o commit, quando o serviço deve ter salvo
+    // a posição técnica e todos os seus vínculos exatos na mesma transação.
+    assert!(tx.commit().await.is_err());
 
-    let next_day =
-        CivilDate::from_naive_date(started.day.as_naive_date().next_day().unwrap()).unwrap();
-    let zero = f
-        .service
-        .measurement_execute(
-            token,
-            command(context, scope, next_day, MeasurementKind::NoProgress),
-        )
-        .await
-        .unwrap();
-    let page = f
-        .service
-        .measurement_page(
-            token,
-            MeasurementQuery {
-                work_id: Some(scope.work_id),
-                contract_id: Some(scope.contract_id),
-                measurement_id: Some(zero.id),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    let prior = page.detail.unwrap().previous_definitive.unwrap();
-    assert_eq!(
-        (prior.id, prior.version, prior.state),
-        (draft.id, 3, MeasurementState::Definitive)
-    );
-
-    let mut tx = store.begin().await.unwrap();
-    tx.org_set_actor(actor).await.unwrap();
-    tx.org_set_tenant(tenant).await.unwrap();
-    tx.measurement_chain_lock(tenant, contract, work)
-        .await
-        .unwrap();
-    let current = tx
-        .measurement_current(tenant, contract, work, id)
-        .await
-        .unwrap()
-        .unwrap();
-    let mut write = MeasurementVersionWrite::calculation(
-        &current,
-        actor,
-        "Tentar reabrir após o período sucessor.",
-        positive,
-    );
-    write.action = "reopen";
-    write.state = "draft";
-    write.calculation = None;
-    assert!(tx.measurement_append(&write).await.is_err());
-    drop(tx);
     let page = f
         .service
         .measurement_page(
@@ -406,6 +357,6 @@ async fn measurement_records_financial_zero_and_reopen_after_successor_blocked_u
         )
         .await
         .unwrap();
-    assert_eq!(page.detail.unwrap().summary.receipt.version, 3);
+    assert_eq!(page.detail.unwrap().summary.receipt.version, 1);
     f.close().await;
 }

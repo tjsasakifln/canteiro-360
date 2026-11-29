@@ -67,6 +67,13 @@ fn review_url(r: &MeasurementReceipt) -> String {
     )
 }
 
+fn measurement_step_url(path: &str, r: &MeasurementReceipt) -> String {
+    format!(
+        "{path}?obra={}&contrato={}&medicao={}&versao={}",
+        r.scope.work_id, r.scope.contract_id, r.id, r.version
+    )
+}
+
 fn regime_label(regime: ContractRegime) -> &'static str {
     match regime {
         ContractRegime::UnitPrice => "Preço unitário",
@@ -444,6 +451,13 @@ fn detail_view(
             {(!header.evidence.is_empty()).then(||view!{<h3>"Diários vinculados à revisão"</h3><ul class="record-list">{linked}</ul>})}
             {draft.then(|| view! {<p><a href=quantity_url(r)>"Abrir quantitativos da medição"</a></p>})}
             {(draft && detail.has_calculation).then(||view!{<p><a href=review_url(r)>"Abrir conferência técnica"</a></p>})}
+            {financial.then(||view!{
+                <nav class="record-actions" aria-label="Próximas etapas da medição">
+                    <a class="secondary-button" href=measurement_step_url("/privado/reajustes-medicao",r)>"Abrir reajuste desta medição"</a>
+                    <a class="secondary-button" href=measurement_step_url("/privado/medicoes/definitiva",r)>"Abrir cálculo definitivo"</a>
+                    <a class="secondary-button" href=measurement_step_url("/privado/caderno-medicao",r)>"Abrir caderno de medição"</a>
+                </nav>
+            })}
         </section>
         {(may_edit || attempted_edit).then(||header_form(data,form,context,r.scope,MeasurementKind::Financial,Some(detail),header.starts_on))}
         {may_edit.then(||retirement_forms(data,form,context,detail))}
@@ -605,6 +619,9 @@ pub fn page(data: &MeasurementPage, form: &NativeMeasurementForm) -> String {
                     <p>{contract_name.unwrap_or_default()}</p>
                     {regime.map(|regime|view!{<p>{regime}</p>})}
                     {period.map(|period|view!{<p>{period}</p>})}
+                    {data.detail.is_none().then(||view!{
+                        <p><a href=format!("/privado/reajustes-medicao?obra={}&contrato={}",scope.work_id,scope.contract_id)>"Consultar parâmetros e índices de reajuste"</a></p>
+                    })}
                     {data.detail.is_some().then(||view!{<a href=scope_url(scope)>"Voltar à sequência da obra"</a>})}
                     {(data.may_write && data.open_draft && data.detail.is_none()).then(||view!{<p>"Conclua ou retire o rascunho aberto antes de registrar outro período."</p>})}
                     {(data.may_write && !data.open_draft && data.detail.is_none() && next_day(data,true).is_none()).then(||view!{<p>"Não há outro dia elegível no prazo decorrido de execução."</p>})}

@@ -29,6 +29,12 @@ pub mod execution_planning;
 pub mod form_components;
 mod http;
 #[cfg(feature = "ssr")]
+pub mod measurement_adjustment;
+#[cfg(feature = "ssr")]
+pub mod measurement_book;
+#[cfg(feature = "ssr")]
+pub mod measurement_finalization;
+#[cfg(feature = "ssr")]
 pub mod measurement_records;
 #[cfg(feature = "ssr")]
 pub mod measurement_review;
@@ -41,6 +47,8 @@ pub mod obligations;
 mod organizations;
 mod parties;
 mod portfolio;
+#[cfg(feature = "ssr")]
+pub mod pre_amendments;
 #[cfg(feature = "ssr")]
 pub mod projects;
 mod prototype;

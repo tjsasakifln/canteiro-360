@@ -28,6 +28,7 @@ pub struct StoredCommission {
 #[derive(sqlx::FromRow)]
 pub struct StoredReviewEvent {
     pub version: i64,
+    pub actor_id: Uuid,
     pub commission_version: i64,
     pub payload: String,
     pub recorded_at: OffsetDateTime,
@@ -128,7 +129,7 @@ impl AuthTransaction {
     ) -> Result<Vec<StoredReviewEvent>, AuthStoreError> {
         let s = key.scope;
         Ok(sqlx::query_as(
-            "SELECT version,commission_version,payload::TEXT AS payload,recorded_at
+            "SELECT version,actor_id,commission_version,payload::TEXT AS payload,recorded_at
              FROM canteiro.measurement_review_events
              WHERE (tenant_id,contract_id,work_id,measurement_id,measurement_version)=($1,$2,$3,$4,$5)
              ORDER BY version",

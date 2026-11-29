@@ -75,6 +75,7 @@ pub struct WorkbenchWorkspace {
     pub starts: CivilDate,
     pub ends: CivilDate,
     pub editable: bool,
+    pub definitive: bool,
     pub basis: MeasurementBasis,
     pub previous: Option<MeasurementResult>,
     pub saved: Option<DraftCalculation>,

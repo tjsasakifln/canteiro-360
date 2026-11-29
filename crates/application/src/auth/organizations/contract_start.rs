@@ -575,6 +575,13 @@ impl AuthService {
                 let execution_state = match order.as_ref() {
                     Some(_)
                         if tx
+                            .measurement_final_contract_complete(a.tenant, scope)
+                            .await? =>
+                    {
+                        ExecutionState::Completed
+                    }
+                    Some(_)
+                        if tx
                             .execution_contract_paused_on(a.tenant, scope, day.as_naive_date())
                             .await? =>
                     {
