@@ -2170,6 +2170,22 @@ pub fn catalog_csv_published(ctx: EstimatingContext, header: CatalogHeader) -> S
     )
 }
 
+/// A transação já foi concluída; não apresente dados de uma empresa anterior
+/// quando o contexto não puder ser revalidado para montar o recibo.
+pub fn catalog_csv_published_without_context() -> String {
+    shell(
+        "Tabela de preços publicada",
+        view! {
+            <section class="record-heading">
+                <h1>"Tabela publicada"</h1>
+                <p>"A publicação foi concluída integralmente. Não foi possível confirmar o contexto de consulta do recibo."</p>
+                <p>"Não repita a publicação. Selecione novamente a empresa e consulte a edição publicada."</p>
+                <a class="primary-button" href="/orcamentos">"Voltar aos orçamentos"</a>
+            </section>
+        },
+    )
+}
+
 pub fn budget_csv_published(ctx: EstimatingContext, result: BudgetReply) -> String {
     shell(
         "Orçamento importado",
