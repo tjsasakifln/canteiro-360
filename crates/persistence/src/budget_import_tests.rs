@@ -563,17 +563,18 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
     // Uma reserva da primeira revisão não pode ser confirmada após sua gravação.
     // Reproduz uma reserva remanescente de outro comando que avançou a revisão.
     let superseded = Uuid::new_v4();
-    sqlx::query(
+    let previous_expiry: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
         "INSERT INTO canteiro.budget_edit_leases
          (tenant_id,scope_id,actor_id,session_id,lease_id,version,expires_at)
-         VALUES($1,$2,$3,$4,$5,1,clock_timestamp()+interval '2 minutes')",
+         VALUES($1,$2,$3,$4,$5,1,clock_timestamp()+interval '30 seconds')
+         RETURNING expires_at",
     )
     .bind(tenant)
     .bind(scope)
     .bind(actor)
     .bind(session)
     .bind(superseded)
-    .execute(&fixture.admin)
+    .fetch_one(&fixture.admin)
     .await
     .unwrap();
     let mut next_lease = AuthStore::new(database.clone()).begin().await.unwrap();
@@ -594,13 +595,20 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
                 .is_none()
         );
     }
-    let current_lease = Uuid::new_v4();
-    assert!(
+    // Reusar a chave em nova revisão não deve herdar o prazo da anterior.
+    let current_lease = superseded;
+    let new_expiry = next_lease
+        .budget_acquire_lease(tenant, scope, actor, session, current_lease, 2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(new_expiry > previous_expiry);
+    assert_eq!(
         next_lease
             .budget_acquire_lease(tenant, scope, actor, session, current_lease, 2)
             .await
-            .unwrap()
-            .is_some()
+            .unwrap(),
+        Some(new_expiry)
     );
     assert!(
         next_lease
