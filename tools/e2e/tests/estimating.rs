@@ -845,6 +845,10 @@ return form.checkValidity();"#,
     assert_eq!(fresh.as_str().map(str::len), Some(43));
     assert_ne!(fresh.as_str(), Some(fingerprint));
 
+    // Keep the same network and session, but let the real 120/60s context
+    // quota renew between independent journeys. Do not reset its database bucket.
+    tokio::time::sleep(Duration::from_secs(61)).await;
+
     // Stage a budget of 31 services and inspect the persisted batch, not a new upload.
     let actor = h
         .auth
@@ -1283,6 +1287,10 @@ return {batch:f.elements.batch_id.value,version:f.elements.expected_version.valu
             )
             .await?;
     }
+
+    // The import journey performs many authenticated requests in seconds.
+    // Respect the fixed 60-second window before the separate schedule journey.
+    tokio::time::sleep(Duration::from_secs(61)).await;
 
     // A longer schedule must expose its final period without truncation.
     browser
