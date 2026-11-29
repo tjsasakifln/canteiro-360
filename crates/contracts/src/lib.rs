@@ -39,4 +39,8 @@ pub mod execution_planning;
 
 pub mod work_diary;
 
+pub mod execution_pause;
+pub mod measurement_records;
+pub mod measurement_review;
+pub mod measurement_workbench;
 pub mod work_quality;

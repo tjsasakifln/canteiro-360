@@ -462,6 +462,15 @@ impl AuthService {
                 if expected_plan_version != actual {
                     return Err(record_conflict());
                 }
+                if tx
+                    .frozen_global_measurement_plan(access.tenant, scope)
+                    .await?
+                    .is_some()
+                {
+                    return Err(invalid(
+                        "A decomposição já está vinculada a uma medição. Preserve a referência e use um suplemento formal para futuras alterações.",
+                    ));
+                }
                 let proposal = GlobalPlan::prepare(
                     contract.draft().regime,
                     &groups,

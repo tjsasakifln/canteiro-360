@@ -388,6 +388,66 @@ h3 {
   color: var(--text-muted);
 }
 
+.workbench-row {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+
+.workbench-row legend {
+  padding: 0 .4rem;
+  max-inline-size: 100%;
+  font-weight: 700;
+}
+
+.workbench-row [data-measure-output] {
+  color: #193854;
+  font-variant-numeric: tabular-nums;
+}
+
+#measurement-workbench .workbench-row .record-facts {
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: .45rem .75rem;
+}
+
+.workbench-row .record-facts dd {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 801px) {
+  #measurement-workbench .workbench-row .record-facts {
+    grid-template-columns: repeat(2, minmax(0, 1.4fr) minmax(0, 1fr));
+  }
+}
+
+#measurement-workbench > .foundation-card,
+#measurement-workbench > form,
+#measurement-workbench > .record-navigation {
+  margin-block: 1rem;
+}
+
+#measurement-workbench .record-form > .record-form {
+  margin: 0;
+}
+
+.record-page:has(#measurement-sequence, form[action="/privado/medicoes"]) .section-card {
+  padding: clamp(1rem, 2vw, 1.5rem);
+}
+
+.record-page:has(#measurement-sequence, form[action="/privado/medicoes"]) > .section-card,
+.record-page:has(> .record-heading > a[href="/privado/medicoes"]) > .record-section {
+  margin-block-end: 1rem;
+}
+
+.record-page:has(> .record-heading > a[href="/privado/medicoes"]) > .record-section {
+  padding: clamp(1rem, 2vw, 1.5rem);
+  border: 1px solid var(--border);
+  border-radius: .75rem;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 600px) {
   .page-width {
     width: calc(100% - 32px);

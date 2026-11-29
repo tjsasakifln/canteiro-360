@@ -575,7 +575,13 @@ impl AuthService {
         use canteiro_domain::contracts::ExecutionState;
         let day = super::super::contract_start::today(now)?.as_naive_date();
         let execution_state = match order {
-            Some(order) if order.starts_on <= day => ExecutionState::InProgress,
+            Some(order) if order.starts_on <= day => {
+                if tx.execution_contract_paused_on(a.tenant, id, day).await? {
+                    ExecutionState::Paused
+                } else {
+                    ExecutionState::InProgress
+                }
+            }
             Some(_) => ExecutionState::Authorized,
             None => ExecutionState::NotStarted,
         };

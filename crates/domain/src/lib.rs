@@ -34,4 +34,8 @@ pub mod quotes;
 
 pub mod work_diary;
 
+pub mod execution_pause;
+pub mod measurement_calculation;
+pub mod measurement_records;
+pub mod measurement_review;
 pub mod work_quality;

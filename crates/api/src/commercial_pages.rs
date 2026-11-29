@@ -870,6 +870,8 @@ pub(crate) fn contract(
             } else if view.execution_state == canteiro_domain::contracts::ExecutionState::NotStarted
             {
                 "A execução começa somente após uma ordem de início."
+            } else if view.execution_state == canteiro_domain::contracts::ExecutionState::Paused {
+                "A obra tem paralisação de todo o contrato. Consulte os termos e a situação do reinício."
             } else {
                 "Consulte as datas e os documentos na ordem de início vinculada."
             }

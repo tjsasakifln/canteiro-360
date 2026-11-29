@@ -1274,4 +1274,8 @@ mod execution_planning;
 
 mod work_diary;
 
+mod execution_pause;
+mod measurement_records;
+mod measurement_review;
+mod measurement_workbench;
 mod work_quality;

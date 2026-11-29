@@ -571,13 +571,22 @@ impl AuthService {
                 let can_authorize = order.is_none()
                     && pending.is_empty()
                     && authorize_for(&a, scope, draft.declared_value, now).is_ok();
+                let execution_state = match order.as_ref() {
+                    Some(_)
+                        if tx
+                            .execution_contract_paused_on(a.tenant, scope, day.as_naive_date())
+                            .await? =>
+                    {
+                        ExecutionState::Paused
+                    }
+                    Some(order) => order.window.state_on(day),
+                    None => ExecutionState::NotStarted,
+                };
                 out.detail = Some(StartDetail {
                     contract_id: id,
                     contract_version: row.version,
                     label: contract_label(&contract),
-                    status: order
-                        .as_ref()
-                        .map_or(ExecutionState::NotStarted, |o| o.window.state_on(day)),
+                    status: execution_state,
                     valid_from: draft.dates.valid_from,
                     valid_to: draft.dates.valid_to,
                     original_start,

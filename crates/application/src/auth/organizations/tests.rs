@@ -1401,3 +1401,15 @@ mod execution_planning_tests;
 
 #[path = "work_quality/application_tests.rs"]
 mod work_quality_tests;
+
+#[path = "execution_pause/tests.rs"]
+mod execution_pause_tests;
+
+#[path = "measurement_workbench/tests.rs"]
+mod measurement_workbench_tests;
+
+#[path = "measurement_records/tests.rs"]
+mod measurement_records_tests;
+
+#[path = "measurement_review/tests.rs"]
+mod measurement_review_tests;

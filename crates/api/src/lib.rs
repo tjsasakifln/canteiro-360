@@ -9,8 +9,12 @@ mod contract_start;
 mod documents;
 pub mod error;
 mod estimating;
+mod execution_pause;
 mod execution_planning;
 mod forms;
+mod measurement_records;
+mod measurement_review;
+mod measurement_workbench;
 mod notifications;
 mod obligations;
 mod organizations;
@@ -58,6 +62,10 @@ pub fn router(config: &Config) -> Router {
         .merge(contract_start::routes())
         .merge(work_diary::routes())
         .merge(work_quality::routes())
+        .merge(measurement_records::routes())
+        .merge(measurement_review::routes())
+        .merge(measurement_workbench::routes(options.clone()))
+        .merge(execution_pause::routes())
         .merge(execution_planning::routes())
         .route(
             "/api/prototipo/calculos/rateio",

@@ -109,6 +109,25 @@ async fn started(
     }
 }
 
+async fn require_ordinary_entry(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    work: Uuid,
+    contract: Uuid,
+    day: CivilDate,
+) -> Result<(), AuthError> {
+    let date = day.as_naive_date();
+    if tx
+        .execution_period_blocked(tenant, contract, work, date, date)
+        .await?
+    {
+        return Err(invalid(
+            "A frente estava paralisada nesta data. Registre o que ocorreu em Paralisação e retomada, como ocorrência factual sem liberação financeira.",
+        ));
+    }
+    Ok(())
+}
+
 fn receipt(row: &StoredDiaryVersion) -> Result<WorkDiaryReceipt, AuthError> {
     Ok(WorkDiaryReceipt {
         diary_id: typed(row.diary_id)?,
@@ -367,6 +386,7 @@ impl AuthService {
             return Ok(result);
         }
         started(&mut tx, a.tenant, work, contract, command.day).await?;
+        require_ordinary_entry(&mut tx, a.tenant, work, contract, command.day).await?;
         let before = tx
             .work_diary_get(&DiaryLookup {
                 tenant: a.tenant,
@@ -513,6 +533,7 @@ impl AuthService {
             // O envio anterior pode já ter gravado o vínculo. O serviço de
             // documentos e o comando final ainda comparam suas impressões.
         } else {
+            require_ordinary_entry(&mut tx, a.tenant, work, contract, target.day).await?;
             let row = tx
                 .work_diary_get(&DiaryLookup {
                     tenant: a.tenant,
