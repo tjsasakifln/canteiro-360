@@ -141,13 +141,16 @@ impl AuthTransaction {
         key: Uuid,
         next_version: i64,
     ) -> Result<bool, AuthStoreError> {
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM canteiro.budget_edit_leases e
+        // Serialize confirmation with a competing lease acquisition, including
+        // the first revision where no budget_records row exists to lock.
+        Ok(sqlx::query_scalar::<_, bool>(
+            "SELECT true FROM canteiro.budget_edit_leases e
              JOIN canteiro_auth.sessions s ON s.id=e.session_id AND s.user_id=e.actor_id
              WHERE e.tenant_id=$1 AND e.scope_id=$2 AND e.actor_id=$3
              AND e.session_id=$4 AND e.lease_id=$5 AND e.version=$6
              AND e.expires_at>clock_timestamp()
-             AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp())",
+             AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
+             FOR UPDATE OF e",
         )
         .bind(tenant)
         .bind(scope)
@@ -155,8 +158,9 @@ impl AuthTransaction {
         .bind(session)
         .bind(key)
         .bind(next_version)
-        .fetch_one(&mut *self.tx)
-        .await?)
+        .fetch_optional(&mut *self.tx)
+        .await?
+        .unwrap_or(false))
     }
     pub async fn budget_release_lease(
         &mut self,
