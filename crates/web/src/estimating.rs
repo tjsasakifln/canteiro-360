@@ -1116,6 +1116,16 @@ pub fn composition_memory_page(
     memory: CostMemory,
     requested_page: usize,
 ) -> String {
+    composition_memory_snapshot_page(ctx, record, memory, requested_page, None)
+}
+
+pub fn composition_memory_snapshot_page(
+    ctx: EstimatingContext,
+    record: CompositionRecord,
+    memory: CostMemory,
+    requested_page: usize,
+    fingerprint: Option<String>,
+) -> String {
     use canteiro_domain::{
         catalogs::CostCategory,
         compositions::{ComponentSource, CostMode},
@@ -1150,6 +1160,9 @@ pub fn composition_memory_page(
                 <input type="hidden" name="scope_id" value=record.scope_id.clone()/>
                 <input type="hidden" name="code" value=record.code.clone()/>
                 <input type="hidden" name="version" value=record.version.to_string()/>
+                {fingerprint.as_ref().map(|value| view! {
+                    <input type="hidden" name="fingerprint" value=value.clone()/>
+                })}
                 <label class="record-field">
                     <span>"Página da memória"</span>
                     <select name="page">
