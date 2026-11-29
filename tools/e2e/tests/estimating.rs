@@ -796,7 +796,9 @@ return form.checkValidity();"#,
     assert_eq!(dependent.version, 1);
     assert_eq!(changed_memory.direct_cost.to_string(), "13.500000");
     browser
-        .navigate(&format!("{memory_url}&version=1&page=1&fingerprint={fingerprint}"))
+        .navigate(&format!(
+            "{memory_url}&version=1&page=1&fingerprint={fingerprint}"
+        ))
         .await?;
     browser
         .wait(
