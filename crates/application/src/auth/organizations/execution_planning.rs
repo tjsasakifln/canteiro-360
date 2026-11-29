@@ -20,9 +20,9 @@ use canteiro_persistence::{
         ExecutionScheduleWrite, PlanningWrite, StoredExecutionSchedule, StoredGlobalPlan,
     },
 };
-use chrono::NaiveDate;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
+use time::Date;
 
 #[derive(Deserialize)]
 struct InstrumentPayload {
@@ -47,11 +47,11 @@ fn planning_error(error: PlanningError) -> AuthError {
     invalid(error.to_string())
 }
 
-fn date(value: NaiveDate) -> Result<CivilDate, AuthError> {
+fn date(value: Date) -> Result<CivilDate, AuthError> {
     CivilDate::from_naive_date(value).map_err(|_| AuthError::unavailable())
 }
 
-fn readable(access: &RecordAccess, scope: Uuid, now: DateTime<Utc>) -> bool {
+fn readable(access: &RecordAccess, scope: Uuid, now: OffsetDateTime) -> bool {
     let grants = access.snapshot.commercial_rights();
     access.permits(scope, AccessAction::View, now)
         && grants.iter().any(|g| {
@@ -101,7 +101,7 @@ fn work_scopes(contract: &Contract) -> Vec<Uuid> {
 fn require_works(
     access: &RecordAccess,
     works: &[Uuid],
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), AuthError> {
     for &work in works {
         if !access
@@ -311,9 +311,7 @@ impl AuthService {
                     .execution_schedule_revisions(access.tenant, scope)
                     .await?;
                 detail.latest_schedule_version = history.first().map(|r| r.version);
-                let today = now
-                    .with_timezone(&chrono_tz::America::Sao_Paulo)
-                    .date_naive();
+                let today = super::contract_start::today(now)?.as_naive_date();
                 detail.effective_schedule_version = tx
                     .execution_schedule_approved(access.tenant, scope, today)
                     .await?
@@ -462,6 +460,15 @@ impl AuthService {
                 if expected_plan_version != actual {
                     return Err(record_conflict());
                 }
+                if tx
+                    .frozen_global_measurement_plan(access.tenant, scope)
+                    .await?
+                    .is_some()
+                {
+                    return Err(invalid(
+                        "A decomposição já está vinculada a uma medição. Preserve a referência e use um suplemento formal para futuras alterações.",
+                    ));
+                }
                 let proposal = GlobalPlan::prepare(
                     contract.draft().regime,
                     &groups,
@@ -525,7 +532,7 @@ impl AuthService {
                         let latest = latest
                             .filter(|r| r.version == expected_schedule_version)
                             .ok_or_else(record_conflict)?;
-                        let horizon = NaiveDate::from_ymd_opt(9999, 12, 31).expect("constant");
+                        let horizon = time::macros::date!(9999 - 12 - 31);
                         let approved = tx.execution_schedule_approved(access.tenant, scope, horizon).await?
                             .ok_or_else(|| invalid("Aprove o cronograma original antes de propor uma reprogramação."))?;
                         let verified_document = if let Some(memo) = &schedule.extension {

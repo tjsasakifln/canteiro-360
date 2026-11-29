@@ -1,6 +1,6 @@
 //! Diário e fotos originais. Consultas trazem apenas a obra e revisão pedidas.
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::{DateTime, NaiveDate, Utc};
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 const PAGE_SIZE: i64 = 51;
@@ -10,7 +10,7 @@ pub struct StoredDiaryVersion {
     pub diary_id: Uuid,
     pub work_id: Uuid,
     pub contract_id: Uuid,
-    pub record_day: NaiveDate,
+    pub record_day: Date,
     pub version: i64,
     pub state: String,
     pub actor_id: Uuid,
@@ -24,7 +24,7 @@ pub struct StoredDiarySummary {
     pub diary_id: Uuid,
     pub work_id: Uuid,
     pub contract_id: Uuid,
-    pub record_day: NaiveDate,
+    pub record_day: Date,
     pub version: i64,
     pub state: String,
 }
@@ -36,7 +36,7 @@ pub struct StoredDiaryHistory {
     pub action: String,
     pub reason: String,
     pub actor_id: Uuid,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: OffsetDateTime,
 }
 
 pub struct DiaryWrite<'a> {
@@ -44,7 +44,7 @@ pub struct DiaryWrite<'a> {
     pub work: Uuid,
     pub contract: Uuid,
     pub diary: Uuid,
-    pub day: NaiveDate,
+    pub day: Date,
     pub expected: i64,
     pub actor: Uuid,
     pub operation_key: Uuid,
@@ -60,15 +60,15 @@ pub struct DiaryFilter<'a> {
     pub work: Uuid,
     pub contracts: &'a [Uuid],
     pub include_drafts: bool,
-    pub from: Option<NaiveDate>,
-    pub to: Option<NaiveDate>,
-    pub before: Option<NaiveDate>,
+    pub from: Option<Date>,
+    pub to: Option<Date>,
+    pub before: Option<Date>,
 }
 
 pub struct DiaryLookup<'a> {
     pub tenant: Uuid,
     pub work: Uuid,
-    pub day: NaiveDate,
+    pub day: Date,
     pub contracts: &'a [Uuid],
     pub include_drafts: bool,
     pub version: Option<i64>,
@@ -116,7 +116,7 @@ impl AuthTransaction {
         &mut self,
         tenant: Uuid,
         work: Uuid,
-    ) -> Result<Vec<(Uuid, NaiveDate)>, AuthStoreError> {
+    ) -> Result<Vec<(Uuid, Date)>, AuthStoreError> {
         Ok(sqlx::query_as(
             "SELECT o.contract_id,o.starts_on
              FROM canteiro.contract_start_order_works s

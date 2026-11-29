@@ -15,9 +15,9 @@ use canteiro_persistence::{
     commercial::CommercialKind,
     work_diary::{DiaryFilter, DiaryLookup, DiaryWrite, StoredDiaryVersion},
 };
-use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
+use time::Date;
 
 const LIST_SIZE: usize = 50;
 
@@ -28,7 +28,7 @@ fn typed<T: FromStr>(value: Uuid) -> Result<T, AuthError> {
         .map_err(|_| AuthError::unavailable())
 }
 
-fn civil(value: NaiveDate) -> Result<CivilDate, AuthError> {
+fn civil(value: Date) -> Result<CivilDate, AuthError> {
     CivilDate::from_naive_date(value).map_err(|_| AuthError::unavailable())
 }
 
@@ -52,7 +52,7 @@ fn deserialize<T: serde::de::DeserializeOwned>(value: &str) -> Result<T, AuthErr
     serde_json::from_str(value).map_err(|_| AuthError::unavailable())
 }
 
-fn drafting(a: &RecordAccess, work: Uuid, now: DateTime<Utc>) -> bool {
+fn drafting(a: &RecordAccess, work: Uuid, now: OffsetDateTime) -> bool {
     a.permits(work, AccessAction::RecordExecution, now)
         || a.permits(work, AccessAction::TechnicalAccept, now)
 }
@@ -61,7 +61,7 @@ fn work_access(
     a: &RecordAccess,
     work: Uuid,
     action: AccessAction,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), AuthError> {
     if !a
         .snapshot
@@ -74,11 +74,7 @@ fn work_access(
     a.require(work, action, now)
 }
 
-fn scoped_contracts(
-    a: &RecordAccess,
-    started: &[(Uuid, NaiveDate)],
-    now: DateTime<Utc>,
-) -> Vec<Uuid> {
+fn scoped_contracts(a: &RecordAccess, started: &[(Uuid, Date)], now: OffsetDateTime) -> Vec<Uuid> {
     started
         .iter()
         .filter_map(|(contract, _)| {
@@ -109,6 +105,25 @@ async fn started(
     }
 }
 
+async fn require_ordinary_entry(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    work: Uuid,
+    contract: Uuid,
+    day: CivilDate,
+) -> Result<(), AuthError> {
+    let date = day.as_naive_date();
+    if tx
+        .execution_period_blocked(tenant, contract, work, date, date)
+        .await?
+    {
+        return Err(invalid(
+            "A frente estava paralisada nesta data. Registre o que ocorreu em Paralisação e retomada, como ocorrência factual sem liberação financeira.",
+        ));
+    }
+    Ok(())
+}
+
 fn receipt(row: &StoredDiaryVersion) -> Result<WorkDiaryReceipt, AuthError> {
     Ok(WorkDiaryReceipt {
         diary_id: typed(row.diary_id)?,
@@ -119,12 +134,8 @@ fn receipt(row: &StoredDiaryVersion) -> Result<WorkDiaryReceipt, AuthError> {
     })
 }
 
-fn require_day(day: CivilDate, now: DateTime<Utc>) -> Result<(), AuthError> {
-    if day.as_naive_date()
-        > now
-            .with_timezone(&chrono_tz::America::Sao_Paulo)
-            .date_naive()
-    {
+fn require_day(day: CivilDate, now: OffsetDateTime) -> Result<(), AuthError> {
+    if day > super::contract_start::today(now)? {
         return Err(invalid("Use a data civil de um fato que já ocorreu."));
     }
     Ok(())
@@ -367,6 +378,7 @@ impl AuthService {
             return Ok(result);
         }
         started(&mut tx, a.tenant, work, contract, command.day).await?;
+        require_ordinary_entry(&mut tx, a.tenant, work, contract, command.day).await?;
         let before = tx
             .work_diary_get(&DiaryLookup {
                 tenant: a.tenant,
@@ -513,6 +525,7 @@ impl AuthService {
             // O envio anterior pode já ter gravado o vínculo. O serviço de
             // documentos e o comando final ainda comparam suas impressões.
         } else {
+            require_ordinary_entry(&mut tx, a.tenant, work, contract, target.day).await?;
             let row = tx
                 .work_diary_get(&DiaryLookup {
                     tenant: a.tenant,

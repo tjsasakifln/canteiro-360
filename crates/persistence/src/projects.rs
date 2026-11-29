@@ -1,5 +1,5 @@
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::{DateTime, NaiveDate, Utc};
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 #[derive(Clone, sqlx::FromRow)]
@@ -11,7 +11,7 @@ pub struct StoredProjectVersion {
     pub operation_key: Uuid,
     pub fingerprint: Vec<u8>,
     pub reason: String,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: OffsetDateTime,
 }
 pub struct ProjectWrite<'a> {
     pub tenant: Uuid,
@@ -34,11 +34,11 @@ pub struct ProfessionalReference {
     pub council: String,
     pub registration: String,
     pub uf: String,
-    pub valid_from: Option<NaiveDate>,
-    pub valid_until: Option<NaiveDate>,
+    pub valid_from: Option<Date>,
+    pub valid_until: Option<Date>,
 }
 impl ProfessionalReference {
-    pub fn effective_on(&self, on: NaiveDate) -> bool {
+    pub fn effective_on(&self, on: Date) -> bool {
         self.professional
             && self.active
             && !self.council.trim().is_empty()

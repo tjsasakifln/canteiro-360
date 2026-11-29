@@ -28,7 +28,7 @@ fn require_budget(
     access: &RecordAccess,
     scope: Uuid,
     action: AccessAction,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), AuthError> {
     if !access
         .snapshot
@@ -103,7 +103,11 @@ fn catalog_header(row: StoredCatalogHeader) -> CatalogHeader {
             license: row.license,
             locality: row.locality,
             tax_regime: row.tax_regime,
-            competence: row.competence.format("%Y-%m").to_string(),
+            competence: format!(
+                "{:04}-{:02}",
+                row.competence.year(),
+                row.competence.month() as u8
+            ),
         },
     }
 }

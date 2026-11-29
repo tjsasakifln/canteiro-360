@@ -1,7 +1,7 @@
 //! Verificações independentes da aplicação: papel SQL real, RLS e concorrência.
 use super::*;
 use crate::auth::AuthStore;
-use chrono::{Duration as ChronoDuration, Utc};
+use time::{OffsetDateTime, SignedDuration};
 
 async fn seed_user(fixture: &Fixture, label: &str) -> Uuid {
     let id = Uuid::new_v4();
@@ -247,7 +247,7 @@ async fn organization_invites_and_requests_are_versioned_one_use_and_revocable()
         "guest@example.invalid",
         "member",
         &[20; 32],
-        Utc::now() + ChronoDuration::days(1),
+        OffsetDateTime::now_utc() + SignedDuration::days(1),
         None,
         person,
     )
@@ -283,7 +283,7 @@ async fn organization_invites_and_requests_are_versioned_one_use_and_revocable()
         "guest@example.invalid",
         "member",
         &[21; 32],
-        Utc::now() + ChronoDuration::days(1),
+        OffsetDateTime::now_utc() + SignedDuration::days(1),
         None,
         person,
     )
@@ -305,8 +305,8 @@ async fn organization_invites_and_requests_are_versioned_one_use_and_revocable()
         "other@example.invalid",
         "member",
         &[22; 32],
-        Utc::now() + ChronoDuration::days(1),
-        Some(Utc::now() - ChronoDuration::seconds(1)),
+        OffsetDateTime::now_utc() + SignedDuration::days(1),
+        Some(OffsetDateTime::now_utc() - SignedDuration::seconds(1)),
         person,
     )
     .await

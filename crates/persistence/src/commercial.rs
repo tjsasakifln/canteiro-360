@@ -1,7 +1,7 @@
 //! Revisões comerciais do servidor, com autoria e vínculo econômico imutáveis.
 //! A autorização contextual e a projeção de dados privados são aplicadas pelo serviço.
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -30,7 +30,7 @@ pub struct StoredCommercialVersion {
     pub reason: String,
     pub action: String,
     pub payload: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
 }
 
 /// Listagens nunca devolvem propostas, documentos ou o conteúdo da revisão.
@@ -42,7 +42,7 @@ pub struct StoredCommercialSummary {
     pub action: String,
     pub contract_year: Option<i32>,
     pub contract_sequence: Option<i64>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
 }
 
 #[derive(sqlx::FromRow)]

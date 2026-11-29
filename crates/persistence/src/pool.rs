@@ -141,6 +141,13 @@ async fn validate_runtime(
          AND NOT has_table_privilege(current_user,'canteiro_meta.work_quality_mail_queue','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') \
          AND NOT has_any_column_privilege(current_user,'canteiro_meta.work_quality_mail_queue','SELECT,INSERT,UPDATE,REFERENCES') \
          AND NOT has_function_privilege(current_user,'canteiro_meta.enqueue_work_quality_mail()','EXECUTE') \
+         AND NOT EXISTS (SELECT 1 FROM pg_class WHERE oid IN ('canteiro.execution_pause_events'::regclass,'canteiro.execution_pause_facts'::regclass, \
+                       'canteiro.measurement_versions'::regclass,'canteiro.measurement_diary_refs'::regclass, \
+                       'canteiro.measurement_operations'::regclass,'canteiro.measurement_dependents'::regclass, \
+                       'canteiro.measurement_commission_versions'::regclass,'canteiro.measurement_review_events'::regclass, \
+                       'canteiro.measurement_technical_positions'::regclass) \
+                       AND (has_table_privilege(current_user,oid,'UPDATE,DELETE,TRUNCATE') OR has_any_column_privilege(current_user,oid,'UPDATE'))) \
+         AND NOT has_any_column_privilege(current_user,'canteiro.measurement_dependents','INSERT') \
          AND NOT has_any_column_privilege(current_user, 'canteiro.access_scopes', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.access_grants', 'user_id', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.access_grants', 'scope_id', 'UPDATE') \

@@ -18,7 +18,7 @@ pub(super) struct RecordAccess {
     pub context: ReliabilityScope,
     pub organization_name: String,
     pub administrator: bool,
-    pub member_until: Option<DateTime<Utc>>,
+    pub member_until: Option<OffsetDateTime>,
 }
 pub(super) fn record_denied() -> AuthError {
     AuthError::new(
@@ -81,7 +81,7 @@ fn project_error(e: ProjectError) -> AuthError {
     })
 }
 impl RecordAccess {
-    pub fn permits(&self, scope: Uuid, action: AccessAction, now: DateTime<Utc>) -> bool {
+    pub fn permits(&self, scope: Uuid, action: AccessAction, now: OffsetDateTime) -> bool {
         self.member_until.is_none_or(|end| end > now)
             && self
                 .snapshot
@@ -91,7 +91,7 @@ impl RecordAccess {
         &self,
         scope: Uuid,
         action: AccessAction,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> Result<(), AuthError> {
         if !self.permits(scope, AccessAction::View, now) || !self.permits(scope, action, now) {
             Err(record_denied())
@@ -497,7 +497,7 @@ pub(super) fn choices(rows: Vec<(Uuid, String)>) -> Vec<RecordChoice> {
 fn project_view(
     row: StoredProjectVersion,
     a: &RecordAccess,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<ProjectRecord, AuthError> {
     Ok(ProjectRecord {
         id: row.project_id.to_string(),

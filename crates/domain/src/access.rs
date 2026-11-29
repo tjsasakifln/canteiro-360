@@ -4,9 +4,9 @@
 //! atuais dentro da mesma transação da operação. Participar de uma organização
 //! não é uma concessão e não autoriza nenhum dos atos definidos aqui.
 use crate::decimal::Money;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -422,8 +422,10 @@ pub struct AccessGrant {
     pub scope: AccessScope,
     pub role: AccessRole,
     pub actions: Vec<AccessAction>,
-    pub valid_from: DateTime<Utc>,
-    pub valid_until: Option<DateTime<Utc>>,
+    #[serde(with = "crate::temporal::serde_utc")]
+    pub valid_from: OffsetDateTime,
+    #[serde(default, with = "crate::temporal::serde_utc::option")]
+    pub valid_until: Option<OffsetDateTime>,
     pub max_amount: Money,
     pub revoked: bool,
     pub source_grant_id: Option<Uuid>,
@@ -459,7 +461,7 @@ pub fn validate_grant(grant: &AccessGrant) -> Result<(), AccessError> {
     Ok(())
 }
 
-fn effective(grant: &AccessGrant, at: DateTime<Utc>) -> Result<(), AccessError> {
+fn effective(grant: &AccessGrant, at: OffsetDateTime) -> Result<(), AccessError> {
     if grant.revoked {
         return Err(AccessError::Revoked);
     }
@@ -476,7 +478,7 @@ fn effective(grant: &AccessGrant, at: DateTime<Utc>) -> Result<(), AccessError> 
 pub fn validate_delegation(
     delegated: &AccessGrant,
     source: &AccessGrant,
-    at: DateTime<Utc>,
+    at: OffsetDateTime,
 ) -> Result<(), AccessError> {
     validate_grant(delegated)?;
     validate_grant(source)?;
@@ -520,7 +522,7 @@ pub struct PermissionRequest {
     pub scope: AccessScope,
     pub action: AccessAction,
     pub amount: Money,
-    pub at: DateTime<Utc>,
+    pub at: OffsetDateTime,
 }
 
 /// Resultado efêmero de uma decisão, sem desserialização de entradas externas.
@@ -619,7 +621,7 @@ pub fn authorize_approval(
     grant: &AccessGrant,
     source: Option<&AccessGrant>,
     actor_id: Uuid,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<AuthorizedAccess, AccessError> {
     context.validate()?;
     let permitted = authorize(
@@ -667,7 +669,7 @@ pub fn approval_quorum(
     context: &ApprovalContext,
     approvals: &[RecordedApproval],
     grants: &[AccessGrant],
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<ApprovalQuorum, AccessError> {
     context.validate()?;
     let required = context.rule.required_approvals(context.impact)?;

@@ -3,11 +3,12 @@ use canteiro_domain::access::{
     AccessAction as A, AccessError, AccessGrant, AccessRole as R, AccessScope, PermissionRequest,
     ScopeKind as K, authorize, validate_grant,
 };
-use chrono::{DateTime, Utc};
+use canteiro_domain::temporal::parse_rfc3339;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
-fn now() -> DateTime<Utc> {
-    "2026-11-19T12:00:00Z".parse().unwrap()
+fn now() -> OffsetDateTime {
+    parse_rfc3339("2026-11-19T12:00:00Z").unwrap()
 }
 
 fn grant(kind: K, action: A) -> AccessGrant {
@@ -22,7 +23,7 @@ fn grant(kind: K, action: A) -> AccessGrant {
         role: R::Manager,
         actions: vec![A::View, action],
         max_amount: "0".parse().unwrap(),
-        valid_from: "2026-01-01T00:00:00Z".parse().unwrap(),
+        valid_from: parse_rfc3339("2026-01-01T00:00:00Z").unwrap(),
         valid_until: None,
         revoked: false,
         source_grant_id: None,

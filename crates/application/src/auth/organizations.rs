@@ -3,11 +3,12 @@
 use super::{AuthError, AuthErrorKind, AuthService, crypto};
 use crate::organization_resources::{ResourceBoundary, ResourceKind};
 use canteiro_contracts::organizations::*;
+use canteiro_domain::temporal::{Rfc3339Text as _, parse_utc_rfc3339};
 use canteiro_persistence::{
     auth::AuthTransaction,
     organizations::{StoredInvite, StoredMember, StoredOrganization},
 };
-use chrono::{DateTime, Duration, Utc};
+use time::{OffsetDateTime, SignedDuration};
 use uuid::Uuid;
 mod access;
 mod commercial;
@@ -106,8 +107,8 @@ fn name(value: &str) -> Result<String, AuthError> {
 fn deadline(
     value: Option<&str>,
     member_role: OrganizationRole,
-    now: DateTime<Utc>,
-) -> Result<Option<DateTime<Utc>>, AuthError> {
+    now: OffsetDateTime,
+) -> Result<Option<OffsetDateTime>, AuthError> {
     if member_role == OrganizationRole::Administrator && value.is_some() {
         return Err(invalid(
             "Administradores não têm expiração automática. Transfira a administração antes de encerrar o vínculo.",
@@ -115,9 +116,9 @@ fn deadline(
     }
     value
         .map(|v| {
-            let date = DateTime::parse_from_rfc3339(v)
-                .map_err(|_| invalid("Informe uma data de validade com horário e fuso válidos."))?
-                .with_timezone(&Utc);
+            let date = parse_utc_rfc3339(v).ok_or_else(|| {
+                invalid("Informe uma data de validade com horário e fuso válidos.")
+            })?;
             if date <= now {
                 return Err(invalid("A validade do vínculo deve terminar no futuro."));
             }
@@ -392,7 +393,7 @@ impl AuthService {
                     &email,
                     invited_role.as_str(),
                     &crypto::hash("organization-invitation", &invite),
-                    now + Duration::hours(i64::from(valid_for_hours)),
+                    now + SignedDuration::hours(i64::from(valid_for_hours)),
                     valid_until,
                     actor.id,
                 )
@@ -1274,4 +1275,8 @@ mod execution_planning;
 
 mod work_diary;
 
+mod execution_pause;
+mod measurement_records;
+mod measurement_review;
+mod measurement_workbench;
 mod work_quality;

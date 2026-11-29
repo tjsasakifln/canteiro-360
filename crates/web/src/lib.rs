@@ -23,9 +23,17 @@ mod documents;
 #[cfg(feature = "ssr")]
 pub mod estimating;
 #[cfg(feature = "ssr")]
+pub mod execution_pause;
+#[cfg(feature = "ssr")]
 pub mod execution_planning;
 pub mod form_components;
 mod http;
+#[cfg(feature = "ssr")]
+pub mod measurement_records;
+#[cfg(feature = "ssr")]
+pub mod measurement_review;
+#[cfg(any(feature = "ssr", feature = "hydrate"))]
+pub mod measurement_workbench;
 #[cfg(feature = "ssr")]
 pub mod notifications;
 #[cfg(feature = "ssr")]
@@ -234,5 +242,7 @@ fn NotFoundPage() -> impl IntoView {
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn hydrate() {
     console_error_panic_hook::set_once();
-    leptos::mount::hydrate_body(App);
+    if !measurement_workbench::activate() {
+        leptos::mount::hydrate_body(App);
+    }
 }

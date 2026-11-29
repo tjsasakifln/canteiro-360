@@ -40,7 +40,7 @@ fn rule_error(error: ObligationError) -> AuthError {
 fn view(
     row: StoredObligationVersion,
     a: &RecordAccess,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<ObligationRecord, AuthError> {
     Ok(ObligationRecord {
         id: row.obligation_id.to_string(),
@@ -67,10 +67,7 @@ impl AuthService {
             csrf: self.csrf(token),
             context: None,
             organization_name: String::new(),
-            today: now
-                .with_timezone(&chrono_tz::America::Sao_Paulo)
-                .date_naive()
-                .to_string(),
+            today: super::contract_start::today(now)?.to_string(),
             scopes: vec![],
             obligations: vec![],
             professionals: vec![],

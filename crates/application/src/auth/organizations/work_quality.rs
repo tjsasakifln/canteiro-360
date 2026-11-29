@@ -42,7 +42,7 @@ fn matches_role(
     scope: Uuid,
     roles: &[AccessRole],
     action: AccessAction,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> bool {
     let rights = snapshot.commercial_rights();
     rights.iter().any(|g| {
@@ -65,7 +65,7 @@ fn matches_role(
     })
 }
 
-fn can_staff(a: &RecordAccess, s: WorkQualityScope, now: DateTime<Utc>) -> bool {
+fn can_staff(a: &RecordAccess, s: WorkQualityScope, now: OffsetDateTime) -> bool {
     a.permits(s.work, AccessAction::View, now)
         && a.permits(s.contract, AccessAction::View, now)
         && (matches_role(
@@ -85,7 +85,7 @@ fn can_staff(a: &RecordAccess, s: WorkQualityScope, now: DateTime<Utc>) -> bool 
         ))
 }
 
-fn can_record(snapshot: &Snapshot, actor: Uuid, s: WorkQualityScope, now: DateTime<Utc>) -> bool {
+fn can_record(snapshot: &Snapshot, actor: Uuid, s: WorkQualityScope, now: OffsetDateTime) -> bool {
     matches_role(
         snapshot,
         actor,
@@ -97,7 +97,7 @@ fn can_record(snapshot: &Snapshot, actor: Uuid, s: WorkQualityScope, now: DateTi
         && snapshot.permits(actor, s.contract, AccessAction::View, zero(), now)
 }
 
-fn can_send(snapshot: &Snapshot, actor: Uuid, s: WorkQualityScope, now: DateTime<Utc>) -> bool {
+fn can_send(snapshot: &Snapshot, actor: Uuid, s: WorkQualityScope, now: OffsetDateTime) -> bool {
     matches_role(
         snapshot,
         actor,
@@ -109,7 +109,7 @@ fn can_send(snapshot: &Snapshot, actor: Uuid, s: WorkQualityScope, now: DateTime
         && snapshot.permits(actor, s.contract, AccessAction::View, zero(), now)
 }
 
-fn can_accept(a: &RecordAccess, s: WorkQualityScope, now: DateTime<Utc>) -> bool {
+fn can_accept(a: &RecordAccess, s: WorkQualityScope, now: OffsetDateTime) -> bool {
     a.actor.mfa
         && a.permits(s.work, AccessAction::TechnicalAccept, now)
         && matches_role(
@@ -126,7 +126,7 @@ fn supplier_permitted(
     a: &RecordAccess,
     s: WorkQualityScope,
     action: AccessAction,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> bool {
     a.permits(s.work, AccessAction::View, now)
         && matches_role(&a.snapshot, a.actor.id, s.work, SUPPLIER, action, now)
@@ -261,7 +261,7 @@ fn require_command(
     a: &RecordAccess,
     s: WorkQualityScope,
     change: &QualityChange,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), AuthError> {
     let allowed = if matches!(change, QualityChange::Reply { .. }) {
         supplier_permitted(a, s, AccessAction::RecordExecution, now)
@@ -295,10 +295,7 @@ async fn validate_saved_draft(
 ) -> Result<(), AuthError> {
     let draft = &record.draft;
     if draft.occurred_on.as_naive_date()
-        > tx.now()
-            .await?
-            .with_timezone(&chrono_tz::America::Sao_Paulo)
-            .date_naive()
+        > super::contract_start::today(tx.now().await?)?.as_naive_date()
     {
         return Err(invalid(
             "A data do fato não pode estar no futuro. Corrija a data e mantenha as demais informações.",

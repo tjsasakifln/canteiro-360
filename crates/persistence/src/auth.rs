@@ -1,8 +1,8 @@
 //! Persistência de identidades globais. Tipos internos nunca são serializáveis.
 //! A autorização e a política criptográfica vivem em application::auth.
 use crate::Database;
-use chrono::{DateTime, Utc};
 use sqlx::{Postgres, Transaction};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
@@ -28,7 +28,7 @@ pub struct StoredUser {
     pub privileged: bool,
     pub mfa_secret: Option<Vec<u8>>,
     pub mfa_pending: Option<Vec<u8>>,
-    pub mfa_pending_until: Option<DateTime<Utc>>,
+    pub mfa_pending_until: Option<OffsetDateTime>,
     pub mfa_pending_session: Option<Uuid>,
     pub mfa_last_step: i64,
 }
@@ -39,8 +39,8 @@ pub struct StoredSession {
     pub password_version: Option<i64>,
     pub stage: String,
     pub mfa_verified: bool,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
 }
 #[derive(sqlx::FromRow)]
 pub struct StoredToken {
@@ -52,7 +52,7 @@ pub struct StoredMail {
     pub id: Uuid,
     pub payload: Vec<u8>,
     pub lease_id: Uuid,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: OffsetDateTime,
 }
 pub struct AuthTransaction {
     pub(crate) tx: Transaction<'static, Postgres>,
@@ -144,7 +144,7 @@ impl AuthStore {
 }
 
 impl AuthTransaction {
-    pub async fn now(&mut self) -> Result<DateTime<Utc>, AuthStoreError> {
+    pub async fn now(&mut self) -> Result<OffsetDateTime, AuthStoreError> {
         Ok(sqlx::query_scalar("SELECT clock_timestamp()")
             .fetch_one(&mut *self.tx)
             .await?)

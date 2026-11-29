@@ -39,7 +39,7 @@ Os testes ignorados de persistência e aplicação exigem `CANTEIRO_TEST_DATABAS
 
 ```sh
 cargo build --locked -p canteiro-api -p canteiro-jobs -p canteiro-persistence --release
-cargo build --locked -p canteiro-web --no-default-features --features hydrate --target wasm32-unknown-unknown --profile wasm-release
+cargo rustc --locked -p canteiro-web --lib --crate-type cdylib --no-default-features --features hydrate --target wasm32-unknown-unknown --profile wasm-release
 ```
 
 Em seguida, produz a interoperabilidade com `wasm-bindgen`, copia o CSS, gera os arquivos Brotli, renderiza a rota inicial pelo próprio serviço HTTP e mede o conjunto resultante. Não exporte `LEPTOS_OUTPUT_NAME`: o processo de compilação remove essa variável, pois ela muda a convenção de nome do WASM dentro do Leptos. O nome em execução é configurado por `LeptosOptions`.

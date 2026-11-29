@@ -124,15 +124,10 @@ async fn work_quality_closes_only_with_evidence_and_preserves_warning_delivery_a
     let tech_ctx = selection(&f, &tech).await;
     let supplier_ctx = selection(&f, &g.supplier).await;
     let other_ctx = selection(&f, &other).await;
-    let day: CivilDate = Utc::now()
-        .with_timezone(&chrono_tz::America::Sao_Paulo)
-        .date_naive()
-        .to_string()
-        .parse()
-        .unwrap();
+    let day = crate::auth::organizations::contract_start::today(OffsetDateTime::now_utc()).unwrap();
     let future: CivilDate = day
         .as_naive_date()
-        .succ_opt()
+        .next_day()
         .unwrap()
         .to_string()
         .parse()

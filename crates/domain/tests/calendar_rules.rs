@@ -532,4 +532,17 @@ fn local_datetime_parser_rejects_implicit_precision_loss_and_ambiguous_forms() {
     );
     let late: UtcInstant = "9999-12-31T23:59:59Z".parse().unwrap();
     assert_eq!(utc_to_local(late, tokyo), Err(CalendarError::DateRange));
+    assert_eq!(
+        utc_to_local(late, zone).unwrap(),
+        "9999-12-31T23:59:59.000000+00:00"
+    );
+    let sao_paulo = "America/Sao_Paulo".parse().unwrap();
+    assert_eq!(
+        utc_to_local(late, sao_paulo).unwrap(),
+        "9999-12-31T20:59:59.000000-03:00"
+    );
+    assert_eq!(
+        local_to_utc("9999-12-31T20:59:59", sao_paulo).unwrap(),
+        late
+    );
 }

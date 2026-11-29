@@ -77,7 +77,8 @@ fn input_decimal(value: impl Display) -> String {
     value.to_string().replace('.', ",")
 }
 fn on(date: CivilDate) -> String {
-    date.as_naive_date().format("%d/%m/%Y").to_string()
+    let (year, month, day) = date.as_naive_date().to_calendar_date();
+    format!("{day:02}/{:02}/{year:04}", month as u8)
 }
 fn labels(values: &[String], empty: &str) -> String {
     if values.is_empty() {
@@ -870,6 +871,8 @@ pub(crate) fn contract(
             } else if view.execution_state == canteiro_domain::contracts::ExecutionState::NotStarted
             {
                 "A execução começa somente após uma ordem de início."
+            } else if view.execution_state == canteiro_domain::contracts::ExecutionState::Paused {
+                "A obra tem paralisação de todo o contrato. Consulte os termos e a situação do reinício."
             } else {
                 "Consulte as datas e os documentos na ordem de início vinculada."
             }

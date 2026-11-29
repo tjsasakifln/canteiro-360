@@ -7,7 +7,7 @@ publish.workspace = true
 license.workspace = true
 
 [lib]
-crate-type = ["cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [features]
 default = []
@@ -25,8 +25,7 @@ ssr = ["leptos/ssr", "leptos_meta/ssr", "leptos_router/ssr"]
 [dependencies]
 canteiro-domain = { path = "../domain" }
 canteiro-contracts = { path = "../contracts" }
-chrono.workspace = true
-chrono-tz.workspace = true
+time.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 base64.workspace = true
@@ -38,7 +37,10 @@ console_error_panic_hook = { workspace = true, optional = true }
 wasm-bindgen-futures = { version = "=0.4.80", optional = true }
 js-sys = { version = "=0.3.107", optional = true }
 send_wrapper = { version = "=0.6.0", features = ["futures"], optional = true }
-web-sys = { version = "=0.3.107", optional = true, features = ["Window", "Crypto", "Document", "Element", "HtmlElement", "HtmlDialogElement", "HtmlSelectElement", "HtmlDetailsElement", "HtmlTextAreaElement", "BeforeUnloadEvent", "Response", "Request", "RequestInit", "Headers", "AbortController", "AbortSignal", "RequestCredentials", "HtmlInputElement", "File", "FileList", "Blob"] }
+web-sys = { version = "=0.3.107", optional = true, features = ["Window", "Crypto", "Document", "Element", "HtmlElement", "HtmlDialogElement", "HtmlSelectElement", "HtmlDetailsElement", "HtmlTextAreaElement", "BeforeUnloadEvent", "Response", "Request", "RequestInit", "Headers", "AbortController", "AbortSignal", "RequestCredentials", "HtmlInputElement", "Event", "EventTarget", "Node", "File", "FileList", "Blob"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+time = { workspace = true, features = ["wasm-bindgen"] }
 
 [lints]
 workspace = true

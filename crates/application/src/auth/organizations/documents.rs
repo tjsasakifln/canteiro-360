@@ -9,13 +9,14 @@ use super::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use canteiro_contracts::{access::AccessAction, documents::*};
 use canteiro_domain::documents::{DocumentError, MAX_DOCUMENT_BYTES, inspect_content};
+use canteiro_domain::temporal::{Rfc3339Text as _, parse_utc_rfc3339};
 use canteiro_persistence::{
     auth::AuthTransaction,
     documents::{NewDocumentUpload, StoredDocumentUpload},
 };
-use chrono::{DateTime, Duration, Utc};
 use scanner::ScanVerdict;
 use sha2::{Digest, Sha256};
+use time::{OffsetDateTime, SignedDuration};
 use uuid::Uuid;
 
 fn unavailable_document() -> AuthError {
@@ -64,7 +65,7 @@ fn edit_permitted(
     actor: Uuid,
     scope: Uuid,
     kind: &str,
-    at: DateTime<Utc>,
+    at: OffsetDateTime,
 ) -> bool {
     let actions: &[AccessAction] = match kind {
         "work" => &[AccessAction::ManagePortfolio, AccessAction::RecordExecution],
@@ -84,12 +85,12 @@ struct DocumentAccess {
     scope: Uuid,
     kind: String,
     rights: Snapshot,
-    member_until: Option<DateTime<Utc>>,
+    member_until: Option<OffsetDateTime>,
     edit: bool,
 }
 
 impl DocumentAccess {
-    fn permitted(&self, now: DateTime<Utc>) -> bool {
+    fn permitted(&self, now: OffsetDateTime) -> bool {
         self.member_until.is_none_or(|end| end > now)
             && self
                 .rights
@@ -231,9 +232,7 @@ impl AuthService {
         let (mut tx, access) = self.document_access(token, scope, false).await?;
         let before = before
             .map(|v| {
-                DateTime::parse_from_rfc3339(v)
-                    .map(|v| v.with_timezone(&Utc))
-                    .map_err(|_| invalid("Atualize a lista para continuar."))
+                parse_utc_rfc3339(v).ok_or_else(|| invalid("Atualize a lista para continuar."))
             })
             .transpose()?;
         let mut rows = tx
@@ -561,7 +560,7 @@ impl AuthService {
             ));
         }
         let ticket = crypto::random_token();
-        let expires = tx.now().await? + Duration::minutes(2);
+        let expires = tx.now().await? + SignedDuration::minutes(2);
         tx.issue_document_ticket(
             access.tenant,
             &crypto::hash("document-download", &ticket),

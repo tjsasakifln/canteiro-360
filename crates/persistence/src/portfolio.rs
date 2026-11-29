@@ -1,5 +1,5 @@
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use uuid::Uuid;
 #[derive(sqlx::FromRow)]
 pub struct StoredWork {
@@ -13,7 +13,7 @@ pub struct StoredWorkRevision {
     pub before_data: Option<String>,
     pub after_data: String,
     pub actor: String,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: OffsetDateTime,
     pub reason: String,
 }
 impl AuthTransaction {

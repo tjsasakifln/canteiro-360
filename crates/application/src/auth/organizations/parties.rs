@@ -67,7 +67,7 @@ impl AuthService {
         actor: &Actor,
         tenant: Uuid,
         admin: bool,
-    ) -> Result<DateTime<Utc>, AuthError> {
+    ) -> Result<OffsetDateTime, AuthError> {
         let (session, user) = self.locked(tx, token).await?;
         let user = Self::authenticated(&session, &user)?;
         if user.id != actor.id {

@@ -5,7 +5,7 @@ use crate::{
     error::operation_id,
     reliability_outbox::NotificationStep,
 };
-use chrono::{DateTime, NaiveDate, Utc};
+use time::{Date, OffsetDateTime};
 use tokio::time::timeout;
 use uuid::Uuid;
 
@@ -15,11 +15,11 @@ pub struct StoredNotice {
     pub kind: String,
     pub scope_id: Uuid,
     pub target_id: Uuid,
-    pub due_on: Option<NaiveDate>,
+    pub due_on: Option<Date>,
     pub essential: bool,
     pub state: String,
     pub attempts: i32,
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
 }
 #[derive(Clone, sqlx::FromRow)]
 pub struct StoredNoticePreferences {
@@ -35,7 +35,7 @@ pub struct NewNotice<'a> {
     pub kind: &'a str,
     pub scope: Uuid,
     pub target: Uuid,
-    pub due: Option<NaiveDate>,
+    pub due: Option<Date>,
     pub essential: bool,
 }
 impl AuthTransaction {
@@ -114,7 +114,7 @@ impl AuthTransaction {
         } else {
             // Uma chave repetida só é idempotente se o conteúdo do aviso é idêntico.
             // Não redirecionar silenciosamente uma pendência para outro alvo.
-            let original: Option<(Uuid, Uuid, Option<NaiveDate>, bool)> = sqlx::query_as(
+            let original: Option<(Uuid, Uuid, Option<Date>, bool)> = sqlx::query_as(
                 "SELECT scope_id,target_id,due_on,essential
                  FROM canteiro.user_notices
                  WHERE tenant_id=$1 AND recipient_id=$2 AND event_id=$3 AND kind=$4",

@@ -15,7 +15,6 @@ use canteiro_domain::{
     parties::{PartyInput, PartyRole},
 };
 use canteiro_persistence::commercial::{CommercialKind, CommercialWrite, StoredCommercialVersion};
-use chrono::Datelike;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 mod instruments;
@@ -27,7 +26,7 @@ fn typed<T: TryFrom<Uuid>>(value: Uuid) -> Result<T, AuthError> {
 fn decode<T: DeserializeOwned>(payload: &str) -> Result<T, AuthError> {
     serde_json::from_str(payload).map_err(|_| AuthError::unavailable())
 }
-fn civil(now: DateTime<Utc>) -> Result<CivilDate, AuthError> {
+fn civil(now: OffsetDateTime) -> Result<CivilDate, AuthError> {
     let instant = instant(now)?;
     let zone = "America/Sao_Paulo"
         .parse()
@@ -40,7 +39,7 @@ fn civil(now: DateTime<Utc>) -> Result<CivilDate, AuthError> {
         .parse()
         .map_err(|_| AuthError::unavailable())
 }
-fn instant(now: DateTime<Utc>) -> Result<UtcInstant, AuthError> {
+fn instant(now: OffsetDateTime) -> Result<UtcInstant, AuthError> {
     UtcInstant::from_datetime(now).map_err(|_| AuthError::unavailable())
 }
 fn require_kind(a: &RecordAccess, scope: Uuid, kind: &str) -> Result<(), AuthError> {
@@ -54,7 +53,7 @@ fn require_kind(a: &RecordAccess, scope: Uuid, kind: &str) -> Result<(), AuthErr
         Err(record_denied())
     }
 }
-fn staff_view(a: &RecordAccess, scope: Uuid, now: DateTime<Utc>) -> bool {
+fn staff_view(a: &RecordAccess, scope: Uuid, now: OffsetDateTime) -> bool {
     // Um vínculo de fornecedor, cliente ou suporte não dá acesso às propostas concorrentes.
     a.snapshot.commercial_rights().iter().any(|g| {
         g.scope.id == scope
@@ -143,7 +142,7 @@ fn kind_and_action(change: &CommercialChange) -> (CommercialKind, &'static str) 
 fn write_permission(
     a: &RecordAccess,
     input: &CommercialCommand,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), AuthError> {
     use CommercialChange as C;
     let scope = input.scope_id.as_uuid();

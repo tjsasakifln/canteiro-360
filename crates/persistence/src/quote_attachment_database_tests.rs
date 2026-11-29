@@ -3,8 +3,8 @@ use crate::{
     auth::{AuthStore, AuthTransaction},
     commercial::{CommercialKind, CommercialWrite},
 };
-use chrono::Duration as ChronoDuration;
 use serde_json::json;
+use time::SignedDuration;
 
 async fn transaction(store: &AuthStore, tenant: Uuid, actor: Uuid) -> AuthTransaction {
     let mut tx = store.begin().await.unwrap();
@@ -107,7 +107,7 @@ async fn private_quote_attachment_survives_generic_grants_and_old_tickets() {
             .unwrap()
             .is_some()
     );
-    let expiry = prior.now().await.unwrap() + ChronoDuration::minutes(5);
+    let expiry = prior.now().await.unwrap() + SignedDuration::minutes(5);
     prior
         .issue_document_ticket(tenant, &ticket_hash, doc, 1, session, rival, expiry, false)
         .await

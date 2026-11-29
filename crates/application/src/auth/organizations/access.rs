@@ -66,7 +66,7 @@ fn money(value: &str) -> Result<Money, AuthError> {
 pub(super) fn zero() -> Money {
     "0".parse().expect("zero monetário válido")
 }
-fn instant(value: &str) -> Result<DateTime<Utc>, AuthError> {
+fn instant(value: &str) -> Result<OffsetDateTime, AuthError> {
     value
         .parse::<UtcInstant>()
         .map(|v| v.as_datetime())
@@ -201,7 +201,7 @@ impl Snapshot {
         scope: Uuid,
         action: AccessAction,
         amount: Money,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> bool {
         let Ok(scope) = self.scope(scope) else {
             return false;
@@ -264,7 +264,7 @@ async fn recipient(
     tx: &mut AuthTransaction,
     tenant: Uuid,
     email: &str,
-    end: Option<DateTime<Utc>>,
+    end: Option<OffsetDateTime>,
 ) -> Result<StoredMember, AuthError> {
     let email = crypto::email(email)?;
     let member=tx.org_active_member_by_email(tenant,&email).await?.ok_or_else(||invalid("O destinatário precisa ser um membro ativo desta empresa. Confira o e-mail com o administrador."))?;
@@ -968,8 +968,8 @@ mod expiry_tests {
             role: "approver".into(),
             actions: vec!["view".into(), "approve_change".into()],
             max_amount: "100.00".into(),
-            valid_from: end - Duration::days(1),
-            valid_until: Some(end + Duration::days(10)),
+            valid_from: end - SignedDuration::days(1),
+            valid_until: Some(end + SignedDuration::days(10)),
             revoked_at: None,
             source_grant_id: None,
             substitution: false,
@@ -985,7 +985,7 @@ mod expiry_tests {
             scope: grant.scope,
             action: AccessAction::ApproveChange,
             amount: "100.00".parse().unwrap(),
-            at: end - Duration::microseconds(1),
+            at: end - SignedDuration::microseconds(1),
         };
         assert!(rules::authorize(&grant, None, &request).is_ok());
         request.at = end;

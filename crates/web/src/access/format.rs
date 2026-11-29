@@ -1,7 +1,8 @@
 use canteiro_contracts::forms::{DecimalKind, format_decimal_pt_br, parse_decimal_pt_br};
+use canteiro_domain::temporal::{Rfc3339Text as _, display_sao_paulo, sao_paulo_local};
 #[cfg(any(feature = "hydrate", test))]
-use chrono::Timelike;
-use chrono::{NaiveDateTime, TimeZone};
+use canteiro_domain::temporal::{parse_rfc3339, sao_paulo_at};
+use time::{PlainDateTime, macros::format_description};
 
 pub(super) fn money_input(value: &str) -> Result<String, String> {
     parse_decimal_pt_br(value, DecimalKind::Money)
@@ -14,35 +15,30 @@ pub(super) fn money(value: &str) -> String {
 }
 
 pub(super) fn instant(value: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .map(|date| {
-            date.with_timezone(&chrono_tz::America::Sao_Paulo)
-                .format("%d/%m/%Y às %H:%M")
-                .to_string()
-        })
-        .unwrap_or_else(|_| "Data indisponível".into())
+    display_sao_paulo(
+        value,
+        &format_description!("[day]/[month]/[year] às [hour]:[minute]"),
+    )
+    .unwrap_or_else(|| "Data indisponível".into())
 }
 
 pub(super) fn local_instant(value: &str) -> Result<String, String> {
-    let naive = NaiveDateTime::parse_from_str(value.trim(), "%Y-%m-%dT%H:%M")
-        .map_err(|_| "Informe a data e o horário completos, no horário de Brasília.".to_string())?;
-    chrono_tz::America::Sao_Paulo
-        .from_local_datetime(&naive)
-        .single()
+    let local = PlainDateTime::parse(
+        value.trim(),
+        &format_description!("[year]-[month]-[day]T[hour]:[minute]"),
+    )
+    .map_err(|_| "Informe a data e o horário completos, no horário de Brasília.".to_string())?;
+    sao_paulo_local(local)
         .map(|date| date.to_rfc3339())
-        .ok_or_else(|| {
-            "Este horário não é único no fuso de Brasília. Escolha outro horário.".into()
-        })
+        .map_err(|_| "Este horário não é único no fuso de Brasília. Escolha outro horário.".into())
 }
 
 pub(super) fn local_date_time(value: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .map(|date| {
-            date.with_timezone(&chrono_tz::America::Sao_Paulo)
-                .format("%Y-%m-%dT%H:%M")
-                .to_string()
-        })
-        .unwrap_or_default()
+    display_sao_paulo(
+        value,
+        &format_description!("[year]-[month]-[day]T[hour]:[minute]"),
+    )
+    .unwrap_or_default()
 }
 
 pub(super) fn current_local_time() -> String {
@@ -64,22 +60,18 @@ pub(super) fn current_local_time() -> String {
 /// A minute-based control must never round the source's beginning backwards.
 #[cfg(any(feature = "hydrate", test))]
 fn delegation_start_at(source: &str, current: &str) -> Option<String> {
-    let source = chrono::DateTime::parse_from_rfc3339(source).ok()?;
-    let current = chrono::DateTime::parse_from_rfc3339(current).ok()?;
-    let source_minute = source.with_second(0)?.with_nanosecond(0)?;
+    let source = parse_rfc3339(source).ok()?;
+    let current = parse_rfc3339(current).ok()?;
+    let source_minute = source.replace_second(0).ok()?.replace_nanosecond(0).ok()?;
     let earliest = if source_minute < source {
-        source_minute.checked_add_signed(chrono::Duration::minutes(1))?
+        source_minute.checked_add(time::SignedDuration::minutes(1))?
     } else {
         source_minute
     };
-    let current_minute = current.with_second(0)?.with_nanosecond(0)?;
-    Some(
-        earliest
-            .max(current_minute)
-            .with_timezone(&chrono_tz::America::Sao_Paulo)
-            .format("%Y-%m-%dT%H:%M")
-            .to_string(),
-    )
+    let current_minute = current.replace_second(0).ok()?.replace_nanosecond(0).ok()?;
+    sao_paulo_at(earliest.max(current_minute))?
+        .format(&format_description!("[year]-[month]-[day]T[hour]:[minute]"))
+        .ok()
 }
 
 pub(super) fn delegation_start(source: &str) -> String {

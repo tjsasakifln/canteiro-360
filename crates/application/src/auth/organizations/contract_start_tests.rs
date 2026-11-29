@@ -448,12 +448,13 @@ impl StartGraph {
         .await
         .unwrap();
 
-        let schedule_today: chrono::NaiveDate =
+        let schedule_today: time::Date =
             sqlx::query_scalar("SELECT (clock_timestamp() AT TIME ZONE 'America/Sao_Paulo')::DATE")
                 .fetch_one(&f.admin)
                 .await
                 .unwrap();
-        let signed = CivilDate::from_naive_date(schedule_today - chrono::Days::new(14)).unwrap();
+        let signed =
+            CivilDate::from_naive_date(schedule_today - time::SignedDuration::days(14)).unwrap();
         let valid_from = execution_end(signed, 3).unwrap();
         let issued = execution_end(signed, 12).unwrap();
         let starts = execution_end(signed, 13).unwrap();
@@ -663,7 +664,7 @@ impl StartGraph {
             .await
             .unwrap()
         );
-        let now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+        let now: OffsetDateTime = sqlx::query_scalar("SELECT clock_timestamp()")
             .fetch_one(&f.admin)
             .await
             .unwrap();

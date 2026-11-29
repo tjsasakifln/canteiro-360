@@ -84,6 +84,13 @@ pub async fn migrate(
         GRANT SELECT, INSERT ON canteiro.work_diaries, canteiro.work_diary_versions, canteiro.work_diary_photo_links TO {role}; \
         GRANT SELECT, INSERT ON canteiro.contract_global_plans, canteiro.contract_execution_schedules, canteiro.contract_execution_schedule_approvals, canteiro.contract_planning_operations TO {role}; \
         GRANT SELECT, INSERT ON canteiro.contract_start_orders, canteiro.contract_start_order_works TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.execution_pause_events, canteiro.execution_pause_facts TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.execution_period_blocked(UUID,UUID,UUID,DATE,DATE), canteiro.execution_window_end(UUID,UUID,UUID) TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.measurement_records, canteiro.measurement_versions, canteiro.measurement_diary_refs, canteiro.measurement_operations TO {role}; \
+        GRANT UPDATE (current_version) ON canteiro.measurement_records TO {role}; \
+        GRANT SELECT ON canteiro.measurement_dependents TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.measurement_commission_versions, canteiro.measurement_review_events, canteiro.measurement_technical_positions TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.measurement_chain_lock(UUID,UUID,UUID), canteiro.frozen_global_measurement_plan(UUID,UUID) TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.add_contract_budget_binding(UUID,UUID,UUID,BIGINT,UUID,UUID,BIGINT,TEXT,UUID,TEXT) TO {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON canteiro.contract_edit_leases TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.rename_contract_reference(UUID,UUID,UUID,UUID,UUID,BIGINT,TEXT,TEXT,TIMESTAMPTZ), canteiro_meta.consume_contract_notification(), canteiro_meta.consume_user_notice() TO {role}; \

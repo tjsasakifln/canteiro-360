@@ -2,7 +2,7 @@
 //! A aplicação revalida a sessão, o vínculo e a versão antes de cada operação.
 //! Nenhum executor, credencial ou segredo de convite é devolvido ao navegador.
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(sqlx::FromRow)]
@@ -19,7 +19,7 @@ pub struct StoredMembership {
     pub user_id: Uuid,
     pub role: String,
     pub active: bool,
-    pub valid_until: Option<DateTime<Utc>>,
+    pub valid_until: Option<OffsetDateTime>,
     pub version: i64,
     pub effective: bool,
 }
@@ -30,7 +30,7 @@ pub struct StoredMember {
     pub email: String,
     pub role: String,
     pub active: bool,
-    pub valid_until: Option<DateTime<Utc>>,
+    pub valid_until: Option<OffsetDateTime>,
     pub version: i64,
     pub effective: bool,
 }
@@ -40,10 +40,10 @@ pub struct StoredInvite {
     pub id: Uuid,
     pub email: String,
     pub role: String,
-    pub expires_at: DateTime<Utc>,
-    pub membership_valid_until: Option<DateTime<Utc>>,
-    pub revoked_at: Option<DateTime<Utc>>,
-    pub accepted_at: Option<DateTime<Utc>>,
+    pub expires_at: OffsetDateTime,
+    pub membership_valid_until: Option<OffsetDateTime>,
+    pub revoked_at: Option<OffsetDateTime>,
+    pub accepted_at: Option<OffsetDateTime>,
     pub version: i64,
 }
 
@@ -55,7 +55,7 @@ pub struct StoredAccessRequest {
     pub requested_role: String,
     pub status: String,
     pub version: i64,
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
 }
 
 #[derive(sqlx::FromRow)]
@@ -206,7 +206,7 @@ impl AuthTransaction {
         user: Uuid,
         role: &str,
         active: bool,
-        valid_until: Option<DateTime<Utc>>,
+        valid_until: Option<OffsetDateTime>,
         expected: Option<i64>,
     ) -> Result<bool, AuthStoreError> {
         let affected = if let Some(version) = expected {
@@ -232,8 +232,8 @@ impl AuthTransaction {
         email: &str,
         role: &str,
         hash: &[u8],
-        expires: DateTime<Utc>,
-        membership_valid_until: Option<DateTime<Utc>>,
+        expires: OffsetDateTime,
+        membership_valid_until: Option<OffsetDateTime>,
         actor: Uuid,
     ) -> Result<(), AuthStoreError> {
         sqlx::query("INSERT INTO canteiro.organization_invites(tenant_id,id,email,role,token_hash,expires_at,membership_valid_until,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
