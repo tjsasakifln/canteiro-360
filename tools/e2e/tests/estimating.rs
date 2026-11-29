@@ -275,8 +275,9 @@ return {width:innerWidth,scroll:document.documentElement.scrollWidth,
         let mut csv =
             String::from("CANTEIRO-CUSTOS-CSV-1\ncodigo;descricao;categoria;unidade;preco\n");
         for index in 1..=31 {
+            let unit = if edition == 2 && index == 31 { "kg" } else { "m" };
             csv.push_str(&format!(
-                "HIST-{index:02};Servico de ensaio;service;m;{edition}.00\n"
+                "HIST-{index:02};Servico de ensaio;service;{unit};{edition}.00\n"
             ));
         }
         let input = CatalogCsvImportCommand {
@@ -351,7 +352,7 @@ return form.checkValidity();"#,
             .await?;
         assert_eq!(
             browser
-                .execute("return document.body.innerText.includes('Alterado: HIST-10') && !document.body.innerText.includes('Alterado: HIST-31');")
+                .execute("return document.body.innerText.includes('Alterado: HIST-10') && !document.body.innerText.includes('Alterado: HIST-31') && document.body.innerText.includes('R$ 1 por m.');")
                 .await?,
             true
         );
@@ -370,13 +371,14 @@ return form.checkValidity();"#,
             .await?;
         let preview_report = browser
             .execute(
-                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,last:document.body.innerText.includes('Alterado: HIST-31'),first:document.body.innerText.includes('Alterado: HIST-01'),pending:document.body.innerText.includes('Nenhuma linha foi publicada')};",
+                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,last:document.body.innerText.includes('Alterado: HIST-31'),first:document.body.innerText.includes('Alterado: HIST-01'),pending:document.body.innerText.includes('Nenhuma linha foi publicada'),incompatible:document.body.innerText.includes('Unidades diferentes: não há variação de preço comparável')};",
             )
             .await?;
         assert_eq!(preview_report["width"], width);
         assert_eq!(preview_report["last"], true);
         assert_eq!(preview_report["first"], false);
         assert_eq!(preview_report["pending"], true);
+        assert_eq!(preview_report["incompatible"], true);
         assert!(preview_report["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
         browser
             .full_screenshot(&h.evidence.join(format!("catalog-preview-{width}.png")))
@@ -398,7 +400,7 @@ return form.checkValidity();"#,
             .await?;
         assert_eq!(
             browser
-                .execute("return document.body.innerText.includes('HIST-30') && !document.body.innerText.includes('HIST-31') && document.body.innerText.includes('Base histórica anterior') && document.body.innerText.includes('competência 2021-11');")
+                .execute("return document.body.innerText.includes('HIST-30') && !document.body.innerText.includes('HIST-31') && document.body.innerText.includes('Base histórica anterior') && document.body.innerText.includes('competência 2021-11') && document.body.innerText.includes('R$ 1 por m.');")
                 .await?,
             true
         );
@@ -413,13 +415,14 @@ return form.checkValidity();"#,
             .await?;
         let report = browser
             .execute(
-                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,last:document.body.innerText.includes('HIST-31'),first:document.body.innerText.includes('HIST-01'),historical:document.body.innerText.includes('Base histórica anterior')};",
+                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,last:document.body.innerText.includes('HIST-31'),first:document.body.innerText.includes('HIST-01'),historical:document.body.innerText.includes('Base histórica anterior'),incompatible:document.body.innerText.includes('Unidades diferentes: não há variação de preço comparável')};",
             )
             .await?;
         assert_eq!(report["width"], width);
         assert_eq!(report["last"], true);
         assert_eq!(report["first"], false);
         assert_eq!(report["historical"], true);
+        assert_eq!(report["incompatible"], true);
         assert!(report["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
         browser
             .full_screenshot(&h.evidence.join(format!("catalog-history-{width}.png")))
