@@ -1,5 +1,5 @@
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Clone, sqlx::FromRow)]
@@ -15,7 +15,7 @@ pub struct StoredObligationVersion {
     pub actor_id: Uuid,
     pub fingerprint: Vec<u8>,
     pub reason: String,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: OffsetDateTime,
 }
 pub struct ObligationWrite<'a> {
     pub tenant: Uuid,

@@ -80,7 +80,7 @@ async fn checked_draft(
     a: &RecordAccess,
     scope: Uuid,
     draft: &ContractDraft,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), AuthError> {
     if draft.work_allocations.len() > 100 || draft.documents.len() > 100 {
         return Err(invalid(
@@ -140,7 +140,7 @@ async fn quote_source(
     tx: &mut AuthTransaction,
     a: &RecordAccess,
     quote: SelectedQuoteRef,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<quotations::QuoteStored, AuthError> {
     let scope = quote.scope_id.as_uuid();
     require_kind(a, scope, "budget")?;
@@ -176,7 +176,7 @@ async fn quote_source(
 fn effective_managers(
     a: &RecordAccess,
     scope: Uuid,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<BTreeSet<ActorId>, AuthError> {
     let rights = a.snapshot.commercial_rights();
     rights
@@ -257,7 +257,7 @@ async fn check_quote_binding(
     a: &RecordAccess,
     selected_quote: SelectedQuoteRef,
     work: &ContractWork,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), AuthError> {
     let quote = quote_source(tx, a, selected_quote, now).await?;
     let selected = quote.selected.as_ref().ok_or_else(record_conflict)?;
@@ -334,7 +334,7 @@ pub(super) async fn mutate(
     a: &RecordAccess,
     command: &CommercialCommand,
     row: Option<&StoredCommercialVersion>,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<Mutation, AuthError> {
     use CommercialChange as C;
     let scope = command.scope_id.as_uuid();

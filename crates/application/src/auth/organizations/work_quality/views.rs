@@ -4,7 +4,7 @@ use canteiro_persistence::work_quality::StoredQualityVersion;
 struct QualityProjection<'a> {
     access: &'a RecordAccess,
     scope: WorkQualityScope,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 }
 
 impl QualityProjection<'_> {

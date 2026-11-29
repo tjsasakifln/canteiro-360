@@ -799,7 +799,7 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
     };
     let (first_result, second_result) = tokio::join!(confirm(batch_id), confirm(batch_id));
     assert_ne!(first_result, second_result);
-    let (status, applied_at): (String, Option<chrono::DateTime<chrono::Utc>>) = sqlx::query_as(
+    let (status, applied_at): (String, Option<time::OffsetDateTime>) = sqlx::query_as(
         "SELECT status,applied_at FROM canteiro.budget_import_batches WHERE tenant_id=$1 AND id=$2",
     )
     .bind(tenant)
@@ -1039,7 +1039,7 @@ async fn historical_catalog_reference_is_not_limited_to_recent_headers() {
             price: "1234.56",
         })
         .collect();
-    let date = chrono::NaiveDate::from_ymd_opt(2026, 11, 1).unwrap();
+    let date = time::macros::date!(2026 - 11 - 01);
     let header = crate::catalogs::NewCatalogEdition {
         tenant,
         scope,

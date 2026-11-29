@@ -1128,7 +1128,7 @@ mod tests {
             scope: scope(),
             role: AccessRole::Approver,
             actions: vec![AccessAction::ApproveChange],
-            valid_from: "2026-12-01T00:00:00Z".parse().unwrap(),
+            valid_from: crate::temporal::parse_rfc3339("2026-12-01T00:00:00Z").unwrap(),
             valid_until: None,
             max_amount: value.parse().unwrap(),
             revoked: false,

@@ -186,7 +186,7 @@ async fn outside_photo(
         )
         .await
         .unwrap();
-    let past = CivilDate::from_naive_date(g.day.as_naive_date().pred_opt().unwrap()).unwrap();
+    let past = CivilDate::from_naive_date(g.day.as_naive_date().previous_day().unwrap()).unwrap();
     f.service
         .work_diary_execute(
             &g.owner.token,

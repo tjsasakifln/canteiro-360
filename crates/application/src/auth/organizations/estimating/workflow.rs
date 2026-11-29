@@ -101,11 +101,7 @@ async fn review(
     origin: ReviewOrigin,
     obligation: Option<EntityId>,
 ) -> Result<Review, AuthError> {
-    let today = tx
-        .now()
-        .await?
-        .with_timezone(&chrono_tz::America::Sao_Paulo)
-        .date_naive();
+    let today = crate::auth::organizations::contract_start::today(tx.now().await?)?.as_naive_date();
     let professional = tx
         .project_party(access.tenant, origin.responsible_professional.as_uuid())
         .await?

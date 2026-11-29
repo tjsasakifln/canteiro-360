@@ -188,7 +188,7 @@ async fn measurement_records_concurrent_independent_headers_and_zero_receipts() 
         AuthErrorKind::InvalidInput
     );
     let tomorrow =
-        CivilDate::from_naive_date(started.day.as_naive_date().succ_opt().unwrap()).unwrap();
+        CivilDate::from_naive_date(started.day.as_naive_date().next_day().unwrap()).unwrap();
     let subsequent = f
         .service
         .measurement_execute(
@@ -343,7 +343,7 @@ async fn measurement_records_financial_zero_and_reopen_after_successor_blocked_u
     tx.commit().await.unwrap();
 
     let next_day =
-        CivilDate::from_naive_date(started.day.as_naive_date().succ_opt().unwrap()).unwrap();
+        CivilDate::from_naive_date(started.day.as_naive_date().next_day().unwrap()).unwrap();
     let zero = f
         .service
         .measurement_execute(

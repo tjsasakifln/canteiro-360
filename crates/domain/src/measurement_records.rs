@@ -5,7 +5,6 @@ use crate::{
     CivilDate, EntityId,
     decimal::{ExactDecimal, Percent, Quantity},
 };
-use chrono::Datelike;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fmt, str::FromStr};
 
@@ -16,7 +15,7 @@ pub struct Competence(CivilDate);
 impl Competence {
     pub fn for_day(day: CivilDate) -> Self {
         Self(
-            CivilDate::from_naive_date(day.as_naive_date().with_day(1).expect("valid month"))
+            CivilDate::from_naive_date(day.as_naive_date().replace_day(1).expect("valid month"))
                 .expect("year already validated"),
         )
     }
@@ -28,7 +27,8 @@ impl Competence {
 
 impl fmt::Display for Competence {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0.as_naive_date().format("%Y-%m"))
+        let day = self.0.as_naive_date();
+        write!(f, "{:04}-{:02}", day.year(), day.month() as u8)
     }
 }
 

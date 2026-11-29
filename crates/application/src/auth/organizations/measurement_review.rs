@@ -66,27 +66,27 @@ fn key(a: &RecordAccess, target: ReviewTarget, measurement_version: i64) -> Revi
     }
 }
 
-fn has_scope(a: &RecordAccess, s: ReviewScope, now: DateTime<Utc>) -> bool {
+fn has_scope(a: &RecordAccess, s: ReviewScope, now: OffsetDateTime) -> bool {
     a.permits(s.work, AccessAction::View, now) && a.permits(s.contract, AccessAction::View, now)
 }
-fn can_configure(a: &RecordAccess, s: ReviewScope, now: DateTime<Utc>) -> bool {
+fn can_configure(a: &RecordAccess, s: ReviewScope, now: OffsetDateTime) -> bool {
     a.actor.mfa
         && has_scope(a, s, now)
         && a.permits(s.contract, AccessAction::EditContractRecord, now)
         && a.permits(s.work, AccessAction::ManageTechnicalObligations, now)
 }
-fn can_evaluate(a: &RecordAccess, s: ReviewScope, now: DateTime<Utc>) -> bool {
+fn can_evaluate(a: &RecordAccess, s: ReviewScope, now: OffsetDateTime) -> bool {
     has_scope(a, s, now) && a.permits(s.work, AccessAction::ReviewMeasurement, now)
 }
-fn can_validate(a: &RecordAccess, s: ReviewScope, now: DateTime<Utc>) -> bool {
+fn can_validate(a: &RecordAccess, s: ReviewScope, now: OffsetDateTime) -> bool {
     can_evaluate(a, s, now) && a.actor.mfa && a.permits(s.work, AccessAction::TechnicalAccept, now)
 }
-fn can_approve_exception(a: &RecordAccess, s: ReviewScope, now: DateTime<Utc>) -> bool {
+fn can_approve_exception(a: &RecordAccess, s: ReviewScope, now: OffsetDateTime) -> bool {
     has_scope(a, s, now)
         && a.actor.mfa
         && a.permits(s.work, AccessAction::ApproveTechnicalException, now)
 }
-fn can_view(a: &RecordAccess, s: ReviewScope, now: DateTime<Utc>) -> bool {
+fn can_view(a: &RecordAccess, s: ReviewScope, now: OffsetDateTime) -> bool {
     has_scope(a, s, now)
         && (a.permits(s.work, AccessAction::ReviewMeasurement, now)
             || a.permits(s.work, AccessAction::ApproveTechnicalException, now)
@@ -95,7 +95,7 @@ fn can_view(a: &RecordAccess, s: ReviewScope, now: DateTime<Utc>) -> bool {
 fn require_action(
     a: &RecordAccess,
     s: ReviewScope,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     change: &ReviewChange,
 ) -> Result<(), AuthError> {
     let permitted = match change {

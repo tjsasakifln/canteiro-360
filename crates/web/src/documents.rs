@@ -2,12 +2,14 @@
 use crate::http::{RequestOptions, request};
 use crate::organizations::network::query_component;
 use canteiro_contracts::{auth::AuthFailure, documents::*};
+use canteiro_domain::temporal::{Rfc3339Text as _, display_sao_paulo, sao_paulo_local};
 use leptos::prelude::*;
 use leptos_meta::Title;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use time::{PlainDateTime, macros::format_description};
 
 #[derive(Clone, Copy)]
 struct Documents {
@@ -510,21 +512,19 @@ fn reset_file_picker() {
 }
 
 fn display_instant(value: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .map(|date| {
-            date.with_timezone(&chrono_tz::America::Sao_Paulo)
-                .format("%d/%m/%Y às %H:%M (Brasília)")
-                .to_string()
-        })
-        .unwrap_or_else(|_| value.to_owned())
+    display_sao_paulo(
+        value,
+        &format_description!("[day]/[month]/[year] às [hour]:[minute] (Brasília)"),
+    )
+    .unwrap_or_else(|| value.to_owned())
 }
 fn signature_instant(value: &str) -> String {
-    chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M")
-        .ok()
-        .and_then(|date| {
-            date.and_local_timezone(chrono_tz::America::Sao_Paulo)
-                .single()
-        })
-        .map(|date| date.to_rfc3339())
-        .unwrap_or_default()
+    PlainDateTime::parse(
+        value,
+        &format_description!("[year]-[month]-[day]T[hour]:[minute]"),
+    )
+    .ok()
+    .and_then(|date| sao_paulo_local(date).ok())
+    .map(|date| date.to_rfc3339())
+    .unwrap_or_default()
 }

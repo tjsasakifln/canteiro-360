@@ -21,10 +21,11 @@ leptos_router = { version = "=0.8.17", default-features = false }
 leptos_axum = "=0.8.10"
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "signal", "net", "time", "sync", "io-util"] }
-sqlx = { version = "=0.9.0", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring", "migrate", "macros", "uuid", "chrono"] }
+sqlx = { version = "=0.9.0", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring", "migrate", "macros", "uuid", "time"] }
 uuid = { version = "=1.29.2", default-features = false, features = ["serde", "std"] }
-chrono = { version = "=0.4.42", default-features = false, features = ["std", "serde"] }
-chrono-tz = { version = "=0.10.4", default-features = false, features = ["std"] }
+time = { version = "=0.3.55", default-features = false, features = ["std", "formatting", "parsing", "macros"] }
+jiff = { version = "=0.2.38", default-features = false, features = ["std", "static"] }
+jiff-tzdb = "=0.1.9"
 rust_decimal = { version = "=1.43.0", default-features = false, features = ["std"] }
 num-bigint = { version = "=0.4.6", default-features = false, features = ["std"] }
 num-traits = { version = "=0.2.19", default-features = false, features = ["std"] }

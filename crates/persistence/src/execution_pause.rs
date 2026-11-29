@@ -1,5 +1,5 @@
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::{DateTime, NaiveDate, Utc};
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 #[derive(sqlx::FromRow)]
@@ -11,7 +11,7 @@ pub struct StoredExecutionPause {
     pub actor_id: Uuid,
     pub fingerprint: Vec<u8>,
     pub payload: String,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: OffsetDateTime,
 }
 
 #[derive(sqlx::FromRow)]
@@ -19,7 +19,7 @@ pub struct StoredPauseFact {
     pub pause_id: Uuid,
     pub work_id: Uuid,
     pub pause_version: i64,
-    pub happened_on: NaiveDate,
+    pub happened_on: Date,
     pub actor_id: Uuid,
     pub fingerprint: Vec<u8>,
     pub description: String,
@@ -27,8 +27,8 @@ pub struct StoredPauseFact {
 
 #[derive(sqlx::FromRow)]
 pub struct StoredPauseWindow {
-    pub starts_on: NaiveDate,
-    pub ends_on: NaiveDate,
+    pub starts_on: Date,
+    pub ends_on: Date,
     pub contract_version: i64,
     pub schedule_version: i64,
     pub instrument: String,
@@ -50,7 +50,7 @@ pub struct StoredPausePhoto {
     pub scope: Uuid,
     pub label: String,
     pub sha256: String,
-    pub captured_on: NaiveDate,
+    pub captured_on: Date,
     pub diary: Uuid,
     pub diary_version: i64,
 }
@@ -62,8 +62,8 @@ pub struct PauseEventWrite<'a> {
     pub work: Option<Uuid>,
     pub version: i64,
     pub action: &'a str,
-    pub starts_on: NaiveDate,
-    pub restarts_on: Option<NaiveDate>,
+    pub starts_on: Date,
+    pub restarts_on: Option<Date>,
     pub actor: Uuid,
     pub key: Uuid,
     pub fingerprint: &'a [u8],
@@ -76,7 +76,7 @@ pub struct PauseFactWrite<'a> {
     pub pause: Uuid,
     pub work: Uuid,
     pub pause_version: i64,
-    pub happened_on: NaiveDate,
+    pub happened_on: Date,
     pub actor: Uuid,
     pub key: Uuid,
     pub fingerprint: &'a [u8],
@@ -90,8 +90,8 @@ impl AuthTransaction {
         tenant: Uuid,
         contract: Uuid,
         work: Uuid,
-        starts: NaiveDate,
-        ends: NaiveDate,
+        starts: Date,
+        ends: Date,
     ) -> Result<bool, AuthStoreError> {
         Ok(
             sqlx::query_scalar("SELECT canteiro.execution_period_blocked($1,$2,$3,$4,$5)")
@@ -110,7 +110,7 @@ impl AuthTransaction {
         &mut self,
         tenant: Uuid,
         contract: Uuid,
-        on: NaiveDate,
+        on: Date,
     ) -> Result<bool, AuthStoreError> {
         Ok(
             sqlx::query_scalar("SELECT canteiro.execution_period_blocked($1,$2,NULL::UUID,$3,$3)")
@@ -128,7 +128,7 @@ impl AuthTransaction {
         tenant: Uuid,
         contract: Uuid,
         work: Uuid,
-    ) -> Result<Option<NaiveDate>, AuthStoreError> {
+    ) -> Result<Option<Date>, AuthStoreError> {
         Ok(
             sqlx::query_scalar("SELECT canteiro.execution_window_end($1,$2,$3)")
                 .bind(tenant)

@@ -1,6 +1,6 @@
 //! Orçamentos são snapshots com CAS, reserva ligada à sessão e histórico imutável.
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Clone, sqlx::FromRow)]
@@ -15,7 +15,7 @@ pub struct StoredBudgetVersion {
     pub reason: String,
     pub action: String,
     pub evidence: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
 }
 pub struct BudgetWrite<'a> {
     pub tenant: Uuid,
@@ -172,7 +172,7 @@ impl AuthTransaction {
         session: Uuid,
         key: Uuid,
         next_version: i64,
-    ) -> Result<Option<DateTime<Utc>>, AuthStoreError> {
+    ) -> Result<Option<OffsetDateTime>, AuthStoreError> {
         Ok(sqlx::query_scalar(
             "INSERT INTO canteiro.budget_edit_leases AS e
              (tenant_id,scope_id,actor_id,session_id,lease_id,version,expires_at)

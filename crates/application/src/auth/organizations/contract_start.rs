@@ -40,13 +40,14 @@ fn encode<T: Serialize>(value: &T) -> Result<String, AuthError> {
 fn typed<T: TryFrom<Uuid>>(value: Uuid) -> Result<T, AuthError> {
     T::try_from(value).map_err(|_| AuthError::unavailable())
 }
-fn civil(date: chrono::NaiveDate) -> Result<CivilDate, AuthError> {
+fn civil(date: time::Date) -> Result<CivilDate, AuthError> {
     CivilDate::from_naive_date(date).map_err(|_| AuthError::unavailable())
 }
-pub(super) fn today(now: DateTime<Utc>) -> Result<CivilDate, AuthError> {
+pub(super) fn today(now: OffsetDateTime) -> Result<CivilDate, AuthError> {
     civil(
-        now.with_timezone(&chrono_tz::America::Sao_Paulo)
-            .date_naive(),
+        canteiro_domain::temporal::sao_paulo_at(now)
+            .ok_or_else(AuthError::unavailable)?
+            .date(),
     )
 }
 
@@ -62,7 +63,7 @@ fn instrument(
     Ok(value.contract)
 }
 
-fn staff(a: &RecordAccess, user: Uuid, scope: Uuid, at: DateTime<Utc>) -> bool {
+fn staff(a: &RecordAccess, user: Uuid, scope: Uuid, at: OffsetDateTime) -> bool {
     a.snapshot
         .scopes
         .iter()
@@ -97,7 +98,7 @@ fn authorize_for(
     a: &RecordAccess,
     scope: Uuid,
     value: Money,
-    at: DateTime<Utc>,
+    at: OffsetDateTime,
 ) -> Result<(), AuthError> {
     if !staff(a, a.actor.id, scope, at)
         || !a.permits(scope, AccessAction::View, at)
@@ -116,7 +117,7 @@ fn authorize_for(
 fn work_permissions(
     a: &RecordAccess,
     contract: &Contract,
-    at: DateTime<Utc>,
+    at: OffsetDateTime,
 ) -> Result<(), AuthError> {
     for allocation in &contract.draft().work_allocations {
         a.require(allocation.work.id.as_uuid(), AccessAction::View, at)?;
@@ -359,7 +360,7 @@ async fn build_order(
     input: &StartInput,
     row: &StoredCommercialVersion,
     contract: &Contract,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<StartOrder, AuthError> {
     if input.contract_version != row.version {
         return Err(record_conflict());

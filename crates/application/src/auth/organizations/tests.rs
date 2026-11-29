@@ -1,4 +1,5 @@
 use super::*;
+use canteiro_domain::temporal::parse_rfc3339;
 use canteiro_persistence::{
     Database, DatabaseEnvironment, DatabaseSettings, TransactionLimits, migrate,
 };
@@ -39,9 +40,9 @@ fn names_codes_deadlines_and_spreadsheet_cells_are_bounded() {
         crypto::hash("organization-access", &token),
         crypto::hash("organization-invitation", &token)
     );
-    let now = DateTime::parse_from_rfc3339("2026-11-13T12:00:00Z")
+    let now = parse_rfc3339("2026-11-13T12:00:00Z")
         .unwrap()
-        .with_timezone(&Utc);
+        .to_offset(time::UtcOffset::UTC);
     assert!(deadline(Some("2026-11-13T11:59:59Z"), OrganizationRole::Member, now).is_err());
     assert!(
         deadline(

@@ -1,6 +1,6 @@
 //! Ordem de início imutável, separada das versões do instrumento comercial.
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::NaiveDate;
+use time::Date;
 use uuid::Uuid;
 
 #[derive(sqlx::FromRow)]
@@ -9,7 +9,7 @@ pub struct StoredStartOrder {
     pub actor_id: Uuid,
     pub operation_key: Uuid,
     pub fingerprint: Vec<u8>,
-    pub starts_on: NaiveDate,
+    pub starts_on: Date,
     pub payload: String,
 }
 
@@ -30,9 +30,9 @@ pub struct StartWrite<'a> {
     pub key: Uuid,
     pub fingerprint: &'a [u8],
     pub number: &'a str,
-    pub issued_on: NaiveDate,
-    pub starts_on: NaiveDate,
-    pub ends_on: NaiveDate,
+    pub issued_on: Date,
+    pub starts_on: Date,
+    pub ends_on: Date,
     pub document: Uuid,
     pub document_version: i64,
     pub document_sha256: &'a str,
@@ -91,7 +91,7 @@ impl AuthTransaction {
         contract: Uuid,
         recipient: Uuid,
         event: Uuid,
-        starts_on: NaiveDate,
+        starts_on: Date,
     ) -> Result<(), AuthStoreError> {
         sqlx::query(
             "INSERT INTO canteiro.user_notices

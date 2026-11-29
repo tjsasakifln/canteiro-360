@@ -1,6 +1,6 @@
 //! Versões de composições conservam a descrição e o autor de cada alteração.
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use uuid::Uuid;
 #[derive(Clone, sqlx::FromRow)]
 pub struct StoredCompositionVersion {
@@ -12,7 +12,7 @@ pub struct StoredCompositionVersion {
     pub operation_key: Uuid,
     pub fingerprint: Vec<u8>,
     pub reason: String,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: OffsetDateTime,
 }
 pub struct CompositionWrite<'a> {
     pub tenant: Uuid,

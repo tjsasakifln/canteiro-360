@@ -25,8 +25,8 @@ use canteiro_persistence::{
         StoredPauseWindow,
     },
 };
-use chrono::NaiveDate;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use time::Date;
 
 #[derive(Deserialize)]
 struct InstrumentPayload {
@@ -64,7 +64,7 @@ fn entity(id: Uuid) -> Result<EntityId, AuthError> {
 fn actor(id: Uuid) -> Result<ActorId, AuthError> {
     ActorId::try_from(id).map_err(|_| AuthError::unavailable())
 }
-fn date(value: NaiveDate) -> Result<CivilDate, AuthError> {
+fn date(value: Date) -> Result<CivilDate, AuthError> {
     CivilDate::from_naive_date(value).map_err(|_| AuthError::unavailable())
 }
 fn pause_error(value: PauseError) -> AuthError {
@@ -99,7 +99,7 @@ async fn contract(
     })
 }
 
-fn permitted_work(a: &RecordAccess, work: Uuid, now: DateTime<Utc>) -> bool {
+fn permitted_work(a: &RecordAccess, work: Uuid, now: OffsetDateTime) -> bool {
     a.snapshot
         .scopes
         .iter()
@@ -112,7 +112,7 @@ fn require_target(
     works: &[Uuid],
     work: Option<EntityId>,
     action: AccessAction,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), AuthError> {
     if !a
         .snapshot
@@ -147,7 +147,7 @@ fn responsible_for(
     scope: Uuid,
     works: &[Uuid],
     user: Uuid,
-    at: DateTime<Utc>,
+    at: OffsetDateTime,
 ) -> bool {
     a.snapshot
         .permits(user, scope, AccessAction::View, zero(), at)
@@ -168,7 +168,7 @@ async fn require_responsible(
     scope: Uuid,
     works: &[Uuid],
     user: ActorId,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), AuthError> {
     if !responsible_for(a, scope, works, user.as_uuid(), now)
         || !tx
@@ -315,7 +315,7 @@ struct CommandAccess<'a> {
     action: AccessAction,
 }
 impl CommandAccess<'_> {
-    fn check(&self, now: DateTime<Utc>) -> Result<(), AuthError> {
+    fn check(&self, now: OffsetDateTime) -> Result<(), AuthError> {
         require_target(
             self.a,
             self.scope,

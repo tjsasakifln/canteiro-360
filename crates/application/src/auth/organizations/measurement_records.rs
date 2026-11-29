@@ -23,9 +23,9 @@ use canteiro_persistence::{
         StoredMeasurementVersion, StoredMeasurementWindow,
     },
 };
-use chrono::NaiveDate;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
+use time::Date;
 
 const PAGE_SIZE: i64 = 50;
 
@@ -38,7 +38,7 @@ fn typed(value: Uuid) -> Result<EntityId, AuthError> {
     EntityId::from_uuid(value).map_err(|_| AuthError::unavailable())
 }
 
-fn civil(value: NaiveDate) -> Result<CivilDate, AuthError> {
+fn civil(value: Date) -> Result<CivilDate, AuthError> {
     CivilDate::from_naive_date(value).map_err(|_| AuthError::unavailable())
 }
 
@@ -62,7 +62,7 @@ pub(super) fn require_measurement_access(
     a: &RecordAccess,
     scope: MeasurementScope,
     writing: bool,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), AuthError> {
     let work = scope.work_id.as_uuid();
     let contract = scope.contract_id.as_uuid();
@@ -95,8 +95,8 @@ pub(super) async fn validate_measurement_period(
     tx: &mut AuthTransaction,
     tenant: Uuid,
     scope: MeasurementScope,
-    starts_on: NaiveDate,
-    ends_on: NaiveDate,
+    starts_on: Date,
+    ends_on: Date,
     financial: bool,
 ) -> Result<(), AuthError> {
     let contract = scope.contract_id.as_uuid();
@@ -212,9 +212,9 @@ fn view_summary(row: &StoredMeasurementVersion) -> Result<MeasurementSummary, Au
 
 fn summary_from(
     receipt: MeasurementReceipt,
-    starts: NaiveDate,
-    ends: NaiveDate,
-    competence: NaiveDate,
+    starts: Date,
+    ends: Date,
+    competence: Date,
     kind: &str,
     purpose: &str,
 ) -> Result<MeasurementSummary, AuthError> {
@@ -239,7 +239,7 @@ fn summary_from(
 async fn select_scopes(
     tx: &mut AuthTransaction,
     a: &RecordAccess,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<Vec<MeasurementScopeChoice>, AuthError> {
     let names = |kind| {
         a.snapshot

@@ -4,6 +4,7 @@ mod crypto;
 pub mod organizations;
 
 use canteiro_contracts::auth::{AuthCommand, AuthContext, AuthState, SessionSummary};
+use canteiro_domain::temporal::Rfc3339Text as _;
 use canteiro_persistence::{
     Database,
     auth::{AuthStore, AuthStoreError, AuthTransaction, StoredSession, StoredUser},
@@ -743,7 +744,7 @@ impl AuthService {
                 if u.mfa_secret.is_some()
                     && (session.stage != "authenticated"
                         || !session.mfa_verified
-                        || session.created_at <= now - chrono::Duration::minutes(5))
+                        || session.created_at <= now - time::SignedDuration::minutes(5))
                 {
                     return Err(AuthError::forbidden());
                 }
@@ -769,13 +770,13 @@ impl AuthService {
                 if u.mfa_secret.is_some()
                     && (session.stage != "authenticated"
                         || !session.mfa_verified
-                        || session.created_at <= now - chrono::Duration::minutes(5))
+                        || session.created_at <= now - time::SignedDuration::minutes(5))
                 {
                     return Err(AuthError::forbidden());
                 }
                 let cipher = u.mfa_pending.as_ref().ok_or_else(AuthError::code_invalid)?;
                 let raw = crypto::open(self.key.as_ref(), &format!("mfa:{}:v1", u.id), cipher)?;
-                let step = crypto::verify_totp(&raw, &code, now.timestamp(), -1)
+                let step = crypto::verify_totp(&raw, &code, now.unix_timestamp(), -1)
                     .ok_or_else(AuthError::code_invalid)?;
                 tx.enable_mfa(u.id, cipher, step).await?;
                 recovery = (0..10).map(|_| crypto::random_token()).collect();
@@ -806,15 +807,15 @@ impl AuthService {
                 let cipher = u.mfa_secret.as_ref().ok_or_else(AuthError::code_invalid)?;
                 let raw = crypto::open(self.key.as_ref(), &format!("mfa:{}:v1", u.id), cipher)?;
                 let now = tx.now().await?;
-                let step = match crypto::verify_totp(&raw, &code, now.timestamp(), u.mfa_last_step)
-                {
-                    Some(s) => s,
-                    None => {
-                        tx.audit(Some(u.id), "mfa_failed").await?;
-                        tx.commit().await?;
-                        return Err(AuthError::code_invalid());
-                    }
-                };
+                let step =
+                    match crypto::verify_totp(&raw, &code, now.unix_timestamp(), u.mfa_last_step) {
+                        Some(s) => s,
+                        None => {
+                            tx.audit(Some(u.id), "mfa_failed").await?;
+                            tx.commit().await?;
+                            return Err(AuthError::code_invalid());
+                        }
+                    };
                 tx.record_mfa_step(u.id, step).await?;
                 tx.revoke(session.id).await?;
                 next_token = self.new_session(&mut tx, Some(u), true).await?;

@@ -1,6 +1,6 @@
 //! Fonte de preços por edição publicada, acessível somente com escopo autorizado.
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::NaiveDate;
+use time::Date;
 use uuid::Uuid;
 
 #[derive(Clone, sqlx::FromRow)]
@@ -13,8 +13,8 @@ pub struct StoredCatalogHeader {
     pub license: String,
     pub locality: String,
     pub tax_regime: String,
-    pub competence: NaiveDate,
-    pub published_on: NaiveDate,
+    pub competence: Date,
+    pub published_on: Date,
 }
 #[derive(Clone, sqlx::FromRow)]
 pub struct StoredCatalogLine {
@@ -34,8 +34,8 @@ pub struct NewCatalogEdition<'a> {
     pub license: &'a str,
     pub locality: &'a str,
     pub tax_regime: &'a str,
-    pub competence: NaiveDate,
-    pub published_on: NaiveDate,
+    pub competence: Date,
+    pub published_on: Date,
     pub actor: Uuid,
 }
 pub struct NewCatalogLine<'a> {

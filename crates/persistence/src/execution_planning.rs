@@ -1,6 +1,6 @@
 //! Histórico econômico e aprovação de planejamento em registros separados.
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::{DateTime, NaiveDate, Utc};
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 #[derive(sqlx::FromRow)]
@@ -9,7 +9,7 @@ pub struct StoredGlobalPlan {
     pub contract_version: i64,
     pub reason: String,
     pub payload: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
 }
 
 #[derive(sqlx::FromRow)]
@@ -17,14 +17,14 @@ pub struct StoredExecutionSchedule {
     pub version: i64,
     pub contract_version: i64,
     pub global_plan_version: Option<i64>,
-    pub starts_on: NaiveDate,
-    pub ends_on: NaiveDate,
-    pub effective_on: NaiveDate,
+    pub starts_on: Date,
+    pub ends_on: Date,
+    pub effective_on: Date,
     pub actor_id: Uuid,
     pub reason: String,
     pub payload: String,
-    pub created_at: DateTime<Utc>,
-    pub approved_at: Option<DateTime<Utc>>,
+    pub created_at: OffsetDateTime,
+    pub approved_at: Option<OffsetDateTime>,
     pub approved_by: Option<Uuid>,
     pub approval_reason: Option<String>,
 }
@@ -32,8 +32,8 @@ pub struct StoredExecutionSchedule {
 #[derive(sqlx::FromRow)]
 pub struct StoredScheduleSummary {
     pub version: i64,
-    pub effective_on: NaiveDate,
-    pub approved_at: Option<DateTime<Utc>>,
+    pub effective_on: Date,
+    pub approved_at: Option<OffsetDateTime>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -64,9 +64,9 @@ pub struct PlanningWrite<'a> {
 pub struct ExecutionScheduleWrite<'a> {
     pub base: PlanningWrite<'a>,
     pub global_plan_version: Option<i64>,
-    pub starts_on: NaiveDate,
-    pub ends_on: NaiveDate,
-    pub effective_on: NaiveDate,
+    pub starts_on: Date,
+    pub ends_on: Date,
+    pub effective_on: Date,
     pub extension: Option<(Uuid, i64, &'a str)>,
 }
 
@@ -144,7 +144,7 @@ impl AuthTransaction {
         &mut self,
         tenant: Uuid,
         contract: Uuid,
-        on: NaiveDate,
+        on: Date,
     ) -> Result<Option<StoredExecutionSchedule>, AuthStoreError> {
         Ok(sqlx::query_as(
             "SELECT s.version,s.contract_version,s.global_plan_version,s.starts_on,s.ends_on,

@@ -1,6 +1,6 @@
 //! Repositório de qualidade. A aplicação autoriza cada obra, contrato e destinatário.
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Clone, Copy)]
@@ -24,7 +24,7 @@ pub struct StoredQualityVersion {
     pub reason: String,
     pub snapshot_hash: String,
     pub payload: String,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: OffsetDateTime,
 }
 
 pub struct QualityVersionWrite<'a> {
@@ -54,7 +54,7 @@ pub struct StoredQualityDispatch {
     pub recipient_email: String,
     pub snapshot_hash: String,
     pub report_hash: String,
-    pub queued_at: DateTime<Utc>,
+    pub queued_at: OffsetDateTime,
     pub answer: Option<String>,
 }
 
@@ -75,7 +75,7 @@ pub struct StoredQualityDelivery {
     pub attempt: i16,
     pub event: String,
     pub provider_receipt: Option<String>,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: OffsetDateTime,
 }
 
 #[derive(sqlx::FromRow)]

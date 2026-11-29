@@ -1,6 +1,6 @@
 //! Lei de acesso da conferência é aplicada na transação da aplicação.
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::{DateTime, NaiveDate, Utc};
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -22,7 +22,7 @@ pub struct StoredCommission {
     pub version: i64,
     pub reason: String,
     pub payload: String,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: OffsetDateTime,
 }
 
 #[derive(sqlx::FromRow)]
@@ -30,14 +30,14 @@ pub struct StoredReviewEvent {
     pub version: i64,
     pub commission_version: i64,
     pub payload: String,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: OffsetDateTime,
 }
 
 #[derive(sqlx::FromRow)]
 pub struct StoredReviewPhoto {
     pub diary_id: Uuid,
     pub diary_version: i64,
-    pub diary_day: NaiveDate,
+    pub diary_day: Date,
     pub document_id: Uuid,
     pub document_version: i64,
     pub sha256: String,
@@ -179,8 +179,8 @@ impl AuthTransaction {
     pub async fn measurement_review_photos(
         &mut self,
         scope: ReviewScope,
-        start: NaiveDate,
-        end: NaiveDate,
+        start: Date,
+        end: Date,
     ) -> Result<Vec<StoredReviewPhoto>, AuthStoreError> {
         let q = format!(
             "{PHOTO_SELECT}

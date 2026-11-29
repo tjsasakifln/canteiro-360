@@ -94,7 +94,7 @@ pub(super) async fn mutate(
     a: &RecordAccess,
     command: &CommercialCommand,
     row: Option<&StoredCommercialVersion>,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     key: Uuid,
 ) -> Result<Mutation, AuthError> {
     use CommercialChange as C;

@@ -281,7 +281,18 @@ async fn blank_database_migrates_reproducibly_and_runtime_has_no_ddl_privileges(
             .fetch_all(&fixture.admin)
             .await
             .unwrap();
-    assert_eq!(versions, (1..=34).collect::<Vec<_>>());
+    let expected: Vec<_> = crate::MIGRATOR
+        .iter()
+        .map(|migration| migration.version)
+        .collect();
+    assert!(!expected.is_empty());
+    assert_eq!(versions, expected);
+    assert!(
+        versions
+            .iter()
+            .enumerate()
+            .all(|(index, &version)| { usize::try_from(version).ok() == Some(index + 1) })
+    );
     let database = fixture.database(limits()).await;
     let mut connection = database.pool.acquire().await.unwrap();
     let (privileged, owns_schema): (bool, bool) = sqlx::query_as(
@@ -326,7 +337,7 @@ async fn version_one_data_survives_upgrade_with_composite_and_date_constraints()
     let parent = entity();
     fixture.seed_tenant(tenant_id).await;
     fixture.seed_unit(tenant_id, parent).await;
-    let before: (String, i64, chrono::DateTime<chrono::Utc>, Uuid) = sqlx::query_as(
+    let before: (String, i64, time::OffsetDateTime, Uuid) = sqlx::query_as(
         "SELECT name, version, created_at, created_by FROM canteiro.organization_units WHERE id = $1",
     )
     .bind(parent.as_uuid())
@@ -360,7 +371,7 @@ async fn version_one_data_survives_upgrade_with_composite_and_date_constraints()
     )
     .await
     .unwrap();
-    let after: (String, i64, chrono::DateTime<chrono::Utc>, Uuid) = sqlx::query_as(
+    let after: (String, i64, time::OffsetDateTime, Uuid) = sqlx::query_as(
         "SELECT name, version, created_at, created_by FROM canteiro.organization_units WHERE id = $1",
     )
     .bind(parent.as_uuid())
@@ -368,7 +379,7 @@ async fn version_one_data_survives_upgrade_with_composite_and_date_constraints()
     .await
     .unwrap();
     assert_eq!(before, after);
-    let effective_on: Option<chrono::NaiveDate> =
+    let effective_on: Option<time::Date> =
         sqlx::query_scalar("SELECT effective_on FROM canteiro.organization_units WHERE id = $1")
             .bind(parent.as_uuid())
             .fetch_one(&fixture.admin)

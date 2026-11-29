@@ -1,6 +1,6 @@
 use super::*;
 use canteiro_domain::units::MeasureUnit;
-use chrono::NaiveDate;
+use time::Date;
 
 fn cost_category(value: &str) -> Result<CostCategory, AuthError> {
     match value {
@@ -65,7 +65,11 @@ pub(super) async fn load_catalog(
             license: header.license,
             locality: header.locality,
             tax_regime: header.tax_regime,
-            competence: header.competence.format("%Y-%m").to_string(),
+            competence: format!(
+                "{:04}-{:02}",
+                header.competence.year(),
+                header.competence.month() as u8
+            ),
         },
         items,
     )
@@ -174,9 +178,11 @@ impl AuthService {
                 "Os códigos das linhas não correspondem ao catálogo enviado.",
             ));
         }
-        let competence =
-            NaiveDate::parse_from_str(&format!("{}-01", edition.source.competence), "%Y-%m-%d")
-                .map_err(|_| invalid("Informe a competência da fonte no formato AAAA-MM."))?;
+        let competence = Date::parse(
+            &format!("{}-01", edition.source.competence),
+            &time::macros::format_description!("[year]-[month]-[day]"),
+        )
+        .map_err(|_| invalid("Informe a competência da fonte no formato AAAA-MM."))?;
         let (mut tx, access) = self.record_access(token, Some(&input.context)).await?;
         let a = access.ok_or_else(record_denied)?;
         require_budget(&a, scope, AccessAction::EditBudget, tx.now().await?)?;

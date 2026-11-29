@@ -198,7 +198,7 @@ fn next_day(data: &MeasurementPage, administrative: bool) -> Option<CivilDate> {
     let starts = data.execution_start?;
     let day = match data.last_valid.as_ref() {
         Some(record) => {
-            CivilDate::from_naive_date(record.ends_on.as_naive_date().succ_opt()?).ok()?
+            CivilDate::from_naive_date(record.ends_on.as_naive_date().next_day()?).ok()?
         }
         None => starts,
     };

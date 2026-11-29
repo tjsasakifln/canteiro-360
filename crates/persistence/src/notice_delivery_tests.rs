@@ -401,7 +401,7 @@ async fn repeated_notice_key_rejects_changed_scope_target_due_or_priority() {
         (
             s.scope,
             s.target,
-            Some(chrono::NaiveDate::from_ymd_opt(2027, 1, 1).unwrap()),
+            Some(time::macros::date!(2027 - 01 - 01)),
             true,
         ),
         (s.scope, s.target, None, false),
@@ -426,17 +426,16 @@ async fn repeated_notice_key_rejects_changed_scope_target_due_or_priority() {
     assert!(!record(&mut tx, &s).await);
     tx.commit().await.unwrap();
 
-    let (scope, target, due, essential): (Uuid, Uuid, Option<chrono::NaiveDate>, bool) =
-        sqlx::query_as(
-            "SELECT scope_id,target_id,due_on,essential FROM canteiro.user_notices
+    let (scope, target, due, essential): (Uuid, Uuid, Option<time::Date>, bool) = sqlx::query_as(
+        "SELECT scope_id,target_id,due_on,essential FROM canteiro.user_notices
          WHERE tenant_id=$1 AND recipient_id=$2 AND event_id=$3",
-        )
-        .bind(s.tenant)
-        .bind(s.actor)
-        .bind(s.event)
-        .fetch_one(&fixture.admin)
-        .await
-        .unwrap();
+    )
+    .bind(s.tenant)
+    .bind(s.actor)
+    .bind(s.event)
+    .fetch_one(&fixture.admin)
+    .await
+    .unwrap();
     assert_eq!(
         (scope, target, due, essential),
         (s.scope, s.target, None, true)
@@ -595,8 +594,8 @@ async fn inbox_orders_open_due_notices_before_undated_and_resolved() {
     let database = fixture.database(TransactionLimits::default()).await;
     let s = subject(&fixture).await;
     let mut tx = scoped(&database, &s).await;
-    let day = chrono::NaiveDate::from_ymd_opt(2027, 1, 1).unwrap();
-    let earlier = day.pred_opt().unwrap();
+    let day = time::macros::date!(2027 - 01 - 01);
+    let earlier = day.previous_day().unwrap();
     let mut events = Vec::new();
     for (due, essential) in [
         (None, true),

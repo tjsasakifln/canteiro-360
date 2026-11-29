@@ -1,19 +1,21 @@
 //! Páginas de registro renderizadas no servidor, operáveis sem scripts.
 use canteiro_contracts::{projects::*, reliability::ReliabilityScope};
+use canteiro_domain::temporal::display_sao_paulo;
 use leptos::prelude::*;
 use std::collections::BTreeMap;
+use time::macros::format_description;
 
 pub fn shell(title: &str, body: impl IntoView) -> String {
-    shell_inner(title, body, None)
+    shell_inner(title, body.into_any(), None)
 }
 pub(crate) fn shell_with_browser(
     title: &str,
     body: impl IntoView,
     options: LeptosOptions,
 ) -> String {
-    shell_inner(title, body, Some(options))
+    shell_inner(title, body.into_any(), Some(options))
 }
-fn shell_inner(title: &str, body: impl IntoView, options: Option<LeptosOptions>) -> String {
+fn shell_inner(title: &str, body: AnyView, options: Option<LeptosOptions>) -> String {
     let title = title.to_owned();
     let boot = options.map(|options| view! { <HydrationScripts options=options defer=true/> });
     view!{<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>{format!("{title} | Canteiro 360")}</title><link rel="stylesheet" href="/pkg/canteiro-web.css"/><style>{include_str!("../../../style/projects.css")}</style><style>{include_str!("../../../style/commercial.css")}</style>{boot}</head><body>
@@ -72,16 +74,15 @@ fn draft_value(draft: &BTreeMap<String, String>, key: &str, fallback: &str) -> S
         .unwrap_or_else(|| fallback.to_owned())
 }
 pub fn display_date(value: canteiro_domain::CivilDate) -> String {
-    value.as_naive_date().format("%d/%m/%Y").to_string()
+    let (year, month, day) = value.as_naive_date().to_calendar_date();
+    format!("{day:02}/{:02}/{year:04}", month as u8)
 }
 pub fn display_instant(value: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .map(|date| {
-            date.with_timezone(&chrono_tz::America::Sao_Paulo)
-                .format("%d/%m/%Y às %H:%M:%S (Brasília)")
-                .to_string()
-        })
-        .unwrap_or_else(|_| "Data indisponível".into())
+    display_sao_paulo(
+        value,
+        &format_description!("[day]/[month]/[year] às [hour]:[minute]:[second] (Brasília)"),
+    )
+    .unwrap_or_else(|| "Data indisponível".into())
 }
 pub fn context_changed(
     draft: &BTreeMap<String, String>,

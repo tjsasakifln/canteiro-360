@@ -315,11 +315,7 @@ impl ObligationSpec {
                 return Err(ObligationError::RegistrationTiming);
             }
             if other
-                && registered
-                    .as_naive_date()
-                    .signed_duration_since(self.activity_on.as_naive_date())
-                    .num_days()
-                    > 30
+                && (registered.as_naive_date() - self.activity_on.as_naive_date()).whole_days() > 30
             {
                 return Err(ObligationError::RegistrationTiming);
             }

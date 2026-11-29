@@ -49,6 +49,9 @@ jobs:
           echo "CANTEIRO_AUTH_KEY=${CANTEIRO_EPHEMERAL_KEY}" >> "${GITHUB_ENV}"
       - name: Instalar toolchain fixada
         run: rustup show
+      - name: Instalar ferramentas nas versões fixadas
+        id: pinned_tools
+        run: cargo xtask setup
       - name: Conferir formatação
         run: cargo fmt --all -- --check
       - name: Conferir plano, linguagens e segredos
@@ -97,8 +100,6 @@ jobs:
           export CANTEIRO_DATABASE_URL="${CANTEIRO_FIXTURE_RUNTIME}"
           unset CANTEIRO_FIXTURE_RUNTIME
           cargo test --locked -p canteiro-api --test auth -- --ignored --nocapture --test-threads=1 2>&1 | tee target/evidence/auth-http.log
-      - name: Instalar ferramentas nas versões fixadas
-        run: cargo xtask setup
       - name: Compilar servidor, processamento e navegador
         run: cargo xtask build
       - name: Conferir orçamento dos arquivos servidos
@@ -132,10 +133,10 @@ jobs:
           CANTEIRO_EVIDENCE_SOURCE: ${{ github.sha }}
         run: cargo xtask evidence
       - name: Auditar dependências, origens e licenças
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.pinned_tools.conclusion == 'success' }}
         run: cargo deny --locked check
       - name: Preservar medidas da revisão
-        if: always()
+        if: ${{ !cancelled() && hashFiles('target/evidence/**') != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: evidencia-fundacao-${{ github.sha }}

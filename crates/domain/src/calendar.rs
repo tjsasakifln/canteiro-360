@@ -4,13 +4,14 @@
 //! pause never changes an approved term or the instrument's validity. These
 //! functions calculate previews, not permission to perform or approve an act.
 
-use crate::{CivilDate, UtcInstant};
-use chrono::{
-    Datelike, Days, LocalResult, Months, NaiveTime, Offset, SecondsFormat, TimeZone, Utc,
+use crate::{
+    CivilDate, UtcInstant,
+    temporal::{self, LocalTimeError, SAO_PAULO_NAME},
 };
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 use std::{collections::BTreeMap, fmt, str::FromStr};
+use time::{Date, Month, SignedDuration};
 
 /// Domain failures intentionally do not retain user input.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -95,27 +96,28 @@ impl Cadence {
 pub fn execution_end(start: CivilDate, days: u32) -> Result<CivilDate, CalendarError> {
     let end = start
         .as_naive_date()
-        .checked_add_days(Days::new(u64::from(days)))
+        .checked_add(SignedDuration::days(i64::from(days)))
         .ok_or(CalendarError::DateRange)?;
     CivilDate::from_naive_date(end).map_err(|_| CalendarError::DateRange)
 }
 
 /// The duration of [start, end), without timezone or inclusive-day adjustments.
 pub fn days_between(start: CivilDate, end: CivilDate) -> Result<u32, CalendarError> {
-    let days = end
-        .as_naive_date()
-        .signed_duration_since(start.as_naive_date())
-        .num_days();
+    let days = (end.as_naive_date() - start.as_naive_date()).whole_days();
     u32::try_from(days).map_err(|_| CalendarError::ReversedInterval)
 }
 
 /// Advance from the ORIGINAL anchor. Never feed a clamped February boundary
 /// back as a new anchor: January 31 + two months is March 31, not March 28.
 pub fn civil_months_after(anchor: CivilDate, months: u32) -> Result<CivilDate, CalendarError> {
-    let end = anchor
-        .as_naive_date()
-        .checked_add_months(Months::new(months))
-        .ok_or(CalendarError::DateRange)?;
+    let anchor = anchor.as_naive_date();
+    let (year, month, day) = anchor.to_calendar_date();
+    let index = i64::from(year) * 12 + i64::from(month as u8 - 1) + i64::from(months);
+    let year = i32::try_from(index.div_euclid(12)).map_err(|_| CalendarError::DateRange)?;
+    let month =
+        Month::try_from((index.rem_euclid(12) + 1) as u8).map_err(|_| CalendarError::DateRange)?;
+    let end = Date::from_calendar_date(year, month, day.min(month.length(year)))
+        .map_err(|_| CalendarError::DateRange)?;
     CivilDate::from_naive_date(end).map_err(|_| CalendarError::DateRange)
 }
 
@@ -351,7 +353,7 @@ pub fn project_execution(
 
 /// A checked IANA timezone, independent of a civil contract date.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TimeZoneId(Tz);
+pub struct TimeZoneId(&'static str);
 
 impl FromStr for TimeZoneId {
     type Err = CalendarError;
@@ -360,16 +362,27 @@ impl FromStr for TimeZoneId {
         if value.len() > 128 || value.trim() != value {
             return Err(CalendarError::InvalidTimeZone);
         }
-        value
-            .parse::<Tz>()
-            .map(Self)
-            .map_err(|_| CalendarError::InvalidTimeZone)
+        let (name, _) = jiff_tzdb::get(value).ok_or(CalendarError::InvalidTimeZone)?;
+        if name != value {
+            return Err(CalendarError::InvalidTimeZone);
+        }
+        Ok(Self(name))
     }
 }
 
 impl fmt::Display for TimeZoneId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0.name())
+        f.write_str(self.0)
+    }
+}
+
+impl TimeZoneId {
+    fn resolve(self) -> Result<TimeZone, CalendarError> {
+        if self.0 == SAO_PAULO_NAME {
+            return Ok(temporal::SAO_PAULO.clone());
+        }
+        let (name, bytes) = jiff_tzdb::get(self.0).ok_or(CalendarError::InvalidTimeZone)?;
+        TimeZone::tzif(name, bytes).map_err(|_| CalendarError::InvalidTimeZone)
     }
 }
 
@@ -401,7 +414,7 @@ pub fn local_to_utc(value: &str, zone: TimeZoneId) -> Result<UtcInstant, Calenda
         return Err(invalid);
     }
     let date = value[..10].parse::<CivilDate>().map_err(|_| invalid)?;
-    let parse_pair = |start: usize| -> Result<u32, CalendarError> {
+    let parse_pair = |start: usize| -> Result<u8, CalendarError> {
         let part = &value[start..start + 2];
         if !part.bytes().all(|byte| byte.is_ascii_digit()) {
             return Err(invalid);
@@ -420,35 +433,37 @@ pub fn local_to_utc(value: &str, zone: TimeZoneId) -> Result<UtcInstant, Calenda
         }
         fraction.parse::<u32>().map_err(|_| invalid)? * 10_u32.pow(6 - fraction.len() as u32)
     };
-    let time = NaiveTime::from_hms_micro_opt(
-        parse_pair(11)?,
-        parse_pair(14)?,
-        parse_pair(17)?,
-        microseconds,
-    )
-    .ok_or(invalid)?;
-    match zone
-        .0
-        .from_local_datetime(&date.as_naive_date().and_time(time))
-    {
-        LocalResult::Single(instant) => UtcInstant::from_datetime(instant.with_timezone(&Utc))
-            .map_err(|_| CalendarError::DateRange),
-        LocalResult::Ambiguous(_, _) => Err(CalendarError::AmbiguousLocalDateTime),
-        LocalResult::None => Err(CalendarError::NonexistentLocalDateTime),
-    }
+    let local = date
+        .as_naive_date()
+        .with_hms_micro(
+            parse_pair(11)?,
+            parse_pair(14)?,
+            parse_pair(17)?,
+            microseconds,
+        )
+        .map_err(|_| invalid)?;
+    let instant =
+        temporal::local_at_zone(local, &zone.resolve()?).map_err(|error| match error {
+            LocalTimeError::Gap => CalendarError::NonexistentLocalDateTime,
+            LocalTimeError::Fold => CalendarError::AmbiguousLocalDateTime,
+            LocalTimeError::OutOfRange => CalendarError::DateRange,
+        })?;
+    UtcInstant::from_datetime(instant).map_err(|_| CalendarError::DateRange)
 }
 
 pub fn utc_to_local(instant: UtcInstant, zone: TimeZoneId) -> Result<String, CalendarError> {
-    let local = instant.as_datetime().with_timezone(&zone.0);
+    let local = temporal::at_zone(instant.as_datetime(), &zone.resolve()?)
+        .ok_or(CalendarError::DateRange)?;
     if !(1..=9999).contains(&local.year()) {
         return Err(CalendarError::DateRange);
     }
     // RFC3339 offsets have minute precision. Historical IANA offsets can have
-    // seconds; chrono would round only the offset, producing text that resolves
-    // to a DIFFERENT instant. Preserve the original UTC value instead of
-    // silently shifting the event while formatting it.
-    if local.offset().fix().local_minus_utc() % 60 != 0 {
+    // seconds. Formatting only the minutes would silently shift the event.
+    if local.offset().whole_seconds() % 60 != 0 {
         return Err(CalendarError::SubminuteOffset);
     }
-    Ok(local.to_rfc3339_opts(SecondsFormat::Micros, false))
+    let mut result = String::with_capacity(32);
+    temporal::write_rfc3339(&mut result, local, Some(6), false)
+        .expect("escrever em String é infalível");
+    Ok(result)
 }

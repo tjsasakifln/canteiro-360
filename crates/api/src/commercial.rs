@@ -645,14 +645,16 @@ mod tests {
     #[test]
     fn accepts_single_decimal_separator_and_never_guesses_grouping() {
         type Price = canteiro_domain::decimal::UnitPrice;
+        for separator in ["11,55", "11.55"] {
+            let price = decimal::<Price>(separator, "preço").unwrap();
+            assert_eq!(price, "11.55".parse::<Price>().unwrap());
+            assert_eq!(serde_json::to_value(price).unwrap(), "11.550000");
+        }
         assert_eq!(
-            decimal::<Price>("11,55", "preço").unwrap().to_string(),
-            "11.55"
+            decimal::<Price>("11,550001", "preço").unwrap().to_string(),
+            "11.550001"
         );
-        assert_eq!(
-            decimal::<Price>("11.55", "preço").unwrap().to_string(),
-            "11.55"
-        );
+        assert!(decimal::<Price>("11,5500001", "preço").is_err());
         assert!(decimal::<Price>("1.234,56", "preço").is_err());
         assert!(decimal::<Price>("1,234.56", "preço").is_err());
     }

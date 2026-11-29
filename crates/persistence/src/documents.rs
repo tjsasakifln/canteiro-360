@@ -1,6 +1,6 @@
 //! Armazenamento documental privado. O chamador revalida a sessão e o escopo.
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(sqlx::FromRow)]
@@ -23,7 +23,7 @@ pub struct StoredDocumentVersion {
     pub description: String,
     pub category: String,
     pub created_by: Uuid,
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
 }
 
 #[derive(sqlx::FromRow)]
@@ -38,7 +38,7 @@ pub struct StoredDocumentMetadata {
     pub description: String,
     pub category: String,
     pub author: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
 }
 
 #[derive(sqlx::FromRow)]
@@ -60,15 +60,15 @@ pub struct StoredDocumentUpload {
     pub reason: String,
     pub result_document: Option<Uuid>,
     pub result_version: Option<i64>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
 }
 
 #[derive(sqlx::FromRow)]
 pub struct StoredDocumentSignature {
     pub signer: String,
-    pub signed_at: DateTime<Utc>,
+    pub signed_at: OffsetDateTime,
     pub evidence: String,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: OffsetDateTime,
 }
 
 #[derive(sqlx::FromRow)]
@@ -76,7 +76,7 @@ pub struct StoredDocumentTicket {
     pub document_id: Uuid,
     pub version: i64,
     pub preview: bool,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: OffsetDateTime,
 }
 
 pub struct NewDocumentUpload<'a> {
@@ -167,7 +167,7 @@ impl AuthTransaction {
         &mut self,
         tenant: Uuid,
         scope: Uuid,
-        before: Option<DateTime<Utc>>,
+        before: Option<OffsetDateTime>,
     ) -> Result<Vec<StoredDocumentMetadata>, AuthStoreError> {
         Ok(sqlx::query_as("SELECT v.document_id,v.version,d.active_version,v.sha256,v.content_type,octet_length(v.content)::bigint AS size,v.file_name,v.description,v.category,u.email AS author,v.created_at FROM canteiro.document_versions v JOIN canteiro.documents d ON d.tenant_id=v.tenant_id AND d.id=v.document_id JOIN canteiro_auth.users u ON u.id=v.created_by WHERE v.tenant_id=$1 AND d.scope_id=$2 AND v.category<>'field_photo' AND ($3::timestamptz IS NULL OR v.created_at<$3) ORDER BY v.created_at DESC,v.document_id,v.version DESC LIMIT 101")
             .bind(tenant).bind(scope).bind(before).fetch_all(&mut *self.tx).await?)
@@ -324,7 +324,7 @@ impl AuthTransaction {
         sha256: &str,
         evidence_key: &[u8],
         signer: &str,
-        signed_at: DateTime<Utc>,
+        signed_at: OffsetDateTime,
         evidence: &str,
         actor: Uuid,
     ) -> Result<bool, AuthStoreError> {
@@ -341,7 +341,7 @@ impl AuthTransaction {
         version: i64,
         session: Uuid,
         actor: Uuid,
-        expires: DateTime<Utc>,
+        expires: OffsetDateTime,
         preview: bool,
     ) -> Result<(), AuthStoreError> {
         sqlx::query("DELETE FROM canteiro.document_download_tickets WHERE tenant_id=$1 AND expires_at<=clock_timestamp()")

@@ -69,7 +69,7 @@ fn preference_view(
         }),
     }
 }
-fn permitted_scopes(a: &RecordAccess, now: DateTime<Utc>) -> Vec<Uuid> {
+fn permitted_scopes(a: &RecordAccess, now: OffsetDateTime) -> Vec<Uuid> {
     a.snapshot
         .scopes
         .iter()
@@ -207,7 +207,7 @@ mod tests {
             essential: true,
             state: "pending".into(),
             attempts: 0,
-            created_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
         })
         .unwrap_or_else(|_| panic!("aviso válido"));
         assert_eq!(

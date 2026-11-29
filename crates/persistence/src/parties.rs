@@ -1,6 +1,6 @@
 //! Persistência da identidade e de revisões. O serviço abre e autoriza a transação.
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::{DateTime, NaiveDate, Utc};
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 #[derive(sqlx::FromRow)]
@@ -24,8 +24,8 @@ pub struct PartyWrite<'a> {
     pub council: &'a str,
     pub registration: &'a str,
     pub uf: &'a str,
-    pub valid_from: Option<NaiveDate>,
-    pub valid_until: Option<NaiveDate>,
+    pub valid_from: Option<Date>,
+    pub valid_until: Option<Date>,
     pub data: &'a str,
 }
 #[derive(sqlx::FromRow)]
@@ -40,7 +40,7 @@ pub struct StoredPartyRevision {
     pub before_data: Option<String>,
     pub after_data: String,
     pub actor: String,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: OffsetDateTime,
     pub reason: String,
 }
 #[derive(sqlx::FromRow)]
@@ -48,7 +48,7 @@ pub struct StoredBankVersion {
     pub version: i64,
     pub account: String,
     pub actor: String,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: OffsetDateTime,
     pub reason: String,
 }
 

@@ -1,6 +1,6 @@
 //! A sequência é bloqueada antes de ler a última versão e antes de qualquer escrita.
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::{DateTime, NaiveDate, Utc};
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 #[derive(sqlx::FromRow)]
@@ -13,9 +13,9 @@ pub struct StoredMeasurementVersion {
     pub version: i64,
     pub contract_version: i64,
     pub schedule_version: i64,
-    pub starts_on: NaiveDate,
-    pub ends_on: NaiveDate,
-    pub competence: NaiveDate,
+    pub starts_on: Date,
+    pub ends_on: Date,
+    pub competence: Date,
     pub kind: String,
     pub purpose: String,
     pub state: String,
@@ -25,7 +25,7 @@ pub struct StoredMeasurementVersion {
     pub previous_version: Option<i64>,
     pub payload: String,
     pub calculation: Option<String>,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: OffsetDateTime,
     pub is_current: bool,
 }
 
@@ -36,9 +36,9 @@ pub struct StoredMeasurementSummary {
     pub id: Uuid,
     pub sequence: i64,
     pub version: i64,
-    pub starts_on: NaiveDate,
-    pub ends_on: NaiveDate,
-    pub competence: NaiveDate,
+    pub starts_on: Date,
+    pub ends_on: Date,
+    pub competence: Date,
     pub kind: String,
     pub purpose: String,
     pub state: String,
@@ -49,7 +49,7 @@ pub struct StoredMeasurementHistory {
     pub version: i64,
     pub state: String,
     pub reason: String,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: OffsetDateTime,
 }
 
 #[derive(sqlx::FromRow)]
@@ -75,16 +75,16 @@ pub struct MeasurementOperationWrite<'a> {
 #[derive(sqlx::FromRow)]
 pub struct StoredMeasurementWindow {
     pub contract_version: i64,
-    pub valid_to: NaiveDate,
-    pub starts_on: NaiveDate,
-    pub ends_on: NaiveDate,
+    pub valid_to: Date,
+    pub starts_on: Date,
+    pub ends_on: Date,
 }
 
 #[derive(sqlx::FromRow)]
 pub struct StoredMeasurementEvidence {
     pub diary_id: Uuid,
     pub version: i64,
-    pub record_day: NaiveDate,
+    pub record_day: Date,
 }
 
 pub struct MeasurementVersionWrite<'a> {
@@ -96,9 +96,9 @@ pub struct MeasurementVersionWrite<'a> {
     pub expected_version: i64,
     pub contract_version: i64,
     pub schedule_version: i64,
-    pub starts_on: NaiveDate,
-    pub ends_on: NaiveDate,
-    pub competence: NaiveDate,
+    pub starts_on: Date,
+    pub ends_on: Date,
+    pub competence: Date,
     pub kind: &'a str,
     pub purpose: &'a str,
     pub state: &'a str,
@@ -378,7 +378,7 @@ impl AuthTransaction {
         tenant: Uuid,
         contract: Uuid,
         work: Uuid,
-        competence: NaiveDate,
+        competence: Date,
     ) -> Result<bool, AuthStoreError> {
         Ok(sqlx::query_scalar(
             "SELECT EXISTS (
@@ -442,7 +442,7 @@ impl AuthTransaction {
         tenant: Uuid,
         contract: Uuid,
         work: Uuid,
-        period: Option<(NaiveDate, NaiveDate)>,
+        period: Option<(Date, Date)>,
     ) -> Result<Vec<StoredMeasurementEvidence>, AuthStoreError> {
         Ok(sqlx::query_as(
             "SELECT diary_id,version,record_day FROM (
@@ -470,7 +470,7 @@ impl AuthTransaction {
         work: Uuid,
         diary: Uuid,
         version: i64,
-    ) -> Result<Option<NaiveDate>, AuthStoreError> {
+    ) -> Result<Option<Date>, AuthStoreError> {
         Ok(sqlx::query_scalar(
             "SELECT record_day FROM canteiro.work_diary_versions
              WHERE (tenant_id,contract_id,work_id,diary_id,version)=($1,$2,$3,$4,$5)

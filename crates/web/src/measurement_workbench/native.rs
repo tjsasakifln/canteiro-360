@@ -414,7 +414,6 @@ pub fn page(
     shell_with_browser(
         &heading,
         view! {
-            <style>{include_str!("../../../../style/measurement_workbench.css")}</style>
             <div id="measurement-workbench">
                 <section class="record-heading"><p class="eyebrow">{company}</p><h1>{heading.clone()}</h1>
                     <p>{period}</p><p>"A prévia não consolida a medição, não reconhece valores e não autoriza cobrança. O servidor confere a referência e o cálculo."</p>

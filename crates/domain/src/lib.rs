@@ -7,6 +7,7 @@ mod values;
 pub mod access;
 pub mod calendar;
 pub mod decimal;
+pub mod temporal;
 pub mod units;
 
 pub use values::{

@@ -10,10 +10,13 @@ use leptos::prelude::*;
 pub mod workflow;
 
 fn brazilian_competence() -> String {
-    chrono::Utc::now()
-        .with_timezone(&chrono_tz::America::Sao_Paulo)
-        .format("%Y-%m")
-        .to_string()
+    canteiro_domain::temporal::sao_paulo_at(time::OffsetDateTime::now_utc())
+        .and_then(|value| {
+            value
+                .format(&time::macros::format_description!("[year]-[month]"))
+                .ok()
+        })
+        .unwrap_or_default()
 }
 
 /// A edição é uma revisão editorial, não uma garantia de competência mais recente.

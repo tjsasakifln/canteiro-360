@@ -1,6 +1,6 @@
 //! Fatos de alçada ligados às versões imutáveis dos pedidos.
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(sqlx::FromRow)]
@@ -14,7 +14,7 @@ pub struct StoredAuthorityEvent {
     pub after_status: String,
     pub after_valid_approvals: i16,
     pub grant_id: Option<Uuid>,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: OffsetDateTime,
 }
 
 pub struct NewAuthorityEvent<'a> {

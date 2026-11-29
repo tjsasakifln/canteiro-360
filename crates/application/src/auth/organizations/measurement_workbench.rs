@@ -41,7 +41,7 @@ fn encode<T: Serialize>(data: &T) -> Result<String, AuthError> {
     serde_json::to_string(data).map_err(|_| AuthError::unavailable())
 }
 
-fn date(day: chrono::NaiveDate) -> Result<CivilDate, AuthError> {
+fn date(day: time::Date) -> Result<CivilDate, AuthError> {
     CivilDate::from_naive_date(day).map_err(|_| AuthError::unavailable())
 }
 
@@ -138,7 +138,7 @@ pub(super) async fn recalculate_review(
 fn staff(
     a: &projects::RecordAccess,
     scope: MeasurementScope,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     write: bool,
 ) -> Result<(), AuthError> {
     require_measurement_access(a, scope, write, now)?;

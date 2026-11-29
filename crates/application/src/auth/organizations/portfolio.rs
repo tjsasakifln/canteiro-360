@@ -13,18 +13,18 @@ fn can(
     actor: Uuid,
     scope: Uuid,
     action: AccessAction,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> bool {
     snapshot.permits(actor, scope, action, zero(), now)
 }
-fn link_visible(snapshot: &Snapshot, actor: Uuid, value: &str, now: DateTime<Utc>) -> bool {
+fn link_visible(snapshot: &Snapshot, actor: Uuid, value: &str, now: OffsetDateTime) -> bool {
     id(value).is_ok_and(|scope| can(snapshot, actor, scope, AccessAction::View, now))
 }
 fn visible_input(
     mut input: WorkInput,
     snapshot: &Snapshot,
     actor: Uuid,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> WorkInput {
     input
         .contract_ids
@@ -35,7 +35,7 @@ fn work_view(
     row: StoredWork,
     snapshot: &Snapshot,
     actor: Uuid,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<WorkView, AuthError> {
     let input: WorkInput = decode(&row.data)?;
     let can_edit = can(snapshot, actor, row.id, AccessAction::ManagePortfolio, now)
@@ -55,7 +55,7 @@ fn work_scope(
     actor: Uuid,
     work: Uuid,
     edit: bool,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), AuthError> {
     if !snapshot
         .scopes
