@@ -153,13 +153,28 @@ fn u16le(out: &mut Vec<u8>, value: u16) {
 fn u32le(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());
 }
+const fn crc32_table() -> [u32; 256] {
+    let mut table = [0; 256];
+    let mut index = 0;
+    while index < table.len() {
+        let mut crc = index as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & 0_u32.wrapping_sub(crc & 1));
+            bit += 1;
+        }
+        table[index] = crc;
+        index += 1;
+    }
+    table
+}
+
+const CRC32_TABLE: [u32; 256] = crc32_table();
+
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = !0_u32;
-    for byte in data {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xedb8_8320 & 0_u32.wrapping_sub(crc & 1));
-        }
+    for &byte in data {
+        crc = (crc >> 8) ^ CRC32_TABLE[usize::from(crc as u8 ^ byte)];
     }
     !crc
 }
@@ -1685,6 +1700,14 @@ mod tests {
     #[test]
     fn crc_matches_zip_reference_vector() {
         assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+    }
+
+    #[test]
+    fn crc_matches_zip_reference_for_all_byte_values_and_large_parts() {
+        let bytes: Vec<u8> = (0..=u8::MAX).collect();
+        assert_eq!(crc32(&[]), 0);
+        assert_eq!(crc32(&bytes), 0x2905_8c73);
+        assert_eq!(crc32(&bytes.repeat(4096)), 0x04d0_e435);
     }
 
     #[test]
