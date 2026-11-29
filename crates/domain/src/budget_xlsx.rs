@@ -361,15 +361,9 @@ fn unpack_official(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
         } else {
             data_end
         };
-        let decoded = if method == 8 {
-            inflate_part(data, size)?
-        } else {
-            data.to_vec()
-        };
-        if crc32(&decoded) != checksum {
-            return None;
-        }
-        parts[index] = Some(decoded);
+        // Preserve borrowed slices until the entire ZIP structure is validated.
+        // A malformed archive must not trigger decompression or large allocations.
+        parts[index] = Some((method, size, checksum, data));
         ranges.push((offset, offset.checked_add(entry_end)?));
     }
     if !central.is_empty() {
@@ -386,7 +380,18 @@ fn unpack_official(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
     if next != central_start {
         return None;
     }
-    parts.into_iter().collect()
+    parts
+        .into_iter()
+        .map(|part| {
+            let (method, size, checksum, data) = part?;
+            let decoded = if method == 8 {
+                inflate_part(data, size)?
+            } else {
+                data.to_vec()
+            };
+            (crc32(&decoded) == checksum).then_some(decoded)
+        })
+        .collect()
 }
 
 const SHARED_CONTENT_TYPE: &str = r#"<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>"#;
@@ -1123,6 +1128,26 @@ mod tests {
         entries[0].2 = &compressed[0];
         entries[0].1 = b"short";
         assert!(official_sheet(&zip_package(&entries)).is_err());
+    }
+
+    #[test]
+    fn large_archive_rejects_gap_before_central_directory() {
+        let mut csv = format!("{FORMAT_VERSION}\r\n");
+        csv.push_str(&crate::budget_csv::HEADER.join(";"));
+        csv.push_str("\r\n");
+        for _ in 0..10_000 {
+            csv.push_str("ITEM;;;;;;;;;;;;00001;Descrição;m;1;2;;\r\n");
+        }
+        let original = export_from_csv(&csv, NumberLocale::Canonical).unwrap();
+        for mut bytes in [original.clone(), recompress_for_test(&original)] {
+            assert!(official_sheet(&bytes).is_ok());
+            let end = bytes.len() - 22;
+            let start = dword(&bytes, end + 16) as usize;
+            let shifted = (start + 1) as u32;
+            bytes[end + 16..end + 20].copy_from_slice(&shifted.to_le_bytes());
+            bytes.insert(start, 0);
+            assert!(official_sheet(&bytes).is_err());
+        }
     }
 
     #[test]
