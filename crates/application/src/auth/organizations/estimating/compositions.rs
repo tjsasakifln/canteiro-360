@@ -65,6 +65,15 @@ async fn calculating_book(
     Ok((book, catalogs, sources.into_iter().collect()))
 }
 impl AuthService {
+    /// Identifica o conteúdo calculado, inclusive preços de composições vinculadas
+    /// que podem mudar sem produzir uma nova revisão da composição consultada.
+    pub fn composition_memory_fingerprint(memory: &CostMemory) -> Result<String, AuthError> {
+        use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+
+        let serialized = serde_json::to_string(memory).map_err(|_| AuthError::unavailable())?;
+        Ok(URL_SAFE_NO_PAD.encode(crypto::hash("composition-memory", &serialized)))
+    }
+
     /// Recupera a revisão pelo código, sem depender da lista limitada da página.
     pub async fn estimating_composition_for_edit(
         &self,
