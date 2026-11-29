@@ -30,6 +30,7 @@ fn notice_view(row: StoredNotice) -> Result<NoticeEntry, AuthError> {
         kind,
         scope_id: row.scope_id.to_string(),
         due_on: row.due_on.map(|d| d.to_string()),
+        essential: row.essential,
         state,
         attempts: row
             .attempts
@@ -211,5 +212,6 @@ mod tests {
             format!("/obrigacoes?obligation={target}")
         );
         assert_eq!(entry.state, NoticeState::Pending);
+        assert!(entry.essential);
     }
 }

@@ -1715,6 +1715,7 @@ async fn technical_notice_opens_exact_record_and_revoked_link_reveals_nothing() 
     let notices = h.auth.notices_context(&editor.session).await?;
     assert_eq!(notices.notices.len(), 1);
     assert_eq!(notices.notices[0].destination, destination);
+    assert!(notices.notices[0].essential);
     assert_eq!(
         notices.notices[0].due_on,
         saved.obligation.spec.valid_until.map(|day| day.to_string())
@@ -1736,6 +1737,7 @@ async fn technical_notice_opens_exact_record_and_revoked_link_reveals_nothing() 
     assert_eq!(first.notices.len(), 1);
     assert_eq!(first.notices[0].event_id, notices.notices[0].event_id);
     assert_eq!(first.notices[0].destination, destination);
+    assert!(first.notices[0].essential);
     let second = http
         .get(format!("{url}?page=2"))
         .header(reqwest::header::COOKIE, &cookie)
@@ -1786,6 +1788,12 @@ async fn technical_notice_opens_exact_record_and_revoked_link_reveals_nothing() 
         assert_eq!(
             browser
                 .execute("return document.body.innerText.includes('Vence hoje') || document.body.innerText.includes('Prazo vencido');")
+                .await?,
+            true
+        );
+        assert_eq!(
+            browser
+                .execute("return document.body.innerText.includes('Aviso essencial');")
                 .await?,
             true
         );

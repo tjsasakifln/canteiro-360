@@ -62,6 +62,7 @@ pub fn page_with_pagination(
             <article class="record-summary">
                 <h3>{kind}</h3>
                 <p class="record-status">{state}</p>
+                <p>{if row.essential { "Aviso essencial" } else { "Aviso opcional" }}</p>
                 <p>{format!("Prazo: {}",row.due_on.unwrap_or_else(||"não informado".into()))}</p>
                 {reminder.map(|message| view!{<p class="record-status">{message}</p>})}
                 <p>{format!("Tentativas de comunicação: {}",row.attempts)}</p>
@@ -205,6 +206,7 @@ mod tests {
             kind: NoticeKind::TechnicalObligation,
             scope_id: String::new(),
             due_on: Some("2026-12-06".into()),
+            essential: true,
             state: NoticeState::Pending,
             attempts: 0,
             created_at: String::new(),
@@ -248,6 +250,7 @@ mod tests {
             kind: NoticeKind::TechnicalObligation,
             scope_id: String::new(),
             due_on: Some("2027-01-01".into()),
+            essential: true,
             state: NoticeState::Pending,
             attempts: 0,
             created_at: String::new(),
