@@ -762,6 +762,54 @@ return form.checkValidity();"#,
     assert_eq!(record.version, 1);
     assert!(memory.informed);
 
+    // Uma revisão da fonte vinculada altera a memória sem alterar a versão
+    // do serviço consultado. A segunda página antiga não pode misturar custos.
+    let memory_url = format!(
+        "{}/orcamentos/composicoes/memoria?organization_id={}&context_version={}&scope_id={}&code=CYCLE-E2E",
+        h.app_url, context.organization_id, context.context_version, budget
+    );
+    browser.navigate(&memory_url).await?;
+    let fingerprint = browser
+        .execute("return document.querySelector('input[name=fingerprint]').value;")
+        .await?;
+    let fingerprint = fingerprint.as_str().ok_or("Memória sem identificação")?;
+    assert_eq!(fingerprint.len(), 43);
+    let mut updated = serde_json::to_value(record.composition)?;
+    updated["cost_mode"]["cost"] = json!("13.50");
+    h.auth
+        .estimating_composition_write(
+            &editor.session,
+            canteiro_contracts::estimating::CompositionWriteCommand {
+                context: context.clone(),
+                scope_id: budget.clone(),
+                operation_key: uuid::Uuid::new_v4().to_string(),
+                expected_version: Some(1),
+                reason: "Atualizacao do custo da fonte vinculada".into(),
+                composition: serde_json::from_value(updated)?,
+            },
+        )
+        .await?;
+    let (dependent, changed_memory) = h
+        .auth
+        .estimating_composition_memory(&editor.session, &context, &budget, "CYCLE-E2E")
+        .await?;
+    assert_eq!(dependent.version, 1);
+    assert_eq!(changed_memory.direct_cost.to_string(), "13.500000");
+    browser
+        .navigate(&format!("{memory_url}&version=1&page=1&fingerprint={fingerprint}"))
+        .await?;
+    browser
+        .wait(
+            "return document.body.innerText.includes('A composição mudou desde a consulta');",
+            Duration::from_secs(5),
+        )
+        .await?;
+    browser.navigate(&memory_url).await?;
+    let fresh = browser
+        .execute("return document.querySelector('input[name=fingerprint]').value;")
+        .await?;
+    assert_ne!(fresh.as_str(), Some(fingerprint));
+
     // Stage a budget of 31 services and inspect the persisted batch, not a new upload.
     let actor = h
         .auth
