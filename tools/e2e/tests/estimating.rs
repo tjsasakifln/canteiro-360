@@ -703,6 +703,20 @@ return form.checkValidity();"#,
         "bdi": "0",
         "discount": "0"
     });
+    // A composição dependente precisa de duas páginas reais para testar a
+    // identificação da memória que acompanha o formulário de paginação.
+    for index in 2..=31 {
+        child["lines"]
+            .as_array_mut()
+            .expect("linhas da composição de ensaio")
+            .push(json!({
+                "id": format!("parent-{index:02}"),
+                "source": {"kind":"composition","code":"MEM-E2E"},
+                "coefficient": "1",
+                "unit": "un",
+                "conversion": null
+            }));
+    }
     h.auth
         .estimating_composition_write(
             &editor.session,
@@ -717,6 +731,7 @@ return form.checkValidity();"#,
         )
         .await?;
     child["code"] = json!("MEM-E2E");
+    child["lines"].as_array_mut().unwrap().truncate(1);
     child["lines"][0]["source"] = json!({"kind":"composition","code":"CYCLE-E2E"});
     let error = h
         .auth
@@ -774,6 +789,23 @@ return form.checkValidity();"#,
         .await?;
     let fingerprint = fingerprint.as_str().ok_or("Memória sem identificação")?;
     assert_eq!(fingerprint.len(), 43);
+    browser
+        .choose("#composition-memory-pagination select[name='page']", 1, "2")
+        .await?;
+    browser.key(TAB).await?;
+    browser.key(ENTER).await?;
+    browser
+        .wait(
+            "return location.search.includes('page=2') && document.body.innerText.includes('parent-31');",
+            Duration::from_secs(5),
+        )
+        .await?;
+    assert_eq!(
+        browser
+            .execute("return document.body.innerText.includes('Custo direto: R$ 387.500000');")
+            .await?,
+        true
+    );
     let mut updated = serde_json::to_value(record.composition)?;
     updated["cost_mode"]["cost"] = json!("13.50");
     h.auth
@@ -794,10 +826,10 @@ return form.checkValidity();"#,
         .estimating_composition_memory(&editor.session, &context, &budget, "CYCLE-E2E")
         .await?;
     assert_eq!(dependent.version, 1);
-    assert_eq!(changed_memory.direct_cost.to_string(), "13.500000");
+    assert_eq!(changed_memory.direct_cost.to_string(), "418.500000");
     browser
         .navigate(&format!(
-            "{memory_url}&version=1&page=1&fingerprint={fingerprint}"
+            "{memory_url}&version=1&page=2&fingerprint={fingerprint}"
         ))
         .await?;
     browser
@@ -810,6 +842,7 @@ return form.checkValidity();"#,
     let fresh = browser
         .execute("return document.querySelector('input[name=fingerprint]').value;")
         .await?;
+    assert_eq!(fresh.as_str().map(str::len), Some(43));
     assert_ne!(fresh.as_str(), Some(fingerprint));
 
     // Stage a budget of 31 services and inspect the persisted batch, not a new upload.
