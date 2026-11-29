@@ -441,6 +441,7 @@ impl MailTransport {
         let mut response = result.ok()?;
         const MAX_RECEIPT_BYTES: usize = 8192;
         if !response.status().is_success()
+            || !mail_receipt_is_json(response.headers())
             || response
                 .content_length()
                 .is_some_and(|length| length > MAX_RECEIPT_BYTES as u64)
@@ -492,6 +493,21 @@ impl MailTransport {
     }
 }
 
+/// O recibo deve vir da resposta JSON do provedor, não de uma página intermediária.
+fn mail_receipt_is_json(headers: &HeaderMap) -> bool {
+    let mut values = headers.get_all(header::CONTENT_TYPE).iter();
+    let Some(value) = values.next() else {
+        return false;
+    };
+    values.next().is_none()
+        && value.to_str().is_ok_and(|value| {
+            value
+                .split(';')
+                .next()
+                .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
+        })
+}
+
 /// Um recibo ambíguo não comprova aceitação pelo provedor.
 fn parse_mail_receipt(receipt: &[u8]) -> Option<String> {
     #[derive(serde::Deserialize)]
@@ -510,6 +526,26 @@ fn parse_mail_receipt(receipt: &[u8]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mail_receipt_requires_one_json_content_type() {
+        let mut headers = HeaderMap::new();
+        assert!(!mail_receipt_is_json(&headers));
+        for value in ["text/html", "text/plain", "application/jsonp"] {
+            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(value));
+            assert!(!mail_receipt_is_json(&headers));
+        }
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("Application/JSON; charset=utf-8"),
+        );
+        assert!(mail_receipt_is_json(&headers));
+        headers.append(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        assert!(!mail_receipt_is_json(&headers));
+    }
 
     #[test]
     fn mail_receipt_requires_exactly_one_unambiguous_identifier() {
@@ -547,6 +583,14 @@ mod tests {
                     async move {
                         let mut seen = seen.lock().await;
                         seen.push((headers, body));
+                        if seen.len() == 14 {
+                            return (
+                                StatusCode::OK,
+                                [(header::CONTENT_TYPE, "text/html")],
+                                r#"{"id":"delivery-fixture"}"#,
+                            )
+                                .into_response();
+                        }
                         if seen.len() == 12 {
                             return (
                                 StatusCode::OK,
@@ -694,10 +738,18 @@ mod tests {
             transport.send(&message).await.as_deref(),
             Some("delivery-fixture")
         );
+        // Um intermediário HTML com corpo parecido com recibo não confirma envio.
+        message.id = "invitation-uuid:twelfth-lease".into();
+        assert!(transport.send(&message).await.is_none());
+        message.id = "invitation-uuid:thirteenth-lease".into();
+        assert_eq!(
+            transport.send(&message).await.as_deref(),
+            Some("delivery-fixture")
+        );
         message.kind = "unknown".into();
         assert!(transport.send(&message).await.is_none());
         let seen = observed.lock().await;
-        assert_eq!(seen.len(), 13);
+        assert_eq!(seen.len(), 15);
         for (headers, body) in &seen[8..] {
             assert_eq!(headers["idempotency-key"], "invitation-uuid");
             assert_eq!(body, &seen[2].1);
