@@ -683,6 +683,14 @@ fn changed_composition_from_form(
                 .find(|line| line.id == line_id)?;
             line.coefficient = field(data, "coefficient").parse().ok()?;
         }
+        "line_conversion" => {
+            let line = composition
+                .lines
+                .iter_mut()
+                .find(|line| line.id == field(data, "line_id"))?;
+            line.unit = field(data, "unit").parse().ok()?;
+            line.conversion = composition_conversion_from_form(data)?;
+        }
         "duplicate_line" => {
             let original = composition
                 .lines
@@ -1155,6 +1163,46 @@ mod composition_form_tests {
         fields.insert("line_id".into(), "insumo-01".into());
         fields.insert("coefficient".into(), "-1".into());
         assert!(changed_composition_from_form(original, &fields).is_none());
+    }
+
+    #[test]
+    fn line_conversion_change_preserves_source_and_line_identity() {
+        let original = saved();
+        let mut fields = [
+            ("change_kind", "line_conversion"),
+            ("line_id", "insumo-01"),
+            ("unit", "kg"),
+            ("conversion_from", "t"),
+            ("conversion_factor", "0.001"),
+            ("conversion_reference", "Conversão técnica documentada"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect::<BTreeMap<_, _>>();
+        let changed = changed_composition_from_form(original.clone(), &fields).unwrap();
+        assert_eq!(changed.lines[0].source, original.lines[0].source);
+        assert_eq!(changed.lines[0].id, original.lines[0].id);
+        assert_eq!(changed.lines[0].coefficient, original.lines[0].coefficient);
+        assert_eq!(changed.incidences, original.incidences);
+        assert_eq!(changed.lines[0].unit, "kg".parse::<MeasureUnit>().unwrap());
+        assert!(changed.lines[0].conversion.is_some());
+        for (key, invalid) in [
+            ("line_id", "absent"),
+            ("unit", "invalid"),
+            ("conversion_from", "kg"),
+            ("conversion_factor", "0"),
+            ("conversion_reference", ""),
+        ] {
+            let previous = fields.insert(key.to_owned(), invalid.to_owned()).unwrap();
+            assert!(changed_composition_from_form(original.clone(), &fields).is_none());
+            fields.insert(key.to_owned(), previous);
+        }
+        for key in ["conversion_from", "conversion_factor", "conversion_reference"] {
+            fields.remove(key);
+        }
+        fields.insert("unit".into(), "un".into());
+        let reverted = changed_composition_from_form(changed, &fields).unwrap();
+        assert_eq!(reverted.lines, original.lines);
     }
 
     #[test]
