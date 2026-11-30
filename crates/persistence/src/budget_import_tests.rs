@@ -842,18 +842,22 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
             .unwrap(),
         Some(batch_id)
     );
-    // O mesmo hash não pode ser reinterpretado como outro formato.
-    assert!(
-        stage
-            .budget_import_stage(&NewBudgetImport {
-                id: Uuid::new_v4(),
-                format: canteiro_domain::budget_csv::FORMAT_VERSION,
-                ..candidate
-            })
-            .await
-            .unwrap()
-            .is_none()
-    );
+    // O mesmo hash não pode ser reinterpretado como outro formato,
+    // inclusive quando a convenção decimal também muda.
+    for locale in ["pt-BR", "canonical"] {
+        assert!(
+            stage
+                .budget_import_stage(&NewBudgetImport {
+                    id: Uuid::new_v4(),
+                    format: canteiro_domain::budget_csv::FORMAT_VERSION,
+                    locale,
+                    ..candidate
+                })
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
     // Mesmo hash/versão, mas conteúdo diferente: não reaproveitar silenciosamente.
     assert!(
         stage
