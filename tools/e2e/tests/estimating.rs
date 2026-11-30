@@ -489,6 +489,74 @@ return form.checkValidity() && document.documentElement.scrollWidth<=innerWidth;
         assert_eq!(memory.line_details.len(), 1);
     }
 
+    // Correct an existing conversion without removing the catalog reference.
+    for (width, version) in [(360, 2), (1280, 3)] {
+        browser.viewport(width, 900, width == 360).await?;
+        browser
+            .navigate(&format!("{}/orcamentos", h.app_url))
+            .await?;
+        let selector = "form:has(input[name='code'][value='CALC-1280']):has(input[name='change_kind'][value='line_conversion'])";
+        browser
+            .tab_to(&format!("details:has(> {selector}) > summary"))
+            .await?;
+        browser.key(ENTER).await?;
+        let fill = format!(
+            r#"const form=document.querySelector({selector});
+const values={values};
+for(const [name,value] of Object.entries(values)) form.elements.namedItem(name).value=value;
+return form.checkValidity() && document.documentElement.scrollWidth<=innerWidth;"#,
+            selector = serde_json::to_string(selector)?,
+            values = if width == 360 {
+                r#"{line_id:'INS-01',unit:'kg',reason:'Retirar conversao'}"#
+            } else {
+                r#"{line_id:'INS-01',unit:'t',conversion_from:'kg',conversion_factor:'1000',conversion_reference:'Mil quilogramas por tonelada',reason:'Restaurar conversao'}"#
+            }
+        );
+        assert_eq!(browser.execute(&fill).await?, true);
+        let rejected = format!(
+            r#"const form=document.querySelector({selector});
+const data=new URLSearchParams(new FormData(form));
+data.set("unit","L");
+data.set("conversion_from","");
+data.set("conversion_factor","");
+data.set("conversion_reference","");
+return fetch(form.action,{{method:"POST",body:data}}).then(r=>r.status);"#,
+            selector = serde_json::to_string(selector)?
+        );
+        assert_eq!(browser.execute(&rejected).await?, 400);
+        browser
+            .full_screenshot(
+                &h.evidence
+                    .join(format!("composition-edit-conversion-{width}.png")),
+            )
+            .await?;
+        browser
+            .tab_to(&format!("{selector} button[type='submit']"))
+            .await?;
+        browser.key(ENTER).await?;
+        let heading = serde_json::to_string(&format!("CALC-1280 · revisão {version}"))?;
+        browser
+            .wait(
+                &format!(
+                    "return Array.from(document.querySelectorAll('h3')).some(h=>h.textContent.trim()==={heading});"
+                ),
+                Duration::from_secs(5),
+            )
+            .await?;
+        let (record, memory) = h
+            .auth
+            .estimating_composition_memory(&editor.session, &context, &budget, "CALC-1280")
+            .await?;
+        assert_eq!(record.version, version);
+        assert_eq!(record.composition.lines[0].id, "INS-01");
+        assert_eq!(record.composition.lines[0].coefficient.to_string(), "2");
+        assert_eq!(record.composition.lines[0].conversion.is_some(), width == 1280);
+        assert_eq!(
+            memory.direct_cost.to_string(),
+            if width == 360 { "4.000000" } else { "4000.000000" }
+        );
+    }
+
     // A nested source uses direct cost, not the child's negotiated selling price.
     for width in [360, 1280] {
         browser.viewport(width, 900, width == 360).await?;
