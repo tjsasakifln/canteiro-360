@@ -326,6 +326,27 @@ return form.checkValidity() && document.documentElement.scrollWidth<=innerWidth;
         assert_eq!(record.version, 1);
         assert!(memory.informed);
         assert_eq!(memory.selling_price.to_string(), "108.000000");
+
+        // Reusing the creation form must never overwrite an existing revision.
+        assert_eq!(browser.execute(&fill).await?, true);
+        let rejected = browser
+            .execute(
+                r#"const form=document.querySelector("form[action='/orcamentos/composicoes/criar']");
+const valid=new URLSearchParams(new FormData(form));
+valid.set("informed_cost","999");
+const invalid=new URLSearchParams(valid);
+invalid.set("csrf","invalid");
+const post=body=>fetch(form.action,{method:"POST",body}).then(r=>r.status);
+return post(invalid).then(async csrf=>({csrf,duplicate:await post(valid)}));"#,
+            )
+            .await?;
+        assert_eq!(rejected, json!({"csrf":403,"duplicate":409}));
+        let (record, memory) = h
+            .auth
+            .estimating_composition_memory(&editor.session, &context, &budget, &code)
+            .await?;
+        assert_eq!(record.version, 1);
+        assert_eq!(memory.selling_price.to_string(), "108.000000");
     }
     for edition in [1, 2] {
         let mut csv =
