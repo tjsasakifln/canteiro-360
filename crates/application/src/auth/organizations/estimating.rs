@@ -63,7 +63,9 @@ fn composition_payload(code: &str, payload: &str) -> Result<Composition, AuthErr
     if composition.code != code {
         return Err(AuthError::unavailable());
     }
-    composition.validate().map_err(|_| AuthError::unavailable())?;
+    composition
+        .validate()
+        .map_err(|_| AuthError::unavailable())?;
     Ok(composition)
 }
 fn composition_view(row: StoredCompositionVersion) -> Result<CompositionRecord, AuthError> {
