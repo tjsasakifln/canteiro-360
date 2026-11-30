@@ -1268,7 +1268,7 @@ async fn historical_catalog_reference_is_not_limited_to_recent_headers() {
          (tenant_id,catalog_id,edition,source_title,source_organization,license,
           locality,tax_regime,competence,published_on,expected_items,created_by)
          SELECT $1,'historico',n,'Fonte','Instituto','Licença','SC','Regular',
-          DATE '2026-11-01',DATE '2026-11-01',1,$2
+          DATE '2026-11-01',DATE '2026-11-01',CASE WHEN n=202 THEN 2 ELSE 1 END,$2
          FROM generate_series(1,202) AS n",
     )
     .bind(tenant)
@@ -1294,6 +1294,53 @@ async fn historical_catalog_reference_is_not_limited_to_recent_headers() {
     .execute(&fixture.admin)
     .await
     .unwrap();
+
+    // Numeric NaN satisfaz price >= 0 no PostgreSQL, mas não é um preço.
+    let mut invalid_price = AuthStore::new(database.clone()).begin().await.unwrap();
+    invalid_price.org_set_actor(actor).await.unwrap();
+    invalid_price.org_set_tenant(tenant).await.unwrap();
+    let rejected = sqlx::query(
+        "INSERT INTO canteiro.cost_catalog_items
+         (tenant_id,catalog_id,edition,code,description,category,unit,price)
+         VALUES($1,'historico',202,'A','Serviço','service','m','NaN'::NUMERIC)",
+    )
+    .bind(tenant)
+    .execute(&mut *invalid_price.tx)
+    .await
+    .unwrap_err();
+    assert_eq!(
+        rejected.as_database_error().unwrap().code().as_deref(),
+        Some("23514")
+    );
+    drop(invalid_price);
+
+    sqlx::query(
+        "INSERT INTO canteiro.cost_catalog_items
+         (tenant_id,catalog_id,edition,code,description,category,unit,price)
+         VALUES($1,'historico',202,'A','Serviço','service','m',1)",
+    )
+    .bind(tenant)
+    .execute(&fixture.admin)
+    .await
+    .unwrap();
+
+    // Não é permitido diminuir a quantidade declarada para publicar um lote parcial.
+    let mut partial = AuthStore::new(database.clone()).begin().await.unwrap();
+    partial.org_set_actor(actor).await.unwrap();
+    partial.org_set_tenant(tenant).await.unwrap();
+    let rejected = sqlx::query(
+        "UPDATE canteiro.cost_catalog_editions SET expected_items=1,state='published'
+         WHERE tenant_id=$1 AND catalog_id='historico' AND edition=202",
+    )
+    .bind(tenant)
+    .execute(&mut *partial.tx)
+    .await
+    .unwrap_err();
+    assert_eq!(
+        rejected.as_database_error().unwrap().code().as_deref(),
+        Some("23514")
+    );
+    drop(partial);
 
     let mut tx = AuthStore::new(database.clone()).begin().await.unwrap();
     tx.org_set_actor(actor).await.unwrap();
