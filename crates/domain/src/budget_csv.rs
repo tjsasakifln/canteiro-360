@@ -686,6 +686,9 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<BudgetRevisio
                         "Informe catálogo e edição juntos, ou deixe ambos vazios.",
                     ));
                 }
+                if !fields[17].is_empty() && !bounded(&fields[17], 128) {
+                    return Err(err(row_number, 18, "Identificação do catálogo inválida."));
+                }
                 if fields[18] == "0" {
                     return Err(err(
                         row_number,
@@ -997,6 +1000,16 @@ mod tests {
         }
         v
     }
+    #[test]
+    fn import_reports_invalid_catalog_identifier_at_last_service_cell() {
+        let csv = export_csv(&sample(10_000), NumberLocale::Canonical).unwrap();
+        let last = csv.rfind("ref-2021").unwrap();
+        let mut invalid = csv.clone();
+        invalid.replace_range(last..last + "ref-2021".len(), &"a".repeat(129));
+        let error = preview_import(&invalid, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((error.row, error.column), (10_004, 18));
+    }
+
     #[test]
     fn import_bounds_include_schedule_and_reject_excess_at_the_actual_record() {
         assert_eq!(MAX_RECORDS, 110_503);
