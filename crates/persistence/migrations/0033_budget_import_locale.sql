@@ -4,6 +4,6 @@
 DROP INDEX canteiro.budget_import_active_preview_unique;
 CREATE UNIQUE INDEX budget_import_active_preview_unique
     ON canteiro.budget_import_batches
-       (tenant_id,scope_id,actor_id,session_id,base_version,sha256,format,locale)
+       (tenant_id,scope_id,actor_id,session_id,base_version,sha256,locale)
     NULLS NOT DISTINCT
     WHERE status <> 'cancelled';
