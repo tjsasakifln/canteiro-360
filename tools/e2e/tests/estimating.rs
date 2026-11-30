@@ -489,6 +489,67 @@ return form.checkValidity() && document.documentElement.scrollWidth<=innerWidth;
         assert_eq!(memory.line_details.len(), 1);
     }
 
+    // A nested source uses direct cost, not the child's negotiated selling price.
+    for width in [360, 1280] {
+        browser.viewport(width, 900, width == 360).await?;
+        browser
+            .navigate(&format!("{}/orcamentos", h.app_url))
+            .await?;
+        browser
+            .tab_to("details:has(form[action='/orcamentos/composicoes/criar-calculada']) > summary")
+            .await?;
+        browser.key(ENTER).await?;
+        let code = format!("NESTED-{width}");
+        let fill = format!(
+            r#"const form=document.querySelector("form[action='/orcamentos/composicoes/criar-calculada']");
+const values={{scope_id:{scope},code:{code},description:'Composicao com fonte existente',
+unit:'un',new_line_id:'SUB-01',source_kind:'composition',source_code:'CALC-360',
+coefficient:'3',line_unit:'un',bdi:'10',discount:'0',reason:'Cadastro de subcomposicao'}};
+for(const [name,value] of Object.entries(values)) form.elements.namedItem(name).value=value;
+return form.checkValidity() && document.documentElement.scrollWidth<=innerWidth;"#,
+            scope = serde_json::to_string(&budget)?,
+            code = serde_json::to_string(&code)?
+        );
+        assert_eq!(browser.execute(&fill).await?, true);
+        let rejected = browser
+            .execute(
+                r#"const form=document.querySelector("form[action='/orcamentos/composicoes/criar-calculada']");
+const data=new URLSearchParams(new FormData(form));
+data.set("source_code",data.get("code"));
+return fetch(form.action,{method:"POST",body:data}).then(r=>r.status);"#,
+            )
+            .await?;
+        assert_eq!(rejected, 400);
+        browser
+            .full_screenshot(
+                &h.evidence
+                    .join(format!("composition-create-nested-{width}.png")),
+            )
+            .await?;
+        browser
+            .tab_to("form[action='/orcamentos/composicoes/criar-calculada'] button[type='submit']")
+            .await?;
+        browser.key(ENTER).await?;
+        let heading = serde_json::to_string(&format!("{code} · revisão 1"))?;
+        browser
+            .wait(
+                &format!(
+                    "return Array.from(document.querySelectorAll('h3')).some(h=>h.textContent.trim()==={heading});"
+                ),
+                Duration::from_secs(5),
+            )
+            .await?;
+        let (record, memory) = h
+            .auth
+            .estimating_composition_memory(&editor.session, &context, &budget, &code)
+            .await?;
+        assert_eq!(record.version, 1);
+        assert!(!memory.informed);
+        assert_eq!(memory.direct_cost.to_string(), "6.000000");
+        assert_eq!(memory.selling_price.to_string(), "6.600000");
+        assert_eq!(memory.line_details.len(), 1);
+    }
+
     for width in [360, 1280] {
         browser.viewport(width, 900, width == 360).await?;
         browser
