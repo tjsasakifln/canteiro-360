@@ -1240,6 +1240,29 @@ async fn historical_catalog_reference_is_not_limited_to_recent_headers() {
     .execute(&fixture.admin)
     .await
     .unwrap();
+    // Nem a identidade de execução pode publicar diretamente um catálogo vazio.
+    let mut direct = AuthStore::new(database.clone()).begin().await.unwrap();
+    direct.org_set_actor(actor).await.unwrap();
+    direct.org_set_tenant(tenant).await.unwrap();
+    let rejected = sqlx::query(
+        "INSERT INTO canteiro.cost_catalog_editions
+         (tenant_id,catalog_id,edition,source_title,source_organization,license,
+          locality,tax_regime,competence,published_on,expected_items,created_by,
+          state,published_at)
+         VALUES($1,'historico',203,'Fonte','Instituto','Licença','SC','Regular',
+          DATE '2026-11-01',DATE '2026-11-01',1,$2,'published',clock_timestamp())",
+    )
+    .bind(tenant)
+    .bind(actor)
+    .execute(&mut *direct.tx)
+    .await
+    .unwrap_err();
+    assert_eq!(
+        rejected.as_database_error().unwrap().code().as_deref(),
+        Some("23514")
+    );
+    drop(direct);
+
     sqlx::query(
         "INSERT INTO canteiro.cost_catalog_editions
          (tenant_id,catalog_id,edition,source_title,source_organization,license,
