@@ -1197,7 +1197,11 @@ mod composition_form_tests {
             assert!(changed_composition_from_form(original.clone(), &fields).is_none());
             fields.insert(key.to_owned(), previous);
         }
-        for key in ["conversion_from", "conversion_factor", "conversion_reference"] {
+        for key in [
+            "conversion_from",
+            "conversion_factor",
+            "conversion_reference",
+        ] {
             fields.remove(key);
         }
         fields.insert("unit".into(), "un".into());
