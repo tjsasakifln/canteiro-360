@@ -585,7 +585,7 @@ pub fn page(ctx: EstimatingContext) -> String {
                                 <input type="hidden" name="expected_version" value=entry.version.to_string()/>
                                 <input type="hidden" name="csrf" value=composition_csrf.clone()/>
                                 <input type="hidden" name="change_kind" value="line_conversion"/>
-                                <p>"Revise a unidade e a conversão sem substituir a fonte ou a identidade do insumo. Confira também o coeficiente de consumo após mudar a unidade."</p>
+                                <p>"Revise a unidade, a conversão e o coeficiente juntos, sem substituir a fonte ou a identidade do insumo. Informe o consumo na nova unidade para evitar alteração involuntária do custo."</p>
                                 <label class="record-field">
                                     <span>"Linha para revisão da conversão"</span>
                                     <select name="line_id" required=true>{conversion_line_options}</select>
@@ -623,6 +623,10 @@ pub fn page(ctx: EstimatingContext) -> String {
                                         <input type="text" name="conversion_reference" maxlength="240"/></label>
                                 </details>
                                 <p>"Para retirar a conversão, selecione a unidade original e deixe os campos de conversão vazios."</p>
+                                <label class="record-field">
+                                    <span>"Coeficiente de consumo na nova unidade (use ponto)"</span>
+                                    <input type="text" name="coefficient" inputmode="decimal" maxlength="40" required=true/>
+                                </label>
                                 <label class="record-field">
                                     <span>"Motivo da revisão da unidade e conversão"</span>
                                     <input type="text" name="reason" maxlength="240" required=true/>
