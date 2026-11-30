@@ -280,6 +280,15 @@ impl AuthService {
         {
             return Err(record_conflict());
         }
+        // A prévia não pode oferecer a criação de uma edição que a
+        // publicação recusaria por pertencer a outro escopo da empresa.
+        if tx
+            .catalog_scope(a.tenant, &edition.catalog_id)
+            .await?
+            .is_some_and(|existing| existing != scope)
+        {
+            return Err(record_conflict());
+        }
         let previous = tx
             .catalog_previous_header(a.tenant, scope, &edition.catalog_id, edition_number)
             .await?;
