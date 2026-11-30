@@ -1070,6 +1070,26 @@ return {batch:f.elements.batch_id.value,hasFile:!!f.elements.csv,scroll:document
         } else {
             assert_eq!(batch, id);
         }
+        browser.tab_to("details > summary").await?;
+        browser.key(ENTER).await?;
+        let details = browser
+            .execute(
+                "return {open:document.querySelector('details').open,text:document.querySelector('details').innerText,scroll:document.documentElement.scrollWidth};",
+            )
+            .await?;
+        assert_eq!(details["open"], true);
+        let text = details["text"].as_str().ok_or("Missing import details")?;
+        for expected in [
+            "Variação: v1",
+            "Grupo: Obra",
+            "Etapa: Execucao",
+            "Subetapa: Servicos",
+            "Origem: preço manual",
+        ] {
+            assert!(text.contains(expected), "Missing {expected}");
+        }
+        assert!(details["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
+        browser.key(ENTER).await?;
         browser
             .tab_to("form[action='/orcamentos/publicar-lote'] input[name='reason']")
             .await?;
