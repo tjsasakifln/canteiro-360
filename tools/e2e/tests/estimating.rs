@@ -550,10 +550,17 @@ return fetch(form.action,{{method:"POST",body:data}}).then(r=>r.status);"#,
         assert_eq!(record.version, version);
         assert_eq!(record.composition.lines[0].id, "INS-01");
         assert_eq!(record.composition.lines[0].coefficient.to_string(), "2");
-        assert_eq!(record.composition.lines[0].conversion.is_some(), width == 1280);
+        assert_eq!(
+            record.composition.lines[0].conversion.is_some(),
+            width == 1280
+        );
         assert_eq!(
             memory.direct_cost.to_string(),
-            if width == 360 { "4.000000" } else { "4000.000000" }
+            if width == 360 {
+                "4.000000"
+            } else {
+                "4000.000000"
+            }
         );
     }
 
