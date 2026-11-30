@@ -943,8 +943,6 @@ pub fn preview_import_with_locale(
         _ => return Err(error(1, 2, "Convenção decimal XLSX inválida.")),
     };
     let mut csv = format!("{FORMAT_VERSION}\r\n");
-    let mut starts = vec![1];
-    let mut physical = 2;
     let mut row = 2;
     loop {
         rest = xml_space(rest);
@@ -971,12 +969,6 @@ pub fn preview_import_with_locale(
                 "Cabeçalho oficial do orçamento inválido.",
             ));
         }
-        starts.push(physical);
-        physical += cells
-            .iter()
-            .map(|value| value.bytes().filter(|&b| b == b'\n').count())
-            .sum::<usize>()
-            + 1;
         crate::budget_csv::csv_row(&cells, &mut csv);
         if csv.len() > MAX_BYTES {
             return Err(error(row, 1, "Dados XLSX acima do limite de importação."));
@@ -996,12 +988,10 @@ pub fn preview_import_with_locale(
     for value in &shared {
         validate_budget_cell(value, 1, 1)?;
     }
-    crate::budget_csv::preview_import(&csv, locale)
-        .map(|snapshot| (snapshot, locale))
-        .map_err(|mut err| {
-            err.row = starts.partition_point(|&start| start <= err.row).max(1);
-            err
-        })
+    // As células aceitas são de linha única e os registros são sequenciais.
+    // A linha física do CSV coincide com a linha XLSX, inclusive quando falta
+    // uma linha obrigatória depois do último registro presente.
+    crate::budget_csv::preview_import(&csv, locale).map(|snapshot| (snapshot, locale))
 }
 
 #[cfg(test)]
@@ -1692,6 +1682,30 @@ mod tests {
         let err = preview_import(&stored_zip(&named)).unwrap_err();
         assert_eq!((err.row, err.column), (2, 14));
         assert_eq!(err.cause, "Cabeçalho oficial do orçamento inválido.");
+    }
+
+    #[test]
+    fn missing_required_xlsx_rows_report_the_missing_row() {
+        let csv = format!(
+            "{FORMAT_VERSION}\r\n{}\r\n",
+            crate::budget_csv::HEADER.join(";")
+        );
+        let bytes = export_from_csv(&csv, NumberLocale::Canonical).unwrap();
+        let err = preview_import(&bytes).unwrap_err();
+        assert_eq!((err.row, err.column), (3, 1));
+        assert_eq!(err.cause, "Metadados ausentes.");
+
+        let mut parts = unpack_official(&bytes).unwrap();
+        let sheet = String::from_utf8(parts[4].clone()).unwrap();
+        let (prefix, _) = sheet.split_once("<row r=\"2\">").unwrap();
+        parts[4] = format!("{prefix}</sheetData></worksheet>").into_bytes();
+        let named: Vec<_> = PART_NAMES
+            .iter()
+            .zip(&parts)
+            .map(|(name, part)| (*name, part.as_slice()))
+            .collect();
+        let err = preview_import(&stored_zip(&named)).unwrap_err();
+        assert_eq!((err.row, err.column), (2, 1));
     }
 
     #[test]
