@@ -1144,7 +1144,7 @@ pub fn page(ctx: EstimatingContext) -> String {
                 {calculated_create_context.map(|context| view! {
                     <details>
                         <summary>"Cadastrar composição calculada"</summary>
-                        <p>"Informe o primeiro insumo de uma tabela publicada. O custo será calculado com o preço da edição selecionada, sem precisar informar um preço manual. Outros insumos e incidências podem ser acrescentados na edição."</p>
+                        <p>"Escolha um insumo de tabela publicada ou uma composição existente no mesmo orçamento. Preencha somente os campos da fonte escolhida. Outros insumos e incidências podem ser acrescentados na edição."</p>
                         <form action="/orcamentos/composicoes/criar-calculada" method="post" class="record-form">
                             <input type="hidden" name="organization_id" value=context.organization_id/>
                             <input type="hidden" name="context_version" value=context.context_version.to_string()/>
@@ -1169,12 +1169,19 @@ pub fn page(ctx: EstimatingContext) -> String {
                                 </select></label>
                             <label class="record-field"><span>"Identificador da linha de insumo"</span>
                                 <input type="text" name="new_line_id" maxlength="80" required=true/></label>
+                            <label class="record-field"><span>"Fonte do primeiro insumo"</span>
+                                <select name="source_kind" required=true>
+                                    <option value="catalog">"Tabela de preços publicada"</option>
+                                    <option value="composition">"Composição existente"</option>
+                                </select></label>
                             <label class="record-field"><span>"Identificador da tabela publicada"</span>
-                                <input type="text" name="catalog_id" maxlength="128" required=true/></label>
+                                <input type="text" name="catalog_id" maxlength="128"/></label>
                             <label class="record-field"><span>"Edição histórica da tabela"</span>
-                                <input type="number" name="catalog_edition" min="1" max="2147483647" required=true/></label>
+                                <input type="number" name="catalog_edition" min="1" max="2147483647"/></label>
                             <label class="record-field"><span>"Código do insumo"</span>
-                                <input type="text" name="catalog_code" maxlength="128" required=true/></label>
+                                <input type="text" name="catalog_code" maxlength="128"/></label>
+                            <label class="record-field"><span>"Código da composição existente"</span>
+                                <input type="text" name="source_code" maxlength="80"/></label>
                             <label class="record-field"><span>"Coeficiente de consumo (use ponto)"</span>
                                 <input type="text" name="coefficient" inputmode="decimal" maxlength="40" required=true/></label>
                             <label class="record-field"><span>"Unidade de cálculo do insumo"</span>
