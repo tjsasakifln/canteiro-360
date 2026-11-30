@@ -157,6 +157,7 @@ impl BudgetRevision {
                 || !bounded(&l.code, 80)
                 || !bounded(&l.description, 800)
                 || l.catalog_id.is_some() != l.catalog_edition.is_some()
+                || l.catalog_id.as_ref().is_some_and(|id| !bounded(id, 128))
                 || l.catalog_edition == Some(0)
             {
                 return Err(BudgetError::Structure);
@@ -709,6 +710,17 @@ mod tests {
             changed.variations[0].scope = dangerous.into();
             assert_eq!(changed.validate(), Err(BudgetError::Structure));
         }
+    }
+    #[test]
+    fn catalog_reference_id_must_be_safe_and_bounded() {
+        for invalid in ["", " ref", "=1+1", "\u{202e}ref", &"a".repeat(129)] {
+            let mut changed = budget();
+            changed.lines[0].catalog_id = Some(invalid.into());
+            assert_eq!(changed.validate(), Err(BudgetError::Structure));
+        }
+        let mut changed = budget();
+        changed.lines[0].catalog_id = Some("a".repeat(128));
+        changed.validate().unwrap();
     }
     #[test]
     fn approved_budget_requires_a_valid_schedule() {
