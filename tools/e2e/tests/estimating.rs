@@ -434,6 +434,24 @@ return fetch(form.action,{method:"POST",body:data}).then(r=>r.status);"#,
             )
             .await?;
         assert_eq!(rejected, 400);
+        if width == 1280 {
+            browser
+                .tab_to("form[action='/orcamentos/composicoes/criar-calculada'] details > summary")
+                .await?;
+            browser.key(ENTER).await?;
+            assert_eq!(
+                browser
+                    .execute(
+                        r#"const form=document.querySelector("form[action='/orcamentos/composicoes/criar-calculada']");
+const values={catalog_edition:'2',catalog_code:'HIST-31',line_unit:'t',
+conversion_from:'kg',conversion_factor:'1000',conversion_reference:'Mil quilogramas por tonelada'};
+for(const [name,value] of Object.entries(values)) form.elements.namedItem(name).value=value;
+return form.checkValidity() && document.documentElement.scrollWidth<=innerWidth;"#,
+                    )
+                    .await?,
+                true
+            );
+        }
         browser
             .full_screenshot(
                 &h.evidence
@@ -459,8 +477,15 @@ return fetch(form.action,{method:"POST",body:data}).then(r=>r.status);"#,
             .await?;
         assert_eq!(record.version, 1);
         assert!(!memory.informed);
-        assert_eq!(memory.direct_cost.to_string(), "2.000000");
-        assert_eq!(memory.selling_price.to_string(), "2.160000");
+        if width == 1280 {
+            assert_eq!(memory.direct_cost.to_string(), "4000.000000");
+            assert_eq!(memory.selling_price.to_string(), "4320.000000");
+            assert!(record.composition.lines[0].conversion.is_some());
+        } else {
+            assert_eq!(memory.direct_cost.to_string(), "2.000000");
+            assert_eq!(memory.selling_price.to_string(), "2.160000");
+            assert!(record.composition.lines[0].conversion.is_none());
+        }
         assert_eq!(memory.line_details.len(), 1);
     }
 
