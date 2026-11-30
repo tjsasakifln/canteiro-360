@@ -249,6 +249,13 @@ pub fn page(ctx: EstimatingContext) -> String {
         .filter(|scope| scope.can_edit)
         .map(|scope| view! {<option value=scope.id.clone()>{scope.name.clone()}</option>})
         .collect_view();
+    let calculated_create_context = composition_create_context.clone();
+    let calculated_create_options = ctx
+        .scopes
+        .iter()
+        .filter(|scope| scope.can_edit)
+        .map(|scope| view! {<option value=scope.id.clone()>{scope.name.clone()}</option>})
+        .collect_view();
     let composition_lookup_context = ctx.context.clone();
     let composition_scope_options = ctx
         .scopes
@@ -1131,6 +1138,63 @@ pub fn page(ctx: EstimatingContext) -> String {
                             <label class="record-field"><span>"Justificativa do cadastro"</span>
                                 <input type="text" name="reason" maxlength="240" required=true/></label>
                             <button type="submit" class="primary-button">"Cadastrar primeira revisão"</button>
+                        </form>
+                    </details>
+                })}
+                {calculated_create_context.map(|context| view! {
+                    <details>
+                        <summary>"Cadastrar composição calculada"</summary>
+                        <p>"Informe o primeiro insumo de uma tabela publicada. O custo será calculado com o preço da edição selecionada, sem precisar informar um preço manual. Outros insumos e incidências podem ser acrescentados na edição."</p>
+                        <form action="/orcamentos/composicoes/criar-calculada" method="post" class="record-form">
+                            <input type="hidden" name="organization_id" value=context.organization_id/>
+                            <input type="hidden" name="context_version" value=context.context_version.to_string()/>
+                            <input type="hidden" name="csrf" value=ctx.csrf.clone()/>
+                            <input type="hidden" name="cost_mode" value="formula"/>
+                            <label class="record-field"><span>"Orçamento da composição calculada"</span>
+                                <select name="scope_id" required=true>{calculated_create_options}</select></label>
+                            <label class="record-field"><span>"Código da composição calculada"</span>
+                                <input type="text" name="code" maxlength="80" required=true/></label>
+                            <label class="record-field"><span>"Descrição técnica"</span>
+                                <textarea name="description" rows="3" maxlength="800" required=true></textarea></label>
+                            <label class="record-field"><span>"Unidade do serviço"</span>
+                                <select name="unit" required=true>
+                                    <option value="un">"un"</option>
+                                    <option value="m">"m"</option>
+                                    <option value="m²">"m²"</option>
+                                    <option value="m³">"m³"</option>
+                                    <option value="kg">"kg"</option>
+                                    <option value="t">"t"</option>
+                                    <option value="L">"L"</option>
+                                    <option value="h">"h"</option>
+                                </select></label>
+                            <label class="record-field"><span>"Identificador da linha de insumo"</span>
+                                <input type="text" name="new_line_id" maxlength="80" required=true/></label>
+                            <label class="record-field"><span>"Identificador da tabela publicada"</span>
+                                <input type="text" name="catalog_id" maxlength="128" required=true/></label>
+                            <label class="record-field"><span>"Edição histórica da tabela"</span>
+                                <input type="number" name="catalog_edition" min="1" max="2147483647" required=true/></label>
+                            <label class="record-field"><span>"Código do insumo"</span>
+                                <input type="text" name="catalog_code" maxlength="128" required=true/></label>
+                            <label class="record-field"><span>"Coeficiente de consumo (use ponto)"</span>
+                                <input type="text" name="coefficient" inputmode="decimal" maxlength="40" required=true/></label>
+                            <label class="record-field"><span>"Unidade do insumo, igual à tabela"</span>
+                                <select name="line_unit" required=true>
+                                    <option value="un">"un"</option>
+                                    <option value="m">"m"</option>
+                                    <option value="m²">"m²"</option>
+                                    <option value="m³">"m³"</option>
+                                    <option value="kg">"kg"</option>
+                                    <option value="t">"t"</option>
+                                    <option value="L">"L"</option>
+                                    <option value="h">"h"</option>
+                                </select></label>
+                            <label class="record-field"><span>"BDI (%)"</span>
+                                <input type="text" name="bdi" inputmode="decimal" maxlength="40" value="0" required=true/></label>
+                            <label class="record-field"><span>"Desconto (%)"</span>
+                                <input type="text" name="discount" inputmode="decimal" maxlength="40" value="0" required=true/></label>
+                            <label class="record-field"><span>"Justificativa do cadastro"</span>
+                                <input type="text" name="reason" maxlength="240" required=true/></label>
+                            <button type="submit" class="primary-button">"Cadastrar composição calculada"</button>
                         </form>
                     </details>
                 })}
