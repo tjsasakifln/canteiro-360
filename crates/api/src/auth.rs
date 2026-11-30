@@ -570,6 +570,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn provider_timeout_does_not_confirm_invitation_delivery() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let observed = attempts.clone();
+        let provider = Router::new().route(
+            "/emails",
+            post(move || {
+                let observed = observed.clone();
+                async move {
+                    if observed.fetch_add(1, Ordering::SeqCst) == 0 {
+                        // A solicitação chegou, mas não há recibo durante o prazo.
+                        std::future::pending::<()>().await;
+                    }
+                    Json(serde_json::json!({"id":"confirmed-after-retry"}))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+        let transport = MailTransport {
+            client: reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(1))
+                .build()
+                .unwrap(),
+            endpoint: format!("http://{address}/emails"),
+            credential: "fixture-only-provider".into(),
+            sender: "Canteiro 360 <access@example.test>".into(),
+            access_url: "https://canteiro.example.test/acesso".into(),
+        };
+        let mut message = canteiro_application::auth::MailDelivery {
+            id: "invitation-uuid:first-lease".into(),
+            email: "owner@example.test".into(),
+            kind: "organization_invitation".into(),
+            token: "fixture-only-code".into(),
+            expires_at: "2026-11-13T16:15:00Z".into(),
+        };
+        assert!(transport.send(&message).await.is_none());
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        message.id = "invitation-uuid:second-lease".into();
+        assert_eq!(
+            transport.send(&message).await.as_deref(),
+            Some("confirmed-after-retry")
+        );
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn resend_protocol_retries_keep_same_payload_and_id_without_following_redirects() {
         use std::sync::Arc;
         use tokio::sync::Mutex;
