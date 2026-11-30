@@ -63,6 +63,7 @@ fn composition_payload(code: &str, payload: &str) -> Result<Composition, AuthErr
     if composition.code != code {
         return Err(AuthError::unavailable());
     }
+    composition.validate().map_err(|_| AuthError::unavailable())?;
     Ok(composition)
 }
 fn composition_view(row: StoredCompositionVersion) -> Result<CompositionRecord, AuthError> {
@@ -240,5 +241,9 @@ mod composition_payload_tests {
         assert_eq!(composition_payload("A", &payload).unwrap(), composition);
         assert!(composition_payload("B", &payload).is_err());
         assert!(composition_payload("A", "{}").is_err());
+        let mut invalid = composition;
+        invalid.description.clear();
+        let payload = serde_json::to_string(&invalid).unwrap();
+        assert!(composition_payload("A", &payload).is_err());
     }
 }
