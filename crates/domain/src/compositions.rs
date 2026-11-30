@@ -177,6 +177,7 @@ impl Composition {
         let mut incidence_ids = BTreeSet::new();
         for incidence in &self.incidences {
             if !text(&incidence.id, 80)
+                || ids.contains(incidence.id.as_str())
                 || !incidence_ids.insert(incidence.id.as_str())
                 || incidence.base_lines.is_empty()
                 || incidence.percent.value().is_negative()
@@ -1100,6 +1101,39 @@ mod tests {
         assert_eq!(result.line_details.len(), 2);
         assert_eq!(result.line_details[0].amount.to_string(), "50.000000");
         assert_eq!(result.line_details[1].amount.to_string(), "50.000000");
+    }
+
+    #[test]
+    fn incidence_identity_cannot_alias_a_component_or_its_own_basis() {
+        let mut item = c("A");
+        item.lines.push(ComponentLine {
+            id: "material".into(),
+            source: ComponentSource::Catalog {
+                catalog_id: "ref".into(),
+                edition: 1,
+                code: "X".into(),
+            },
+            coefficient: "1".parse().unwrap(),
+            unit: MeasureUnit::SquareMetre,
+            conversion: None,
+        });
+        item.incidences.push(CostIncidence {
+            id: "material".into(),
+            percent: "10".parse().unwrap(),
+            base_lines: vec!["material".into()],
+        });
+        for mode in [item.cost_mode.clone(), CostMode::Formula] {
+            item.cost_mode = mode;
+            assert_eq!(item.validate(), Err(CompositionError::Incidence));
+            assert_eq!(
+                CompositionBook::default().insert(item.clone()),
+                Err(CompositionError::Incidence)
+            );
+        }
+        item.incidences[0].id = "encargo".into();
+        assert!(item.validate().is_ok());
+        item.incidences[0].base_lines = vec!["encargo".into()];
+        assert_eq!(item.validate(), Err(CompositionError::Incidence));
     }
 
     #[test]
