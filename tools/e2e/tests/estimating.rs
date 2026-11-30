@@ -271,6 +271,62 @@ return {width:innerWidth,scroll:document.documentElement.scrollWidth,
     }
     // Publish two immutable editions through the authenticated application service.
     let context = authorized.context.ok_or("Missing estimating context")?;
+    // Register a new composition through the actual form, not the JSON API.
+    for width in [360, 1280] {
+        browser.viewport(width, 900, width == 360).await?;
+        browser
+            .navigate(&format!("{}/orcamentos", h.app_url))
+            .await?;
+        browser
+            .tab_to("details:has(form[action='/orcamentos/composicoes/criar']) > summary")
+            .await?;
+        browser.key(ENTER).await?;
+        browser
+            .tab_to("form[action='/orcamentos/composicoes/criar'] select[name='scope_id']")
+            .await?;
+        browser.key(TAB).await?;
+        assert_eq!(
+            browser
+                .execute("return document.activeElement?.matches(\"form[action='/orcamentos/composicoes/criar'] input[name='code']\");")
+                .await?,
+            true
+        );
+        let code = format!("FORM-{width}");
+        let fill = format!(
+            r#"const form=document.querySelector("form[action='/orcamentos/composicoes/criar']");
+const values={{scope_id:{scope},code:{code},description:'Composicao cadastrada por formulario',
+unit:'un',informed_cost:'100',cost_reason:'Cotacao documentada',bdi:'20',discount:'10',
+reason:'Cadastro de ensaio'}};
+for(const [name,value] of Object.entries(values)) form.elements.namedItem(name).value=value;
+return form.checkValidity() && document.documentElement.scrollWidth<=innerWidth;"#,
+            scope = serde_json::to_string(&budget)?,
+            code = serde_json::to_string(&code)?
+        );
+        assert_eq!(browser.execute(&fill).await?, true);
+        browser
+            .full_screenshot(&h.evidence.join(format!("composition-create-{width}.png")))
+            .await?;
+        browser
+            .tab_to("form[action='/orcamentos/composicoes/criar'] button[type='submit']")
+            .await?;
+        browser.key(ENTER).await?;
+        let heading = serde_json::to_string(&format!("{code} · revisão 1"))?;
+        browser
+            .wait(
+                &format!(
+                    "return Array.from(document.querySelectorAll('h3')).some(h=>h.textContent.trim()==={heading});"
+                ),
+                Duration::from_secs(5),
+            )
+            .await?;
+        let (record, memory) = h
+            .auth
+            .estimating_composition_memory(&editor.session, &context, &budget, &code)
+            .await?;
+        assert_eq!(record.version, 1);
+        assert!(memory.informed);
+        assert_eq!(memory.selling_price.to_string(), "108.000000");
+    }
     for edition in [1, 2] {
         let mut csv =
             String::from("CANTEIRO-CUSTOS-CSV-1\ncodigo;descricao;categoria;unidade;preco\n");
@@ -1725,6 +1781,7 @@ return !!nav && !nav.querySelector('a[rel="next"]') && new URL(nav.querySelector
                 "budget_and_catalog_imports_visible",
                 "tab_order_budget_csv_preview",
                 "tab_order_catalog_csv_preview",
+                "composition_initial_registration_keyboard_360_1280",
                 "catalog_preview_rejects_cross_scope_identity",
                 "historical_catalog_page_two_keyboard",
                 "historical_catalog_edition_page_two_keyboard",
