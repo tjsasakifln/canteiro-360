@@ -135,6 +135,21 @@ impl AuthTransaction {
         .fetch_all(&mut *self.tx)
         .await?)
     }
+    /// A identidade do catálogo é única na empresa, independentemente do escopo.
+    pub async fn catalog_scope(
+        &mut self,
+        tenant: Uuid,
+        catalog: &str,
+    ) -> Result<Option<Uuid>, AuthStoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT scope_id FROM canteiro.cost_catalogs
+             WHERE tenant_id=$1 AND catalog_id=$2",
+        )
+        .bind(tenant)
+        .bind(catalog)
+        .fetch_optional(&mut *self.tx)
+        .await?)
+    }
     pub async fn catalog_edition_exists(
         &mut self,
         tenant: Uuid,
