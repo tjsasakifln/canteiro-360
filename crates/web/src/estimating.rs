@@ -1177,7 +1177,7 @@ pub fn page(ctx: EstimatingContext) -> String {
                                 <input type="text" name="catalog_code" maxlength="128" required=true/></label>
                             <label class="record-field"><span>"Coeficiente de consumo (use ponto)"</span>
                                 <input type="text" name="coefficient" inputmode="decimal" maxlength="40" required=true/></label>
-                            <label class="record-field"><span>"Unidade do insumo, igual à tabela"</span>
+                            <label class="record-field"><span>"Unidade de cálculo do insumo"</span>
                                 <select name="line_unit" required=true>
                                     <option value="un">"un"</option>
                                     <option value="m">"m"</option>
@@ -1188,6 +1188,26 @@ pub fn page(ctx: EstimatingContext) -> String {
                                     <option value="L">"L"</option>
                                     <option value="h">"h"</option>
                                 </select></label>
+                            <details>
+                                <summary>"Conversão explícita de unidades (opcional)"</summary>
+                                <p>"Preencha os três campos somente se a unidade original for diferente da unidade de cálculo. O fator multiplica o preço unitário da fonte."</p>
+                                <label class="record-field"><span>"Unidade original da fonte"</span>
+                                    <select name="conversion_from">
+                                        <option value="">"Sem conversão"</option>
+                                        <option value="un">"un"</option>
+                                        <option value="m">"m"</option>
+                                        <option value="m²">"m²"</option>
+                                        <option value="m³">"m³"</option>
+                                        <option value="kg">"kg"</option>
+                                        <option value="t">"t"</option>
+                                        <option value="L">"L"</option>
+                                        <option value="h">"h"</option>
+                                    </select></label>
+                                <label class="record-field"><span>"Fator sobre o preço original (use ponto)"</span>
+                                    <input type="text" name="conversion_factor" inputmode="decimal" maxlength="40"/></label>
+                                <label class="record-field"><span>"Fundamento técnico da conversão"</span>
+                                    <input type="text" name="conversion_reference" maxlength="240"/></label>
+                            </details>
                             <label class="record-field"><span>"BDI (%)"</span>
                                 <input type="text" name="bdi" inputmode="decimal" maxlength="40" value="0" required=true/></label>
                             <label class="record-field"><span>"Desconto (%)"</span>
