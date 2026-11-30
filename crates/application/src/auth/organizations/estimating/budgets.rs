@@ -52,7 +52,11 @@ fn preview_budget_csv(csv: &str, locale: NumberLocale) -> Result<BudgetRevision,
 
 // A prévia persistida deve conservar a identidade e estrutura conferidas.
 // Usa a mesma regra antes da inspeção, reserva e confirmação do lote.
-fn staged_budget(payload: &str, scope: Uuid, base: Option<i64>) -> Result<BudgetRevision, AuthError> {
+fn staged_budget(
+    payload: &str,
+    scope: Uuid,
+    base: Option<i64>,
+) -> Result<BudgetRevision, AuthError> {
     let snapshot: BudgetRevision =
         serde_json::from_str(payload).map_err(|_| AuthError::unavailable())?;
     if snapshot.budget_id != scope.to_string()
