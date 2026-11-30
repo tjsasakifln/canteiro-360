@@ -915,7 +915,10 @@ fn append_import_row(cells: &[String], csv: &mut String, row: usize) -> Result<(
     let too_large = |col| error(row, col, "Dados XLSX acima do limite de importação.");
     for (index, cell) in cells.iter().enumerate() {
         let mut bytes = cell.len() + usize::from(index > 0);
-        if cell.bytes().any(|b| matches!(b, b';' | b'"' | b'\n' | b'\r')) {
+        if cell
+            .bytes()
+            .any(|b| matches!(b, b';' | b'"' | b'\n' | b'\r'))
+        {
             bytes += 2 + cell.bytes().filter(|&b| b == b'"').count();
         }
         remaining = remaining
