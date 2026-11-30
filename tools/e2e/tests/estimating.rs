@@ -65,23 +65,6 @@ async fn estimating_imports_reflow_and_work_by_keyboard_at_360_and_1280() -> Tes
         Some(contract.clone()),
     )
     .await?;
-    let other_budget = create_scope(
-        &h,
-        &owner,
-        ScopeKind::Budget,
-        "Orcamento de outro escopo",
-        Some(contract),
-    )
-    .await?;
-    fixture_grant(
-        &h,
-        &owner,
-        &editor,
-        &other_budget,
-        AccessRole::Budgeter,
-        vec![AccessAction::View, AccessAction::EditBudget],
-    )
-    .await?;
     fixture_grant(
         &h,
         &owner,
@@ -325,23 +308,6 @@ return {width:innerWidth,scroll:document.documentElement.scrollWidth,
             .await?;
         assert_eq!(preview.items_total, 31);
         if edition == 2 {
-            let mut other = input.clone();
-            other.scope_id = other_budget.clone();
-            other.catalog_id = "historico-outro-e2e".into();
-            let independent = h
-                .auth
-                .estimating_catalog_csv_preview(&editor.session, other.clone())
-                .await?;
-            assert_eq!(independent.items_total, 31);
-            assert_eq!(independent.previous_edition, None);
-            other.catalog_id = input.catalog_id.clone();
-            assert!(
-                h.auth
-                    .estimating_catalog_csv_preview(&editor.session, other)
-                    .await
-                    .is_err(),
-                "Uma identidade já vinculada não pode ter prévia em outro escopo"
-            );
             assert_eq!(preview.changed, 31);
             assert_eq!(preview.previous_edition, Some(1));
             assert_eq!(preview.previous_competence.as_deref(), Some("2021-11"));
@@ -1671,6 +1637,62 @@ return !!nav && !nav.querySelector('a[rel="next"]') && new URL(nav.querySelector
     assert_eq!(unchanged_budget.version, revised_budget.version);
     assert_eq!(unchanged_budget.snapshot, revised_budget.snapshot);
 
+    let other_budget = create_scope(
+        &h,
+        &owner,
+        ScopeKind::Budget,
+        "Orcamento de outro escopo",
+        Some(contract),
+    )
+    .await?;
+    fixture_grant(
+        &h,
+        &owner,
+        &editor,
+        &other_budget,
+        AccessRole::Budgeter,
+        vec![AccessAction::View, AccessAction::EditBudget],
+    )
+    .await?;
+    let other_context = h
+        .auth
+        .estimating_context(&editor.session)
+        .await?
+        .context
+        .ok_or("Missing second estimating context")?;
+    let mut other = CatalogCsvImportCommand {
+        context: other_context,
+        scope_id: other_budget,
+        catalog_id: "historico-outro-e2e".into(),
+        edition: 50,
+        published_on: "2026-11-01".into(),
+        source: CostSource {
+            title: "Tabela de ensaio".into(),
+            organization: "Fonte de ensaio".into(),
+            license: "Uso interno".into(),
+            locality: "SC".into(),
+            tax_regime: "regular".into(),
+            competence: "2026-11".into(),
+        },
+        reason: "Teste de identidade entre escopos".into(),
+        csv: "CANTEIRO-CUSTOS-CSV-1\ncodigo;descricao;categoria;unidade;preco\nA;Servico;service;m;1.00".into(),
+        locale: NumberLocale::Canonical,
+    };
+    let independent = h
+        .auth
+        .estimating_catalog_csv_preview(&editor.session, other.clone())
+        .await?;
+    assert_eq!(independent.items_total, 1);
+    assert_eq!(independent.previous_edition, None);
+    other.catalog_id = "historico-e2e".into();
+    assert!(
+        h.auth
+            .estimating_catalog_csv_preview(&editor.session, other)
+            .await
+            .is_err(),
+        "Uma identidade já vinculada não pode ter prévia em outro escopo"
+    );
+
     write_json(
         &h.evidence.join("estimating-interface.json"),
         &json!({
@@ -1683,6 +1705,7 @@ return !!nav && !nav.querySelector('a[rel="next"]') && new URL(nav.querySelector
                 "budget_and_catalog_imports_visible",
                 "tab_order_budget_csv_preview",
                 "tab_order_catalog_csv_preview",
+                "catalog_preview_rejects_cross_scope_identity",
                 "historical_catalog_page_two_keyboard",
                 "historical_catalog_edition_page_two_keyboard",
                 "historical_catalog_explicit_edition_keyboard",
