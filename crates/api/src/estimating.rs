@@ -689,6 +689,7 @@ fn changed_composition_from_form(
                 .iter_mut()
                 .find(|line| line.id == field(data, "line_id"))?;
             line.unit = field(data, "unit").parse().ok()?;
+            line.coefficient = field(data, "coefficient").parse().ok()?;
             line.conversion = composition_conversion_from_form(data)?;
         }
         "duplicate_line" => {
@@ -1172,6 +1173,7 @@ mod composition_form_tests {
             ("change_kind", "line_conversion"),
             ("line_id", "insumo-01"),
             ("unit", "kg"),
+            ("coefficient", "1000"),
             ("conversion_from", "t"),
             ("conversion_factor", "0.001"),
             ("conversion_reference", "Conversão técnica documentada"),
@@ -1182,13 +1184,16 @@ mod composition_form_tests {
         let changed = changed_composition_from_form(original.clone(), &fields).unwrap();
         assert_eq!(changed.lines[0].source, original.lines[0].source);
         assert_eq!(changed.lines[0].id, original.lines[0].id);
-        assert_eq!(changed.lines[0].coefficient, original.lines[0].coefficient);
+        assert_eq!(changed.lines[0].coefficient.to_string(), "1000");
+        assert_eq!(original.lines[0].coefficient.to_string(), "1");
         assert_eq!(changed.incidences, original.incidences);
         assert_eq!(changed.lines[0].unit, "kg".parse::<MeasureUnit>().unwrap());
         assert!(changed.lines[0].conversion.is_some());
         for (key, invalid) in [
             ("line_id", "absent"),
             ("unit", "invalid"),
+            ("coefficient", ""),
+            ("coefficient", "-1"),
             ("conversion_from", "kg"),
             ("conversion_factor", "0"),
             ("conversion_reference", ""),
@@ -1205,6 +1210,7 @@ mod composition_form_tests {
             fields.remove(key);
         }
         fields.insert("unit".into(), "un".into());
+        fields.insert("coefficient".into(), "1".into());
         let reverted = changed_composition_from_form(changed, &fields).unwrap();
         assert_eq!(reverted.lines, original.lines);
     }
