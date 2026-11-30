@@ -217,6 +217,9 @@ impl AuthService {
         if current.as_ref().map(|r| r.version) != input.expected_version {
             return Err(record_conflict());
         }
+        if let Some(row) = &current {
+            composition_payload(&row.code, &row.payload)?;
+        }
         let (book, catalogs, bindings) =
             match calculating_book(&mut tx, a.tenant, scope, &input.composition).await {
                 Ok(result) => result,
