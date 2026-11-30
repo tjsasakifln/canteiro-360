@@ -123,6 +123,43 @@ impl AuthTransaction {
         {
             return Ok(None);
         }
+        // O formato é determinado pelo arquivo, não pela convenção decimal.
+        // Serialize as prévias do mesmo arquivo para que duas convenções
+        // concorrentes não permitam atribuir formatos diferentes ao mesmo hash.
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended(
+                concat('budget-import:', $1::uuid, ':', $2::uuid, ':',
+                       $3::uuid, ':', $4::uuid, ':', COALESCE($5::bigint,0),
+                       ':', encode($6::bytea,'hex')), 0))",
+        )
+        .bind(batch.tenant)
+        .bind(batch.scope)
+        .bind(batch.actor)
+        .bind(batch.session)
+        .bind(batch.base_version)
+        .bind(batch.sha256.as_slice())
+        .execute(&mut *self.tx)
+        .await?;
+        let conflicting_format: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                SELECT 1 FROM canteiro.budget_import_batches
+                WHERE tenant_id=$1 AND scope_id=$2 AND actor_id=$3 AND session_id=$4
+                  AND base_version IS NOT DISTINCT FROM $5 AND sha256=$6
+                  AND format<>$7 AND status<>'cancelled'
+            )",
+        )
+        .bind(batch.tenant)
+        .bind(batch.scope)
+        .bind(batch.actor)
+        .bind(batch.session)
+        .bind(batch.base_version)
+        .bind(batch.sha256.as_slice())
+        .bind(batch.format)
+        .fetch_one(&mut *self.tx)
+        .await?;
+        if conflicting_format {
+            return Ok(None);
+        }
         // Expiração não autoriza reaplicar o lote antigo. Cancela somente
         // a prévia vencida da mesma sessão e mantém seu histórico imutável.
         sqlx::query(
