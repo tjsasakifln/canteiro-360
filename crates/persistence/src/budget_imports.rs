@@ -26,7 +26,8 @@ pub struct NewBudgetImport<'a> {
 
 impl AuthTransaction {
     /// Cria uma prévia durável sem editar o orçamento. Repetição idêntica
-    /// retorna o mesmo identificador; conteúdo divergente jamais é reutilizado.
+    /// retorna o mesmo identificador na mesma convenção; outra convenção tem
+    /// sua própria prévia, sem alterar a anterior nem permitir reaplicação.
     pub async fn budget_import_stage(
         &mut self,
         batch: &NewBudgetImport<'_>,
@@ -128,7 +129,7 @@ impl AuthTransaction {
             "UPDATE canteiro.budget_import_batches SET status='cancelled'
              WHERE tenant_id=$1 AND scope_id=$2 AND actor_id=$3 AND session_id=$4
                AND base_version IS NOT DISTINCT FROM $5 AND sha256=$6
-               AND format=$7 AND status='ready' AND expires_at<=clock_timestamp()",
+               AND format=$7 AND locale=$8 AND status='ready' AND expires_at<=clock_timestamp()",
         )
         .bind(batch.tenant)
         .bind(batch.scope)
@@ -137,6 +138,7 @@ impl AuthTransaction {
         .bind(batch.base_version)
         .bind(batch.sha256.as_slice())
         .bind(batch.format)
+        .bind(batch.locale)
         .execute(&mut *self.tx)
         .await?;
         let inserted: Option<Uuid> = sqlx::query_scalar(

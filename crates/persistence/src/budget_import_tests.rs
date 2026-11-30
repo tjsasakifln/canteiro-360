@@ -495,6 +495,41 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
             .unwrap(),
         Some(first_batch_id)
     );
+    // A mesma identidade de arquivo admite outra convenção, sem alterar
+    // a prévia anterior. Cada lote mantém sua própria interpretação.
+    let alternate_batch_id = Uuid::new_v4();
+    let mut alternate = parsed.clone();
+    alternate.lines[0].price = "250.00".parse().unwrap();
+    let alternate_json = serde_json::to_string(&alternate).unwrap();
+    let alternate_preview = NewBudgetImport {
+        id: alternate_batch_id,
+        locale: "canonical",
+        preview: &alternate_json,
+        ..first_preview
+    };
+    assert_eq!(
+        first.budget_import_stage(&alternate_preview).await.unwrap(),
+        Some(alternate_batch_id)
+    );
+    assert_eq!(
+        first
+            .budget_import_stage(&NewBudgetImport {
+                id: Uuid::new_v4(),
+                ..alternate_preview
+            })
+            .await
+            .unwrap(),
+        Some(alternate_batch_id)
+    );
+    let (_, original_preview) = first
+        .budget_import_ready_snapshot(tenant, scope, actor, session, first_batch_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<BudgetRevision>(&original_preview).unwrap(),
+        parsed
+    );
     assert!(
         !first
             .budget_import_mark_applied(
@@ -536,6 +571,38 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
                 session,
                 first_batch_id,
                 first_batch_id
+            )
+            .await
+            .unwrap()
+    );
+    // A segunda interpretação não pode criar outra revisão 1 nem
+    // receber o recibo da revisão que pertence ao primeiro lote.
+    assert!(
+        first
+            .budget_write(&BudgetWrite {
+                tenant,
+                scope,
+                expected: None,
+                actor,
+                operation_key: alternate_batch_id,
+                fingerprint: &fingerprint,
+                reason: "Interpretação concorrente",
+                payload: &alternate_json,
+                state: "draft",
+            })
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        !first
+            .budget_import_mark_applied(
+                tenant,
+                scope,
+                actor,
+                session,
+                alternate_batch_id,
+                alternate_batch_id
             )
             .await
             .unwrap()
