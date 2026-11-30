@@ -59,7 +59,10 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             "/orcamentos/composicoes/editar-descricao",
             post(composition_edit_description_form),
         )
-        .route("/orcamentos/composicoes/criar", post(composition_create_form))
+        .route(
+            "/orcamentos/composicoes/criar",
+            post(composition_create_form),
+        )
         .route(
             "/orcamentos/cronograma/consultar",
             get(budget_schedule_page),
