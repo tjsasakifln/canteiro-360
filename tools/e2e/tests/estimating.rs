@@ -62,7 +62,24 @@ async fn estimating_imports_reflow_and_work_by_keyboard_at_360_and_1280() -> Tes
         &owner,
         ScopeKind::Budget,
         "Orcamento de ensaio",
+        Some(contract.clone()),
+    )
+    .await?;
+    let other_budget = create_scope(
+        &h,
+        &owner,
+        ScopeKind::Budget,
+        "Orcamento de outro escopo",
         Some(contract),
+    )
+    .await?;
+    fixture_grant(
+        &h,
+        &owner,
+        &editor,
+        &other_budget,
+        AccessRole::Budgeter,
+        vec![AccessAction::View, AccessAction::EditBudget],
     )
     .await?;
     fixture_grant(
@@ -308,6 +325,23 @@ return {width:innerWidth,scroll:document.documentElement.scrollWidth,
             .await?;
         assert_eq!(preview.items_total, 31);
         if edition == 2 {
+            let mut other = input.clone();
+            other.scope_id = other_budget.clone();
+            other.catalog_id = "historico-outro-e2e".into();
+            let independent = h
+                .auth
+                .estimating_catalog_csv_preview(&editor.session, other.clone())
+                .await?;
+            assert_eq!(independent.items_total, 31);
+            assert_eq!(independent.previous_edition, None);
+            other.catalog_id = input.catalog_id.clone();
+            assert!(
+                h.auth
+                    .estimating_catalog_csv_preview(&editor.session, other)
+                    .await
+                    .is_err(),
+                "Uma identidade já vinculada não pode ter prévia em outro escopo"
+            );
             assert_eq!(preview.changed, 31);
             assert_eq!(preview.previous_edition, Some(1));
             assert_eq!(preview.previous_competence.as_deref(), Some("2021-11"));
