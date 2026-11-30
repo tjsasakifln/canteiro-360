@@ -59,6 +59,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             "/orcamentos/composicoes/editar-descricao",
             post(composition_edit_description_form),
         )
+        .route("/orcamentos/composicoes/criar", post(composition_create_form))
         .route(
             "/orcamentos/cronograma/consultar",
             get(budget_schedule_page),
@@ -513,6 +514,70 @@ async fn composition_write(
         Err(e) => application_failure(e),
     }
 }
+/// Cria a primeira revisão de uma composição com custo informado documentado.
+fn new_informed_composition(data: &BTreeMap<String, String>) -> Option<Composition> {
+    let composition = Composition {
+        code: field(data, "code").to_owned(),
+        description: field(data, "description").to_owned(),
+        unit: field(data, "unit").parse().ok()?,
+        cost_mode: canteiro_domain::compositions::CostMode::Informed {
+            cost: field(data, "informed_cost").parse().ok()?,
+            reason: field(data, "cost_reason").to_owned(),
+        },
+        lines: Vec::new(),
+        incidences: Vec::new(),
+        bdi: field(data, "bdi").parse().ok()?,
+        discount: field(data, "discount").parse().ok()?,
+    };
+    composition.validate().ok()?;
+    Some(composition)
+}
+
+async fn composition_create_form(
+    auth: Option<Extension<AuthHttp>>,
+    headers: HeaderMap,
+    input: Result<Form<BTreeMap<String, String>>, axum::extract::rejection::FormRejection>,
+) -> Response {
+    let Ok(Form(data)) = input else {
+        return bad_input();
+    };
+    let headers = match form_headers(headers, &data) {
+        Ok(value) => value,
+        Err(error) => return *error,
+    };
+    let (auth, token) = match authenticated(auth, &headers, true) {
+        Ok(value) => value,
+        Err(error) => return *error,
+    };
+    let context = match form_context(&data) {
+        Ok(value) => value,
+        Err(_) => return bad_input(),
+    };
+    let Some(composition) = new_informed_composition(&data) else {
+        return bad_input();
+    };
+    let command = CompositionWriteCommand {
+        context,
+        scope_id: field(&data, "scope_id").to_owned(),
+        operation_key: uuid::Uuid::new_v4().to_string(),
+        // Nunca atualiza uma composição existente, mesmo se o código coincidir.
+        expected_version: None,
+        reason: field(&data, "reason").to_owned(),
+        composition,
+    };
+    match auth
+        .service()
+        .estimating_composition_write(&token, command)
+        .await
+    {
+        Ok(_) => match auth.service().estimating_context(&token).await {
+            Ok(ctx) => html_page(canteiro_web::estimating::page(ctx), StatusCode::OK),
+            Err(error) => application_failure(error),
+        },
+        Err(error) => application_failure(error),
+    }
+}
+
 fn composition_conversion_from_form(
     data: &BTreeMap<String, String>,
 ) -> Option<Option<canteiro_domain::catalogs::UnitConversion>> {
@@ -788,6 +853,37 @@ mod composition_form_tests {
         compositions::{ComponentLine, ComponentSource, CostMode},
         units::MeasureUnit,
     };
+
+    #[test]
+    fn creation_requires_documented_cost_and_valid_percentages() {
+        let mut data = [
+            ("code", "NEW-01"),
+            ("description", "Composição de ensaio"),
+            ("unit", "un"),
+            ("informed_cost", "100"),
+            ("cost_reason", "Cotação documentada"),
+            ("bdi", "20"),
+            ("discount", "10"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect::<BTreeMap<_, _>>();
+        let composition = new_informed_composition(&data).unwrap();
+        assert_eq!(composition.code, "NEW-01");
+        assert!(composition.lines.is_empty());
+        assert!(matches!(composition.cost_mode, CostMode::Informed { .. }));
+        for (key, invalid) in [
+            ("informed_cost", "-1"),
+            ("cost_reason", ""),
+            ("discount", "150"),
+            ("unit", "invalid"),
+            ("code", "=formula"),
+        ] {
+            let previous = data.insert(key.to_owned(), invalid.to_owned()).unwrap();
+            assert!(new_informed_composition(&data).is_none(), "{key}");
+            data.insert(key.to_owned(), previous);
+        }
+    }
 
     fn saved() -> Composition {
         Composition {
