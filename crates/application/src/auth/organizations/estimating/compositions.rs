@@ -11,8 +11,7 @@ async fn calculating_book(
     let rows = tx.composition_graph(tenant, scope).await?;
     for old in rows {
         if old.code != candidate.code {
-            let composition: Composition =
-                serde_json::from_str(&old.payload).map_err(|_| AuthError::unavailable())?;
+            let composition = composition_payload(&old.code, &old.payload)?;
             book.insert(composition)
                 .map_err(|_| AuthError::unavailable())?;
         }
