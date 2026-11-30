@@ -435,7 +435,10 @@ return fetch(form.action,{method:"POST",body:data}).then(r=>r.status);"#,
             .await?;
         assert_eq!(rejected, 400);
         browser
-            .full_screenshot(&h.evidence.join(format!("composition-create-calculated-{width}.png")))
+            .full_screenshot(
+                &h.evidence
+                    .join(format!("composition-create-calculated-{width}.png")),
+            )
             .await?;
         browser
             .tab_to("form[action='/orcamentos/composicoes/criar-calculada'] button[type='submit']")
