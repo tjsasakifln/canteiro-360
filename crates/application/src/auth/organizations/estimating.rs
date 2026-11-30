@@ -42,10 +42,18 @@ fn require_budget(
 fn budget_view(row: StoredBudgetVersion) -> Result<BudgetRecord, AuthError> {
     let snapshot: BudgetRevision =
         serde_json::from_str(&row.payload).map_err(|_| AuthError::unavailable())?;
-    if snapshot.budget_id != row.scope_id.to_string() || i64::from(snapshot.revision) != row.version
+    let state = match snapshot.status {
+        BudgetState::Draft => "draft",
+        BudgetState::Review => "review",
+        BudgetState::Approved => "approved",
+    };
+    if snapshot.budget_id != row.scope_id.to_string()
+        || i64::from(snapshot.revision) != row.version
+        || state != row.state
     {
         return Err(AuthError::unavailable());
     }
+    snapshot.validate().map_err(|_| AuthError::unavailable())?;
     Ok(BudgetRecord {
         scope_id: row.scope_id.to_string(),
         version: row.version,
@@ -220,9 +228,45 @@ impl AuthService {
 }
 
 #[cfg(test)]
-mod composition_payload_tests {
+mod persisted_payload_tests {
     use super::*;
     use canteiro_domain::{compositions::CostMode, units::MeasureUnit};
+
+    #[test]
+    fn persisted_budget_state_and_structure_must_match_its_payload() {
+        let scope = Uuid::nil();
+        let mut snapshot = BudgetRevision {
+            budget_id: scope.to_string(),
+            revision: 1,
+            status: BudgetState::Draft,
+            responsible_id: "00000000000000000000000000000001".parse().unwrap(),
+            variations: vec![canteiro_domain::budgets::BudgetVariation {
+                id: "v1".into(),
+                work_id: "00000000000000000000000000000002".parse().unwrap(),
+                scope: "Obra".into(),
+            }],
+            lines: vec![],
+            schedule: None,
+        };
+        let mut row = StoredBudgetVersion {
+            scope_id: scope,
+            version: 1,
+            payload: serde_json::to_string(&snapshot).unwrap(),
+            state: "draft".into(),
+            actor_id: Uuid::nil(),
+            operation_key: Uuid::nil(),
+            fingerprint: vec![],
+            reason: "Teste".into(),
+            created_at: "2026-01-01T00:00:00Z".parse().unwrap(),
+        };
+        assert!(budget_view(row.clone()).is_ok());
+        row.state = "review".into();
+        assert!(budget_view(row.clone()).is_err());
+        row.state = "draft".into();
+        snapshot.variations.clear();
+        row.payload = serde_json::to_string(&snapshot).unwrap();
+        assert!(budget_view(row).is_err());
+    }
 
     #[test]
     fn persisted_composition_identity_must_match_its_payload() {
