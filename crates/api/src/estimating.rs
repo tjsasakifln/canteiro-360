@@ -562,7 +562,7 @@ fn new_composition_from_form(data: &BTreeMap<String, String>) -> Option<Composit
                     },
                     coefficient: field(data, "coefficient").parse().ok()?,
                     unit: field(data, "line_unit").parse().ok()?,
-                    conversion: None,
+                    conversion: composition_conversion_from_form_for_unit(data, "line_unit")?,
                 }],
                 incidences: Vec::new(),
                 bdi: field(data, "bdi").parse().ok()?,
@@ -623,6 +623,13 @@ async fn composition_create_form(
 fn composition_conversion_from_form(
     data: &BTreeMap<String, String>,
 ) -> Option<Option<canteiro_domain::catalogs::UnitConversion>> {
+    composition_conversion_from_form_for_unit(data, "unit")
+}
+
+fn composition_conversion_from_form_for_unit(
+    data: &BTreeMap<String, String>,
+    target_field: &str,
+) -> Option<Option<canteiro_domain::catalogs::UnitConversion>> {
     let from = field(data, "conversion_from");
     let factor = field(data, "conversion_factor");
     let reference = field(data, "conversion_reference");
@@ -631,7 +638,7 @@ fn composition_conversion_from_form(
     }
     let conversion = canteiro_domain::catalogs::UnitConversion {
         from: from.parse().ok()?,
-        to: field(data, "unit").parse().ok()?,
+        to: field(data, target_field).parse().ok()?,
         factor: factor.parse().ok()?,
         reference: reference.to_owned(),
     };
@@ -961,6 +968,43 @@ mod composition_form_tests {
             ("new_line_id", "=formula"),
             ("coefficient", "-1"),
             ("line_unit", "invalid"),
+        ] {
+            let previous = data.insert(key.to_owned(), invalid.to_owned()).unwrap();
+            assert!(new_composition_from_form(&data).is_none(), "{key}");
+            data.insert(key.to_owned(), previous);
+        }
+    }
+
+    #[test]
+    fn calculated_creation_validates_documented_conversion_to_line_unit() {
+        let mut data = [
+            ("cost_mode", "formula"),
+            ("code", "NEW-03"),
+            ("description", "Composição calculada"),
+            ("unit", "un"),
+            ("new_line_id", "INS-01"),
+            ("catalog_id", "SINAPI"),
+            ("catalog_edition", "1"),
+            ("catalog_code", "ITEM-01"),
+            ("coefficient", "2"),
+            ("line_unit", "kg"),
+            ("bdi", "0"),
+            ("discount", "0"),
+            ("conversion_from", "t"),
+            ("conversion_factor", "0.001"),
+            ("conversion_reference", "Uma tonelada equivale a mil quilogramas"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect::<BTreeMap<_, _>>();
+        let composition = new_composition_from_form(&data).unwrap();
+        let conversion = composition.lines[0].conversion.as_ref().unwrap();
+        assert_eq!(conversion.to, "kg".parse::<MeasureUnit>().unwrap());
+        assert_ne!(conversion.to, composition.unit);
+        for (key, invalid) in [
+            ("conversion_from", "kg"),
+            ("conversion_factor", "0"),
+            ("conversion_reference", ""),
         ] {
             let previous = data.insert(key.to_owned(), invalid.to_owned()).unwrap();
             assert!(new_composition_from_form(&data).is_none(), "{key}");
