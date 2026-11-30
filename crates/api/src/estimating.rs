@@ -992,7 +992,10 @@ mod composition_form_tests {
             ("discount", "0"),
             ("conversion_from", "t"),
             ("conversion_factor", "0.001"),
-            ("conversion_reference", "Uma tonelada equivale a mil quilogramas"),
+            (
+                "conversion_reference",
+                "Uma tonelada equivale a mil quilogramas",
+            ),
         ]
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value.to_owned()))
