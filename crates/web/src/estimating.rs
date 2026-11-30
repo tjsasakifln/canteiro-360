@@ -306,6 +306,19 @@ pub fn page(ctx: EstimatingContext) -> String {
                             }
                         })
                         .collect_view();
+                    let conversion_line_options = entry
+                        .composition
+                        .lines
+                        .clone()
+                        .into_iter()
+                        .map(|line| {
+                            view! {
+                                <option value=line.id.clone()>
+                                    {format!("{} · unidade atual {}", line.id, line.unit)}
+                                </option>
+                            }
+                        })
+                        .collect_view();
                     let copy_line_options = entry
                         .composition
                         .lines
@@ -561,6 +574,60 @@ pub fn page(ctx: EstimatingContext) -> String {
                                     <input type="text" name="reason" maxlength="240" required=true/>
                                 </label>
                                 <button type="submit" class="secondary-button">"Salvar coeficiente em nova revisão"</button>
+                            </form>
+                        })}
+                        {has_lines.then(|| view! {
+                            <form action="/orcamentos/composicoes/editar-descricao" method="post" class="record-form">
+                                <input type="hidden" name="organization_id" value=context.organization_id.clone()/>
+                                <input type="hidden" name="context_version" value=context.context_version.to_string()/>
+                                <input type="hidden" name="scope_id" value=entry.scope_id.clone()/>
+                                <input type="hidden" name="code" value=entry.code.clone()/>
+                                <input type="hidden" name="expected_version" value=entry.version.to_string()/>
+                                <input type="hidden" name="csrf" value=composition_csrf.clone()/>
+                                <input type="hidden" name="change_kind" value="line_conversion"/>
+                                <p>"Revise a unidade e a conversão sem substituir a fonte ou a identidade do insumo. Confira também o coeficiente de consumo após mudar a unidade."</p>
+                                <label class="record-field">
+                                    <span>"Linha para revisão da conversão"</span>
+                                    <select name="line_id" required=true>{conversion_line_options}</select>
+                                </label>
+                                <label class="record-field"><span>"Nova unidade de cálculo"</span>
+                                    <select name="unit" required=true>
+                                        <option value="">"Selecione a unidade"</option>
+                                        <option value="un">"un"</option>
+                                        <option value="m">"m"</option>
+                                        <option value="m²">"m²"</option>
+                                        <option value="m³">"m³"</option>
+                                        <option value="kg">"kg"</option>
+                                        <option value="t">"t"</option>
+                                        <option value="L">"L"</option>
+                                        <option value="h">"h"</option>
+                                    </select></label>
+                                <details>
+                                    <summary>"Conversão explícita de unidades (opcional)"</summary>
+                                    <p>"Preencha os três campos somente se a unidade original for diferente da unidade de cálculo. O fator multiplica o preço unitário da fonte."</p>
+                                    <label class="record-field"><span>"Unidade original da fonte"</span>
+                                        <select name="conversion_from">
+                                            <option value="">"Sem conversão"</option>
+                                            <option value="un">"un"</option>
+                                            <option value="m">"m"</option>
+                                            <option value="m²">"m²"</option>
+                                            <option value="m³">"m³"</option>
+                                            <option value="kg">"kg"</option>
+                                            <option value="t">"t"</option>
+                                            <option value="L">"L"</option>
+                                            <option value="h">"h"</option>
+                                        </select></label>
+                                    <label class="record-field"><span>"Fator sobre o preço original (use ponto)"</span>
+                                        <input type="text" name="conversion_factor" inputmode="decimal" maxlength="40"/></label>
+                                    <label class="record-field"><span>"Fundamento técnico da conversão"</span>
+                                        <input type="text" name="conversion_reference" maxlength="240"/></label>
+                                </details>
+                                <p>"Para retirar a conversão, selecione a unidade original e deixe os campos de conversão vazios."</p>
+                                <label class="record-field">
+                                    <span>"Motivo da revisão da unidade e conversão"</span>
+                                    <input type="text" name="reason" maxlength="240" required=true/>
+                                </label>
+                                <button type="submit" class="secondary-button">"Salvar conversão em nova revisão"</button>
                             </form>
                         })}
                         {has_lines.then(|| view! {
