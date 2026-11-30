@@ -64,6 +64,10 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             post(composition_create_form),
         )
         .route(
+            "/orcamentos/composicoes/criar-calculada",
+            post(composition_create_form),
+        )
+        .route(
             "/orcamentos/cronograma/consultar",
             get(budget_schedule_page),
         )
@@ -536,6 +540,41 @@ fn new_informed_composition(data: &BTreeMap<String, String>) -> Option<Compositi
     Some(composition)
 }
 
+/// A primeira revisão calculada parte de um insumo de catálogo explícito.
+/// A existência e a unidade da edição histórica são validadas pelo serviço.
+fn new_composition_from_form(data: &BTreeMap<String, String>) -> Option<Composition> {
+    use canteiro_domain::compositions::{ComponentLine, ComponentSource, CostMode};
+
+    match field(data, "cost_mode") {
+        "" | "informed" => new_informed_composition(data),
+        "formula" => {
+            let composition = Composition {
+                code: field(data, "code").to_owned(),
+                description: field(data, "description").to_owned(),
+                unit: field(data, "unit").parse().ok()?,
+                cost_mode: CostMode::Formula,
+                lines: vec![ComponentLine {
+                    id: field(data, "new_line_id").to_owned(),
+                    source: ComponentSource::Catalog {
+                        catalog_id: field(data, "catalog_id").to_owned(),
+                        edition: field(data, "catalog_edition").parse().ok()?,
+                        code: field(data, "catalog_code").to_owned(),
+                    },
+                    coefficient: field(data, "coefficient").parse().ok()?,
+                    unit: field(data, "line_unit").parse().ok()?,
+                    conversion: None,
+                }],
+                incidences: Vec::new(),
+                bdi: field(data, "bdi").parse().ok()?,
+                discount: field(data, "discount").parse().ok()?,
+            };
+            composition.validate().ok()?;
+            Some(composition)
+        }
+        _ => None,
+    }
+}
+
 async fn composition_create_form(
     auth: Option<Extension<AuthHttp>>,
     headers: HeaderMap,
@@ -556,7 +595,7 @@ async fn composition_create_form(
         Ok(value) => value,
         Err(_) => return bad_input(),
     };
-    let Some(composition) = new_informed_composition(&data) else {
+    let Some(composition) = new_composition_from_form(&data) else {
         return bad_input();
     };
     let command = CompositionWriteCommand {
@@ -884,6 +923,47 @@ mod composition_form_tests {
         ] {
             let previous = data.insert(key.to_owned(), invalid.to_owned()).unwrap();
             assert!(new_informed_composition(&data).is_none(), "{key}");
+            data.insert(key.to_owned(), previous);
+        }
+    }
+
+    #[test]
+    fn calculated_creation_requires_a_valid_initial_catalog_line() {
+        let mut data = [
+            ("cost_mode", "formula"),
+            ("code", "NEW-02"),
+            ("description", "Composição calculada"),
+            ("unit", "un"),
+            ("new_line_id", "INS-01"),
+            ("catalog_id", "SINAPI"),
+            ("catalog_edition", "1"),
+            ("catalog_code", "ITEM-01"),
+            ("coefficient", "2"),
+            ("line_unit", "m"),
+            ("bdi", "20"),
+            ("discount", "10"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect::<BTreeMap<_, _>>();
+        let composition = new_composition_from_form(&data).unwrap();
+        assert!(matches!(composition.cost_mode, CostMode::Formula));
+        assert_eq!(composition.unit, MeasureUnit::Unit);
+        assert_eq!(composition.lines.len(), 1);
+        assert!(matches!(
+            &composition.lines[0].source,
+            ComponentSource::Catalog { edition: 1, .. }
+        ));
+        for (key, invalid) in [
+            ("cost_mode", "invalid"),
+            ("catalog_edition", "0"),
+            ("catalog_code", ""),
+            ("new_line_id", "=formula"),
+            ("coefficient", "-1"),
+            ("line_unit", "invalid"),
+        ] {
+            let previous = data.insert(key.to_owned(), invalid.to_owned()).unwrap();
+            assert!(new_composition_from_form(&data).is_none(), "{key}");
             data.insert(key.to_owned(), previous);
         }
     }
