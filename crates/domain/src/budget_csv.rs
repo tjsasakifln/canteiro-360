@@ -90,11 +90,12 @@ pub fn safe(s: &str) -> bool {
     }) {
         return false;
     }
+    // Algumas planilhas também reconhecem os marcadores de largura inteira.
     let visible = s.trim_start_matches(char::is_whitespace);
     !visible
         .chars()
         .next()
-        .is_some_and(|c| matches!(c, '=' | '+' | '-' | '@'))
+        .is_some_and(|c| matches!(c, '=' | '+' | '-' | '@' | '＝' | '＋' | '－' | '＠'))
         && !s.chars().any(|c| c == '\0')
 }
 pub(crate) fn csv_row(cells: &[String], out: &mut String) {
@@ -1334,6 +1335,26 @@ mod tests {
             .unwrap(),
             benign
         );
+    }
+    #[test]
+    fn fullwidth_formula_prefixes_are_rejected_before_spreadsheet_open() {
+        let original = sample(1);
+        let clean = export_csv(&original, NumberLocale::Canonical).unwrap();
+        for symbol in ['＝', '＋', '－', '＠'] {
+            let attack = format!(" {symbol}HYPERLINK(1)");
+            assert!(!safe(&attack));
+            let mut outgoing = original.clone();
+            outgoing.lines[0].description = attack.clone();
+            assert!(outgoing.validate().is_err());
+            assert!(export_csv(&outgoing, NumberLocale::Canonical).is_err());
+            let incoming = clean.replacen("Descrição técnica", &attack, 1);
+            let error = preview_import(&incoming, NumberLocale::Canonical).unwrap_err();
+            assert_eq!((error.row, error.column), (5, 14));
+            let error = crate::budget_xlsx::export_from_csv(&incoming, NumberLocale::Canonical)
+                .unwrap_err();
+            assert_eq!(error.column, 14);
+        }
+        assert!(safe("Descrição técnica ＋ material"));
     }
     #[test]
     fn formula_masked_inside_description_is_rejected() {
