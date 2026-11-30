@@ -540,14 +540,34 @@ fn new_informed_composition(data: &BTreeMap<String, String>) -> Option<Compositi
     Some(composition)
 }
 
-/// A primeira revisão calculada parte de um insumo de catálogo explícito.
-/// A existência e a unidade da edição histórica são validadas pelo serviço.
+/// A primeira revisão calculada parte de um catálogo ou composição existente.
+/// A existência, o escopo e a unidade da fonte são validados pelo serviço.
 fn new_composition_from_form(data: &BTreeMap<String, String>) -> Option<Composition> {
     use canteiro_domain::compositions::{ComponentLine, ComponentSource, CostMode};
 
     match field(data, "cost_mode") {
         "" | "informed" => new_informed_composition(data),
         "formula" => {
+            let source = match field(data, "source_kind") {
+                "" | "catalog" if field(data, "source_code").is_empty() => {
+                    ComponentSource::Catalog {
+                        catalog_id: field(data, "catalog_id").to_owned(),
+                        edition: field(data, "catalog_edition").parse().ok()?,
+                        code: field(data, "catalog_code").to_owned(),
+                    }
+                }
+                "composition"
+                    if field(data, "catalog_id").is_empty()
+                        && field(data, "catalog_edition").is_empty()
+                        && field(data, "catalog_code").is_empty()
+                        && field(data, "source_code") != field(data, "code") =>
+                {
+                    ComponentSource::Composition {
+                        code: field(data, "source_code").to_owned(),
+                    }
+                }
+                _ => return None,
+            };
             let composition = Composition {
                 code: field(data, "code").to_owned(),
                 description: field(data, "description").to_owned(),
@@ -555,11 +575,7 @@ fn new_composition_from_form(data: &BTreeMap<String, String>) -> Option<Composit
                 cost_mode: CostMode::Formula,
                 lines: vec![ComponentLine {
                     id: field(data, "new_line_id").to_owned(),
-                    source: ComponentSource::Catalog {
-                        catalog_id: field(data, "catalog_id").to_owned(),
-                        edition: field(data, "catalog_edition").parse().ok()?,
-                        code: field(data, "catalog_code").to_owned(),
-                    },
+                    source,
                     coefficient: field(data, "coefficient").parse().ok()?,
                     unit: field(data, "line_unit").parse().ok()?,
                     conversion: composition_conversion_from_form_for_unit(data, "line_unit")?,
@@ -972,6 +988,45 @@ mod composition_form_tests {
             let previous = data.insert(key.to_owned(), invalid.to_owned()).unwrap();
             assert!(new_composition_from_form(&data).is_none(), "{key}");
             data.insert(key.to_owned(), previous);
+        }
+    }
+
+    #[test]
+    fn calculated_creation_accepts_nested_source_without_ambiguous_catalog() {
+        let mut data = [
+            ("cost_mode", "formula"),
+            ("code", "NEW-04"),
+            ("description", "Composição com referência"),
+            ("unit", "un"),
+            ("new_line_id", "SUB-01"),
+            ("source_kind", "composition"),
+            ("source_code", "BASE-01"),
+            ("coefficient", "2"),
+            ("line_unit", "un"),
+            ("bdi", "0"),
+            ("discount", "0"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect::<BTreeMap<_, _>>();
+        let composition = new_composition_from_form(&data).unwrap();
+        assert!(matches!(
+            &composition.lines[0].source,
+            ComponentSource::Composition { code } if code == "BASE-01"
+        ));
+        for (key, invalid) in [
+            ("source_code", "NEW-04"),
+            ("source_code", ""),
+            ("source_kind", "invalid"),
+        ] {
+            let previous = data.insert(key.to_owned(), invalid.to_owned()).unwrap();
+            assert!(new_composition_from_form(&data).is_none(), "{key}");
+            data.insert(key.to_owned(), previous);
+        }
+        for key in ["catalog_id", "catalog_edition", "catalog_code"] {
+            data.insert(key.to_owned(), "1".to_owned());
+            assert!(new_composition_from_form(&data).is_none(), "{key}");
+            data.remove(key);
         }
     }
 
