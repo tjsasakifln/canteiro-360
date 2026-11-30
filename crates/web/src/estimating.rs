@@ -1549,6 +1549,27 @@ pub fn preview(
     preview_for_scope(ctx, result, input.context, input.scope_id)
 }
 
+fn import_line_summary(line: BudgetLine) -> String {
+    let source = match (line.catalog_id, line.catalog_edition) {
+        (Some(catalog), Some(edition)) => format!("Catálogo: {catalog} · edição: {edition}"),
+        (None, None) => "Origem: preço manual".into(),
+        _ => "Origem: referência incompleta".into(),
+    };
+    format!(
+        "{} · {} · Variação: {} · Grupo: {} · Etapa: {} · Subetapa: {} · {} {} × R$ {} · {}",
+        line.code,
+        line.description,
+        line.variation_id,
+        line.group,
+        line.stage,
+        line.substage,
+        line.quantity,
+        line.unit,
+        line.price,
+        source
+    )
+}
+
 pub fn preview_for_scope(
     ctx: EstimatingContext,
     result: BudgetImportPreviewReply,
@@ -1615,14 +1636,8 @@ pub fn preview_for_scope(
             } else {
                 format!("Campos: {}", change.fields.join(", "))
             };
-            let display = |line: BudgetLine| {
-                format!(
-                    "{} · {} · {} {} × R$ {}",
-                    line.code, line.description, line.quantity, line.unit, line.price
-                )
-            };
-            let before = change.before.map(display);
-            let after = change.after.map(display);
+            let before = change.before.map(import_line_summary);
+            let after = change.after.map(import_line_summary);
             view! {
                 <li class="record-summary">
                     <strong>{format!("{} · serviço {}", kind, change.id)}</strong>
@@ -1730,25 +1745,8 @@ pub fn import_details_page(
                 _ => "Alterado",
             };
             let fields = change.fields.join(", ");
-            let display = |line: BudgetLine| {
-                format!(
-                    "{} · {} · {} · {} · {} · {} · {} {} × R$ {} · catálogo {} · edição {}",
-                    line.code,
-                    line.description,
-                    line.variation_id,
-                    line.group,
-                    line.stage,
-                    line.substage,
-                    line.quantity,
-                    line.unit,
-                    line.price,
-                    line.catalog_id.unwrap_or_default(),
-                    line.catalog_edition
-                        .map_or_else(String::new, |v| v.to_string())
-                )
-            };
-            let before = change.before.map(display);
-            let after = change.after.map(display);
+            let before = change.before.map(import_line_summary);
+            let after = change.after.map(import_line_summary);
             view! {
                 <li class="record-summary">
                     <strong>{format!("{kind} · serviço {}", change.id)}</strong>
