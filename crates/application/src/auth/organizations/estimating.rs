@@ -56,12 +56,22 @@ fn budget_view(row: StoredBudgetVersion) -> Result<BudgetRecord, AuthError> {
         recorded_at: row.created_at.to_rfc3339(),
     })
 }
+/// A identidade da revisão persistida não pode divergir do conteúdo JSON.
+fn composition_payload(code: &str, payload: &str) -> Result<Composition, AuthError> {
+    let composition: Composition =
+        serde_json::from_str(payload).map_err(|_| AuthError::unavailable())?;
+    if composition.code != code {
+        return Err(AuthError::unavailable());
+    }
+    Ok(composition)
+}
 fn composition_view(row: StoredCompositionVersion) -> Result<CompositionRecord, AuthError> {
+    let composition = composition_payload(&row.code, &row.payload)?;
     Ok(CompositionRecord {
         scope_id: row.scope_id.to_string(),
         code: row.code,
         version: row.version,
-        composition: serde_json::from_str(&row.payload).map_err(|_| AuthError::unavailable())?,
+        composition,
         actor_id: row.actor_id.to_string(),
         reason: row.reason,
         recorded_at: row.recorded_at.to_rfc3339(),
@@ -203,5 +213,32 @@ impl AuthService {
             .collect::<Result<_, _>>()?;
         tx.commit().await?;
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod composition_payload_tests {
+    use super::*;
+    use canteiro_domain::{compositions::CostMode, units::MeasureUnit};
+
+    #[test]
+    fn persisted_composition_identity_must_match_its_payload() {
+        let composition = Composition {
+            code: "A".into(),
+            description: "Composição de teste".into(),
+            unit: MeasureUnit::SquareMetre,
+            cost_mode: CostMode::Informed {
+                cost: "100".parse().unwrap(),
+                reason: "Custo de teste".into(),
+            },
+            lines: vec![],
+            incidences: vec![],
+            bdi: "0".parse().unwrap(),
+            discount: "0".parse().unwrap(),
+        };
+        let payload = serde_json::to_string(&composition).unwrap();
+        assert_eq!(composition_payload("A", &payload).unwrap(), composition);
+        assert!(composition_payload("B", &payload).is_err());
+        assert!(composition_payload("A", "{}").is_err());
     }
 }
