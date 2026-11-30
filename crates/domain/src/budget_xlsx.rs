@@ -908,6 +908,27 @@ fn read_row(
     Ok(cells)
 }
 
+// Count the expanded CSV before growing its buffer. Shared-string references
+// can expand a small XLSX into a much larger transport.
+fn append_import_row(cells: &[String], csv: &mut String, row: usize) -> Result<(), CellError> {
+    let mut remaining = MAX_BYTES.saturating_sub(csv.len());
+    let too_large = |col| error(row, col, "Dados XLSX acima do limite de importação.");
+    for (index, cell) in cells.iter().enumerate() {
+        let mut bytes = cell.len() + usize::from(index > 0);
+        if cell.bytes().any(|b| matches!(b, b';' | b'"' | b'\n' | b'\r')) {
+            bytes += 2 + cell.bytes().filter(|&b| b == b'"').count();
+        }
+        remaining = remaining
+            .checked_sub(bytes)
+            .ok_or_else(|| too_large(index + 1))?;
+    }
+    if remaining < 2 {
+        return Err(too_large(cells.len().max(1)));
+    }
+    crate::budget_csv::csv_row(cells, csv);
+    Ok(())
+}
+
 /// Reimports the versioned package, stored or DEFLATE, with canonical XML or plain shared strings.
 /// General Office XML variants are not supported by this strict reader.
 /// Reuses the authoritative CSV semantic validation without persisting anything.
@@ -969,10 +990,7 @@ pub fn preview_import_with_locale(
                 "Cabeçalho oficial do orçamento inválido.",
             ));
         }
-        crate::budget_csv::csv_row(&cells, &mut csv);
-        if csv.len() > MAX_BYTES {
-            return Err(error(row, 1, "Dados XLSX acima do limite de importação."));
-        }
+        append_import_row(&cells, &mut csv, row)?;
         row += 1;
     }
     if declared_last_row.is_some_and(|last| last < row - 1) {
@@ -1019,6 +1037,25 @@ pub(crate) fn recompress_for_test(bytes: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expanded_xlsx_row_is_bounded_before_writing_and_reports_the_cell() {
+        let cells = vec!["x".to_owned(), "é;\"".to_owned()];
+        let mut csv = "a".repeat(MAX_BYTES - 8);
+        let err = append_import_row(&cells, &mut csv, 10_004).unwrap_err();
+        assert_eq!((err.row, err.column), (10_004, 2));
+        assert_eq!(csv.len(), MAX_BYTES - 8);
+
+        csv.truncate(MAX_BYTES - 10);
+        let err = append_import_row(&cells, &mut csv, 10_004).unwrap_err();
+        assert_eq!((err.row, err.column), (10_004, 2));
+        assert_eq!(csv.len(), MAX_BYTES - 10);
+
+        csv.truncate(MAX_BYTES - 11);
+        append_import_row(&cells, &mut csv, 10_004).unwrap();
+        assert_eq!(csv.len(), MAX_BYTES);
+        assert!(csv.ends_with("x;\"é;\"\"\"\r\n"));
+    }
 
     #[test]
     fn official_archive_rejects_tampered_and_additional_parts() {
