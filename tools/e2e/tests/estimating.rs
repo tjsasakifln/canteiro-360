@@ -507,9 +507,9 @@ for(const [name,value] of Object.entries(values)) form.elements.namedItem(name).
 return form.checkValidity() && document.documentElement.scrollWidth<=innerWidth;"#,
             selector = serde_json::to_string(selector)?,
             values = if width == 360 {
-                r#"{line_id:'INS-01',unit:'kg',reason:'Retirar conversao'}"#
+                r#"{line_id:'INS-01',unit:'kg',coefficient:'2000',reason:'Retirar conversao'}"#
             } else {
-                r#"{line_id:'INS-01',unit:'t',conversion_from:'kg',conversion_factor:'1000',conversion_reference:'Mil quilogramas por tonelada',reason:'Restaurar conversao'}"#
+                r#"{line_id:'INS-01',unit:'t',coefficient:'2',conversion_from:'kg',conversion_factor:'1000',conversion_reference:'Mil quilogramas por tonelada',reason:'Restaurar conversao'}"#
             }
         );
         assert_eq!(browser.execute(&fill).await?, true);
@@ -549,19 +549,15 @@ return fetch(form.action,{{method:"POST",body:data}}).then(r=>r.status);"#,
             .await?;
         assert_eq!(record.version, version);
         assert_eq!(record.composition.lines[0].id, "INS-01");
-        assert_eq!(record.composition.lines[0].coefficient.to_string(), "2");
+        assert_eq!(
+            record.composition.lines[0].coefficient.to_string(),
+            if width == 360 { "2000" } else { "2" }
+        );
         assert_eq!(
             record.composition.lines[0].conversion.is_some(),
             width == 1280
         );
-        assert_eq!(
-            memory.direct_cost.to_string(),
-            if width == 360 {
-                "4.000000"
-            } else {
-                "4000.000000"
-            }
-        );
+        assert_eq!(memory.direct_cost.to_string(), "4000.000000");
     }
 
     // A nested source uses direct cost, not the child's negotiated selling price.
