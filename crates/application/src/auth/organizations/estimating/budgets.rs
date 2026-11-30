@@ -50,6 +50,21 @@ fn preview_budget_csv(csv: &str, locale: NumberLocale) -> Result<BudgetRevision,
     preview_import(csv, locale).map_err(|error| invalid(error.to_string()))
 }
 
+// A prévia persistida deve conservar a identidade e estrutura conferidas.
+// Usa a mesma regra antes da inspeção, reserva e confirmação do lote.
+fn staged_budget(payload: &str, scope: Uuid, base: Option<i64>) -> Result<BudgetRevision, AuthError> {
+    let snapshot: BudgetRevision =
+        serde_json::from_str(payload).map_err(|_| AuthError::unavailable())?;
+    if snapshot.budget_id != scope.to_string()
+        || snapshot.status != BudgetState::Draft
+        || Some(i64::from(snapshot.revision)) != base.unwrap_or(0).checked_add(1)
+    {
+        return Err(AuthError::unavailable());
+    }
+    snapshot.validate().map_err(|_| AuthError::unavailable())?;
+    Ok(snapshot)
+}
+
 enum BudgetImportSource {
     Csv(String, NumberLocale),
     Xlsx(Vec<u8>),
@@ -175,13 +190,14 @@ impl AuthService {
             if current.as_ref().map(|row| row.version) != expected_version {
                 return Err(record_conflict());
             }
-            let (base, _) = tx
+            let (base, payload) = tx
                 .budget_import_ready_snapshot(a.tenant, scope, a.actor.id, a.actor.session, batch)
                 .await?
                 .ok_or_else(record_denied)?;
             if base != expected_version {
                 return Err(record_conflict());
             }
+            staged_budget(&payload, scope, base)?;
         }
         let next = current.as_ref().map_or(1, |r| r.version.saturating_add(1));
         let revision = u32::try_from(next)
@@ -280,12 +296,7 @@ impl AuthService {
                         if base != input.expected_version {
                             return Err(record_conflict());
                         }
-                        let staged: BudgetRevision =
-                            serde_json::from_str(&payload).map_err(|_| AuthError::unavailable())?;
-                        if staged.status != BudgetState::Draft {
-                            return Err(AuthError::unavailable());
-                        }
-                        staged
+                        staged_budget(&payload, scope, base)?
                     }
                     _ => return Err(AuthError::unavailable()),
                 };
@@ -735,14 +746,7 @@ impl AuthService {
             return Err(record_conflict());
         }
         let before = current.map(budget_view).transpose()?;
-        let snapshot: BudgetRevision =
-            serde_json::from_str(&payload).map_err(|_| AuthError::unavailable())?;
-        if snapshot.budget_id != scope.to_string()
-            || snapshot.status != BudgetState::Draft
-            || Some(i64::from(snapshot.revision)) != base.unwrap_or(0).checked_add(1)
-        {
-            return Err(AuthError::unavailable());
-        }
+        let snapshot = staged_budget(&payload, scope, base)?;
         let details = canteiro_domain::budget_csv::compare_details_page(
             before.as_ref().map(|record| &record.snapshot),
             &snapshot,
@@ -864,6 +868,39 @@ mod budget_import_diagnostics_tests {
         assert!(failed.is_err());
         assert_eq!(ADMISSION.available_permits(), 1);
         assert_eq!(PROCESSING.available_permits(), 1);
+    }
+
+    #[test]
+    fn staged_import_rejects_corrupt_identity_revision_state_and_structure() {
+        let scope = Uuid::new_v4();
+        let mut valid = BudgetRevision {
+            budget_id: scope.to_string(),
+            revision: 1,
+            status: BudgetState::Draft,
+            responsible_id: "00000000000000000000000000000001".parse().unwrap(),
+            variations: vec![canteiro_domain::budgets::BudgetVariation {
+                id: "v1".into(),
+                work_id: "00000000000000000000000000000002".parse().unwrap(),
+                scope: "Obra".into(),
+            }],
+            lines: vec![],
+            schedule: None,
+        };
+        let payload = serde_json::to_string(&valid).unwrap();
+        assert_eq!(staged_budget(&payload, scope, None).unwrap(), valid);
+        assert!(staged_budget(&payload, Uuid::new_v4(), None).is_err());
+        assert!(staged_budget(&payload, scope, Some(1)).is_err());
+        assert!(staged_budget(&payload, scope, Some(i64::MAX)).is_err());
+
+        valid.status = BudgetState::Review;
+        let payload = serde_json::to_string(&valid).unwrap();
+        assert!(staged_budget(&payload, scope, None).is_err());
+
+        valid.status = BudgetState::Draft;
+        valid.variations.clear();
+        let payload = serde_json::to_string(&valid).unwrap();
+        assert!(staged_budget(&payload, scope, None).is_err());
+        assert!(staged_budget("{}", scope, None).is_err());
     }
 
     #[test]
