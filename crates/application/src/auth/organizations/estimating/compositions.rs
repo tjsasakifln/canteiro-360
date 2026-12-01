@@ -179,7 +179,7 @@ impl AuthService {
         })?;
         book.validate_dependent_conversions(&candidate.code, memory.direct_cost)
             .map_err(|_| {
-                invalid("O custo direto excede o limite de uma conversão já vinculada.")
+                invalid("O custo direto excede o limite de uma conversão ou parcela já vinculada.")
             })?;
         self.record_revalidate(&mut tx, token, &a, scope, AccessAction::View)
             .await?;
@@ -249,7 +249,7 @@ impl AuthService {
             })?;
         book.validate_dependent_conversions(&input.composition.code, memory.direct_cost)
             .map_err(|_| {
-                invalid("O custo direto excede o limite de uma conversão já vinculada.")
+                invalid("O custo direto excede o limite de uma conversão ou parcela já vinculada.")
             })?;
         let payload =
             serde_json::to_string(&input.composition).map_err(|_| AuthError::unavailable())?;
