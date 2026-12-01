@@ -11,7 +11,7 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 static IMPORT_ADMISSION: Semaphore = Semaphore::const_new(4);
 static IMPORT_PROCESSING: Semaphore = Semaphore::const_new(2);
 
-type ImportPermits<'a> = (SemaphorePermit<'a>, SemaphorePermit<'a>);
+pub(super) type ImportPermits<'a> = (SemaphorePermit<'a>, SemaphorePermit<'a>);
 
 fn import_busy() -> AuthError {
     AuthError::new(
@@ -44,6 +44,20 @@ async fn process_import<T: Send + 'static>(
     tokio::task::spawn_blocking(move || parse().map(|parsed| (parsed, permits)))
         .await
         .map_err(|_| AuthError::unavailable())?
+}
+
+// Compartilha o limite de admissão e processamento entre as importações
+// volumosas, sem liberar as vagas antes de concluir a operação.
+pub(super) async fn queued_import<T: Send + 'static>(
+    parse: impl FnOnce() -> Result<T, AuthError> + Send + 'static,
+) -> Result<(T, ImportPermits<'static>), AuthError> {
+    let permits = reserve_import_slot(
+        &IMPORT_ADMISSION,
+        &IMPORT_PROCESSING,
+        Duration::from_secs(15),
+    )
+    .await?;
+    process_import(permits, parse).await
 }
 
 fn preview_budget_csv(csv: &str, locale: NumberLocale) -> Result<BudgetRevision, AuthError> {
@@ -594,14 +608,8 @@ impl AuthService {
         self.record_revalidate(&mut tx, token, &a, scope, AccessAction::EditBudget)
             .await?;
         tx.commit().await?;
-        let permits = reserve_import_slot(
-            &IMPORT_ADMISSION,
-            &IMPORT_PROCESSING,
-            Duration::from_secs(15),
-        )
-        .await?;
         let ((mut snapshot, locale, format, sha256), _permits) =
-            process_import(permits, move || source.parse()).await?;
+            queued_import(move || source.parse()).await?;
         // A autorização e a revisão-base precisam ser atuais quando a prévia
         // durável for criada, não apenas quando o arquivo chegou.
         let (mut tx, access) = self.record_access(token, Some(context)).await?;
