@@ -5,7 +5,7 @@ use crate::{
         BudgetLine, BudgetRevision, BudgetSchedule, BudgetState, BudgetVariation, PeriodBasis,
         SchedulePeriod, bounded,
     },
-    decimal::{Percent, Quantity, UnitPrice},
+    decimal::{ExactDecimal, Money, Percent, Quantity, UnitPrice},
     units::MeasureUnit,
 };
 use serde::{Deserialize, Serialize};
@@ -358,6 +358,23 @@ fn fields() -> Vec<String> {
 fn row() -> Vec<String> {
     vec![String::new(); HEADER.len()]
 }
+// Quantidades e preços são não negativos; portanto o primeiro serviço que
+// ultrapassa o limite do total também identifica uma soma irrecuperável.
+fn accumulate_service(
+    total: ExactDecimal,
+    line: &BudgetLine,
+    row_number: usize,
+) -> Result<ExactDecimal, CellError> {
+    let amount = line
+        .total()
+        .map_err(|_| err(row_number, 17, "Total do serviço fora da escala admitida."))?;
+    let accumulated = total
+        .checked_add(amount.value())
+        .and_then(Money::new)
+        .map_err(|_| err(row_number, 17, "Total acumulado do orçamento fora da escala admitida."))?;
+    Ok(accumulated.value())
+}
+
 pub fn export_csv(value: &BudgetRevision, locale: NumberLocale) -> Result<String, CellError> {
     if value.variations.len() > MAX_VARIATIONS || value.lines.len() > MAX_SERVICES {
         return Err(err(1, 1, "Limite de variações ou serviços excedido."));
@@ -385,6 +402,7 @@ pub fn export_csv(value: &BudgetRevision, locale: NumberLocale) -> Result<String
         r[7] = v.scope.clone();
         export_row(&r, &mut out, 4 + index)?;
     }
+    let mut accumulated = ExactDecimal::ZERO;
     for (index, line) in value.lines.iter().enumerate() {
         let mut r = row();
         r[0] = "ITEM".into();
@@ -403,7 +421,9 @@ pub fn export_csv(value: &BudgetRevision, locale: NumberLocale) -> Result<String
             .catalog_edition
             .map(|v| v.to_string())
             .unwrap_or_default();
-        export_row(&r, &mut out, 4 + value.variations.len() + index)?;
+        let row_number = 4 + value.variations.len() + index;
+        export_row(&r, &mut out, row_number)?;
+        accumulated = accumulate_service(accumulated, line, row_number)?;
     }
     if let Some(schedule) = &value.schedule {
         let mut entry = row();
@@ -631,6 +651,7 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<BudgetRevisio
     let mut variation_scopes = BTreeSet::new();
     let mut period_ids = BTreeSet::new();
     let mut period_positions = BTreeMap::new();
+    let mut accumulated = ExactDecimal::ZERO;
     let mut service_rows = result.lines.iter();
     let mut variation_rows = result.variations.iter();
     let variation_ids: BTreeSet<_> = result.variations.iter().map(|v| v.id.as_str()).collect();
@@ -666,13 +687,10 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<BudgetRevisio
             "ITEM" => {
                 // A avaliação monetária é identificada pela célula real, mesmo
                 // quando há milhares de serviços antes da linha defeituosa.
-                service_rows
+                let line = service_rows
                     .next()
-                    .ok_or_else(|| err(row_number, 1, "Serviço ausente."))?
-                    .total()
-                    .map_err(|_| {
-                        err(row_number, 17, "Total do serviço fora da escala admitida.")
-                    })?;
+                    .ok_or_else(|| err(row_number, 1, "Serviço ausente."))?;
+                accumulated = accumulate_service(accumulated, line, row_number)?;
                 for (column, limit) in [
                     (9, 160),
                     (10, 160),
@@ -1016,6 +1034,43 @@ mod tests {
         }
         v
     }
+    #[test]
+    fn accumulated_total_overflow_reports_last_service_on_import_and_export() {
+        let original = sample(10_000);
+        let csv = export_csv(&original, NumberLocale::Canonical).unwrap();
+        let (mut records, _) = parse_csv(
+            csv.strip_prefix(FORMAT_VERSION)
+                .unwrap()
+                .strip_prefix("\r\n")
+                .unwrap(),
+            HEADER.len(),
+            MAX_RECORDS,
+        )
+        .unwrap();
+        let last = records.len() - 1;
+        for index in [3, last] {
+            records[index][15] = "100000".into();
+            records[index][16] = "6000000000000".into();
+        }
+        let mut invalid = format!("{FORMAT_VERSION}\r\n");
+        for record in &records {
+            csv_row(record, &mut invalid);
+        }
+        let error = preview_import(&invalid, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((error.row, error.column), (10_004, 17));
+        assert!(error.cause.contains("acumulado"));
+
+        let mut excessive = original;
+        for index in [0, 9_999] {
+            excessive.lines[index].quantity = "100000".parse().unwrap();
+            excessive.lines[index].price = "6000000000000".parse().unwrap();
+            assert!(excessive.lines[index].total().is_ok());
+        }
+        let error = export_csv(&excessive, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((error.row, error.column), (10_004, 17));
+        assert!(error.cause.contains("acumulado"));
+    }
+
     #[test]
     fn import_reports_invalid_catalog_identifier_at_last_service_cell() {
         let csv = export_csv(&sample(10_000), NumberLocale::Canonical).unwrap();
