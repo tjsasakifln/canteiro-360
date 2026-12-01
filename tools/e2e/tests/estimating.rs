@@ -369,7 +369,12 @@ return post(invalid).then(async csrf=>({csrf,duplicate:await post(valid)}));"#,
             published_on: "2026-11-01".into(),
             source: CostSource {
                 title: "Tabela de ensaio".into(),
-                organization: "Fonte de ensaio".into(),
+                organization: if edition == 1 {
+                    "Fonte de ensaio original"
+                } else {
+                    "Fonte de ensaio revisada"
+                }
+                .into(),
                 license: "Uso interno".into(),
                 locality: if edition == 1 { "RS" } else { "SC" }.into(),
                 tax_regime: if edition == 1 {
@@ -662,7 +667,7 @@ return fetch(form.action,{method:"POST",body:data}).then(r=>r.status);"#,
         let fill = format!(
             r#"const form=document.querySelector("form[action='/orcamentos/catalogos/conferir']");
 const values={{scope_id:{scope},catalog_id:'historico-e2e',edition:'3',
-published_on:'2026-11-01',source_title:'Tabela de ensaio',source_organization:'Fonte de ensaio',
+published_on:'2026-11-01',source_title:'Tabela de ensaio',source_organization:'Fonte de ensaio nova',
 source_license:'Uso interno',source_locality:'PR',source_tax_regime:'desonerado',
 source_competence:'2026-11',reason:'Teste de previa integral',
 csv:'CANTEIRO-CUSTOS-CSV-1\ncodigo;descricao;categoria;unidade;preco\n'+
@@ -685,7 +690,7 @@ return form.checkValidity();"#,
             .await?;
         assert_eq!(
             browser
-                .execute("return document.body.innerText.includes('Alterado: HIST-10') && !document.body.innerText.includes('Alterado: HIST-31') && document.body.innerText.includes('Bases diferentes:') && !document.body.innerText.includes('Variação do preço unitário (depois menos antes)') && document.body.innerText.includes('Localidade anterior: SC') && document.body.innerText.includes('Regime anterior: regular') && document.body.innerText.includes('A localidade da fonte mudou') && document.body.innerText.includes('O regime tributário da fonte mudou');")
+                .execute("return document.body.innerText.includes('Alterado: HIST-10') && !document.body.innerText.includes('Alterado: HIST-31') && document.body.innerText.includes('Bases diferentes:') && !document.body.innerText.includes('Variação do preço unitário (depois menos antes)') && document.body.innerText.includes('Localidade anterior: SC') && document.body.innerText.includes('Regime anterior: regular') && document.body.innerText.includes('Fonte de ensaio revisada') && document.body.innerText.includes('Fonte de ensaio nova') && document.body.innerText.includes('A identificação da fonte mudou') && document.body.innerText.includes('A localidade da fonte mudou') && document.body.innerText.includes('O regime tributário da fonte mudou');")
                 .await?,
             true
         );
@@ -733,7 +738,7 @@ return form.checkValidity();"#,
             .await?;
         assert_eq!(
             browser
-                .execute("return document.body.innerText.includes('HIST-30') && !document.body.innerText.includes('HIST-31') && document.body.innerText.includes('Base histórica anterior') && document.body.innerText.includes('competência 2021-11') && document.body.innerText.includes('Bases diferentes:') && !document.body.innerText.includes('Variação do preço unitário (depois menos antes)') && document.body.innerText.includes('A localidade da fonte mudou') && document.body.innerText.includes('O regime tributário da fonte mudou');")
+                .execute("return document.body.innerText.includes('HIST-30') && !document.body.innerText.includes('HIST-31') && document.body.innerText.includes('Base histórica anterior') && document.body.innerText.includes('competência 2021-11') && document.body.innerText.includes('Fonte de ensaio original') && document.body.innerText.includes('Fonte de ensaio revisada') && document.body.innerText.includes('A identificação da fonte mudou') && document.body.innerText.includes('Bases diferentes:') && !document.body.innerText.includes('Variação do preço unitário (depois menos antes)') && document.body.innerText.includes('A localidade da fonte mudou') && document.body.innerText.includes('O regime tributário da fonte mudou');")
                 .await?,
             true
         );
