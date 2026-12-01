@@ -1356,7 +1356,7 @@ pub fn composition_memory_snapshot_page(
 ) -> String {
     use canteiro_domain::{
         catalogs::CostCategory,
-        compositions::{ComponentSource, CostMode},
+        compositions::ComponentSource,
     };
     fn category(category: CostCategory) -> &'static str {
         match category {
@@ -1367,9 +1367,9 @@ pub fn composition_memory_snapshot_page(
             CostCategory::Transport => "Transportes",
         }
     }
-    let mode = match &record.composition.cost_mode {
-        CostMode::Formula => "Custo obtido dos insumos e incidências".to_owned(),
-        CostMode::Informed { reason, .. } => format!("Custo informado: {reason}"),
+    let mode = match &memory.informed_reason {
+        None => "Custo obtido dos insumos e incidências".to_owned(),
+        Some(reason) => format!("Custo informado: {reason}"),
     };
     let informed = memory.informed;
     let line_count = if informed {
@@ -1531,6 +1531,7 @@ pub fn composition_memory_snapshot_page(
             </section>
             <section class="foundation-card">
                 <h2>"Resumo financeiro por unidade da composição"</h2>
+                <p>{format!("Unidade da composição: {}",memory.unit)}</p>
                 <p>{if informed {
                     format!("Custo unitário informado: R$ {}",memory.base_cost)
                 } else {
@@ -1540,9 +1541,12 @@ pub fn composition_memory_snapshot_page(
                     <p>{format!("Incidências: R$ {}",memory.incidence_cost)}</p>
                 })}
                 <p>{format!("Custo direto: R$ {}",memory.direct_cost)}</p>
-                <p>{format!("Preço de venda, após BDI e desconto: R$ {}",memory.selling_price)}</p>
+                <p>{format!("Preço de venda, após BDI e desconto: R$ {} / {}",memory.selling_price,memory.unit)}</p>
                 <p>{format!("BDI {}% · desconto {}%",
-                    record.composition.bdi,record.composition.discount)}</p>
+                    memory.bdi,memory.discount)}</p>
+                <p>"O BDI incide sobre o custo direto e o desconto sobre o valor com BDI, uma única vez."</p>
+                <p>{format!("R$ {} × (1 + {} / 100) × (1 − {} / 100)",
+                    memory.direct_cost,memory.bdi,memory.discount)}</p>
                 {memory.free_item.then(|| view! { <p class="record-status">"Item sem cobrança"</p> })}
                 {(!informed).then(||view!{
                     <h3>"Custos por categoria, antes das incidências"</h3>
