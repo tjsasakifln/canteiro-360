@@ -350,12 +350,17 @@ impl CompositionBook {
                 if let ComponentSource::Composition { code: dependency } = &line.source
                     && dependency == code
                 {
-                    require_matching_units(
+                    let converted = require_matching_units(
                         source.unit,
                         line.unit,
                         line.conversion.as_ref(),
                         direct_cost,
                     )?;
+                    if matches!(&composition.cost_mode, CostMode::Formula) {
+                        // A valid unit price can still overflow the line when
+                        // multiplied by an existing dependent's coefficient.
+                        unit_price(converted.value().checked_mul(line.coefficient.value())?)?;
+                    }
                 }
             }
         }
@@ -753,6 +758,33 @@ mod tests {
             valid.validate_dependents_of("AUSENTE"),
             Err(CompositionError::Missing("AUSENTE".into()))
         );
+    }
+
+    #[test]
+    fn revised_source_price_must_fit_existing_dependent_line_amount() {
+        let mut dependent = c("SERVICO");
+        dependent.cost_mode = CostMode::Formula;
+        dependent.lines.push(ComponentLine {
+            id: "parte".into(),
+            source: ComponentSource::Composition {
+                code: "INSUMO".into(),
+            },
+            coefficient: "2".parse().unwrap(),
+            unit: MeasureUnit::SquareMetre,
+            conversion: None,
+        });
+        let mut book = CompositionBook::default();
+        book.insert(dependent).unwrap();
+        book.insert(c("INSUMO")).unwrap();
+
+        assert!(
+            book.validate_dependent_conversions("INSUMO", "49999999999999".parse().unwrap())
+                .is_ok()
+        );
+        assert!(matches!(
+            book.validate_dependent_conversions("INSUMO", "99999999999999".parse().unwrap()),
+            Err(CompositionError::Decimal(_))
+        ));
     }
 
     #[test]
