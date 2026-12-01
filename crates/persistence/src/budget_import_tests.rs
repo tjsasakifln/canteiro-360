@@ -1456,6 +1456,49 @@ async fn historical_catalog_reference_is_not_limited_to_recent_headers() {
     assert_eq!(lines[0].code, "I00000");
     assert_eq!(lines[9_999].code, "I09999");
     assert_eq!(lines[9_999].price, "1234.560000");
+
+    // Um orçamento pequeno não carrega os demais 9.999 itens da tabela.
+    // Referências duplicadas, inexistentes ou de edição não publicada
+    // não podem aumentar a quantidade de resultados nem validar outro preço.
+    let references = [
+        (header.catalog_id.to_owned(), 1, codes[9_999].clone()),
+        (header.catalog_id.to_owned(), 1, codes[9_999].clone()),
+        (header.catalog_id.to_owned(), 1, "ausente".to_owned()),
+        ("historico".to_owned(), 1, "A".to_owned()),
+        ("historico".to_owned(), 202, "A".to_owned()),
+    ];
+    let selected = inspect
+        .catalog_references(tenant, scope, &references)
+        .await
+        .unwrap();
+    assert_eq!(selected.len(), 2);
+    assert_eq!(selected[0].catalog_id, header.catalog_id);
+    assert_eq!(selected[0].code, "I09999");
+    assert_eq!(selected[0].price, "1234.560000");
+    assert_eq!(selected[0].unit, "m");
+    assert_eq!(selected[1].catalog_id, "historico");
+    assert_eq!(selected[1].edition, 1);
+    assert_eq!(selected[1].price, "1.000000");
+    assert!(
+        inspect
+            .catalog_references(tenant, Uuid::new_v4(), &references)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let full: Vec<_> = codes
+        .iter()
+        .map(|code| (header.catalog_id.to_owned(), 1, code.clone()))
+        .collect();
+    let selected = inspect
+        .catalog_references(tenant, scope, &full)
+        .await
+        .unwrap();
+    assert_eq!(selected.len(), 10_000);
+    for (row, code) in selected.iter().zip(&codes) {
+        assert_eq!(&row.code, code);
+        assert_eq!(row.price, "1234.560000");
+    }
     inspect.commit().await.unwrap();
     database.close().await;
     fixture.cleanup().await;
