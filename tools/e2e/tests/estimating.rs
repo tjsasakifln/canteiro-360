@@ -384,10 +384,17 @@ return post(invalid).then(async csrf=>({csrf,duplicate:await post(valid)}));"#,
             .estimating_catalog_csv_preview(&editor.session, input.clone())
             .await?;
         assert_eq!(preview.items_total, 31);
+        if edition == 1 {
+            assert!(preview.previous_source.is_none());
+        }
         if edition == 2 {
             assert_eq!(preview.changed, 31);
             assert_eq!(preview.previous_edition, Some(1));
             assert_eq!(preview.previous_competence.as_deref(), Some("2021-11"));
+            let previous_source = preview.previous_source.as_ref().unwrap();
+            assert_eq!(previous_source.locality, "SC");
+            assert_eq!(previous_source.tax_regime, "regular");
+            assert_eq!(previous_source.license, "Uso interno");
             assert_eq!(preview.pages, 4);
             let last = h
                 .auth
@@ -651,7 +658,7 @@ return fetch(form.action,{method:"POST",body:data}).then(r=>r.status);"#,
             r#"const form=document.querySelector("form[action='/orcamentos/catalogos/conferir']");
 const values={{scope_id:{scope},catalog_id:'historico-e2e',edition:'3',
 published_on:'2026-11-01',source_title:'Tabela de ensaio',source_organization:'Fonte de ensaio',
-source_license:'Uso interno',source_locality:'SC',source_tax_regime:'regular',
+source_license:'Uso interno',source_locality:'PR',source_tax_regime:'desonerado',
 source_competence:'2026-11',reason:'Teste de previa integral',
 csv:'CANTEIRO-CUSTOS-CSV-1\ncodigo;descricao;categoria;unidade;preco\n'+
 Array.from({{length:31}},(_,i)=>'HIST-'+String(i+1).padStart(2,'0')+
@@ -673,7 +680,7 @@ return form.checkValidity();"#,
             .await?;
         assert_eq!(
             browser
-                .execute("return document.body.innerText.includes('Alterado: HIST-10') && !document.body.innerText.includes('Alterado: HIST-31') && document.body.innerText.includes('R$ 1 por m.');")
+                .execute("return document.body.innerText.includes('Alterado: HIST-10') && !document.body.innerText.includes('Alterado: HIST-31') && document.body.innerText.includes('R$ 1 por m.') && document.body.innerText.includes('Localidade anterior: SC') && document.body.innerText.includes('Regime anterior: regular') && document.body.innerText.includes('A localidade da fonte mudou') && document.body.innerText.includes('O regime tributário da fonte mudou');")
                 .await?,
             true
         );

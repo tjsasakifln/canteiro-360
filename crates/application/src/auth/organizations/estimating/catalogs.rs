@@ -294,7 +294,7 @@ impl AuthService {
             .await?;
         let (
             previous_edition,
-            previous_competence,
+            previous_source,
             page,
             pages,
             included,
@@ -322,7 +322,7 @@ impl AuthService {
                 preview_window(included.max(changed).max(removed), requested_page);
             (
                 Some(previous.edition as u32),
-                Some(old.source.competence),
+                Some(old.source),
                 page,
                 pages,
                 included,
@@ -382,7 +382,8 @@ impl AuthService {
             items_total: edition.items.len(),
             sample: edition.items.values().take(20).cloned().collect(),
             previous_edition,
-            previous_competence,
+            previous_competence: previous_source.as_ref().map(|source| source.competence.clone()),
+            previous_source,
             page,
             pages,
             included,

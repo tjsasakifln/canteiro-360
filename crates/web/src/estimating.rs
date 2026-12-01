@@ -2276,6 +2276,14 @@ pub fn catalog_csv_preview(
         NumberLocale::Canonical => ("canonical", "Canônica (1234.56)"),
     };
     let previous_competence = preview.previous_competence.as_deref();
+    let locality_changed = preview
+        .previous_source
+        .as_ref()
+        .is_some_and(|source| source.locality != preview.header.source.locality);
+    let tax_regime_changed = preview
+        .previous_source
+        .as_ref()
+        .is_some_and(|source| source.tax_regime != preview.header.source.tax_regime);
     let page = preview.page;
     let pages = preview.pages;
     let (historical, competence_regressed) = competence_flags(
@@ -2359,6 +2367,22 @@ pub fn catalog_csv_preview(
                 <p>{format!("Comparação com edição {}: {} incluídos, {} alterados, {} removidos",
                     preview.previous_edition.map_or("nenhuma".into(),|value|value.to_string()),
                     preview.included,preview.changed,preview.removed)}</p>
+                {preview.previous_source.map(|source| view! {
+                    <article class="record-summary">
+                        <h3>"Fonte da edição anterior"</h3>
+                        <p>{format!("{} / {} · competência {}",
+                            source.organization,source.title,source.competence)}</p>
+                        <p>{format!("Localidade anterior: {} · Regime anterior: {}",
+                            source.locality,source.tax_regime)}</p>
+                        <p>{format!("Licença anterior: {}",source.license)}</p>
+                    </article>
+                })}
+                {locality_changed.then(||view! {<p class="record-status">
+                    "A localidade da fonte mudou. A diferença de preço não representa necessariamente uma evolução temporal."
+                </p>})}
+                {tax_regime_changed.then(||view! {<p class="record-status">
+                    "O regime tributário da fonte mudou. Confira a comparabilidade dos valores antes de publicar."
+                </p>})}
                 <h3>"Amostra dos primeiros 20 itens"</h3>
                 {sample}
                 <h3>{format!("Diferenças: página {page} de {pages}")}</h3>

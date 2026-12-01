@@ -78,6 +78,7 @@ pub struct CatalogCsvPreviewReply {
     pub sample: Vec<CatalogItem>,
     pub previous_edition: Option<u32>,
     pub previous_competence: Option<String>,
+    pub previous_source: Option<CostSource>,
     pub page: usize,
     pub pages: usize,
     pub included: usize,
