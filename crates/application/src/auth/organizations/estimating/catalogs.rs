@@ -515,11 +515,35 @@ mod import_diagnostics_tests {
             ),
             locale: canteiro_domain::budget_csv::NumberLocale::PtBr,
         };
-        let error = queued_catalog_import(command)
+        let error = queued_catalog_import(command.clone())
             .await
             .err()
             .expect("a fórmula não pode ser importada");
         assert!(error.message().contains("Linha 3, coluna 5"));
+        assert!(error.message().contains("Conteúdo executável"));
+
+        // Exercita a mesma fila da prévia e da publicação com um lote completo.
+        use std::fmt::Write;
+        let mut command = command;
+        command.csv = format!(
+            "{}\ncodigo;descricao;categoria;unidade;preco\n",
+            canteiro_domain::catalog_csv::FORMAT_VERSION
+        );
+        for index in 1..=10_000 {
+            writeln!(&mut command.csv, "I{index};Serviço;service;m;1,25").unwrap();
+        }
+        let ((mut command, edition), permits) =
+            queued_catalog_import(command).await.unwrap();
+        assert_eq!(edition.items.len(), 10_000);
+        assert!(edition.items.contains_key("I10000"));
+        drop(permits);
+        let last = command.csv.rfind(";1,25").unwrap();
+        command.csv.replace_range(last..last + 5, ";=2+2");
+        let error = queued_catalog_import(command)
+            .await
+            .err()
+            .expect("a última célula deve invalidar o lote completo");
+        assert!(error.message().contains("Linha 10002, coluna 5"));
         assert!(error.message().contains("Conteúdo executável"));
     }
 }
