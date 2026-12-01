@@ -1298,8 +1298,7 @@ mod tests {
         assert!(cells.iter().all(String::is_empty));
         assert!(row.is_empty());
 
-        let mut row =
-            r#"<row r="3"><c r="A3" t="n"><v/></c><c r="B3"><v></v></c></row>"#;
+        let mut row = r#"<row r="3"><c r="A3" t="n"><v/></c><c r="B3"><v></v></c></row>"#;
         let cells = read_row(&mut row, 3, NumberLocale::Canonical, &[]).unwrap();
         assert!(cells.iter().all(String::is_empty));
         assert!(row.is_empty());
