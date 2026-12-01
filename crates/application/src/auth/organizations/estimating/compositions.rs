@@ -1,5 +1,6 @@
 use super::*;
 use canteiro_domain::compositions::{CompositionError, CostMemory};
+use std::collections::BTreeMap;
 
 async fn calculating_book(
     tx: &mut AuthTransaction,
@@ -18,15 +19,21 @@ async fn calculating_book(
     }
     book.insert(candidate.clone())
         .map_err(|_| invalid("Confira as linhas e incidências da composição."))?;
-    let sources = book
-        .catalog_dependencies(&candidate.code)
+    let items = book
+        .catalog_item_dependencies(&candidate.code)
         .map_err(|error| match error {
             CompositionError::Cycle(path) => invalid(format!("Composição circular: {path}.")),
             _ => invalid("Composição vinculada inexistente ou incompatível."),
         })?;
+    let mut sources = BTreeMap::<(String, u32), Vec<String>>::new();
+    for (catalog, edition, code) in items {
+        sources.entry((catalog, edition)).or_default().push(code);
+    }
     let mut catalogs = CatalogLibrary::default();
-    for (catalog, edition) in &sources {
-        let loaded = super::catalogs::load_catalog(tx, tenant, scope, catalog, *edition).await?;
+    for ((catalog, edition), codes) in &sources {
+        let loaded =
+            super::catalogs::load_catalog_selection(tx, tenant, scope, catalog, *edition, Some(codes))
+                .await?;
         catalogs
             .publish(loaded)
             .map_err(|_| AuthError::unavailable())?;
@@ -61,7 +68,7 @@ async fn calculating_book(
     book.validate_dependents_of(&candidate.code).map_err(|_| {
         invalid("A unidade informada é incompatível com composições vinculadas existentes.")
     })?;
-    Ok((book, catalogs, sources.into_iter().collect()))
+    Ok((book, catalogs, sources.into_keys().collect()))
 }
 impl AuthService {
     /// Identifica o conteúdo calculado, inclusive preços de composições vinculadas
