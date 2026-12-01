@@ -28,14 +28,36 @@ pub(super) async fn load_catalog(
     catalog: &str,
     edition: u32,
 ) -> Result<CatalogEdition, AuthError> {
+    load_catalog_selection(tx, tenant, scope, catalog, edition, None).await
+}
+
+// Uma seleção é usada apenas no cálculo, nunca como uma edição para publicação
+// ou comparação histórica.
+pub(super) async fn load_catalog_selection(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    scope: Uuid,
+    catalog: &str,
+    edition: u32,
+    codes: Option<&[String]>,
+) -> Result<CatalogEdition, AuthError> {
     let edition_number = i32::try_from(edition).map_err(|_| invalid("Edição inválida."))?;
     let header = tx
         .catalog_header(tenant, scope, catalog, edition_number)
         .await?
         .ok_or_else(record_denied)?;
-    let rows = tx
-        .catalog_lines(tenant, scope, catalog, edition_number)
-        .await?;
+    let rows = if let Some(codes) = codes {
+        let selected = tx
+            .catalog_lines_for_codes(tenant, scope, catalog, edition_number, codes)
+            .await?;
+        if selected.len() != codes.len() {
+            return Err(invalid("O código do insumo não existe na edição informada."));
+        }
+        selected
+    } else {
+        tx.catalog_lines(tenant, scope, catalog, edition_number)
+            .await?
+    };
     let items = rows
         .into_iter()
         .map(|r| {
