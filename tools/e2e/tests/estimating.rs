@@ -1137,7 +1137,7 @@ source:document.body.innerText.includes('Competência: 2021-11')&&document.body.
             .await?;
         let report = browser
             .execute(
-                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,source:document.body.innerText.includes('HIST-01'),rule:document.body.innerText.includes('Peca de dois metros'),original:document.body.innerText.includes('1.000000 / m'),converted:document.body.innerText.includes('2.000000'),total:document.body.innerText.includes('6.000000'),unit:document.body.innerText.includes('Unidade da composição: un'),parameters:document.body.innerText.includes('BDI 20% · desconto 10%'),formula:document.body.innerText.includes('R$ 6.000000 × (1 + 20 / 100) × (1 − 10 / 100)'),selling:document.body.innerText.includes('R$ 6.480000 / un')};",
+                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,source:document.body.innerText.includes('HIST-01'),rule:document.body.innerText.includes('Peca de dois metros'),original:document.body.innerText.includes('1.000000 / m'),converted:document.body.innerText.includes('2.000000'),total:document.body.innerText.includes('6.000000'),unit:document.body.innerText.includes('Unidade da composição: un'),parameters:document.body.innerText.includes('BDI 20% · desconto 10%'),formula:document.body.innerText.includes('R$ 6.000000 × (1 + 20 / 100) × (1 − 10 / 100)'),selling:document.body.innerText.includes('R$ 6.480000 / un'),linked:document.body.innerText.includes('Composições vinculadas entram pelo custo direto, sem seu BDI ou desconto')};",
             )
             .await?;
         assert_eq!(report["width"], width);
@@ -1150,6 +1150,7 @@ source:document.body.innerText.includes('Competência: 2021-11')&&document.body.
         assert_eq!(report["parameters"], true);
         assert_eq!(report["formula"], true);
         assert_eq!(report["selling"], true);
+        assert_eq!(report["linked"], true);
         assert!(report["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
         browser
             .full_screenshot(
