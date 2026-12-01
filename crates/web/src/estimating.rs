@@ -16,10 +16,11 @@ fn brazilian_competence() -> String {
 }
 
 /// A edição é uma revisão editorial, não uma garantia de competência mais recente.
-fn competence_flags(competence: &str, previous: Option<&str>, today: &str) -> (bool, bool) {
+fn competence_flags(competence: &str, previous: Option<&str>, today: &str) -> (bool, bool, bool) {
     (
         competence < today,
         previous.is_some_and(|earlier| competence < earlier),
+        competence > today,
     )
 }
 
@@ -221,7 +222,7 @@ pub fn page(ctx: EstimatingContext) -> String {
                 }
             });
             let source = catalog.source;
-            let (historical, _) =
+            let (historical, _, future) =
                 competence_flags(&source.competence, None, &current_competence);
             view! {
                 <article class="record-summary">
@@ -232,6 +233,9 @@ pub fn page(ctx: EstimatingContext) -> String {
                     <p>{format!("Licença de uso: {}",source.license)}</p>
                     {historical.then(||view!{<p class="record-status">
                         "Base histórica. Os valores não representam preços da competência atual."
+                    </p>})}
+                    {future.then(||view! {<p class="record-status">
+                        "Competência futura. Os valores não representam preços vigentes no mês atual."
                     </p>})}
                     {consult}
                     {compare}
@@ -2060,7 +2064,7 @@ pub fn catalog_edition_page(
         })
         .collect_view();
     let source = edition.source;
-    let (historical, _) = competence_flags(&source.competence, None, &brazilian_competence());
+    let (historical, _, future) = competence_flags(&source.competence, None, &brazilian_competence());
     shell(
         "Consultar edição de custos",
         view! {
@@ -2077,6 +2081,9 @@ pub fn catalog_edition_page(
                 <p>{format!("Licença: {} · Publicação: {}",source.license,edition.published_on)}</p>
                 {historical.then(||view! {<p class="record-status">
                     "Base histórica. Os valores não representam preços da competência atual."
+                </p>})}
+                {future.then(||view! {<p class="record-status">
+                    "Competência futura. Os valores não representam preços vigentes no mês atual."
                 </p>})}
             </section>
             <section class="foundation-card">
@@ -2214,8 +2221,9 @@ pub fn catalog_comparison(
     let locality_changed = before.locality != after.locality;
     let tax_regime_changed = before.tax_regime != after.tax_regime;
     let current_competence = brazilian_competence();
-    let (before_historical, _) = competence_flags(&before.competence, None, &current_competence);
-    let (after_historical, competence_regressed) = competence_flags(
+    let (before_historical, _, before_future) =
+        competence_flags(&before.competence, None, &current_competence);
+    let (after_historical, competence_regressed, after_future) = competence_flags(
         &after.competence,
         Some(&before.competence),
         &current_competence,
@@ -2237,6 +2245,9 @@ pub fn catalog_comparison(
                 {before_historical.then(||view! {<p class="record-status">
                     "Base histórica anterior. Os valores não representam preços da competência atual."
                 </p>})}
+                {before_future.then(||view! {<p class="record-status">
+                    "Competência futura da edição anterior. Não representa preços vigentes no mês atual."
+                </p>})}
             </section>
             <section class="foundation-card">
                 <h2>{format!("Edição {} · fonte posterior",result.after_edition)}</h2>
@@ -2246,6 +2257,9 @@ pub fn catalog_comparison(
                     after.locality,after.tax_regime,after.license)}</p>
                 {after_historical.then(||view! {<p class="record-status">
                     "Base histórica posterior. Os valores não representam preços da competência atual."
+                </p>})}
+                {after_future.then(||view! {<p class="record-status">
+                    "Competência futura da edição posterior. Não representa preços vigentes no mês atual."
                 </p>})}
                 {competence_regressed.then(||view! {<p class="record-status">
                     "A edição posterior usa competência anterior à da edição comparada. A numeração da edição não indica atualização de preços."
@@ -2310,7 +2324,7 @@ pub fn catalog_csv_preview(
     });
     let page = preview.page;
     let pages = preview.pages;
-    let (historical, competence_regressed) = competence_flags(
+    let (historical, competence_regressed, future) = competence_flags(
         &preview.header.source.competence,
         previous_competence,
         &brazilian_competence(),
@@ -2382,6 +2396,9 @@ pub fn catalog_csv_preview(
                 <p>{format!("Licença: {}",preview.header.source.license)}</p>
                 {historical.then(||view! {<p class="record-status">
                     "Competência histórica: estes preços não correspondem necessariamente ao mês atual. Confira se esta é a fonte pretendida."
+                </p>})}
+                {future.then(||view! {<p class="record-status">
+                    "Competência futura: estes preços não são vigentes no mês atual. Confirme se esta é a fonte pretendida."
                 </p>})}
                 {competence_regressed.then(||view! {<p class="record-status">
                     "A competência importada antecede a edição histórica comparada. Confirme a escolha antes de publicar."
@@ -2463,7 +2480,7 @@ pub fn catalog_csv_preview(
 }
 
 pub fn catalog_csv_published(ctx: EstimatingContext, header: CatalogHeader) -> String {
-    let (historical, _) =
+    let (historical, _, future) =
         competence_flags(&header.source.competence, None, &brazilian_competence());
     let consultation = ctx.context.as_ref().map(|context| {
         view! {
@@ -2490,6 +2507,9 @@ pub fn catalog_csv_published(ctx: EstimatingContext, header: CatalogHeader) -> S
                 <p>{format!("Licença: {} · Publicação: {}",header.source.license,header.published_on)}</p>
                 {historical.then(||view! {<p class="record-status">
                     "Base histórica. Os valores não representam preços da competência atual."
+                </p>})}
+                {future.then(||view! {<p class="record-status">
+                    "Competência futura. Os valores não representam preços vigentes no mês atual."
                 </p>})}
                 <p>{format!("Empresa: {}",ctx.organization_name)}</p>
                 {consultation}
@@ -2621,16 +2641,23 @@ mod competence_tests {
     fn warns_on_historical_and_backdated_catalog_editions_without_rejecting_them() {
         assert_eq!(
             competence_flags("2026-11", Some("2026-10"), "2026-11"),
-            (false, false)
+            (false, false, false)
         );
         assert_eq!(
             competence_flags("2026-09", Some("2026-10"), "2026-11"),
-            (true, true)
+            (true, true, false)
         );
-        assert_eq!(competence_flags("2026-09", None, "2026-11"), (true, false));
+        assert_eq!(
+            competence_flags("2026-09", None, "2026-11"),
+            (true, false, false)
+        );
         assert_eq!(
             competence_flags("2026-12", Some("2026-11"), "2026-11"),
-            (false, false)
+            (false, false, true)
+        );
+        assert_eq!(
+            competence_flags("2026-12", Some("2027-01"), "2026-11"),
+            (false, true, true)
         );
     }
 }
