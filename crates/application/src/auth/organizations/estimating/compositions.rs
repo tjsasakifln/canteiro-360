@@ -20,12 +20,12 @@ async fn calculating_book(
     }
     book.insert(candidate.clone())
         .map_err(|_| invalid("Confira as linhas e incidências da composição."))?;
-    let mut items = book
-        .catalog_item_dependencies(&candidate.code)
-        .map_err(|error| match error {
-            CompositionError::Cycle(path) => invalid(format!("Composição circular: {path}.")),
-            _ => invalid("Composição vinculada inexistente ou incompatível."),
-        })?;
+    let mut items =
+        book.catalog_item_dependencies(&candidate.code)
+            .map_err(|error| match error {
+                CompositionError::Cycle(path) => invalid(format!("Composição circular: {path}.")),
+                _ => invalid("Composição vinculada inexistente ou incompatível."),
+            })?;
     // Persist only the candidate's transitive bindings, not those of
     // unrelated branches of formulas that happen to depend on it.
     let bindings = items
@@ -34,9 +34,10 @@ async fn calculating_book(
         .collect::<std::collections::BTreeSet<_>>();
     if check_dependents {
         for dependent in book.formula_dependents(&candidate.code) {
-            items.extend(book.catalog_item_dependencies(&dependent).map_err(|_| {
-                invalid("Confira as referências das composições dependentes.")
-            })?);
+            items.extend(
+                book.catalog_item_dependencies(&dependent)
+                    .map_err(|_| invalid("Confira as referências das composições dependentes."))?,
+            );
         }
     }
     let mut sources = BTreeMap::<(String, u32), Vec<String>>::new();
@@ -196,7 +197,9 @@ impl AuthService {
                 invalid("O custo direto excede o limite de uma conversão ou parcela já vinculada.")
             })?;
         book.validate_affected_costs(&candidate.code, &catalogs)
-            .map_err(|_| invalid("A revisão inviabiliza o cálculo de uma composição dependente."))?;
+            .map_err(|_| {
+                invalid("A revisão inviabiliza o cálculo de uma composição dependente.")
+            })?;
         self.record_revalidate(&mut tx, token, &a, scope, AccessAction::View)
             .await?;
         tx.commit().await?;
@@ -268,7 +271,9 @@ impl AuthService {
                 invalid("O custo direto excede o limite de uma conversão ou parcela já vinculada.")
             })?;
         book.validate_affected_costs(&input.composition.code, &catalogs)
-            .map_err(|_| invalid("A revisão inviabiliza o cálculo de uma composição dependente."))?;
+            .map_err(|_| {
+                invalid("A revisão inviabiliza o cálculo de uma composição dependente.")
+            })?;
         let payload =
             serde_json::to_string(&input.composition).map_err(|_| AuthError::unavailable())?;
         let saved = tx
