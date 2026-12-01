@@ -51,7 +51,9 @@ pub(super) async fn load_catalog_selection(
             .catalog_lines_for_codes(tenant, scope, catalog, edition_number, codes)
             .await?;
         if selected.len() != codes.len() {
-            return Err(invalid("O código do insumo não existe na edição informada."));
+            return Err(invalid(
+                "O código do insumo não existe na edição informada.",
+            ));
         }
         selected
     } else {
