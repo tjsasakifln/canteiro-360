@@ -793,7 +793,11 @@ fn inline_cell(mut rest: &str, row: usize, col: usize) -> Result<(String, &str),
 }
 
 fn cell_value(rest: &str) -> Option<(&str, &str)> {
-    let rest = xml_space(rest).strip_prefix("<v>")?;
+    let rest = xml_space(rest);
+    if let Some(tail) = rest.strip_prefix("<v/>") {
+        return Some(("", xml_space(tail).strip_prefix("</c>")?));
+    }
+    let rest = rest.strip_prefix("<v>")?;
     let (raw, tail) = rest.split_once("</v>")?;
     let tail = xml_space(tail).strip_prefix("</c>")?;
     Some((raw, tail))
@@ -876,8 +880,12 @@ fn read_row(
                 *rest = tail;
             } else {
                 let (raw, next) = cell_value(next).ok_or_else(|| invalid(index + 1))?;
-                *cell = native_number(raw, &record_type, index, locale)
-                    .ok_or_else(|| invalid(index + 1))?;
+                // An explicitly empty value is blank, not numeric zero.
+                // The CSV schema still requires values in mandatory columns.
+                if !raw.is_empty() {
+                    *cell = native_number(raw, &record_type, index, locale)
+                        .ok_or_else(|| invalid(index + 1))?;
+                }
                 *rest = next;
             }
         } else if let Some(next) = suffix.strip_prefix("/>") {
@@ -1290,6 +1298,19 @@ mod tests {
         assert!(cells.iter().all(String::is_empty));
         assert!(row.is_empty());
 
+        let mut row =
+            r#"<row r="3"><c r="A3" t="n"><v/></c><c r="B3"><v></v></c></row>"#;
+        let cells = read_row(&mut row, 3, NumberLocale::Canonical, &[]).unwrap();
+        assert!(cells.iter().all(String::is_empty));
+        assert!(row.is_empty());
+
+        for body in ["<v/><v>0</v>", "<v> </v>", "<f/><v/>"] {
+            let row = format!(r#"<row r="3"><c r="A3" t="n">{body}</c></row>"#);
+            assert!(read_row(&mut row.as_str(), 3, NumberLocale::Canonical, &[]).is_err());
+        }
+        let mut missing_index = r#"<row r="3"><c r="A3" t="s"><v/></c></row>"#;
+        assert!(read_row(&mut missing_index, 3, NumberLocale::Canonical, &[]).is_err());
+
         // Other typed empty values are ambiguous, especially shared-string
         // cells with no index. Do not reinterpret them as blanks.
         for kind in ["s", "b", "e", "str"] {
@@ -1459,7 +1480,7 @@ mod tests {
         // continua obrigatória, mesmo após 9.999 serviços válidos.
         let last_quantity = r#"<c r="P10005" t="n"> <v>1.23456E+3</v> </c>"#;
         assert!(sheet.contains(last_quantity));
-        let invalid = sheet.replace(last_quantity, r#"<c r="P10005" t="n"/>"#);
+        let invalid = sheet.replace(last_quantity, r#"<c r="P10005" t="n"><v/></c>"#);
         let invalid = stored_zip(&[
             (PART_NAMES[0], CONTENT_TYPES.as_bytes()),
             (PART_NAMES[1], ROOT_RELS.as_bytes()),
