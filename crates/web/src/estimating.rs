@@ -2093,10 +2093,14 @@ pub fn catalog_edition_page(
     )
 }
 
-/// Compara preços somente quando a unidade permanece a mesma.
-fn catalog_price_change(item: &CatalogItemChange) -> String {
+/// Compara preços somente quando a unidade e a base de comparação são compatíveis.
+fn catalog_price_change(item: &CatalogItemChange, source_changed: bool) -> String {
     if item.before.unit != item.after.unit {
         return "Unidades diferentes: não há variação de preço comparável sem conversão explícita."
+            .into();
+    }
+    if source_changed || item.before.category != item.after.category {
+        return "Bases diferentes: confira os preços informados sem presumir uma variação temporal."
             .into();
     }
     match item
@@ -2123,6 +2127,8 @@ pub fn catalog_comparison(
     let added_count = result.added.len();
     let removed_count = result.removed.len();
     let changed_count = result.changed.len();
+    let source_changed = result.before_source.locality != result.after_source.locality
+        || result.before_source.tax_regime != result.after_source.tax_regime;
     let (page, pages, offset) = catalog_page_window(
         added_count.max(removed_count).max(changed_count),
         requested_page,
@@ -2195,7 +2201,7 @@ pub fn catalog_comparison(
                     <p>{format!("Categoria anterior: {:?} · categoria posterior: {:?}",item.before.category,item.after.category)}</p>
                     <p>{format!("Depois: {} · {} · R$ {}",
                         item.after.description,item.after.unit,item.after.price)}</p>
-                    <p>{catalog_price_change(&item)}</p>
+                    <p>{catalog_price_change(&item, source_changed)}</p>
                 </article>
             }
         })
@@ -2333,7 +2339,7 @@ pub fn catalog_csv_preview(
                     item.before.description,item.before.category,item.before.unit,item.before.price)}</p>
                 <p>{format!("Depois: {} · {:?} · {} · R$ {}",
                     item.after.description,item.after.category,item.after.unit,item.after.price)}</p>
-                <p>{catalog_price_change(&item)}</p>
+                <p>{catalog_price_change(&item, locality_changed || tax_regime_changed)}</p>
             </article>
         })
         .collect_view();
@@ -2542,21 +2548,24 @@ mod competence_tests {
             after: before,
         };
         assert_eq!(
-            super::catalog_price_change(&item),
+            super::catalog_price_change(&item, false),
             "Preço unitário sem alteração."
         );
         item.after.price = "100.000002".parse().unwrap();
         assert_eq!(
-            super::catalog_price_change(&item),
+            super::catalog_price_change(&item, false),
             "Variação do preço unitário (depois menos antes): R$ 0.000001 por m²."
         );
         item.after.price = "100.000000".parse().unwrap();
         assert_eq!(
-            super::catalog_price_change(&item),
+            super::catalog_price_change(&item, false),
             "Variação do preço unitário (depois menos antes): R$ -0.000001 por m²."
         );
+        assert!(super::catalog_price_change(&item, true).starts_with("Bases diferentes:"));
+        item.after.category = CostCategory::Material;
+        assert!(super::catalog_price_change(&item, false).starts_with("Bases diferentes:"));
         item.after.unit = MeasureUnit::Kilogram;
-        assert!(super::catalog_price_change(&item).starts_with("Unidades diferentes:"));
+        assert!(super::catalog_price_change(&item, false).starts_with("Unidades diferentes:"));
     }
 
     #[test]
