@@ -2202,6 +2202,8 @@ pub fn catalog_comparison(
         .collect_view();
     let before = result.before_source;
     let after = result.after_source;
+    let locality_changed = before.locality != after.locality;
+    let tax_regime_changed = before.tax_regime != after.tax_regime;
     let current_competence = brazilian_competence();
     let (before_historical, _) = competence_flags(&before.competence, None, &current_competence);
     let (after_historical, competence_regressed) = competence_flags(
@@ -2242,6 +2244,12 @@ pub fn catalog_comparison(
             </section>
             <section class="foundation-card">
                 <h2>"Mudanças identificadas"</h2>
+                {locality_changed.then(||view! {<p class="record-status">
+                    "A localidade da fonte mudou. A diferença de preço não representa necessariamente uma evolução temporal."
+                </p>})}
+                {tax_regime_changed.then(||view! {<p class="record-status">
+                    "O regime tributário da fonte mudou. Confira a comparabilidade dos valores antes de interpretar as diferenças."
+                </p>})}
                 <p>{format!("Incluídos: {} · removidos: {} · alterados: {}",
                     added_count,removed_count,changed_count)}</p>
                 {navigation}
