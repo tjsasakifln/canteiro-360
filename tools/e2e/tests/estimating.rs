@@ -530,6 +530,21 @@ return fetch(form.action,{{method:"POST",body:data}}).then(r=>r.status);"#,
             selector = serde_json::to_string(selector)?
         );
         assert_eq!(browser.execute(&rejected).await?, 400);
+        let (unchanged, previous_memory) = h
+            .auth
+            .estimating_composition_memory(&editor.session, &context, &budget, "CALC-1280")
+            .await?;
+        assert_eq!(unchanged.version, version - 1);
+        assert_eq!(unchanged.composition.lines[0].id, "INS-01");
+        assert_eq!(
+            unchanged.composition.lines[0].coefficient.to_string(),
+            if width == 360 { "2" } else { "2000" }
+        );
+        assert_eq!(
+            unchanged.composition.lines[0].conversion.is_some(),
+            width == 360
+        );
+        assert_eq!(previous_memory.direct_cost.to_string(), "4000.000000");
         browser
             .full_screenshot(
                 &h.evidence
