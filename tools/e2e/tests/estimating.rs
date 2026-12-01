@@ -371,8 +371,8 @@ return post(invalid).then(async csrf=>({csrf,duplicate:await post(valid)}));"#,
                 title: "Tabela de ensaio".into(),
                 organization: "Fonte de ensaio".into(),
                 license: "Uso interno".into(),
-                locality: "SC".into(),
-                tax_regime: "regular".into(),
+                locality: if edition == 1 { "RS" } else { "SC" }.into(),
+                tax_regime: if edition == 1 { "desonerado" } else { "regular" }.into(),
                 competence: if edition == 1 { "2021-11" } else { "2026-11" }.into(),
             },
             reason: "Teste de comparacao historica".into(),
@@ -392,8 +392,8 @@ return post(invalid).then(async csrf=>({csrf,duplicate:await post(valid)}));"#,
             assert_eq!(preview.previous_edition, Some(1));
             assert_eq!(preview.previous_competence.as_deref(), Some("2021-11"));
             let previous_source = preview.previous_source.as_ref().unwrap();
-            assert_eq!(previous_source.locality, "SC");
-            assert_eq!(previous_source.tax_regime, "regular");
+            assert_eq!(previous_source.locality, "RS");
+            assert_eq!(previous_source.tax_regime, "desonerado");
             assert_eq!(previous_source.license, "Uso interno");
             assert_eq!(preview.pages, 4);
             let last = h
@@ -728,7 +728,7 @@ return form.checkValidity();"#,
             .await?;
         assert_eq!(
             browser
-                .execute("return document.body.innerText.includes('HIST-30') && !document.body.innerText.includes('HIST-31') && document.body.innerText.includes('Base histórica anterior') && document.body.innerText.includes('competência 2021-11') && document.body.innerText.includes('R$ 1 por m.');")
+                .execute("return document.body.innerText.includes('HIST-30') && !document.body.innerText.includes('HIST-31') && document.body.innerText.includes('Base histórica anterior') && document.body.innerText.includes('competência 2021-11') && document.body.innerText.includes('R$ 1 por m.') && document.body.innerText.includes('A localidade da fonte mudou') && document.body.innerText.includes('O regime tributário da fonte mudou');")
                 .await?,
             true
         );
