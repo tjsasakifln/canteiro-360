@@ -776,7 +776,7 @@ return form.checkValidity();"#,
             .await?;
         assert_eq!(
             browser
-                .execute("return document.body.innerText.includes('Base histórica') && document.body.innerText.includes('Localidade: SC') && document.body.innerText.includes('HIST-30') && !document.body.innerText.includes('HIST-31');")
+                .execute("return document.body.innerText.includes('Base histórica') && document.body.innerText.includes('Localidade: RS') && document.body.innerText.includes('Regime: desonerado') && document.body.innerText.includes('HIST-30') && !document.body.innerText.includes('HIST-31');")
                 .await?,
             true
         );
