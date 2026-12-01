@@ -2064,7 +2064,8 @@ pub fn catalog_edition_page(
         })
         .collect_view();
     let source = edition.source;
-    let (historical, _, future) = competence_flags(&source.competence, None, &brazilian_competence());
+    let (historical, _, future) =
+        competence_flags(&source.competence, None, &brazilian_competence());
     shell(
         "Consultar edição de custos",
         view! {
