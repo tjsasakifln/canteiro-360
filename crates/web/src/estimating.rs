@@ -1354,10 +1354,7 @@ pub fn composition_memory_snapshot_page(
     requested_page: usize,
     fingerprint: Option<String>,
 ) -> String {
-    use canteiro_domain::{
-        catalogs::CostCategory,
-        compositions::ComponentSource,
-    };
+    use canteiro_domain::{catalogs::CostCategory, compositions::ComponentSource};
     fn category(category: CostCategory) -> &'static str {
         match category {
             CostCategory::Material => "Materiais",
