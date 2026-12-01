@@ -515,10 +515,9 @@ mod import_diagnostics_tests {
             ),
             locale: canteiro_domain::budget_csv::NumberLocale::PtBr,
         };
-        let error = queued_catalog_import(command.clone())
-            .await
-            .err()
-            .expect("a fórmula não pode ser importada");
+        let Err(error) = queued_catalog_import(command.clone()).await else {
+            panic!("a fórmula não pode ser importada");
+        };
         assert!(error.message().contains("Linha 3, coluna 5"));
         assert!(error.message().contains("Conteúdo executável"));
 
@@ -537,10 +536,9 @@ mod import_diagnostics_tests {
         drop(permits);
         let last = command.csv.rfind(";1,25").unwrap();
         command.csv.replace_range(last..last + 5, ";=2+2");
-        let error = queued_catalog_import(command)
-            .await
-            .err()
-            .expect("a última célula deve invalidar o lote completo");
+        let Err(error) = queued_catalog_import(command).await else {
+            panic!("a última célula deve invalidar o lote completo");
+        };
         assert!(error.message().contains("Linha 10002, coluna 5"));
         assert!(error.message().contains("Conteúdo executável"));
     }
