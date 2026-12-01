@@ -61,6 +61,11 @@ pub struct Composition {
 #[serde(deny_unknown_fields)]
 pub struct CostMemory {
     pub code: String,
+    pub unit: MeasureUnit,
+    pub bdi: Percent,
+    pub discount: Percent,
+    /// Fundamento registrado quando o custo não é calculado por insumos.
+    pub informed_reason: Option<String>,
     pub base_cost: UnitPrice,
     pub incidence_cost: UnitPrice,
     pub direct_cost: UnitPrice,
@@ -529,6 +534,13 @@ impl CompositionBook {
         };
         Ok(CostMemory {
             code: item.code.clone(),
+            unit: item.unit,
+            bdi: item.bdi,
+            discount: item.discount,
+            informed_reason: match &item.cost_mode {
+                CostMode::Informed { reason, .. } => Some(reason.clone()),
+                CostMode::Formula => None,
+            },
             base_cost: base,
             incidence_cost: incidence,
             direct_cost: direct,
@@ -559,6 +571,34 @@ mod tests {
             discount: "10".parse().unwrap(),
         }
     }
+    #[test]
+    fn cost_memory_preserves_the_parameters_even_when_prices_are_equal() {
+        let mut first = c("A");
+        first.discount = "100".parse().unwrap();
+        let mut second = first.clone();
+        second.bdi = "30".parse().unwrap();
+        second.cost_mode = CostMode::Informed {
+            cost: "100".parse().unwrap(),
+            reason: "Nova justificativa técnica".into(),
+        };
+        let mut original = CompositionBook::default();
+        original.insert(first.clone()).unwrap();
+        let mut revised = CompositionBook::default();
+        revised.insert(second.clone()).unwrap();
+        let catalogs = CatalogLibrary::default();
+        let before = original.calculate("A", &catalogs).unwrap();
+        let after = revised.calculate("A", &catalogs).unwrap();
+        assert_eq!(before.selling_price, after.selling_price);
+        assert_eq!(after.unit, second.unit);
+        assert_eq!(after.bdi, second.bdi);
+        assert_eq!(after.discount, second.discount);
+        assert_eq!(
+            after.informed_reason.as_deref(),
+            Some("Nova justificativa técnica")
+        );
+        assert_ne!(before, after);
+    }
+
     #[test]
     fn catalog_dependencies_exclude_unrelated_compositions_and_keep_informed_links() {
         let catalog = |id: &str, edition: u32| ComponentLine {
