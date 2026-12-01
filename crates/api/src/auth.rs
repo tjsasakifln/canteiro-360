@@ -440,8 +440,7 @@ impl MailTransport {
             .await;
         let mut response = result.ok()?;
         const MAX_RECEIPT_BYTES: usize = 8192;
-        if !response.status().is_success()
-            || !mail_receipt_is_json(response.headers())
+        if !mail_response_has_receipt(response.status(), response.headers())
             || response
                 .content_length()
                 .is_some_and(|length| length > MAX_RECEIPT_BYTES as u64)
@@ -493,6 +492,14 @@ impl MailTransport {
     }
 }
 
+/// O POST /emails confirma aceitação com HTTP 200 e um recibo JSON integral.
+/// Uma resposta parcial ou assíncrona não comprova a aceitação desta mensagem.
+fn mail_response_has_receipt(status: StatusCode, headers: &HeaderMap) -> bool {
+    status == StatusCode::OK
+        && !headers.contains_key(header::CONTENT_RANGE)
+        && mail_receipt_is_json(headers)
+}
+
 /// O recibo deve vir da resposta JSON do provedor, não de uma página intermediária.
 fn mail_receipt_is_json(headers: &HeaderMap) -> bool {
     let mut values = headers.get_all(header::CONTENT_TYPE).iter();
@@ -526,6 +533,29 @@ fn parse_mail_receipt(receipt: &[u8]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mail_receipt_rejects_partial_or_unconfirmed_success_responses() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        assert!(mail_response_has_receipt(StatusCode::OK, &headers));
+        for status in [
+            StatusCode::ACCEPTED,
+            StatusCode::NO_CONTENT,
+            StatusCode::PARTIAL_CONTENT,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ] {
+            assert!(!mail_response_has_receipt(status, &headers));
+        }
+        headers.insert(
+            header::CONTENT_RANGE,
+            HeaderValue::from_static("bytes 0-15/32"),
+        );
+        assert!(!mail_response_has_receipt(StatusCode::OK, &headers));
+    }
 
     #[test]
     fn mail_receipt_requires_one_json_content_type() {
