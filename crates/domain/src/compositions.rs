@@ -278,6 +278,18 @@ impl CompositionBook {
         &self,
         code: &str,
     ) -> Result<BTreeSet<(String, u32)>, CompositionError> {
+        Ok(self
+            .catalog_item_dependencies(code)?
+            .into_iter()
+            .map(|(catalog, edition, _)| (catalog, edition))
+            .collect())
+    }
+
+    /// Identifica os códigos históricos efetivamente usados no grafo.
+    pub fn catalog_item_dependencies(
+        &self,
+        code: &str,
+    ) -> Result<BTreeSet<(String, u32, String)>, CompositionError> {
         self.validate_composition_links(code)?;
         let mut visited = BTreeSet::new();
         let mut sources = BTreeSet::new();
@@ -295,9 +307,9 @@ impl CompositionBook {
                     ComponentSource::Catalog {
                         catalog_id,
                         edition,
-                        ..
+                        code,
                     } => {
-                        sources.insert((catalog_id.clone(), *edition));
+                        sources.insert((catalog_id.clone(), *edition, code.clone()));
                     }
                     ComponentSource::Composition { code } => pending.push(code.as_str()),
                 }
@@ -571,6 +583,9 @@ mod tests {
         root.lines = vec![catalog("base", 1), link("sub", "SUB"), link("same", "SUB")];
         let mut sub = c("SUB");
         sub.lines = vec![catalog("base", 1), catalog("base2", 3)];
+        if let ComponentSource::Catalog { code, .. } = &mut sub.lines[0].source {
+            *code = "Y".into();
+        }
         let mut unrelated = c("OTHER");
         unrelated.lines = vec![catalog("unrelated", 9)];
         let mut book = CompositionBook::default();
@@ -580,6 +595,14 @@ mod tests {
         assert_eq!(
             book.catalog_dependencies("ROOT").unwrap(),
             BTreeSet::from([("base".into(), 1), ("base2".into(), 3)])
+        );
+        assert_eq!(
+            book.catalog_item_dependencies("ROOT").unwrap(),
+            BTreeSet::from([
+                ("base".into(), 1, "X".into()),
+                ("base".into(), 1, "Y".into()),
+                ("base2".into(), 3, "X".into()),
+            ])
         );
         assert_eq!(
             book.catalog_dependencies("OTHER").unwrap(),
