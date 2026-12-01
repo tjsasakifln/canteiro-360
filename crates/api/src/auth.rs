@@ -667,6 +667,15 @@ mod tests {
                     async move {
                         let mut seen = seen.lock().await;
                         seen.push((headers, body));
+                        if seen.len() == 16 || seen.len() == 17 {
+                            let status = if seen.len() == 16 {
+                                StatusCode::PARTIAL_CONTENT
+                            } else {
+                                StatusCode::ACCEPTED
+                            };
+                            return (status, Json(serde_json::json!({"id":"delivery-fixture"})))
+                                .into_response();
+                        }
                         if seen.len() == 14 {
                             return (
                                 StatusCode::OK,
@@ -830,10 +839,21 @@ mod tests {
             transport.send(&message).await.as_deref(),
             Some("delivery-fixture")
         );
+        // Um identificador plausível em resposta parcial ou assíncrona
+        // não encerra a entrega. A próxima resposta integral pode confirmá-la.
+        for lease in ["fourteenth", "fifteenth"] {
+            message.id = format!("invitation-uuid:{lease}-lease");
+            assert!(transport.send(&message).await.is_none());
+        }
+        message.id = "invitation-uuid:sixteenth-lease".into();
+        assert_eq!(
+            transport.send(&message).await.as_deref(),
+            Some("delivery-fixture")
+        );
         message.kind = "unknown".into();
         assert!(transport.send(&message).await.is_none());
         let seen = observed.lock().await;
-        assert_eq!(seen.len(), 15);
+        assert_eq!(seen.len(), 18);
         for (headers, body) in &seen[8..] {
             assert_eq!(headers["idempotency-key"], "invitation-uuid");
             assert_eq!(body, &seen[2].1);
