@@ -1457,6 +1457,32 @@ async fn historical_catalog_reference_is_not_limited_to_recent_headers() {
     assert_eq!(lines[9_999].code, "I09999");
     assert_eq!(lines[9_999].price, "1234.560000");
 
+    let requested = vec![codes[9_999].clone(), codes[9_999].clone(), "ausente".into()];
+    let selected = inspect
+        .catalog_lines_for_codes(tenant, scope, header.catalog_id, 1, &requested)
+        .await
+        .unwrap();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].code, lines[9_999].code);
+    assert_eq!(selected[0].category, lines[9_999].category);
+    assert_eq!(selected[0].description, lines[9_999].description);
+    assert_eq!(selected[0].unit, lines[9_999].unit);
+    assert_eq!(selected[0].price, lines[9_999].price);
+    assert!(
+        inspect
+            .catalog_lines_for_codes(tenant, Uuid::new_v4(), header.catalog_id, 1, &requested)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        inspect
+            .catalog_lines_for_codes(tenant, scope, "historico", 202, &["A".into()])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
     // Um orçamento pequeno não carrega os demais 9.999 itens da tabela.
     // Referências duplicadas, inexistentes ou de edição não publicada
     // não podem aumentar a quantidade de resultados nem validar outro preço.
