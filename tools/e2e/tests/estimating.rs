@@ -497,9 +497,15 @@ return form.checkValidity() && document.documentElement.scrollWidth<=innerWidth;
             .await?;
         let selector = "form:has(input[name='code'][value='CALC-1280']):has(input[name='change_kind'][value='line_conversion'])";
         browser
-            .tab_to(&format!("details:has(> {selector}) > summary"))
+            .tab_to("details:has(> form > input[name='code'][value='CALC-1280'] ~ input[name='change_kind'][value='line_conversion']) > summary")
             .await?;
         browser.key(ENTER).await?;
+        if width == 1280 {
+            browser
+                .tab_to(&format!("{selector} > details > summary"))
+                .await?;
+            browser.key(ENTER).await?;
+        }
         let fill = format!(
             r#"const form=document.querySelector({selector});
 const values={values};
