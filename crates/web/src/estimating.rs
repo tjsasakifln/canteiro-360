@@ -2127,7 +2127,10 @@ pub fn catalog_comparison(
     let added_count = result.added.len();
     let removed_count = result.removed.len();
     let changed_count = result.changed.len();
-    let source_changed = result.before_source.locality != result.after_source.locality
+    let origin_changed = result.before_source.organization != result.after_source.organization
+        || result.before_source.title != result.after_source.title;
+    let source_changed = origin_changed
+        || result.before_source.locality != result.after_source.locality
         || result.before_source.tax_regime != result.after_source.tax_regime;
     let (page, pages, offset) = catalog_page_window(
         added_count.max(removed_count).max(changed_count),
@@ -2250,6 +2253,9 @@ pub fn catalog_comparison(
             </section>
             <section class="foundation-card">
                 <h2>"Mudanças identificadas"</h2>
+                {origin_changed.then(||view! {<p class="record-status">
+                    "A identificação da fonte mudou. Confira a origem e a metodologia antes de comparar os preços."
+                </p>})}
                 {locality_changed.then(||view! {<p class="record-status">
                     "A localidade da fonte mudou. A diferença de preço não representa necessariamente uma evolução temporal."
                 </p>})}
@@ -2298,6 +2304,10 @@ pub fn catalog_csv_preview(
         .previous_source
         .as_ref()
         .is_some_and(|source| source.tax_regime != preview.header.source.tax_regime);
+    let origin_changed = preview.previous_source.as_ref().is_some_and(|source| {
+        source.organization != preview.header.source.organization
+            || source.title != preview.header.source.title
+    });
     let page = preview.page;
     let pages = preview.pages;
     let (historical, competence_regressed) = competence_flags(
@@ -2339,7 +2349,7 @@ pub fn catalog_csv_preview(
                     item.before.description,item.before.category,item.before.unit,item.before.price)}</p>
                 <p>{format!("Depois: {} · {:?} · {} · R$ {}",
                     item.after.description,item.after.category,item.after.unit,item.after.price)}</p>
-                <p>{catalog_price_change(&item, locality_changed || tax_regime_changed)}</p>
+                <p>{catalog_price_change(&item, origin_changed || locality_changed || tax_regime_changed)}</p>
             </article>
         })
         .collect_view();
@@ -2391,6 +2401,9 @@ pub fn catalog_csv_preview(
                         <p>{format!("Licença anterior: {}",source.license)}</p>
                     </article>
                 })}
+                {origin_changed.then(||view! {<p class="record-status">
+                    "A identificação da fonte mudou. Confira a origem e a metodologia antes de comparar os preços."
+                </p>})}
                 {locality_changed.then(||view! {<p class="record-status">
                     "A localidade da fonte mudou. A diferença de preço não representa necessariamente uma evolução temporal."
                 </p>})}
