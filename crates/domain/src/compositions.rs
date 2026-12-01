@@ -1080,6 +1080,32 @@ mod tests {
     }
 
     #[test]
+    fn linked_composition_contributes_direct_cost_without_repeated_bdi_or_discount() {
+        let mut child = c("SUB");
+        child.bdi = "50".parse().unwrap();
+        child.discount = "20".parse().unwrap();
+        let mut root = c("ROOT");
+        root.cost_mode = CostMode::Formula;
+        root.lines.push(ComponentLine {
+            id: "sub".into(),
+            source: ComponentSource::Composition { code: "SUB".into() },
+            coefficient: "2".parse().unwrap(),
+            unit: MeasureUnit::SquareMetre,
+            conversion: None,
+        });
+        let mut book = CompositionBook::default();
+        book.insert(child).unwrap();
+        book.insert(root).unwrap();
+        let catalogs = CatalogLibrary::default();
+        let child = book.calculate("SUB", &catalogs).unwrap();
+        let root = book.calculate("ROOT", &catalogs).unwrap();
+        assert_eq!(child.selling_price.to_string(), "120.000000");
+        assert_eq!(root.line_details[0].source_price, child.direct_cost);
+        assert_eq!(root.direct_cost.to_string(), "200.000000");
+        assert_eq!(root.selling_price.to_string(), "216.000000");
+    }
+
+    #[test]
     fn mutually_recursive_compositions_report_complete_cycle() {
         let mut a = c("A");
         a.cost_mode = CostMode::Formula;
