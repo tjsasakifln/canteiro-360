@@ -372,7 +372,12 @@ return post(invalid).then(async csrf=>({csrf,duplicate:await post(valid)}));"#,
                 organization: "Fonte de ensaio".into(),
                 license: "Uso interno".into(),
                 locality: if edition == 1 { "RS" } else { "SC" }.into(),
-                tax_regime: if edition == 1 { "desonerado" } else { "regular" }.into(),
+                tax_regime: if edition == 1 {
+                    "desonerado"
+                } else {
+                    "regular"
+                }
+                .into(),
                 competence: if edition == 1 { "2021-11" } else { "2026-11" }.into(),
             },
             reason: "Teste de comparacao historica".into(),
