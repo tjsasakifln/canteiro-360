@@ -366,6 +366,52 @@ impl CompositionBook {
         }
         Ok(())
     }
+    /// Fórmulas cujo custo direto pode mudar após a revisão de uma fonte.
+    /// Um custo informado interrompe a propagação monetária, mas seus
+    /// vínculos de entrada continuam sujeitos à validação de conversões.
+    pub fn formula_dependents(&self, code: &str) -> BTreeSet<String> {
+        let mut reverse = BTreeMap::<&str, Vec<&str>>::new();
+        for composition in self.compositions.values() {
+            if !matches!(&composition.cost_mode, CostMode::Formula) {
+                continue;
+            }
+            for line in &composition.lines {
+                if let ComponentSource::Composition { code } = &line.source {
+                    reverse
+                        .entry(code.as_str())
+                        .or_default()
+                        .push(composition.code.as_str());
+                }
+            }
+        }
+        let mut affected = BTreeSet::new();
+        let mut pending = vec![code];
+        while let Some(current) = pending.pop() {
+            if let Some(parents) = reverse.get(current) {
+                for &parent in parents {
+                    if parent != code && affected.insert(parent.to_owned()) {
+                        pending.push(parent);
+                    }
+                }
+            }
+        }
+        affected
+    }
+
+    /// Recalcula fórmulas afetadas, incluindo totais e incidências, antes
+    /// de aceitar uma revisão que poderia invalidar serviços dependentes.
+    pub fn validate_affected_costs(
+        &self,
+        code: &str,
+        catalogs: &CatalogLibrary,
+    ) -> Result<(), CompositionError> {
+        for dependent in self.formula_dependents(code) {
+            let memory = self.calculate(&dependent, catalogs)?;
+            self.validate_dependent_conversions(&dependent, memory.direct_cost)?;
+        }
+        Ok(())
+    }
+
     pub fn insert(&mut self, composition: Composition) -> Result<(), CompositionError> {
         composition.validate()?;
         if self.compositions.contains_key(&composition.code) {
@@ -785,6 +831,59 @@ mod tests {
             book.validate_dependent_conversions("INSUMO", "99999999999999".parse().unwrap()),
             Err(CompositionError::Decimal(_))
         ));
+    }
+
+    #[test]
+    fn revised_source_must_preserve_transitive_formula_totals() {
+        let mut source = c("INSUMO");
+        source.cost_mode = CostMode::Informed {
+            cost: "30000000000000".parse().unwrap(),
+            reason: "Revisão de preço".into(),
+        };
+        let formula = |code: &str, dependency: &str| {
+            let mut item = c(code);
+            item.cost_mode = CostMode::Formula;
+            item.bdi = "0".parse().unwrap();
+            item.discount = "0".parse().unwrap();
+            item.lines.push(ComponentLine {
+                id: "parte".into(),
+                source: ComponentSource::Composition {
+                    code: dependency.into(),
+                },
+                coefficient: "2".parse().unwrap(),
+                unit: MeasureUnit::SquareMetre,
+                conversion: None,
+            });
+            item
+        };
+        let middle = formula("INTERMEDIARIA", "INSUMO");
+        let top = formula("SERVICO", "INTERMEDIARIA");
+        let mut fixed = formula("FIXA", "INSUMO");
+        fixed.cost_mode = c("FIXA").cost_mode;
+        let mut book = CompositionBook::default();
+        for item in [source, middle, top, fixed, formula("OUTRA", "FIXA")] {
+            book.insert(item).unwrap();
+        }
+        let catalogs = CatalogLibrary::default();
+        assert_eq!(
+            book.formula_dependents("INSUMO"),
+            BTreeSet::from(["INTERMEDIARIA".into(), "SERVICO".into()])
+        );
+        let memory = book.calculate("INSUMO", &catalogs).unwrap();
+        assert!(
+            book.validate_dependent_conversions("INSUMO", memory.direct_cost)
+                .is_ok()
+        );
+        assert!(book.calculate("INTERMEDIARIA", &catalogs).is_ok());
+        assert!(matches!(
+            book.validate_affected_costs("INSUMO", &catalogs),
+            Err(CompositionError::Decimal(_))
+        ));
+        book.compositions.get_mut("INSUMO").unwrap().cost_mode = CostMode::Informed {
+            cost: "20000000000000".parse().unwrap(),
+            reason: "Revisão compatível".into(),
+        };
+        assert!(book.validate_affected_costs("INSUMO", &catalogs).is_ok());
     }
 
     #[test]
