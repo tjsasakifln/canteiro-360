@@ -1577,7 +1577,9 @@ pub fn composition_memory_snapshot_page(
                     {(offset >= incidence_count).then(||view!{<p>"Nenhuma incidência declarada nesta página."</p>})}
                     {inactive_incidences}
                 })}
-                <p>"Valores unitários são arredondados para exibição após cálculo decimal exato. Composições vinculadas aparecem como serviço nesta memória."</p>
+                <p>"Valores unitários são arredondados para exibição após cálculo decimal exato."</p>
+                <p>"Composições vinculadas entram pelo custo direto, sem seu BDI ou desconto.
+                    O preço final aplica apenas o BDI e o desconto da composição consultada."</p>
             </section>
             <section class="foundation-card">
                 <h2>"Escopo e rastreabilidade"</h2>
