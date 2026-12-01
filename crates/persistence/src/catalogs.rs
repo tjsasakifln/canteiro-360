@@ -24,6 +24,14 @@ pub struct StoredCatalogLine {
     pub unit: String,
     pub price: String,
 }
+#[derive(Clone, sqlx::FromRow)]
+pub struct StoredCatalogReference {
+    pub catalog_id: String,
+    pub edition: i32,
+    pub code: String,
+    pub unit: String,
+    pub price: String,
+}
 pub struct NewCatalogEdition<'a> {
     pub tenant: Uuid,
     pub scope: Uuid,
@@ -132,6 +140,43 @@ impl AuthTransaction {
         .bind(scope)
         .bind(catalog)
         .bind(edition)
+        .fetch_all(&mut *self.tx)
+        .await?)
+    }
+    /// Recupera somente os códigos efetivamente referenciados pelo orçamento.
+    /// A quantidade de resultados fica limitada à quantidade de referências,
+    /// mesmo quando elas pertencem a muitas edições volumosas.
+    pub async fn catalog_references(
+        &mut self,
+        tenant: Uuid,
+        scope: Uuid,
+        references: &[(String, i32, String)],
+    ) -> Result<Vec<StoredCatalogReference>, AuthStoreError> {
+        if references.is_empty() {
+            return Ok(Vec::new());
+        }
+        let catalogs: Vec<_> = references.iter().map(|r| r.0.as_str()).collect();
+        let editions: Vec<_> = references.iter().map(|r| r.1).collect();
+        let codes: Vec<_> = references.iter().map(|r| r.2.as_str()).collect();
+        Ok(sqlx::query_as(
+            "SELECT i.catalog_id,i.edition,i.code,i.unit,i.price::TEXT AS price
+             FROM (SELECT DISTINCT * FROM unnest($3::TEXT[],$4::INT[],$5::TEXT[])
+                   AS requested(catalog_id,edition,code)) r
+             JOIN canteiro.cost_catalog_items i
+               ON i.tenant_id=$1 AND i.catalog_id=r.catalog_id
+               AND i.edition=r.edition AND i.code=r.code
+             JOIN canteiro.cost_catalogs c
+               ON c.tenant_id=i.tenant_id AND c.catalog_id=i.catalog_id
+             JOIN canteiro.cost_catalog_editions e
+               ON e.tenant_id=i.tenant_id AND e.catalog_id=i.catalog_id AND e.edition=i.edition
+             WHERE c.scope_id=$2 AND e.state='published'
+             ORDER BY i.catalog_id,i.edition,i.code",
+        )
+        .bind(tenant)
+        .bind(scope)
+        .bind(&catalogs)
+        .bind(&editions)
+        .bind(&codes)
         .fetch_all(&mut *self.tx)
         .await?)
     }
