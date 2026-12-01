@@ -1284,7 +1284,8 @@ mod tests {
         assert_eq!(cells[4], "ITEM");
         assert!(row.is_empty());
 
-        let mut row = r#"<row r="3"><c r="A3" t="n"/><c r="B3" t="inlineStr"/><c r="C3" t="n"> </c></row>"#;
+        let mut row =
+            r#"<row r="3"><c r="A3" t="n"/><c r="B3" t="inlineStr"/><c r="C3" t="n"> </c></row>"#;
         let cells = read_row(&mut row, 3, NumberLocale::Canonical, &[]).unwrap();
         assert!(cells.iter().all(String::is_empty));
         assert!(row.is_empty());
@@ -1391,7 +1392,12 @@ mod tests {
                     id: format!("item-{i}"),
                     variation_id: if i % 2 == 0 { "v1" } else { "v2" }.into(),
                     group: if i % 4 < 2 { "Pavimento" } else { "Cobertura" }.into(),
-                    stage: if i % 4 < 2 { "Revestimento" } else { "Estrutura" }.into(),
+                    stage: if i % 4 < 2 {
+                        "Revestimento"
+                    } else {
+                        "Estrutura"
+                    }
+                    .into(),
                     substage: "Preparação".into(),
                     code: format!("{i:05}"),
                     description: "Descrição técnica".into(),
