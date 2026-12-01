@@ -1578,8 +1578,11 @@ pub fn composition_memory_snapshot_page(
                     {inactive_incidences}
                 })}
                 <p>"Valores unitários são arredondados para exibição após cálculo decimal exato."</p>
-                <p>"Composições vinculadas entram pelo custo direto, sem seu BDI ou desconto.
-                    O preço final aplica apenas o BDI e o desconto da composição consultada."</p>
+                {(!informed).then(||view!{
+                    <p>"Composições vinculadas entram pelo custo direto, sem seu BDI ou desconto,
+                        e aparecem na categoria de serviços. O preço final aplica apenas o BDI
+                        e o desconto da composição consultada."</p>
+                })}
             </section>
             <section class="foundation-card">
                 <h2>"Escopo e rastreabilidade"</h2>
