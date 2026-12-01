@@ -143,6 +143,33 @@ impl AuthTransaction {
         .fetch_all(&mut *self.tx)
         .await?)
     }
+    /// Recupera os itens completos necessários ao cálculo de composições.
+    pub async fn catalog_lines_for_codes(
+        &mut self,
+        tenant: Uuid,
+        scope: Uuid,
+        catalog: &str,
+        edition: i32,
+        codes: &[String],
+    ) -> Result<Vec<StoredCatalogLine>, AuthStoreError> {
+        Ok(sqlx::query_as(
+            "SELECT i.code,i.description,i.category,i.unit,i.price::TEXT AS price
+             FROM canteiro.cost_catalog_items i
+             JOIN canteiro.cost_catalogs c
+               ON c.tenant_id=i.tenant_id AND c.catalog_id=i.catalog_id
+             JOIN canteiro.cost_catalog_editions e
+               ON e.tenant_id=i.tenant_id AND e.catalog_id=i.catalog_id AND e.edition=i.edition
+             WHERE i.tenant_id=$1 AND c.scope_id=$2 AND i.catalog_id=$3 AND i.edition=$4
+               AND e.state='published' AND i.code=ANY($5::TEXT[]) ORDER BY i.code",
+        )
+        .bind(tenant)
+        .bind(scope)
+        .bind(catalog)
+        .bind(edition)
+        .bind(codes)
+        .fetch_all(&mut *self.tx)
+        .await?)
+    }
     /// Recupera somente os códigos efetivamente referenciados pelo orçamento.
     /// A quantidade de resultados fica limitada à quantidade de referências,
     /// mesmo quando elas pertencem a muitas edições volumosas.
