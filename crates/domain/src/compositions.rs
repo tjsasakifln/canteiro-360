@@ -887,6 +887,53 @@ mod tests {
     }
 
     #[test]
+    fn revised_source_must_preserve_dependent_negotiated_price() {
+        let mut source = c("INSUMO");
+        source.cost_mode = CostMode::Informed {
+            cost: "60000000000000".parse().unwrap(),
+            reason: "Revisão de preço".into(),
+        };
+        source.bdi = "0".parse().unwrap();
+        source.discount = "0".parse().unwrap();
+        let mut service = c("SERVICO");
+        service.cost_mode = CostMode::Formula;
+        service.bdi = "100".parse().unwrap();
+        service.discount = "0".parse().unwrap();
+        service.lines.push(ComponentLine {
+            id: "parte".into(),
+            source: ComponentSource::Composition {
+                code: "INSUMO".into(),
+            },
+            coefficient: "1".parse().unwrap(),
+            unit: MeasureUnit::SquareMetre,
+            conversion: None,
+        });
+        let mut book = CompositionBook::default();
+        book.insert(source).unwrap();
+        book.insert(service).unwrap();
+        let catalogs = CatalogLibrary::default();
+        let memory = book.calculate("INSUMO", &catalogs).unwrap();
+        assert!(
+            book.validate_dependent_conversions("INSUMO", memory.direct_cost)
+                .is_ok()
+        );
+        assert!(matches!(
+            book.validate_affected_costs("INSUMO", &catalogs),
+            Err(CompositionError::Decimal(_))
+        ));
+
+        book.compositions.get_mut("SERVICO").unwrap().discount = "50".parse().unwrap();
+        assert!(book.validate_affected_costs("INSUMO", &catalogs).is_ok());
+        assert_eq!(
+            book.calculate("SERVICO", &catalogs)
+                .unwrap()
+                .selling_price
+                .to_string(),
+            "60000000000000.000000"
+        );
+    }
+
+    #[test]
     fn bdi_and_discount_apply_once_and_free_item_is_explicit() {
         let mut book = CompositionBook::default();
         book.insert(c("A")).unwrap();
