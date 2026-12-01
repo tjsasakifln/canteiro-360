@@ -106,41 +106,22 @@ async fn require_catalog_snapshot(
     scope: Uuid,
     snapshot: &BudgetRevision,
 ) -> Result<(), AuthError> {
-    let catalogs = snapshot
-        .lines
-        .iter()
-        .filter_map(|item| {
-            item.catalog_id
-                .as_ref()
-                .zip(item.catalog_edition)
-                .map(|(catalog, edition)| (catalog.clone(), edition))
-        })
-        .collect::<BTreeSet<_>>();
+    let mut references = BTreeSet::new();
+    for item in &snapshot.lines {
+        if let (Some(catalog), Some(edition)) = (&item.catalog_id, item.catalog_edition) {
+            let edition = i32::try_from(edition).map_err(|_| invalid("Edição inválida."))?;
+            references.insert((catalog.clone(), edition, item.code.clone()));
+        }
+    }
+    let references: Vec<_> = references.into_iter().collect();
     let mut official = BTreeMap::new();
-    for (catalog, edition) in catalogs {
-        if !tx
-            .composition_catalog_published(tenant, scope, &catalog, edition)
-            .await?
-        {
-            return Err(invalid(
-                "A tabela histórica escolhida não está publicada neste orçamento.",
-            ));
-        }
-        let rows = tx
-            .catalog_lines(
-                tenant,
-                scope,
-                &catalog,
-                i32::try_from(edition).map_err(|_| invalid("Edição inválida."))?,
-            )
-            .await?;
-        for row in rows {
-            let unit: canteiro_domain::units::MeasureUnit =
-                row.unit.parse().map_err(|_| AuthError::unavailable())?;
-            let price: canteiro_domain::decimal::UnitPrice =
-                row.price.parse().map_err(|_| AuthError::unavailable())?;
-            official.insert((catalog.clone(), edition, row.code), (unit, price));
-        }
+    for row in tx.catalog_references(tenant, scope, &references).await? {
+        let unit: canteiro_domain::units::MeasureUnit =
+            row.unit.parse().map_err(|_| AuthError::unavailable())?;
+        let price: canteiro_domain::decimal::UnitPrice =
+            row.price.parse().map_err(|_| AuthError::unavailable())?;
+        let edition = u32::try_from(row.edition).map_err(|_| AuthError::unavailable())?;
+        official.insert((row.catalog_id, edition, row.code), (unit, price));
     }
     snapshot
         .validate_catalog_references(&official)
