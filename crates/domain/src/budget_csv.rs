@@ -461,8 +461,19 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<BudgetRevisio
         error.row += 1;
         error
     })?;
-    if data.first() != Some(&fields()) {
-        return Err(err(2, 1, "Cabeçalhos diferentes do formato oficial."));
+    let header = data
+        .first()
+        .ok_or_else(|| err(2, 1, "Cabeçalho oficial ausente."))?;
+    if let Some(index) = header
+        .iter()
+        .zip(HEADER)
+        .position(|(actual, expected)| actual.as_str() != *expected)
+    {
+        return Err(err(
+            2,
+            index + 1,
+            "Cabeçalhos diferentes do formato oficial.",
+        ));
     }
     let mut budget: Option<BudgetRevision> = None;
     let mut seen = BTreeSet::new();
@@ -621,6 +632,7 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<BudgetRevisio
     let mut period_ids = BTreeSet::new();
     let mut period_positions = BTreeMap::new();
     let mut service_rows = result.lines.iter();
+    let mut variation_rows = result.variations.iter();
     let variation_ids: BTreeSet<_> = result.variations.iter().map(|v| v.id.as_str()).collect();
     for (index, fields) in data.iter().enumerate().skip(1) {
         let row_number = starts[index] + 1;
@@ -640,7 +652,10 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<BudgetRevisio
                 if !bounded(&fields[7], 500) {
                     return Err(err(row_number, 8, "Escopo da variação inválido."));
                 }
-                if !variation_scopes.insert((fields[6].as_str(), fields[7].as_str())) {
+                let variation = variation_rows
+                    .next()
+                    .ok_or_else(|| err(row_number, 1, "Variação ausente."))?;
+                if !variation_scopes.insert((variation.work_id, variation.scope.as_str())) {
                     return Err(err(
                         row_number,
                         8,
@@ -690,7 +705,7 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<BudgetRevisio
                 if !fields[17].is_empty() && !bounded(&fields[17], 128) {
                     return Err(err(row_number, 18, "Identificação do catálogo inválida."));
                 }
-                if fields[18] == "0" {
+                if fields[18].parse::<u32>() == Ok(0) {
                     return Err(err(
                         row_number,
                         19,
@@ -1424,6 +1439,37 @@ mod tests {
         let error = preview_import(&missing_variation, NumberLocale::PtBr).unwrap_err();
         assert_eq!((error.row, error.column), (5, 6));
     }
+    #[test]
+    fn import_identifies_header_and_noncanonical_zero_edition_cells() {
+        let csv = export_csv(&sample(10_000), NumberLocale::Canonical).unwrap();
+        let invalid_header = csv.replacen(";quantidade;preco;", ";quantidade;valor;", 1);
+        let error = preview_import(&invalid_header, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((error.row, error.column), (2, 17));
+
+        let last = csv.rfind(";ref-2021;3").unwrap();
+        let mut invalid_edition = csv;
+        invalid_edition.replace_range(last..last + ";ref-2021;3".len(), ";ref-2021;00");
+        let error = preview_import(&invalid_edition, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((error.row, error.column), (10_004, 19));
+        assert!(error.cause.contains("positiva"));
+    }
+
+    #[test]
+    fn equivalent_work_uuid_formats_report_duplicate_variation_scope() {
+        let mut csv = export_csv(&sample(1), NumberLocale::Canonical).unwrap();
+        let mut variation = row();
+        variation[0] = "VAR".into();
+        variation[5] = "v2".into();
+        variation[6] = "00000000000000000000000000000002".into();
+        variation[7] = "Obra fictícia".into();
+        // O exportador usa a representação canônica do UUID com hífens.
+        assert!(csv.contains("00000000-0000-0000-0000-000000000002"));
+        csv_row(&variation, &mut csv);
+        let error = preview_import(&csv, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((error.row, error.column), (6, 8));
+        assert!(error.cause.contains("repetidos"));
+    }
+
     #[test]
     fn unused_columns_cannot_silently_discard_imported_values() {
         let csv = export_csv(&sample(10_000), NumberLocale::Canonical).unwrap();
