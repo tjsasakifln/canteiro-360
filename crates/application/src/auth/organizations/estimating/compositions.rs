@@ -31,9 +31,15 @@ async fn calculating_book(
     }
     let mut catalogs = CatalogLibrary::default();
     for ((catalog, edition), codes) in &sources {
-        let loaded =
-            super::catalogs::load_catalog_selection(tx, tenant, scope, catalog, *edition, Some(codes))
-                .await?;
+        let loaded = super::catalogs::load_catalog_selection(
+            tx,
+            tenant,
+            scope,
+            catalog,
+            *edition,
+            Some(codes),
+        )
+        .await?;
         catalogs
             .publish(loaded)
             .map_err(|_| AuthError::unavailable())?;
