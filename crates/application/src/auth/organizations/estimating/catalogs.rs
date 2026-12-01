@@ -113,6 +113,22 @@ fn edition_from_csv(input: &CatalogCsvImportCommand) -> Result<CatalogEdition, A
     .map_err(|_| invalid("Confira a identificação, fonte, licença, edição e linhas de preços."))
 }
 
+async fn queued_catalog_import(
+    input: CatalogCsvImportCommand,
+) -> Result<
+    (
+        (CatalogCsvImportCommand, CatalogEdition),
+        super::budgets::ImportPermits<'static>,
+    ),
+    AuthError,
+> {
+    super::budgets::queued_import(move || {
+        let edition = edition_from_csv(&input)?;
+        Ok((input, edition))
+    })
+    .await
+}
+
 const PREVIEW_PAGE_SIZE: usize = 10;
 
 fn preview_window(count: usize, requested: usize) -> (usize, usize, usize) {
@@ -273,6 +289,22 @@ impl AuthService {
         })
     }
     /// Uma consulta autenticada, sem gravação, de todos os preços e da variação histórica.
+    async fn authorize_catalog_import(
+        &self,
+        token: &str,
+        input: &CatalogCsvImportCommand,
+    ) -> Result<(), AuthError> {
+        reason(&input.reason)?;
+        let scope = id(&input.scope_id)?;
+        let (mut tx, access) = self.record_access(token, Some(&input.context)).await?;
+        let a = access.ok_or_else(record_denied)?;
+        require_budget(&a, scope, AccessAction::EditBudget, tx.now().await?)?;
+        self.record_revalidate(&mut tx, token, &a, scope, AccessAction::EditBudget)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn estimating_catalog_csv_preview(
         &self,
         token: &str,
@@ -290,8 +322,9 @@ impl AuthService {
     ) -> Result<CatalogCsvPreviewReply, AuthError> {
         self.limit("estimating-catalog-import-preview", token, 10, 60)
             .await?;
-        reason(&input.reason)?;
-        let edition = edition_from_csv(&input)?;
+        self.authorize_catalog_import(token, &input).await?;
+        let ((input, edition), _permits) = queued_catalog_import(input).await?;
+        // Revalida a autorização após a espera e o processamento do arquivo.
         let scope = id(&input.scope_id)?;
         let (mut tx, access) = self.record_access(token, Some(&input.context)).await?;
         let a = access.ok_or_else(record_denied)?;
@@ -429,7 +462,8 @@ impl AuthService {
     ) -> Result<CatalogHeader, AuthError> {
         self.limit("estimating-catalog-import-publish", token, 10, 60)
             .await?;
-        let edition = edition_from_csv(&input)?;
+        self.authorize_catalog_import(token, &input).await?;
+        let ((input, edition), _permits) = queued_catalog_import(input).await?;
         self.estimating_catalog_publish(
             token,
             CatalogPublishCommand {
@@ -455,8 +489,8 @@ mod import_diagnostics_tests {
         assert_eq!(preview_window(10_000, 0), (1, 1000, 0));
     }
 
-    #[test]
-    fn catalog_import_reports_physical_row_and_column_without_publication() {
+    #[tokio::test]
+    async fn catalog_import_reports_physical_row_and_column_without_publication() {
         let command = CatalogCsvImportCommand {
             context: ReliabilityScope {
                 organization_id: Uuid::nil().to_string(),
@@ -481,7 +515,10 @@ mod import_diagnostics_tests {
             ),
             locale: canteiro_domain::budget_csv::NumberLocale::PtBr,
         };
-        let error = edition_from_csv(&command).unwrap_err();
+        let error = queued_catalog_import(command)
+            .await
+            .err()
+            .expect("a fórmula não pode ser importada");
         assert!(error.message().contains("Linha 3, coluna 5"));
         assert!(error.message().contains("Conteúdo executável"));
     }
