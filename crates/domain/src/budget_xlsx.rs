@@ -840,7 +840,14 @@ fn read_row(
         }) {
             return Err(error(row, index + 1, "Fórmula XLSX não permitida."));
         }
-        if let Some(next) = suffix.strip_prefix(" t=\"inlineStr\">") {
+        if let Some(next) = suffix
+            .strip_prefix(" t=\"n\"/>")
+            .or_else(|| suffix.strip_prefix(" t=\"inlineStr\"/>"))
+        {
+            // Explicitly typed empty cells carry no value. Required columns
+            // are still checked by the authoritative CSV schema.
+            *rest = next;
+        } else if let Some(next) = suffix.strip_prefix(" t=\"inlineStr\">") {
             let (value, next) = inline_cell(next, row, index + 1)?;
             *cell = value;
             *rest = next;
@@ -866,9 +873,6 @@ fn read_row(
             .or_else(|| suffix.strip_prefix('>'))
         {
             if let Some(tail) = xml_space(next).strip_prefix("</c>") {
-                if !suffix.starts_with('>') {
-                    return Err(invalid(index + 1));
-                }
                 *rest = tail;
             } else {
                 let (raw, next) = cell_value(next).ok_or_else(|| invalid(index + 1))?;
@@ -1280,6 +1284,18 @@ mod tests {
         assert_eq!(cells[4], "ITEM");
         assert!(row.is_empty());
 
+        let mut row = r#"<row r="3"><c r="A3" t="n"/><c r="B3" t="inlineStr"/><c r="C3" t="n"> </c></row>"#;
+        let cells = read_row(&mut row, 3, NumberLocale::Canonical, &[]).unwrap();
+        assert!(cells.iter().all(String::is_empty));
+        assert!(row.is_empty());
+
+        // Other typed empty values are ambiguous, especially shared-string
+        // cells with no index. Do not reinterpret them as blanks.
+        for kind in ["s", "b", "e", "str"] {
+            let row = format!(r#"<row r="3"><c r="A3" t="{kind}"/></row>"#);
+            assert!(read_row(&mut row.as_str(), 3, NumberLocale::Canonical, &[]).is_err());
+        }
+
         let mut formula = r#"<row r="3"><c r="A3" t="inlineStr"><is><t>=1+1</t></is></c></row>"#;
         assert!(read_row(&mut formula, 3, NumberLocale::Canonical, &[]).is_err());
         let mut markup = r#"<row r="3"><c r="A3" t="inlineStr"><is><t><f>1</f></t></is></c></row>"#;
@@ -1348,7 +1364,9 @@ mod tests {
 
     #[test]
     fn native_numbers_roundtrip_ten_thousand_services_without_float_conversion() {
-        use crate::budgets::{BudgetLine, BudgetRevision, BudgetState, BudgetVariation};
+        use crate::budgets::{
+            BudgetLine, BudgetRevision, BudgetSchedule, BudgetState, BudgetVariation, PeriodBasis,
+        };
         use crate::units::MeasureUnit;
 
         let original = BudgetRevision {
@@ -1356,28 +1374,47 @@ mod tests {
             revision: 3,
             status: BudgetState::Review,
             responsible_id: format!("{:032x}", 1_u8).parse().unwrap(),
-            variations: vec![BudgetVariation {
-                id: "v1".into(),
-                work_id: format!("{:032x}", 2_u8).parse().unwrap(),
-                scope: "Obra fictícia".into(),
-            }],
+            variations: vec![
+                BudgetVariation {
+                    id: "v1".into(),
+                    work_id: format!("{:032x}", 2_u8).parse().unwrap(),
+                    scope: "Obra fictícia A".into(),
+                },
+                BudgetVariation {
+                    id: "v2".into(),
+                    work_id: format!("{:032x}", 3_u8).parse().unwrap(),
+                    scope: "Obra fictícia B".into(),
+                },
+            ],
             lines: (0..10_000)
                 .map(|i| BudgetLine {
                     id: format!("item-{i}"),
-                    variation_id: "v1".into(),
-                    group: "Pavimento".into(),
-                    stage: "Revestimento".into(),
+                    variation_id: if i % 2 == 0 { "v1" } else { "v2" }.into(),
+                    group: if i % 4 < 2 { "Pavimento" } else { "Cobertura" }.into(),
+                    stage: if i % 4 < 2 { "Revestimento" } else { "Estrutura" }.into(),
                     substage: "Preparação".into(),
                     code: format!("{i:05}"),
                     description: "Descrição técnica".into(),
-                    unit: MeasureUnit::SquareMetre,
+                    unit: if i % 2 == 0 {
+                        MeasureUnit::SquareMetre
+                    } else {
+                        MeasureUnit::CubicMetre
+                    },
                     quantity: "1234.56".parse().unwrap(),
                     price: "78.90".parse().unwrap(),
-                    catalog_id: Some("ref-2021".into()),
-                    catalog_edition: Some(3),
+                    catalog_id: (i % 2 == 0).then(|| "ref-2021".into()),
+                    catalog_edition: (i % 2 == 0).then_some(3),
                 })
                 .collect(),
-            schedule: None,
+            schedule: Some(
+                BudgetSchedule::linear(
+                    "2026-11-01".parse().unwrap(),
+                    90,
+                    PeriodBasis::Fixed30Days,
+                    3,
+                )
+                .unwrap(),
+            ),
         };
         let csv = crate::budget_csv::export_csv(&original, NumberLocale::PtBr).unwrap();
         let package = export_from_csv(&csv, NumberLocale::PtBr).unwrap();
@@ -1408,6 +1445,24 @@ mod tests {
             csv
         );
         assert_eq!(imported.lines[0].code, "00000");
+        assert_eq!(imported, original);
+        assert_eq!(imported.summarize().unwrap(), original.summarize().unwrap());
+        assert_eq!(imported.summarize().unwrap().groups.len(), 4);
+
+        // A célula vazia explícita não vira zero: a última quantidade
+        // continua obrigatória, mesmo após 9.999 serviços válidos.
+        let last_quantity = r#"<c r="P10005" t="n"> <v>1.23456E+3</v> </c>"#;
+        assert!(sheet.contains(last_quantity));
+        let invalid = sheet.replace(last_quantity, r#"<c r="P10005" t="n"/>"#);
+        let invalid = stored_zip(&[
+            (PART_NAMES[0], CONTENT_TYPES.as_bytes()),
+            (PART_NAMES[1], ROOT_RELS.as_bytes()),
+            (PART_NAMES[2], WORKBOOK.as_bytes()),
+            (PART_NAMES[3], WORKBOOK_RELS.as_bytes()),
+            (PART_NAMES[4], invalid.as_bytes()),
+        ]);
+        let error = preview_import(&invalid).unwrap_err();
+        assert_eq!((error.row, error.column), (10_005, 16));
 
         let streamed = stream_last_entry(recompress_for_test(&bytes), true);
         let (imported, locale) = preview_import_with_locale(&streamed).unwrap();
