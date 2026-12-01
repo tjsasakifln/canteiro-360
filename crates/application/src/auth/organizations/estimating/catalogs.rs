@@ -382,7 +382,9 @@ impl AuthService {
             items_total: edition.items.len(),
             sample: edition.items.values().take(20).cloned().collect(),
             previous_edition,
-            previous_competence: previous_source.as_ref().map(|source| source.competence.clone()),
+            previous_competence: previous_source
+                .as_ref()
+                .map(|source| source.competence.clone()),
             previous_source,
             page,
             pages,
