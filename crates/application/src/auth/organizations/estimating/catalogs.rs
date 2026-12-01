@@ -491,7 +491,7 @@ mod import_diagnostics_tests {
 
     #[tokio::test]
     async fn catalog_import_reports_physical_row_and_column_without_publication() {
-        let command = CatalogCsvImportCommand {
+        let mut command = CatalogCsvImportCommand {
             context: ReliabilityScope {
                 organization_id: Uuid::nil().to_string(),
                 context_version: 1,
@@ -524,7 +524,6 @@ mod import_diagnostics_tests {
 
         // Exercita a mesma fila da prévia e da publicação com um lote completo.
         use std::fmt::Write;
-        let mut command = command;
         command.csv = format!(
             "{}\ncodigo;descricao;categoria;unidade;preco\n",
             canteiro_domain::catalog_csv::FORMAT_VERSION
@@ -532,8 +531,7 @@ mod import_diagnostics_tests {
         for index in 1..=10_000 {
             writeln!(&mut command.csv, "I{index};Serviço;service;m;1,25").unwrap();
         }
-        let ((mut command, edition), permits) =
-            queued_catalog_import(command).await.unwrap();
+        let ((mut command, edition), permits) = queued_catalog_import(command).await.unwrap();
         assert_eq!(edition.items.len(), 10_000);
         assert!(edition.items.contains_key("I10000"));
         drop(permits);
