@@ -520,12 +520,22 @@ fn parse_mail_receipt(receipt: &[u8]) -> Option<String> {
     #[derive(serde::Deserialize)]
     struct Receipt {
         id: String,
+        #[serde(flatten)]
+        extra: std::collections::BTreeMap<String, serde_json::Value>,
     }
 
     if receipt.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
         return None;
     }
-    let Receipt { id } = serde_json::from_slice(receipt).ok()?;
+    let Receipt { id, extra } = serde_json::from_slice(receipt).ok()?;
+    // Um intermediário pode devolver HTTP 200 mesmo com o envelope de erro
+    // do provedor. Não aceitar um identificador acompanhado desses campos.
+    if ["error", "errors", "statusCode", "name", "message"]
+        .iter()
+        .any(|key| extra.contains_key(*key))
+    {
+        return None;
+    }
     (!id.is_empty() && id.len() <= 256 && id.bytes().all(|byte| byte.is_ascii_graphic()))
         .then_some(id)
 }
@@ -590,6 +600,10 @@ mod tests {
             r#"{"id":"a\u0000b"}"#,
             r#"{"id":"a\u007fb"}"#,
             r#"{"id":"a"} {}"#,
+            r#"{"id":"valid-receipt","error":"temporary"}"#,
+            r#"{"id":"valid-receipt","errors":["rejected"]}"#,
+            r#"{"id":"valid-receipt","statusCode":429,"name":"rate_limit_exceeded"}"#,
+            r#"{"id":"valid-receipt","message":"rejected"}"#,
         ] {
             assert!(parse_mail_receipt(body.as_bytes()).is_none(), "{body}");
         }
@@ -674,6 +688,16 @@ mod tests {
                                 StatusCode::ACCEPTED
                             };
                             return (status, Json(serde_json::json!({"id":"delivery-fixture"})))
+                                .into_response();
+                        }
+                        if seen.len() == 19 || seen.len() == 20 {
+                            return (
+                                StatusCode::OK,
+                                Json(serde_json::json!({
+                                    "id":"delivery-fixture", "statusCode":429,
+                                    "name":"rate_limit_exceeded"
+                                })),
+                            )
                                 .into_response();
                         }
                         if seen.len() == 14 {
@@ -850,10 +874,20 @@ mod tests {
             transport.send(&message).await.as_deref(),
             Some("delivery-fixture")
         );
+        // HTTP 200 com envelope de erro não comprova aceitação, mesmo com ID.
+        for lease in ["seventeenth", "eighteenth"] {
+            message.id = format!("invitation-uuid:{lease}-lease");
+            assert!(transport.send(&message).await.is_none());
+        }
+        message.id = "invitation-uuid:nineteenth-lease".into();
+        assert_eq!(
+            transport.send(&message).await.as_deref(),
+            Some("delivery-fixture")
+        );
         message.kind = "unknown".into();
         assert!(transport.send(&message).await.is_none());
         let seen = observed.lock().await;
-        assert_eq!(seen.len(), 18);
+        assert_eq!(seen.len(), 21);
         for (headers, body) in &seen[8..] {
             assert_eq!(headers["idempotency-key"], "invitation-uuid");
             assert_eq!(body, &seen[2].1);
