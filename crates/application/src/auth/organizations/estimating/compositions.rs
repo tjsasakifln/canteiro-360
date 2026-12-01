@@ -7,6 +7,7 @@ async fn calculating_book(
     tenant: Uuid,
     scope: Uuid,
     candidate: &Composition,
+    check_dependents: bool,
 ) -> Result<(CompositionBook, CatalogLibrary, Vec<(String, u32)>), AuthError> {
     let mut book = CompositionBook::default();
     let rows = tx.composition_graph(tenant, scope).await?;
@@ -19,12 +20,25 @@ async fn calculating_book(
     }
     book.insert(candidate.clone())
         .map_err(|_| invalid("Confira as linhas e incidências da composição."))?;
-    let items = book
+    let mut items = book
         .catalog_item_dependencies(&candidate.code)
         .map_err(|error| match error {
             CompositionError::Cycle(path) => invalid(format!("Composição circular: {path}.")),
             _ => invalid("Composição vinculada inexistente ou incompatível."),
         })?;
+    // Persist only the candidate's transitive bindings, not those of
+    // unrelated branches of formulas that happen to depend on it.
+    let bindings = items
+        .iter()
+        .map(|(catalog, edition, _)| (catalog.clone(), *edition))
+        .collect::<std::collections::BTreeSet<_>>();
+    if check_dependents {
+        for dependent in book.formula_dependents(&candidate.code) {
+            items.extend(book.catalog_item_dependencies(&dependent).map_err(|_| {
+                invalid("Confira as referências das composições dependentes.")
+            })?);
+        }
+    }
     let mut sources = BTreeMap::<(String, u32), Vec<String>>::new();
     for (catalog, edition, code) in items {
         sources.entry((catalog, edition)).or_default().push(code);
@@ -74,7 +88,7 @@ async fn calculating_book(
     book.validate_dependents_of(&candidate.code).map_err(|_| {
         invalid("A unidade informada é incompatível com composições vinculadas existentes.")
     })?;
-    Ok((book, catalogs, sources.into_keys().collect()))
+    Ok((book, catalogs, bindings.into_iter().collect()))
 }
 impl AuthService {
     /// Identifica o conteúdo calculado, inclusive preços de composições vinculadas
@@ -131,7 +145,7 @@ impl AuthService {
             .ok_or_else(|| invalid("Composição não encontrada no orçamento."))?;
         let record = composition_view(row)?;
         let (book, catalogs, _) =
-            match calculating_book(&mut tx, a.tenant, scope, &record.composition).await {
+            match calculating_book(&mut tx, a.tenant, scope, &record.composition, false).await {
                 Ok(result) => result,
                 Err(error) => {
                     self.record_revalidate(&mut tx, token, &a, scope, AccessAction::View)
@@ -165,8 +179,9 @@ impl AuthService {
         require_budget(&a, scope, AccessAction::View, tx.now().await?)?;
         // A prévia usa o mesmo grafo estável das revisões e da memória salva.
         tx.composition_lock_scope(a.tenant, scope).await?;
-        let (book, catalogs, _) = match calculating_book(&mut tx, a.tenant, scope, &candidate).await
-        {
+        let (book, catalogs, _) =
+            match calculating_book(&mut tx, a.tenant, scope, &candidate, true).await
+            {
             Ok(result) => result,
             Err(error) => {
                 self.record_revalidate(&mut tx, token, &a, scope, AccessAction::View)
@@ -181,6 +196,8 @@ impl AuthService {
             .map_err(|_| {
                 invalid("O custo direto excede o limite de uma conversão ou parcela já vinculada.")
             })?;
+        book.validate_affected_costs(&candidate.code, &catalogs)
+            .map_err(|_| invalid("A revisão inviabiliza o cálculo de uma composição dependente."))?;
         self.record_revalidate(&mut tx, token, &a, scope, AccessAction::View)
             .await?;
         tx.commit().await?;
@@ -234,7 +251,7 @@ impl AuthService {
             composition_payload(&row.code, &row.payload)?;
         }
         let (book, catalogs, bindings) =
-            match calculating_book(&mut tx, a.tenant, scope, &input.composition).await {
+            match calculating_book(&mut tx, a.tenant, scope, &input.composition, true).await {
                 Ok(result) => result,
                 Err(error) => {
                     self.record_revalidate(&mut tx, token, &a, scope, AccessAction::EditBudget)
@@ -251,6 +268,8 @@ impl AuthService {
             .map_err(|_| {
                 invalid("O custo direto excede o limite de uma conversão ou parcela já vinculada.")
             })?;
+        book.validate_affected_costs(&input.composition.code, &catalogs)
+            .map_err(|_| invalid("A revisão inviabiliza o cálculo de uma composição dependente."))?;
         let payload =
             serde_json::to_string(&input.composition).map_err(|_| AuthError::unavailable())?;
         let saved = tx
