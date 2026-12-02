@@ -1445,6 +1445,23 @@ async fn historical_catalog_reference_is_not_limited_to_recent_headers() {
     );
     denied.commit().await.unwrap();
 
+    // A fonte de uma nova edição não substitui o título do catálogo.
+    let short_source = crate::catalogs::NewCatalogEdition {
+        edition: 2,
+        source_title: "Á",
+        ..header
+    };
+    let mut publish = AuthStore::new(database.clone()).begin().await.unwrap();
+    publish.org_set_actor(actor).await.unwrap();
+    publish.org_set_tenant(tenant).await.unwrap();
+    assert!(
+        publish
+            .catalog_publish(&short_source, &items[..1])
+            .await
+            .unwrap()
+    );
+    publish.commit().await.unwrap();
+
     let mut inspect = AuthStore::new(database.clone()).begin().await.unwrap();
     inspect.org_set_actor(actor).await.unwrap();
     inspect.org_set_tenant(tenant).await.unwrap();
@@ -1456,6 +1473,18 @@ async fn historical_catalog_reference_is_not_limited_to_recent_headers() {
     assert_eq!(lines[0].code, "I00000");
     assert_eq!(lines[9_999].code, "I09999");
     assert_eq!(lines[9_999].price, "1234.560000");
+    let original = inspect
+        .catalog_header(tenant, scope, header.catalog_id, 1)
+        .await
+        .unwrap()
+        .unwrap();
+    let next = inspect
+        .catalog_header(tenant, scope, header.catalog_id, 2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(original.source_title, "Tabela volumosa");
+    assert_eq!(next.source_title, "Á");
 
     let requested = vec![codes[9_999].clone(), codes[9_999].clone(), "ausente".into()];
     let selected = inspect
