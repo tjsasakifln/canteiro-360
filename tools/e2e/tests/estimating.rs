@@ -1665,9 +1665,25 @@ return {batch:f.elements.batch_id.value,hasFile:!!f.elements.csv,scroll:document
     );
     // Even the exact client-side snapshot cannot consume a staged batch key.
     // Only the dedicated confirmation command may create the import receipt.
+    let preview = h
+        .auth
+        .estimating_budget_import_preview(
+            &editor.session,
+            canteiro_contracts::estimating::BudgetImportPreviewCommand {
+                context: context.clone(),
+                scope_id: budget.clone(),
+                locale: NumberLocale::PtBr,
+                csv: csv.clone(),
+            },
+        )
+        .await?;
+    assert_eq!(
+        preview.batch_id.as_deref(),
+        Some(command.operation_key.as_str())
+    );
     let mut forged = command.clone();
     forged.change = BudgetChange::Save {
-        snapshot: canteiro_domain::budget_csv::preview_import(&csv, NumberLocale::PtBr)?,
+        snapshot: preview.snapshot,
     };
     let rejected = h
         .auth
