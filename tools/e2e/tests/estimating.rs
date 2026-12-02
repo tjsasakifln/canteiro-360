@@ -1158,6 +1158,25 @@ source:document.body.innerText.includes('Competência: 2021-11')&&document.body.
                     .join(format!("composition-conversion-{width}.png")),
             )
             .await?;
+        browser
+            .tab_to(".composition-source-navigation button")
+            .await?;
+        browser.key(ENTER).await?;
+        browser
+            .wait(
+                "return location.pathname === '/orcamentos/catalogos/consultar' && document.querySelector('h1')?.textContent.includes('historico-e2e');",
+                Duration::from_secs(5),
+            )
+            .await?;
+        let origin = browser
+            .execute(
+                "return {edition:new URLSearchParams(location.search).get('edition'),scope:new URLSearchParams(location.search).get('scope_id'),text:document.body.innerText,scroll:document.documentElement.scrollWidth};",
+            )
+            .await?;
+        assert_eq!(origin["edition"], "1");
+        assert_eq!(origin["scope"], budget);
+        assert!(origin["text"].as_str().unwrap_or_default().contains("HIST-01"));
+        assert!(origin["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
     }
 
     // O ciclo precisa chegar ao usuário e não pode alterar a revisão persistida.
