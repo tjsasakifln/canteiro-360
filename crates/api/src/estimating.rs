@@ -1725,9 +1725,12 @@ async fn budget_save_line_form(
         {
             return bad_input();
         }
-        snapshot.revision = revision;
-        snapshot.status = BudgetState::Draft;
-        BudgetChange::Save { snapshot }
+        BudgetChange::EditLineClassification {
+            line_id: item_id,
+            group: field(&data, "group").to_owned(),
+            stage: field(&data, "stage").to_owned(),
+            substage: field(&data, "substage").to_owned(),
+        }
     } else {
         let quantity = match field(&data, "quantity").parse::<canteiro_domain::decimal::Quantity>()
         {

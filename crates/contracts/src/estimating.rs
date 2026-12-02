@@ -151,6 +151,13 @@ pub enum BudgetChange {
         quantity: canteiro_domain::decimal::Quantity,
         price: canteiro_domain::decimal::UnitPrice,
     },
+    /// Reclassifica somente grupo, etapa e subetapa do serviço vigente.
+    EditLineClassification {
+        line_id: String,
+        group: String,
+        stage: String,
+        substage: String,
+    },
     /// Copia o serviço existente sem aceitar preço ou referência fornecidos pelo cliente.
     CopyLine {
         source_id: String,

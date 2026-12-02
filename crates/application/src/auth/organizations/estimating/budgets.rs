@@ -384,6 +384,7 @@ impl AuthService {
                 next
             }
             BudgetChange::EditLineValues { .. }
+            | BudgetChange::EditLineClassification { .. }
             | BudgetChange::CopyLine { .. }
             | BudgetChange::MoveLine { .. }
             | BudgetChange::RescheduleLinear { .. } => {
@@ -421,6 +422,12 @@ impl AuthService {
                         quantity,
                         price,
                     } => next.edit_line_values(line_id, *quantity, *price),
+                    BudgetChange::EditLineClassification {
+                        line_id,
+                        group,
+                        stage,
+                        substage,
+                    } => next.edit_line_classification(line_id, group, stage, substage),
                     BudgetChange::CopyLine {
                         source_id,
                         new_id,
@@ -1016,6 +1023,45 @@ mod budget_transfer_contract_tests {
         let mut missing = edit;
         missing.as_object_mut().unwrap().remove("quantity");
         assert!(serde_json::from_value::<BudgetChange>(missing).is_err());
+    }
+
+    #[test]
+    fn classification_command_accepts_only_classification_fields() {
+        let edit = serde_json::json!({
+            "action": "edit_line_classification",
+            "line_id": "existing",
+            "group": "Fundacoes",
+            "stage": "Estacas",
+            "substage": "Perfuracao"
+        });
+        assert!(matches!(
+            serde_json::from_value::<BudgetChange>(edit.clone()).unwrap(),
+            BudgetChange::EditLineClassification {
+                line_id,
+                group,
+                stage,
+                substage,
+            } if line_id == "existing" && group == "Fundacoes"
+                && stage == "Estacas" && substage == "Perfuracao"
+        ));
+        for extra in [
+            "snapshot",
+            "quantity",
+            "price",
+            "variation_id",
+            "catalog_id",
+            "catalog_edition",
+            "unit",
+        ] {
+            let mut forged = edit.clone();
+            forged[extra] = serde_json::json!("forged");
+            assert!(serde_json::from_value::<BudgetChange>(forged).is_err());
+        }
+        for required in ["line_id", "group", "stage", "substage"] {
+            let mut missing = edit.clone();
+            missing.as_object_mut().unwrap().remove(required);
+            assert!(serde_json::from_value::<BudgetChange>(missing).is_err());
+        }
     }
 
     #[test]
