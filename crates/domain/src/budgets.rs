@@ -962,9 +962,12 @@ mod tests {
         assert_eq!(draft, expected);
         let summary = draft.summarize().unwrap();
         assert_eq!(summary.total, original.summarize().unwrap().total);
-        assert!(summary.groups.iter().any(|group| {
-            group.variation_id == "v-01" && group.group == "Infraestrutura"
-        }));
+        assert!(
+            summary
+                .groups
+                .iter()
+                .any(|group| { group.variation_id == "v-01" && group.group == "Infraestrutura" })
+        );
         for (id, group, stage, substage) in [
             ("l-1", "", "Estacas", "Perfuração"),
             ("l-1", "Infraestrutura", "=1+1", "Perfuração"),
