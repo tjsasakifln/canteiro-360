@@ -371,7 +371,13 @@ fn accumulate_service(
     let accumulated = total
         .checked_add(amount.value())
         .and_then(Money::new)
-        .map_err(|_| err(row_number, 17, "Total acumulado do orçamento fora da escala admitida."))?;
+        .map_err(|_| {
+            err(
+                row_number,
+                17,
+                "Total acumulado do orçamento fora da escala admitida.",
+            )
+        })?;
     Ok(accumulated.value())
 }
 
