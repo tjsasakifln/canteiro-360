@@ -1608,6 +1608,10 @@ pub fn budget_line_editor(ctx: EstimatingContext, record: BudgetRecord, item_id:
     let historical = line.catalog_id.as_ref().zip(line.catalog_edition).map(|(id, edition)| {
         format!("Preço fixado pela fonte histórica {id}, edição {edition}. Edite apenas a quantidade.")
     });
+    let classification_context = context.clone();
+    let classification_scope = record.scope_id.clone();
+    let classification_item = line.id.clone();
+    let classification_csrf = ctx.csrf.clone();
     let copy_context = context.clone();
     let copy_scope = record.scope_id.clone();
     let copy_item = line.id.clone();
@@ -1680,6 +1684,36 @@ pub fn budget_line_editor(ctx: EstimatingContext, record: BudgetRecord, item_id:
                         <input type="text" name="reason" maxlength="240" required=true/>
                     </label>
                     <button type="submit" class="primary-button">"Salvar nova revisão do serviço"</button>
+                </form>
+            </section>
+            <section class="foundation-card">
+                <h2>"Grupo, etapa e subetapa"</h2>
+                <p>"Reclassifique o serviço dentro da mesma variação. O preço, a fonte histórica e o cronograma permanecem inalterados."</p>
+                <form action="/orcamentos/servicos/salvar" method="post" class="record-form">
+                    <input type="hidden" name="operation" value="classify"/>
+                    <input type="hidden" name="organization_id" value=classification_context.organization_id/>
+                    <input type="hidden" name="context_version" value=classification_context.context_version.to_string()/>
+                    <input type="hidden" name="scope_id" value=classification_scope/>
+                    <input type="hidden" name="expected_version" value=record.version.to_string()/>
+                    <input type="hidden" name="item_id" value=classification_item/>
+                    <input type="hidden" name="csrf" value=classification_csrf/>
+                    <label class="record-field">
+                        <span>"Grupo de serviço"</span>
+                        <input type="text" name="group" value=line.group maxlength="160" required=true/>
+                    </label>
+                    <label class="record-field">
+                        <span>"Etapa"</span>
+                        <input type="text" name="stage" value=line.stage maxlength="160" required=true/>
+                    </label>
+                    <label class="record-field">
+                        <span>"Subetapa"</span>
+                        <input type="text" name="substage" value=line.substage maxlength="160" required=true/>
+                    </label>
+                    <label class="record-field">
+                        <span>"Justificativa da reclassificação"</span>
+                        <input type="text" name="reason" maxlength="240" required=true/>
+                    </label>
+                    <button type="submit" class="secondary-button">"Salvar classificação e registrar revisão"</button>
                 </form>
             </section>
             <section class="foundation-card">
