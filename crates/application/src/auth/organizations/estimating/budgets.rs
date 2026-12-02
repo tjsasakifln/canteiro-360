@@ -257,12 +257,16 @@ impl AuthService {
         let (mut tx, access) = self.record_access(token, Some(&input.context)).await?;
         let a = access.ok_or_else(record_denied)?;
         require_budget(&a, scope, action, tx.now().await?)?;
-        if importing
-            && !tx
-                .budget_import_exists(a.tenant, scope, a.actor.id, a.actor.session, key)
-                .await?
-        {
+        let has_batch = tx
+            .budget_import_exists(a.tenant, scope, a.actor.id, a.actor.session, key)
+            .await?;
+        if importing && !has_batch {
             return Err(record_denied());
+        }
+        if !importing && has_batch {
+            return Err(invalid(
+                "A chave do lote exige o comando de confirmação da prévia persistida.",
+            ));
         }
         if let Some(saved) = tx.budget_operation(a.tenant, key).await? {
             if saved.actor_id != a.actor.id
@@ -536,12 +540,7 @@ impl AuthService {
             .ok_or_else(record_conflict)?;
         // O recibo de importação só se confirma junto com a revisão efetiva.
         // Caso a transação falhe depois, ambos permanecem não aplicados.
-        let confirms_batch = importing
-            || (matches!(&input.change, BudgetChange::Save { .. })
-                && tx
-                    .budget_import_exists(a.tenant, scope, a.actor.id, a.actor.session, key)
-                    .await?);
-        if confirms_batch
+        if importing
             && !tx
                 .budget_import_mark_applied(a.tenant, scope, a.actor.id, a.actor.session, key, key)
                 .await?
