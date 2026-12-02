@@ -710,6 +710,17 @@ mod tests {
                             )
                                 .into_response();
                         }
+                        if seen.len() == 22 || seen.len() == 23 {
+                            return (
+                                StatusCode::OK,
+                                [(
+                                    header::CONTENT_TYPE,
+                                    "application/json; charset=utf-8, text/html",
+                                )],
+                                r#"{"id":"delivery-fixture"}"#,
+                            )
+                                .into_response();
+                        }
                         if seen.len() == 14 {
                             return (
                                 StatusCode::OK,
@@ -894,10 +905,20 @@ mod tests {
             transport.send(&message).await.as_deref(),
             Some("delivery-fixture")
         );
+        // Cabeçalhos combinados por um intermediário não confirmam entrega.
+        for lease in ["twentieth", "twenty-first"] {
+            message.id = format!("invitation-uuid:{lease}-lease");
+            assert!(transport.send(&message).await.is_none());
+        }
+        message.id = "invitation-uuid:twenty-second-lease".into();
+        assert_eq!(
+            transport.send(&message).await.as_deref(),
+            Some("delivery-fixture")
+        );
         message.kind = "unknown".into();
         assert!(transport.send(&message).await.is_none());
         let seen = observed.lock().await;
-        assert_eq!(seen.len(), 21);
+        assert_eq!(seen.len(), 24);
         for (headers, body) in &seen[8..] {
             assert_eq!(headers["idempotency-key"], "invitation-uuid");
             assert_eq!(body, &seen[2].1);
