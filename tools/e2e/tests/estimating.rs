@@ -2030,6 +2030,25 @@ return f.elements.expected_version.value;"#,
             serde_json::to_string(group)?
         );
         assert_eq!(browser.execute(&script).await?, version.to_string());
+        let rejected = browser
+            .execute(
+                r#"const form=document.querySelector("input[value=classify]").form;
+const stale=new URLSearchParams(new FormData(form));
+stale.set("expected_version",String(Number(stale.get("expected_version"))-1));
+const invalid=new URLSearchParams(new FormData(form));
+invalid.set("csrf","invalid");
+const post=body=>fetch(form.action,{method:"POST",body}).then(r=>r.status);
+return post(stale).then(async conflict=>({conflict,csrf:await post(invalid)}));"#,
+            )
+            .await?;
+        assert_eq!(rejected, json!({"conflict":409,"csrf":403}));
+        let before_classification = h.auth.estimating_context(&editor.session).await?;
+        let before = before_classification
+            .budgets
+            .iter()
+            .find(|record| record.scope_id == budget)
+            .ok_or("Missing budget after rejected classifications")?;
+        assert_eq!(before.version, version);
         assert!(
             browser
                 .execute("return document.documentElement.scrollWidth;")
