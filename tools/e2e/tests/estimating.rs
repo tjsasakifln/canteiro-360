@@ -1663,6 +1663,22 @@ return {batch:f.elements.batch_id.value,hasFile:!!f.elements.csv,scroll:document
             .await
             .is_err()
     );
+    // Even the exact client-side snapshot cannot consume a staged batch key.
+    // Only the dedicated confirmation command may create the import receipt.
+    let mut forged = command.clone();
+    forged.change = BudgetChange::Save {
+        snapshot: canteiro_domain::budget_csv::preview_import(&csv, NumberLocale::PtBr)?,
+    };
+    let rejected = h
+        .auth
+        .estimating_budget_execute(&editor.session, forged)
+        .await
+        .expect_err("A staged batch key must not authorize a client snapshot");
+    assert!(
+        rejected
+            .message()
+            .contains("A chave do lote exige o comando de confirmação")
+    );
     let saved = h
         .auth
         .estimating_budget_execute(&editor.session, command.clone())
