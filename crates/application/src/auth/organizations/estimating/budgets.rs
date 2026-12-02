@@ -150,7 +150,20 @@ impl AuthService {
         token: &str,
         input: BudgetLeaseCommand,
     ) -> Result<BudgetLeaseReply, AuthError> {
-        self.estimating_budget_lease_inner(token, input, None).await
+        self.estimating_budget_lease_inner(token, input, None, None)
+            .await
+    }
+
+    /// Reserve the exact next revision reviewed by an edit form, never a
+    /// newer revision that would leave an unused lease after a conflict.
+    pub async fn estimating_budget_lease_for_revision(
+        &self,
+        token: &str,
+        input: BudgetLeaseCommand,
+        revision: u32,
+    ) -> Result<BudgetLeaseReply, AuthError> {
+        self.estimating_budget_lease_inner(token, input, Some(revision), None)
+            .await
     }
 
     /// Reserve only after checking that the staged import belongs to this session
@@ -163,7 +176,7 @@ impl AuthService {
         expected_version: Option<i64>,
     ) -> Result<BudgetLeaseReply, AuthError> {
         let batch = operation_id(batch_id)?;
-        self.estimating_budget_lease_inner(token, input, Some((batch, expected_version)))
+        self.estimating_budget_lease_inner(token, input, None, Some((batch, expected_version)))
             .await
     }
 
@@ -171,6 +184,7 @@ impl AuthService {
         &self,
         token: &str,
         input: BudgetLeaseCommand,
+        expected_revision: Option<u32>,
         import: Option<(Uuid, Option<i64>)>,
     ) -> Result<BudgetLeaseReply, AuthError> {
         self.limit("estimating-budget-lease", token, 30, 60).await?;
@@ -201,6 +215,9 @@ impl AuthService {
         let next = current.as_ref().map_or(1, |r| r.version.saturating_add(1));
         let revision = u32::try_from(next)
             .map_err(|_| invalid("O limite de revisões deste orçamento foi alcançado."))?;
+        if expected_revision.is_some_and(|expected| expected != revision) {
+            return Err(record_conflict());
+        }
         let expires=tx.budget_acquire_lease(
             a.tenant,scope,a.actor.id,a.actor.session,key,next
         ).await?.ok_or_else(||AuthError::new(
