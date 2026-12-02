@@ -1577,7 +1577,9 @@ pub fn composition_memory_snapshot_page(
                     {(offset >= incidence_count).then(||view!{<p>"Nenhuma incidência declarada nesta página."</p>})}
                     {inactive_incidences}
                 })}
-                <p>"Valores unitários são arredondados para exibição após cálculo decimal exato."</p>
+                <p>"Valores unitários são arredondados para exibição após cálculo decimal exato.
+                    O custo direto é arredondado após a soma exata dos insumos e incidências;
+                    a soma das parcelas exibidas pode diferir na última casa decimal."</p>
                 {(!informed).then(||view!{
                     <p>"Composições vinculadas entram pelo custo direto, sem seu BDI ou desconto,
                         e aparecem na categoria de serviços. O preço final aplica apenas o BDI
