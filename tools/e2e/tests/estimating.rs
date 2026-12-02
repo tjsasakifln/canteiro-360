@@ -722,6 +722,56 @@ return form.checkValidity();"#,
             .full_screenshot(&h.evidence.join(format!("catalog-preview-{width}.png")))
             .await?;
 
+        // With the same source and unit, only genuinely equivalent descriptions
+        // may show a price difference. The preview must still publish nothing.
+        browser
+            .navigate(&format!("{}/orcamentos", h.app_url))
+            .await?;
+        assert_eq!(browser.execute(&fill).await?, true);
+        assert_eq!(
+            browser
+                .execute(
+                    r#"const form=document.querySelector("form[action='/orcamentos/catalogos/conferir']");
+const values={source_organization:'Fonte de ensaio revisada',source_locality:'SC',
+source_tax_regime:'regular',csv:'CANTEIRO-CUSTOS-CSV-1\ncodigo;descricao;categoria;unidade;preco\n'+
+Array.from({length:31},(_,i)=>'HIST-'+String(i+1).padStart(2,'0')+
+';'+(i===0?'Especificacao revisada':'Servico de ensaio')+
+';service;'+(i===30?'kg':'m')+';'+(i<2?'3,00':'2,00')).join('\n')};
+for(const [name,value] of Object.entries(values)) form.elements.namedItem(name).value=value;
+return form.checkValidity();"#,
+                )
+                .await?,
+            true
+        );
+        browser
+            .tab_to("form[action='/orcamentos/catalogos/conferir'] button[type='submit']")
+            .await?;
+        browser.key(ENTER).await?;
+        browser
+            .wait(
+                "return Array.from(document.querySelectorAll('h4')).some(h=>h.textContent.trim()==='Alterado: HIST-01');",
+                Duration::from_secs(5),
+            )
+            .await?;
+        let compatibility = browser
+            .execute(
+                r#"const articles=Array.from(document.querySelectorAll('article.record-summary'));
+const row=code=>articles.find(a=>a.querySelector('h4')?.textContent.trim()==='Alterado: '+code)?.innerText||'';
+const changed=row('HIST-01'), equivalent=row('HIST-02');
+return {changed:changed.includes('Descrição alterada:')&&!changed.includes('Variação do preço unitário'),
+equivalent:equivalent.includes('Variação do preço unitário (depois menos antes)')&&!equivalent.includes('Descrição alterada:'),
+pending:document.body.innerText.includes('Nenhuma linha foi publicada'),
+scroll:document.documentElement.scrollWidth};"#,
+            )
+            .await?;
+        assert_eq!(compatibility["changed"], true);
+        assert_eq!(compatibility["equivalent"], true);
+        assert_eq!(compatibility["pending"], true);
+        assert!(compatibility["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
+        browser
+            .full_screenshot(&h.evidence.join(format!("catalog-compatibility-{width}.png")))
+            .await?;
+
         browser
             .navigate(&format!("{}/orcamentos", h.app_url))
             .await?;
