@@ -1342,6 +1342,22 @@ source:document.body.innerText.includes('Competência: 2021-11')&&document.body.
         .await?;
     assert_eq!(fresh.as_str().map(str::len), Some(43));
     assert_ne!(fresh.as_str(), Some(fingerprint));
+    browser
+        .tab_to(".composition-source-navigation button")
+        .await?;
+    browser.key(ENTER).await?;
+    browser
+        .wait(
+            "return new URLSearchParams(location.search).get('code') === 'MEM-E2E' && document.querySelector('h1')?.textContent.includes('MEM-E2E');",
+            Duration::from_secs(5),
+        )
+        .await?;
+    assert_eq!(
+        browser
+            .execute("return document.body.innerText.includes('revisão 2') && document.body.innerText.includes('Custo unitário informado: R$ 13.500000');")
+            .await?,
+        true
+    );
 
     // Keep the same network and session, but let the real 120/60s context
     // quota renew between independent journeys. Do not reset its database bucket.
