@@ -782,14 +782,9 @@ scroll:document.documentElement.scrollWidth};"#,
             .estimating_catalog(&editor.session, &context, &budget, "historico-e2e", 2)
             .await?;
         assert_eq!(original.items.len(), 31);
-        assert_eq!(
-            original.get("HIST-01").unwrap().price.to_string(),
-            "2.000000"
-        );
-        assert_eq!(
-            original.get("HIST-01").unwrap().description,
-            "Servico de ensaio"
-        );
+        let item = original.get("HIST-01").unwrap();
+        assert_eq!(item.price.to_string(), "2.000000");
+        assert_eq!(item.description, "Servico de ensaio");
         assert!(
             h.auth
                 .estimating_catalog(&editor.session, &context, &budget, "historico-e2e", 3)
