@@ -1175,7 +1175,12 @@ source:document.body.innerText.includes('Competência: 2021-11')&&document.body.
             .await?;
         assert_eq!(origin["edition"], "1");
         assert_eq!(origin["scope"], budget);
-        assert!(origin["text"].as_str().unwrap_or_default().contains("HIST-01"));
+        assert!(
+            origin["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("HIST-01")
+        );
         assert!(origin["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
     }
 
