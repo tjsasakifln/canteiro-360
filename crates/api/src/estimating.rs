@@ -1756,13 +1756,14 @@ async fn budget_save_line_form(
     let lease_key = uuid::Uuid::new_v4().to_string();
     let lease = auth
         .service()
-        .estimating_budget_lease(
+        .estimating_budget_lease_for_revision(
             &token,
             BudgetLeaseCommand {
                 context: context.clone(),
                 scope_id: scope_id.clone(),
                 lease_key: lease_key.clone(),
             },
+            revision,
         )
         .await;
     match lease {
@@ -1876,13 +1877,14 @@ async fn budget_transfer_line_form(
     let lease_key = uuid::Uuid::new_v4().to_string();
     match auth
         .service()
-        .estimating_budget_lease(
+        .estimating_budget_lease_for_revision(
             &token,
             BudgetLeaseCommand {
                 context: context.clone(),
                 scope_id: scope_id.clone(),
                 lease_key: lease_key.clone(),
             },
+            revision,
         )
         .await
     {
@@ -2018,13 +2020,14 @@ async fn budget_save_schedule_form(
     let lease_key = uuid::Uuid::new_v4().to_string();
     match auth
         .service()
-        .estimating_budget_lease(
+        .estimating_budget_lease_for_revision(
             &token,
             BudgetLeaseCommand {
                 context: context.clone(),
                 scope_id: scope_id.clone(),
                 lease_key: lease_key.clone(),
             },
+            revision,
         )
         .await
     {
@@ -2675,13 +2678,15 @@ async fn publish_budget_csv_form(
     let lease_key = uuid::Uuid::new_v4().to_string();
     let lease = match auth
         .service()
-        .estimating_budget_lease(
+        .estimating_budget_import_lease(
             &token,
             BudgetLeaseCommand {
                 context: context.clone(),
                 scope_id: input.scope_id.clone(),
                 lease_key: lease_key.clone(),
             },
+            &confirmed_batch_id,
+            expected_version,
         )
         .await
     {
