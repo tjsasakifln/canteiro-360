@@ -129,6 +129,25 @@ async fn queued_catalog_import(
     .await
 }
 
+// A primeira publicação cria também o cabeçalho do catálogo, cujo título
+// precisa de dois caracteres no PostgreSQL. Edições seguintes mantêm o
+// título original e podem ter uma fonte de um único caractere.
+fn validate_catalog_identity(
+    existing: Option<Uuid>,
+    scope: Uuid,
+    source_title: &str,
+) -> Result<(), AuthError> {
+    if existing.is_some_and(|existing| existing != scope) {
+        return Err(record_conflict());
+    }
+    if existing.is_none() && source_title.chars().count() < 2 {
+        return Err(invalid(
+            "Informe um título de fonte com ao menos dois caracteres para o novo catálogo.",
+        ));
+    }
+    Ok(())
+}
+
 const PREVIEW_PAGE_SIZE: usize = 10;
 
 fn preview_window(count: usize, requested: usize) -> (usize, usize, usize) {
@@ -226,6 +245,11 @@ impl AuthService {
         {
             return Err(record_conflict());
         }
+        validate_catalog_identity(
+            tx.catalog_scope(a.tenant, &edition.catalog_id).await?,
+            scope,
+            &edition.source.title,
+        )?;
         let rows = edition
             .items
             .values()
@@ -339,13 +363,11 @@ impl AuthService {
         }
         // A prévia não pode oferecer a criação de uma edição que a
         // publicação recusaria por pertencer a outro escopo da empresa.
-        if tx
-            .catalog_scope(a.tenant, &edition.catalog_id)
-            .await?
-            .is_some_and(|existing| existing != scope)
-        {
-            return Err(record_conflict());
-        }
+        validate_catalog_identity(
+            tx.catalog_scope(a.tenant, &edition.catalog_id).await?,
+            scope,
+            &edition.source.title,
+        )?;
         let previous = tx
             .catalog_previous_header(a.tenant, scope, &edition.catalog_id, edition_number)
             .await?;
@@ -480,6 +502,18 @@ impl AuthService {
 #[cfg(test)]
 mod import_diagnostics_tests {
     use super::*;
+
+    #[test]
+    fn first_catalog_title_matches_database_constraint() {
+        let scope = Uuid::nil();
+        for title in ["A", "Á"] {
+            let error = validate_catalog_identity(None, scope, title).unwrap_err();
+            assert!(error.message().contains("dois caracteres"));
+            assert!(validate_catalog_identity(Some(scope), scope, title).is_ok());
+        }
+        assert!(validate_catalog_identity(None, scope, "ÁB").is_ok());
+        assert!(validate_catalog_identity(Some(Uuid::from_u128(1)), scope, "Fonte").is_err());
+    }
 
     #[test]
     fn preview_pages_cover_ten_thousand_differences() {
