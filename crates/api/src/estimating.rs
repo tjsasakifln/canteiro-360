@@ -1729,7 +1729,8 @@ async fn budget_save_line_form(
         snapshot.status = BudgetState::Draft;
         BudgetChange::Save { snapshot }
     } else {
-        let quantity = match field(&data, "quantity").parse::<canteiro_domain::decimal::Quantity>() {
+        let quantity = match field(&data, "quantity").parse::<canteiro_domain::decimal::Quantity>()
+        {
             Ok(value) => value,
             Err(_) => return bad_input(),
         };
@@ -1737,7 +1738,10 @@ async fn budget_save_line_form(
             Ok(value) => value,
             Err(_) => return bad_input(),
         };
-        if snapshot.edit_line_values(&item_id, quantity, price).is_err() {
+        if snapshot
+            .edit_line_values(&item_id, quantity, price)
+            .is_err()
+        {
             return bad_input();
         }
         BudgetChange::EditLineValues {
