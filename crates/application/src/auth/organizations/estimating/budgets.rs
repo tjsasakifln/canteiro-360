@@ -257,13 +257,14 @@ impl AuthService {
         let (mut tx, access) = self.record_access(token, Some(&input.context)).await?;
         let a = access.ok_or_else(record_denied)?;
         require_budget(&a, scope, action, tx.now().await?)?;
-        let has_batch = tx
-            .budget_import_exists(a.tenant, scope, a.actor.id, a.actor.session, key)
-            .await?;
-        if importing && !has_batch {
+        if importing
+            && !tx
+                .budget_import_exists(a.tenant, scope, a.actor.id, a.actor.session, key)
+                .await?
+        {
             return Err(record_denied());
         }
-        if !importing && has_batch {
+        if !importing && tx.budget_import_owned_key(a.tenant, a.actor.id, key).await? {
             return Err(invalid(
                 "A chave do lote exige o comando de confirmação da prévia persistida.",
             ));
