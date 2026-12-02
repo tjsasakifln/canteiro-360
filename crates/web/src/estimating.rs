@@ -2202,6 +2202,10 @@ fn catalog_price_change(item: &CatalogItemChange, source_changed: bool) -> Strin
         return "Bases diferentes: confira os preços informados sem presumir uma variação temporal."
             .into();
     }
+    if item.before.description != item.after.description {
+        return "Descrição alterada: confira se a especificação é equivalente antes de comparar os preços."
+            .into();
+    }
     match item
         .after
         .price
@@ -2687,6 +2691,10 @@ mod competence_tests {
             "Variação do preço unitário (depois menos antes): R$ -0.000001 por m²."
         );
         assert!(super::catalog_price_change(&item, true).starts_with("Bases diferentes:"));
+        item.after.description = "Serviço com especificação diferente".into();
+        assert!(super::catalog_price_change(&item, false).starts_with("Descrição alterada:"));
+        item.after.description = item.before.description.clone();
+        assert!(super::catalog_price_change(&item, false).contains("R$ -0.000001"));
         item.after.category = CostCategory::Material;
         assert!(super::catalog_price_change(&item, false).starts_with("Bases diferentes:"));
         item.after.unit = MeasureUnit::Kilogram;
