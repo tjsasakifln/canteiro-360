@@ -659,25 +659,35 @@ fn read_shared_strings_with_count(xml: &str) -> Result<(Vec<String>, Option<usiz
         .ok_or_else(invalid)?;
     let mut unique = None;
     let mut declared_count = None;
-    if let Some(tail) = rest.strip_prefix(" count=\"") {
-        let (count, tail) = tail.split_once('"').ok_or_else(invalid)?;
-        let count = count.parse::<usize>().map_err(|_| invalid())?;
-        if count > MAX_SHEET_ROWS * SHEET_COLUMNS {
+    // A ordem de atributos XML não altera o significado da tabela.
+    // Somente estes dois atributos são permitidos, uma vez cada.
+    loop {
+        let trimmed = xml_space(rest);
+        if let Some(tail) = trimmed.strip_prefix('>') {
+            rest = tail;
+            break;
+        }
+        if trimmed.len() == rest.len() {
             return Err(invalid());
         }
-        declared_count = Some(count);
-        rest = tail;
-    }
-    if let Some(tail) = rest.strip_prefix(" uniqueCount=\"") {
-        let (count, tail) = tail.split_once('"').ok_or_else(invalid)?;
-        let count = count.parse::<usize>().map_err(|_| invalid())?;
-        if count > MAX_SHARED_STRINGS {
+        let (tail, slot, maximum) = if let Some(tail) = trimmed.strip_prefix("count=\"") {
+            (tail, &mut declared_count, MAX_SHEET_ROWS * SHEET_COLUMNS)
+        } else if let Some(tail) = trimmed.strip_prefix("uniqueCount=\"") {
+            (tail, &mut unique, MAX_SHARED_STRINGS)
+        } else {
+            return Err(invalid());
+        };
+        let (raw, tail) = tail.split_once('"').ok_or_else(invalid)?;
+        if slot.is_some() || raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
             return Err(invalid());
         }
-        unique = Some(count);
+        let count = raw.parse::<usize>().map_err(|_| invalid())?;
+        if count > maximum {
+            return Err(invalid());
+        }
+        *slot = Some(count);
         rest = tail;
     }
-    rest = rest.strip_prefix('>').ok_or_else(invalid)?;
     let mut values = Vec::new();
     loop {
         rest = xml_space(rest);
@@ -1539,6 +1549,14 @@ mod tests {
         );
         let values = read_shared_strings(&xml).unwrap();
         assert_eq!(values, ["ITEM", "00001", ""]);
+        let reordered = xml.replace(
+            " count=\"3\" uniqueCount=\"3\"",
+            "\n uniqueCount=\"3\"\t count=\"3\"",
+        );
+        assert_eq!(
+            read_shared_strings_with_count(&reordered).unwrap(),
+            (values.clone(), Some(3))
+        );
         let pretty = format!(
             "{SHARED_START} uniqueCount=\"2\">\n  <si>\n    <t xml:space=\"preserve\">  A  </t>\n  </si>\n  <si>\n    <t/>\n  </si>\n</sst>"
         );
@@ -1558,6 +1576,11 @@ mod tests {
         for body in [
             r#" uniqueCount="2"><si><t>abc</t></si></sst>"#,
             r#" uniqueCount="250001"></sst>"#,
+            r#" count="0" count="0"></sst>"#,
+            r#" uniqueCount="0" uniqueCount="0"></sst>"#,
+            r#" count="0"uniqueCount="0"></sst>"#,
+            r#" count="+0"></sst>"#,
+            r#" count="0" unknown="0"></sst>"#,
             r#"><si><t>&external;</t></si></sst>"#,
             r#"><si><r><t>abc</t></r></si></sst>"#,
         ] {
