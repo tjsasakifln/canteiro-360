@@ -248,7 +248,11 @@ impl AuthTransaction {
         sqlx::query(
             "INSERT INTO canteiro.cost_catalogs
             (tenant_id,catalog_id,scope_id,title,created_by)
-            VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
+            SELECT $1,$2,$3,$4,$5
+            WHERE NOT EXISTS (
+                SELECT 1 FROM canteiro.cost_catalogs
+                WHERE tenant_id=$1 AND catalog_id=$2
+            ) ON CONFLICT DO NOTHING",
         )
         .bind(header.tenant)
         .bind(header.catalog_id)
