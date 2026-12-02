@@ -469,7 +469,7 @@ fn same_xml(actual: &[u8], expected: &str) -> bool {
     })
 }
 
-fn official_workbook(bytes: &[u8]) -> Result<(String, Vec<String>), CellError> {
+fn official_workbook(bytes: &[u8]) -> Result<(String, Vec<String>, Option<usize>), CellError> {
     let invalid = || error(1, 1, "Pacote XLSX fora do formato oficial seguro.");
     let mut parts = unpack_official(bytes).ok_or_else(invalid)?;
     let has_shared = parts.len() == 6;
@@ -490,19 +490,19 @@ fn official_workbook(bytes: &[u8]) -> Result<(String, Vec<String>), CellError> {
     {
         return Err(invalid());
     }
-    let shared = if has_shared {
+    let (shared, declared_count) = if has_shared {
         let xml = parts.pop().ok_or_else(invalid)?;
-        read_shared_strings(std::str::from_utf8(&xml).map_err(|_| invalid())?)?
+        read_shared_strings_with_count(std::str::from_utf8(&xml).map_err(|_| invalid())?)?
     } else {
-        Vec::new()
+        (Vec::new(), None)
     };
     let sheet = String::from_utf8(parts.pop().ok_or_else(invalid)?).map_err(|_| invalid())?;
-    Ok((sheet, shared))
+    Ok((sheet, shared, declared_count))
 }
 
 #[cfg(test)]
 fn official_sheet(bytes: &[u8]) -> Result<String, CellError> {
-    official_workbook(bytes).map(|(sheet, _)| sheet)
+    official_workbook(bytes).map(|(sheet, _, _)| sheet)
 }
 
 const SHEET_START: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#;
@@ -652,18 +652,20 @@ fn decode_text(raw: &str, row: usize, col: usize) -> Result<String, CellError> {
 const SHARED_START: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main""#;
 const MAX_SHARED_STRINGS: usize = 250_000;
 
-fn read_shared_strings(xml: &str) -> Result<Vec<String>, CellError> {
+fn read_shared_strings_with_count(xml: &str) -> Result<(Vec<String>, Option<usize>), CellError> {
     let invalid = || error(1, 1, "Tabela de textos XLSX fora do formato seguro.");
     let mut rest = xml_body(xml)
         .strip_prefix(xml_body(SHARED_START))
         .ok_or_else(invalid)?;
     let mut unique = None;
+    let mut declared_count = None;
     if let Some(tail) = rest.strip_prefix(" count=\"") {
         let (count, tail) = tail.split_once('"').ok_or_else(invalid)?;
         let count = count.parse::<usize>().map_err(|_| invalid())?;
         if count > MAX_SHEET_ROWS * SHEET_COLUMNS {
             return Err(invalid());
         }
+        declared_count = Some(count);
         rest = tail;
     }
     if let Some(tail) = rest.strip_prefix(" uniqueCount=\"") {
@@ -704,7 +706,12 @@ fn read_shared_strings(xml: &str) -> Result<Vec<String>, CellError> {
     if unique.is_some_and(|expected| expected != values.len()) {
         return Err(invalid());
     }
-    Ok(values)
+    Ok((values, declared_count))
+}
+
+#[cfg(test)]
+fn read_shared_strings(xml: &str) -> Result<Vec<String>, CellError> {
+    read_shared_strings_with_count(xml).map(|(values, _)| values)
 }
 
 // Native SpreadsheetML numbers use a dot regardless of the workbook locale.
@@ -803,11 +810,12 @@ fn cell_value(rest: &str) -> Option<(&str, &str)> {
     Some((raw, tail))
 }
 
-fn read_row(
+fn read_row_with_count(
     rest: &mut &str,
     row: usize,
     locale: NumberLocale,
     shared: &[String],
+    references: &mut usize,
 ) -> Result<Vec<String>, CellError> {
     let invalid = |col| error(row, col, "Linha ou célula fora do formato XLSX oficial.");
     let prefix = format!("<row r=\"{row}\"");
@@ -871,6 +879,7 @@ fn read_row(
                 ));
             }
             cell.clone_from(value);
+            *references += 1;
             *rest = next;
         } else if let Some(next) = suffix
             .strip_prefix(" t=\"n\">")
@@ -920,6 +929,16 @@ fn read_row(
     Ok(cells)
 }
 
+#[cfg(test)]
+fn read_row(
+    rest: &mut &str,
+    row: usize,
+    locale: NumberLocale,
+    shared: &[String],
+) -> Result<Vec<String>, CellError> {
+    read_row_with_count(rest, row, locale, shared, &mut 0)
+}
+
 // Count the expanded CSV before growing its buffer. Shared-string references
 // can expand a small XLSX into a much larger transport.
 fn append_import_row(cells: &[String], csv: &mut String, row: usize) -> Result<(), CellError> {
@@ -955,7 +974,8 @@ pub fn preview_import(bytes: &[u8]) -> Result<crate::budgets::BudgetRevision, Ce
 pub fn preview_import_with_locale(
     bytes: &[u8],
 ) -> Result<(crate::budgets::BudgetRevision, NumberLocale), CellError> {
-    let (sheet, shared) = official_workbook(bytes)?;
+    let (sheet, shared, declared_count) = official_workbook(bytes)?;
+    let mut references = 0;
     let mut rest = xml_body(&sheet)
         .strip_prefix(xml_body(SHEET_START))
         .ok_or_else(|| error(1, 1, "Cabeçalho XML não reconhecido."))?;
@@ -966,7 +986,13 @@ pub fn preview_import_with_locale(
         .strip_prefix("<sheetData>")
         .ok_or_else(|| error(1, 1, "Dados XML não reconhecidos."))?;
     rest = xml_space(rest);
-    let version = read_row(&mut rest, 1, NumberLocale::Canonical, &shared)?;
+    let version = read_row_with_count(
+        &mut rest,
+        1,
+        NumberLocale::Canonical,
+        &shared,
+        &mut references,
+    )?;
     if version[0] != XLSX_VERSION {
         return Err(error(1, 1, "Versão XLSX inválida."));
     }
@@ -991,7 +1017,7 @@ pub fn preview_import_with_locale(
         if row > MAX_SHEET_ROWS {
             return Err(error(row, 1, "Limite de registros XLSX excedido."));
         }
-        let cells = read_row(&mut rest, row, locale, &shared)?;
+        let cells = read_row_with_count(&mut rest, row, locale, &shared, &mut references)?;
         // Recuse o cabeçalho incompatível antes de processar milhares de serviços.
         if row == 2
             && let Some(index) = cells
@@ -1020,6 +1046,13 @@ pub fn preview_import_with_locale(
     }
     for value in &shared {
         validate_budget_cell(value, 1, 1)?;
+    }
+    if declared_count.is_some_and(|count| count != references) {
+        return Err(error(
+            1,
+            1,
+            "Contagem de referências a textos XLSX inconsistente.",
+        ));
     }
     // As células aceitas são de linha única e os registros são sequenciais.
     // A linha física do CSV coincide com a linha XLSX, inclusive quando falta
@@ -1594,6 +1627,18 @@ mod tests {
                 csv
             );
         }
+        for count in [9_999, 10_001] {
+            let incorrect = shared.replace("count=\"10000\"", &format!("count=\"{count}\""));
+            let mut altered = parts;
+            altered[5].1 = incorrect.as_bytes();
+            let err = preview_import(&stored_zip(&altered)).unwrap_err();
+            assert_eq!((err.row, err.column), (1, 1));
+            assert!(err.cause.contains("Contagem de referências"));
+        }
+        let optional_count = shared.replace(" count=\"10000\"", "");
+        let mut altered = parts;
+        altered[5].1 = optional_count.as_bytes();
+        assert!(preview_import(&stored_zip(&altered)).is_ok());
         let variants: Vec<_> = parts
             .iter()
             .map(|&(name, data)| {
