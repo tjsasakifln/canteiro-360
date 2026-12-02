@@ -769,7 +769,10 @@ scroll:document.documentElement.scrollWidth};"#,
         assert_eq!(compatibility["pending"], true);
         assert!(compatibility["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
         browser
-            .full_screenshot(&h.evidence.join(format!("catalog-compatibility-{width}.png")))
+            .full_screenshot(
+                &h.evidence
+                    .join(format!("catalog-compatibility-{width}.png")),
+            )
             .await?;
 
         browser
