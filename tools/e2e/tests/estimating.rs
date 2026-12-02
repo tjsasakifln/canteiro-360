@@ -2038,9 +2038,7 @@ return f.elements.expected_version.value;"#,
                 .unwrap_or(u64::MAX)
                 <= u64::from(width)
         );
-        browser
-            .tab_to("input[name='group']")
-            .await?;
+        browser.tab_to("input[name='group']").await?;
         browser
             .full_screenshot(
                 &h.evidence
