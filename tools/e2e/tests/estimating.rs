@@ -2183,6 +2183,23 @@ return post(stale).then(async conflict=>({conflict,csrf:await post(invalid)}));"
             .find(|record| record.scope_id == budget)
             .ok_or("Missing budget after rejected classifications")?;
         assert_eq!(before.version, version);
+        // Simulate the race after the form read but before lease acquisition:
+        // an outdated desired revision must not reserve the next valid one.
+        assert!(
+            h.auth
+                .estimating_budget_lease_for_revision(
+                    &editor.session,
+                    BudgetLeaseCommand {
+                        context: context.clone(),
+                        scope_id: budget.clone(),
+                        lease_key: uuid::Uuid::new_v4().to_string(),
+                    },
+                    u32::try_from(version)?,
+                )
+                .await
+                .is_err()
+        );
+        // The keyboard submission below must still acquire the valid lease.
         assert!(
             browser
                 .execute("return document.documentElement.scrollWidth;")
@@ -2307,6 +2324,7 @@ return post(stale).then(async conflict=>({conflict,csrf:await post(invalid)}));"
                 "persisted_batch_confirmation_and_replay",
                 "financial_schedule_keyboard_and_exact_amounts_360_1280",
                 "financial_schedule_page_two_keyboard_and_scope_revision_rejection",
+                "classification_stale_lease_cannot_block_valid_keyboard_edit",
                 "xlsx_download_native_upload_keyboard_preview",
                 "xlsx_keyboard_confirmation_persisted_revision_and_consumed_batch"
             ],
