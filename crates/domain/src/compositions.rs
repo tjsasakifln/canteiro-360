@@ -482,8 +482,8 @@ impl CompositionBook {
         let mut line_details = Vec::new();
         let mut incidence_details = Vec::new();
         let mut category_amounts = [ExactDecimal::ZERO; 5];
-        let (base, incidence, informed) = match &item.cost_mode {
-            CostMode::Informed { cost, .. } => (*cost, UnitPrice::new(ExactDecimal::ZERO)?, true),
+        let (base_exact, incidence_exact, informed) = match &item.cost_mode {
+            CostMode::Informed { cost, .. } => (cost.value(), ExactDecimal::ZERO, true),
             CostMode::Formula => {
                 let mut base = ExactDecimal::ZERO;
                 for line in &item.lines {
@@ -558,10 +558,14 @@ impl CompositionBook {
                         amount: unit_price(part)?,
                     });
                 }
-                (unit_price(base)?, unit_price(incidences)?, false)
+                (base, incidences, false)
             }
         };
-        let direct = unit_price(base.value().checked_add(incidence.value())?)?;
+        // Round the combined exact cost once; rounded display subtotals may
+        // differ by a micro-unit from the combined amount.
+        let direct = unit_price(base_exact.checked_add(incidence_exact)?)?;
+        let base = unit_price(base_exact)?;
+        let incidence = unit_price(incidence_exact)?;
         let selling = negotiated_unit_price(direct, item.bdi, item.discount)?;
         let category_totals = if informed {
             Vec::new()
@@ -1401,6 +1405,47 @@ mod tests {
         assert!(item.validate().is_ok());
         item.incidences[0].base_lines = vec!["encargo".into()];
         assert_eq!(item.validate(), Err(CompositionError::Incidence));
+    }
+
+    #[test]
+    fn direct_cost_rounds_combined_exact_subtotals_once() {
+        let mut source = c("source");
+        source.cost_mode = CostMode::Informed {
+            cost: "0.000001".parse().unwrap(),
+            reason: "Preço unitário de teste".into(),
+        };
+        let mut book = CompositionBook::default();
+        book.insert(source).unwrap();
+        for (code, coefficient, subtotal, expected) in [
+            ("small", "0.4", "0.000000", "0.000001"),
+            ("large", "0.6", "0.000001", "0.000001"),
+        ] {
+            let mut formula = c(code);
+            formula.cost_mode = CostMode::Formula;
+            formula.bdi = "0".parse().unwrap();
+            formula.discount = "0".parse().unwrap();
+            formula.lines = vec![ComponentLine {
+                id: "line".into(),
+                source: ComponentSource::Composition {
+                    code: "source".into(),
+                },
+                coefficient: coefficient.parse().unwrap(),
+                unit: MeasureUnit::SquareMetre,
+                conversion: None,
+            }];
+            formula.incidences = vec![CostIncidence {
+                id: "encargo".into(),
+                percent: "100".parse().unwrap(),
+                base_lines: vec!["line".into()],
+            }];
+            book.insert(formula).unwrap();
+            let memory = book.calculate(code, &CatalogLibrary::default()).unwrap();
+            assert_eq!(memory.base_cost.to_string(), subtotal);
+            assert_eq!(memory.incidence_cost.to_string(), subtotal);
+            assert_eq!(memory.direct_cost.to_string(), expected);
+            assert_eq!(memory.selling_price.to_string(), expected);
+            assert!(!memory.free_item);
+        }
     }
 
     #[test]
