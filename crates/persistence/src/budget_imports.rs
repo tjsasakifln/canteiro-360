@@ -296,6 +296,27 @@ impl AuthTransaction {
         .await?)
     }
 
+    /// Reserva a chave de operação para qualquer lote do ator na organização.
+    /// A RLS continua isolando os lotes dos demais atores.
+    pub async fn budget_import_owned_key(
+        &mut self,
+        tenant: Uuid,
+        actor: Uuid,
+        id: Uuid,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (
+                SELECT 1 FROM canteiro.budget_import_batches
+                WHERE tenant_id=$1 AND actor_id=$2 AND id=$3
+            )",
+        )
+        .bind(tenant)
+        .bind(actor)
+        .bind(id)
+        .fetch_one(&mut *self.tx)
+        .await?)
+    }
+
     /// Só confirma o lote se a revisão imediatamente posterior existe NA MESMA
     /// transação, pertence ao autor e possui o snapshot validado, sem substituições.
     /// Uma falha posterior deve cancelar a transação inteira do chamador.
