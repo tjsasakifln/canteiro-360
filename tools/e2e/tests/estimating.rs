@@ -1695,6 +1695,14 @@ return {batch:f.elements.batch_id.value,hasFile:!!f.elements.csv,scroll:document
             .message()
             .contains("A chave do lote exige o comando de confirmação")
     );
+    let after_rejection = h.auth.estimating_context(&editor.session).await?;
+    assert!(
+        after_rejection
+            .budgets
+            .iter()
+            .all(|record| record.scope_id != budget),
+        "Rejecting the forged confirmation must leave the budget unwritten"
+    );
     let saved = h
         .auth
         .estimating_budget_execute(&editor.session, command.clone())
