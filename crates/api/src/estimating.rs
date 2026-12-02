@@ -1678,14 +1678,10 @@ async fn budget_save_line_form(
         Some(value) => value,
         None => return bad_input(),
     };
-    let quantity = match field(&data, "quantity").parse::<canteiro_domain::decimal::Quantity>() {
-        Ok(value) => value,
-        Err(_) => return bad_input(),
-    };
-    let price = match field(&data, "price").parse::<canteiro_domain::decimal::UnitPrice>() {
-        Ok(value) => value,
-        Err(_) => return bad_input(),
-    };
+    let operation = field(&data, "operation");
+    if !matches!(operation, "" | "classify") {
+        return bad_input();
+    }
     let page = match auth.service().estimating_context(&token).await {
         Ok(value) => value,
         Err(error) => return application_failure(error),
@@ -1717,12 +1713,39 @@ async fn budget_save_line_form(
         return response;
     };
     let mut snapshot = record.snapshot;
-    if snapshot
-        .edit_line_values(&item_id, quantity, price)
-        .is_err()
-    {
-        return bad_input();
-    }
+    let change = if operation == "classify" {
+        if snapshot
+            .edit_line_classification(
+                &item_id,
+                field(&data, "group"),
+                field(&data, "stage"),
+                field(&data, "substage"),
+            )
+            .is_err()
+        {
+            return bad_input();
+        }
+        snapshot.revision = revision;
+        snapshot.status = BudgetState::Draft;
+        BudgetChange::Save { snapshot }
+    } else {
+        let quantity = match field(&data, "quantity").parse::<canteiro_domain::decimal::Quantity>() {
+            Ok(value) => value,
+            Err(_) => return bad_input(),
+        };
+        let price = match field(&data, "price").parse::<canteiro_domain::decimal::UnitPrice>() {
+            Ok(value) => value,
+            Err(_) => return bad_input(),
+        };
+        if snapshot.edit_line_values(&item_id, quantity, price).is_err() {
+            return bad_input();
+        }
+        BudgetChange::EditLineValues {
+            line_id: item_id,
+            quantity,
+            price,
+        }
+    };
     let lease_key = uuid::Uuid::new_v4().to_string();
     let lease = auth
         .service()
@@ -1755,11 +1778,7 @@ async fn budget_save_line_form(
         expected_version: Some(version),
         lease_key: Some(lease_key),
         reason: field(&data, "reason").to_owned(),
-        change: BudgetChange::EditLineValues {
-            line_id: item_id,
-            quantity,
-            price,
-        },
+        change,
     };
     match auth
         .service()
