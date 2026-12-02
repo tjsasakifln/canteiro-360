@@ -775,6 +775,29 @@ scroll:document.documentElement.scrollWidth};"#,
             )
             .await?;
 
+        // The banner alone is not proof: check the actual persisted edition
+        // through the same authenticated read service used by the consultation.
+        let original = h
+            .auth
+            .estimating_catalog(&editor.session, &context, &budget, "historico-e2e", 2)
+            .await?;
+        assert_eq!(original.items.len(), 31);
+        assert_eq!(
+            original.get("HIST-01").unwrap().price.to_string(),
+            "2.000000"
+        );
+        assert_eq!(
+            original.get("HIST-01").unwrap().description,
+            "Servico de ensaio"
+        );
+        assert!(
+            h.auth
+                .estimating_catalog(&editor.session, &context, &budget, "historico-e2e", 3)
+                .await
+                .is_err(),
+            "A preview must not publish edition 3"
+        );
+
         browser
             .navigate(&format!("{}/orcamentos", h.app_url))
             .await?;
