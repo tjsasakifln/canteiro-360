@@ -1335,7 +1335,7 @@ fn composition_source_navigation(
     ctx: &EstimatingContext,
     scope_id: &str,
     source: &canteiro_domain::compositions::ComponentSource,
-) -> impl IntoView {
+) -> impl IntoView + use<> {
     use canteiro_domain::compositions::ComponentSource;
 
     let (action, field, code, edition, label) = match source {
@@ -1468,7 +1468,8 @@ pub fn composition_memory_snapshot_page(
                         format!("Composição vinculada {code}")
                     }
                 };
-                let navigation = composition_source_navigation(&ctx, &record.scope_id, &line.source);
+                let navigation =
+                    composition_source_navigation(&ctx, &record.scope_id, &line.source);
                 let conversion = line.conversion.as_ref().map(|rule| {
                     format!(
                         "Conversão de {} para {} · fator {} · referência: {}",
