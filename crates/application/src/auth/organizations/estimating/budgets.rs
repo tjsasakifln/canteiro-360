@@ -634,6 +634,17 @@ impl AuthService {
         let total = snapshot
             .summarize()
             .map_err(|_| invalid("Valores ou grupos inválidos no arquivo."))?;
+        // A prévia deve validar as mesmas obras que a confirmação do lote.
+        // Não criar um lote que o usuário não tem autorização para aplicar.
+        for variation in &snapshot.variations {
+            let work = variation.work_id.as_uuid();
+            a.require(work, AccessAction::View, tx.now().await?)?;
+            if !tx.project_work_exists(a.tenant, work).await? {
+                return Err(invalid(
+                    "Uma variação está vinculada a obra inexistente nesta empresa.",
+                ));
+            }
+        }
         require_catalog_snapshot(&mut tx, a.tenant, scope, &snapshot).await?;
         let (difference, change_details) = if let Some(old) = current {
             let before = budget_view(old)?;
