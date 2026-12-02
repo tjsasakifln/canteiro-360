@@ -1658,6 +1658,18 @@ mod tests {
             assert_eq!((err.row, err.column), (1, 1));
             assert!(err.cause.contains("Contagem de referências"));
         }
+        let reordered = shared.replace(
+            " count=\"10000\" uniqueCount=\"1\"",
+            "\n uniqueCount=\"1\" count=\"10000\"",
+        );
+        let mut altered = parts;
+        altered[5].1 = reordered.as_bytes();
+        let (imported, locale) = preview_import_with_locale(&stored_zip(&altered)).unwrap();
+        assert_eq!(locale, NumberLocale::PtBr);
+        assert_eq!(
+            crate::budget_csv::export_csv(&imported, locale).unwrap(),
+            csv
+        );
         let optional_count = shared.replace(" count=\"10000\"", "");
         let mut altered = parts;
         altered[5].1 = optional_count.as_bytes();
