@@ -495,6 +495,38 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
             .unwrap(),
         Some(first_batch_id)
     );
+    // A chave do lote pertence ao ator na organização mesmo quando outra
+    // sessão tenta utilizá-la como identificador de edição ordinária.
+    assert!(
+        first
+            .budget_import_owned_key(tenant, actor, first_batch_id)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !first
+            .budget_import_exists(tenant, scope, actor, Uuid::new_v4(), first_batch_id)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !first
+            .budget_import_exists(tenant, Uuid::new_v4(), actor, session, first_batch_id)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !first
+            .budget_import_owned_key(tenant, actor, Uuid::new_v4())
+            .await
+            .unwrap()
+    );
+    assert!(
+        !first
+            .budget_import_owned_key(tenant, Uuid::new_v4(), first_batch_id)
+            .await
+            .unwrap()
+    );
     // A mesma identidade de arquivo admite outra convenção, sem alterar
     // a prévia anterior. Cada lote mantém sua própria interpretação.
     let alternate_batch_id = Uuid::new_v4();
