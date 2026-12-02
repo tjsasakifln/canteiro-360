@@ -1485,6 +1485,29 @@ source:document.body.innerText.includes('Competência: 2021-11')&&document.body.
         period[15] = percentage.into();
         csv.push_str(&format!("{}\n", period.join(";")));
     }
+    // The preview must not stage an otherwise valid file for an unknown work.
+    let unknown_work = uuid::Uuid::new_v4();
+    let invalid_csv = csv.replacen(
+        &format!(";v1;{};", variation[6]),
+        &format!(";v1;{unknown_work};"),
+        1,
+    );
+    assert_ne!(invalid_csv, csv);
+    assert!(
+        h.auth
+            .estimating_budget_import_preview(
+                &editor.session,
+                canteiro_contracts::estimating::BudgetImportPreviewCommand {
+                    context: context.clone(),
+                    scope_id: budget.clone(),
+                    locale: NumberLocale::PtBr,
+                    csv: invalid_csv,
+                },
+            )
+            .await
+            .is_err(),
+        "A preview must not stage a budget for an inaccessible work"
+    );
     let mut batch = String::new();
     for width in [360, 1280] {
         browser.viewport(width, 900, width == 360).await?;
