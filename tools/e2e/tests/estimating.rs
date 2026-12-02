@@ -1996,6 +1996,89 @@ return !!nav && !nav.querySelector('a[rel="next"]') && new URL(nav.querySelector
     assert_eq!(unchanged_budget.version, revised_budget.version);
     assert_eq!(unchanged_budget.snapshot, revised_budget.snapshot);
 
+    // Exercise the new classification form against the real server, preserving
+    // the price, quantity, history and schedule on both supported viewports.
+    for (width, version, group) in [(360, 4, "Infraestrutura"), (1280, 5, "Fundacoes")] {
+        browser.viewport(width, 900, width == 360).await?;
+        browser
+            .navigate(&format!("{}/orcamentos", h.app_url))
+            .await?;
+        browser
+            .execute(
+                r#"const f=document.querySelector("form[action='/orcamentos/servicos/editar']");
+f.elements.item_id.value="import-01";
+return true;"#,
+            )
+            .await?;
+        browser
+            .tab_to("form[action='/orcamentos/servicos/editar'] button[type='submit']")
+            .await?;
+        browser.key(ENTER).await?;
+        browser
+            .wait(
+                "return location.pathname==='/orcamentos/servicos/editar' && !!document.querySelector('input[value=classify]');",
+                Duration::from_secs(10),
+            )
+            .await?;
+        let script = format!(
+            r#"const f=document.querySelector("input[value=classify]").form;
+f.elements.group.value={};
+f.elements.stage.value="Estacas";
+f.elements.substage.value="Perfuracao";
+f.elements.reason.value="Reclassificacao de ensaio";
+return f.elements.expected_version.value;"#,
+            serde_json::to_string(group)?
+        );
+        assert_eq!(browser.execute(&script).await?, version.to_string());
+        assert!(
+            browser
+                .execute("return document.documentElement.scrollWidth;")
+                .await?
+                .as_u64()
+                .unwrap_or(u64::MAX)
+                <= u64::from(width)
+        );
+        browser
+            .tab_to("input[name='group']")
+            .await?;
+        browser
+            .full_screenshot(
+                &h.evidence
+                    .join(format!("budget-classification-{width}.png")),
+            )
+            .await?;
+        for _ in 0..4 {
+            browser.key(TAB).await?;
+        }
+        assert_eq!(
+            browser
+                .execute(
+                    "return document.activeElement===document.querySelector('input[value=classify]').form.querySelector('button[type=submit]');",
+                )
+                .await?,
+            true
+        );
+        browser.key(ENTER).await?;
+        browser
+            .wait(
+                "return location.pathname==='/orcamentos/servicos/salvar' && document.querySelector('h1')?.textContent.includes('Orçamento');",
+                Duration::from_secs(10),
+            )
+            .await?;
+        let current = h.auth.estimating_context(&editor.session).await?;
+        let record = current
+            .budgets
+            .iter()
+            .find(|record| record.scope_id == budget)
+            .ok_or("Missing budget after classification")?;
+        assert_eq!(record.version, version + 1);
+        assert_eq!(record.reason, "Reclassificacao de ensaio");
+        let mut expected = revised_budget.snapshot.clone();
+        expected.revision = u32::try_from(version + 1)?;
+        expected.edit_line_classification("import-01", group, "Estacas", "Perfuracao")?;
+        assert_eq!(record.snapshot, expected);
+    }
+
     let other_budget = create_scope(
         &h,
         &owner,
