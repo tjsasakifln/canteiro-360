@@ -1764,10 +1764,29 @@ mod tests {
     #[test]
     fn expensive_service_reports_its_price_cell_not_metadata() {
         let mut original = sample(1);
+        let csv = export_csv(&original, NumberLocale::Canonical).unwrap();
+        let (mut records, _) = parse_csv(
+            csv.strip_prefix(FORMAT_VERSION)
+                .unwrap()
+                .strip_prefix("\r\n")
+                .unwrap(),
+            HEADER.len(),
+            MAX_RECORDS,
+        )
+        .unwrap();
+        records[3][15] = "99999999999999".into();
+        records[3][16] = "99999999999999".into();
+        let mut invalid = format!("{FORMAT_VERSION}\r\n");
+        for record in &records {
+            csv_row(record, &mut invalid);
+        }
+        let error = preview_import(&invalid, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((error.row, error.column), (5, 17));
+        assert!(error.cause.contains("Total do serviço"));
+
         original.lines[0].quantity = "99999999999999".parse().unwrap();
         original.lines[0].price = "99999999999999".parse().unwrap();
-        let csv = export_csv(&original, NumberLocale::Canonical).unwrap();
-        let error = preview_import(&csv, NumberLocale::Canonical).unwrap_err();
+        let error = export_csv(&original, NumberLocale::Canonical).unwrap_err();
         assert_eq!((error.row, error.column), (5, 17));
         assert!(error.cause.contains("Total do serviço"));
     }
