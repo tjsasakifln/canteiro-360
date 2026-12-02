@@ -508,10 +508,13 @@ fn mail_receipt_is_json(headers: &HeaderMap) -> bool {
     };
     values.next().is_none()
         && value.to_str().is_ok_and(|value| {
-            value
-                .split(';')
-                .next()
-                .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
+            // Intermediários podem combinar cabeçalhos repetidos em um único
+            // valor separado por vírgulas. Nesse caso o tipo é ambíguo.
+            !value.contains(',')
+                && value
+                    .split(';')
+                    .next()
+                    .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
         })
 }
 
@@ -571,7 +574,14 @@ mod tests {
     fn mail_receipt_requires_one_json_content_type() {
         let mut headers = HeaderMap::new();
         assert!(!mail_receipt_is_json(&headers));
-        for value in ["text/html", "text/plain", "application/jsonp"] {
+        for value in [
+            "text/html",
+            "text/plain",
+            "application/jsonp",
+            "application/json, text/html",
+            "application/json; charset=utf-8, text/html",
+            "application/json; charset=utf-8, application/json",
+        ] {
             headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(value));
             assert!(!mail_receipt_is_json(&headers));
         }
