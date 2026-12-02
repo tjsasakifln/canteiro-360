@@ -1330,6 +1330,50 @@ fn composition_memory_window(count: usize, requested: usize) -> (usize, usize, u
     (page, pages, (page - 1) * COMPOSITION_MEMORY_PAGE_SIZE)
 }
 
+/// Navegação somente para leitura, com o mesmo escopo autorizado da memória.
+fn composition_source_navigation(
+    ctx: &EstimatingContext,
+    scope_id: &str,
+    source: &canteiro_domain::compositions::ComponentSource,
+) -> impl IntoView {
+    use canteiro_domain::compositions::ComponentSource;
+
+    let (action, field, code, edition, label) = match source {
+        ComponentSource::Catalog {
+            catalog_id,
+            edition,
+            ..
+        } => (
+            "/orcamentos/catalogos/consultar",
+            "catalog_id",
+            catalog_id.clone(),
+            Some(*edition),
+            "Consultar edição de origem",
+        ),
+        ComponentSource::Composition { code } => (
+            "/orcamentos/composicoes/memoria",
+            "code",
+            code.clone(),
+            None,
+            "Consultar memória atual da composição vinculada",
+        ),
+    };
+    ctx.context.as_ref().map(|context| {
+        view! {
+            <form action=action method="get" class="record-form composition-source-navigation">
+                <input type="hidden" name="organization_id" value=context.organization_id.clone()/>
+                <input type="hidden" name="context_version" value=context.context_version.to_string()/>
+                <input type="hidden" name="scope_id" value=scope_id.to_owned()/>
+                <input type="hidden" name=field value=code/>
+                {edition.map(|number| view!{
+                    <input type="hidden" name="edition" value=number.to_string()/>
+                })}
+                <button type="submit" class="secondary-button">{label}</button>
+            </form>
+        }
+    })
+}
+
 pub fn composition_memory(
     ctx: EstimatingContext,
     record: CompositionRecord,
@@ -1424,6 +1468,7 @@ pub fn composition_memory_snapshot_page(
                         format!("Composição vinculada {code}")
                     }
                 };
+                let navigation = composition_source_navigation(&ctx, &record.scope_id, &line.source);
                 let conversion = line.conversion.as_ref().map(|rule| {
                     format!(
                         "Conversão de {} para {} · fator {} · referência: {}",
@@ -1435,6 +1480,7 @@ pub fn composition_memory_snapshot_page(
                         <p>{format!("{} · {} · coeficiente {} {}",
                             line.id, source, line.coefficient, line.unit)}</p>
                         {conversion.map(|description|view!{<p>{description}</p>})}
+                        {navigation}
                     </article>
                 }
             })
@@ -1479,6 +1525,7 @@ pub fn composition_memory_snapshot_page(
                 ComponentSource::Composition { code } =>
                     format!("Composição vinculada {code}"),
             };
+            let navigation = composition_source_navigation(&ctx, &record.scope_id, &entry.source);
             let conversion = entry
                 .conversion
                 .as_ref()
@@ -1497,6 +1544,7 @@ pub fn composition_memory_snapshot_page(
                     {conversion.map(|description|view!{<p>{description}</p>})}
                     <p>{format!("Coeficiente {} {} · preço unitário utilizado R$ {} · parcela R$ {}",
                         entry.coefficient,entry.unit,entry.unit_cost,entry.amount)}</p>
+                    {navigation}
                 </article>
             }
         })
