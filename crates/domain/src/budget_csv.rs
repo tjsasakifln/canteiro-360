@@ -1066,6 +1066,11 @@ mod tests {
         assert_eq!((error.row, error.column), (10_004, 17));
         assert!(error.cause.contains("acumulado"));
 
+        let xlsx = crate::budget_xlsx::export_from_csv(&invalid, NumberLocale::Canonical).unwrap();
+        let error = crate::budget_xlsx::preview_import(&xlsx).unwrap_err();
+        assert_eq!((error.row, error.column), (10_004, 17));
+        assert!(error.cause.contains("acumulado"));
+
         let mut excessive = original;
         for index in [0, 9_999] {
             excessive.lines[index].quantity = "100000".parse().unwrap();
