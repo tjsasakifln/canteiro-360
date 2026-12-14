@@ -1,0 +1,80 @@
+{
+  "environment": {
+    "apiBinaryBytes": 82134520,
+    "architecture": "x86_64",
+    "availableParallelism": 4,
+    "browserCommandVersion": "Google Chrome for Testing 156.0.8078.80",
+    "cpu": "model name\t: Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "driverCommandVersion": "ChromeDriver 156.0.8078.80 (fb096c0011f9d50f0a264a9376420cdea9c421e3-refs/branch-heads/8078@{#1705})",
+    "executorNote": "Shared execution environment; this record does not assert exclusive CPU allocation or physical mobile testing.",
+    "memory": "MemTotal:       16473220 kB",
+    "os": "linux",
+    "startedAtUnixMs": 1797225028541,
+    "wasmBinaryBytes": 4849575
+  },
+  "layouts": [
+    {
+      "fields": [
+        {
+          "id": "history-name",
+          "label": true
+        },
+        {
+          "id": "history-reason",
+          "label": true
+        }
+      ],
+      "scroll": 360,
+      "width": 360
+    },
+    {
+      "fields": [
+        {
+          "id": "history-name",
+          "label": true
+        },
+        {
+          "id": "history-reason",
+          "label": true
+        }
+      ],
+      "scroll": 1265,
+      "width": 1280
+    },
+    {
+      "fields": [],
+      "scroll": 360,
+      "width": 360
+    },
+    {
+      "fields": [],
+      "scroll": 1265,
+      "width": 1280
+    },
+    {
+      "fields": [],
+      "scroll": 360,
+      "width": 360
+    },
+    {
+      "fields": [],
+      "scroll": 1265,
+      "width": 1280
+    }
+  ],
+  "scenarios": [
+    "public SSR without private data",
+    "exclusive edit allocation shown to colleague",
+    "session drop releases allocation to another administrator",
+    "old reservation refused with draft preserved",
+    "reopen keeps draft and original base version",
+    "conflict comparison names saved version author and keeps draft",
+    "local refusal before deciding the conflict",
+    "keep draft over saved version and save",
+    "chronological gapless report with versions, reason and changes",
+    "pending communication visible to administrator",
+    "member sees no edit, communications or chain",
+    "no private browser storage"
+  ],
+  "status": "passed"
+}

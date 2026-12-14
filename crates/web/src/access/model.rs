@@ -1139,6 +1139,7 @@ mod tests {
             },
             csrf: "fixture-csrf".into(),
             message: String::new(),
+            replayed: false,
         }
     }
     fn grant(id: &str) -> GrantView {

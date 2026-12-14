@@ -1,0 +1,9 @@
+e2e-history.log:running 1 test
+e2e-history.log:test protected_edit_conflict_comparison_and_chronological_history_work_in_the_browser ... ok
+e2e-history.log:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.17s
+e2e-organizations.log:running 1 test
+e2e-organizations.log:test organization_membership_context_and_invitations_work_through_the_browser ... ok
+e2e-organizations.log:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 36.96s
+e2e-access.log:running 1 test
+e2e-access.log:test scoped_roles_policies_and_independent_decisions_work_in_the_browser ... ok
+e2e-access.log:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 43.26s

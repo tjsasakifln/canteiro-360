@@ -6,6 +6,7 @@ mod values;
 
 pub mod access;
 pub mod calendar;
+pub mod concurrency;
 pub mod decimal;
 pub mod units;
 

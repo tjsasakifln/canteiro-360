@@ -1,0 +1,107 @@
+{
+  "issue": 9,
+  "base_commit": "30fd26dfefc2a354234238f0003e23abdf612d5c",
+  "product_source": "primeiro commit posterior à base no ramo claude/charming-curie-n1nhbt",
+  "e2e_test_git_blob_sha": "9d77f86c4404a2333ef47dc1680b4e6be956977e",
+  "browser": "Chrome for Testing 156.0.8078.80 completo",
+  "database": "PostgreSQL 16.15 local; a CI usa PostgreSQL 17.7",
+  "local_checks": {
+    "native": 180,
+    "native_ignored": 89,
+    "persistence": 37,
+    "application": 31,
+    "http": 9,
+    "history_browser": 1,
+    "organizations_browser": 1,
+    "access_browser": 1
+  },
+  "visual_review": {
+    "viewports": [
+      360,
+      1280
+    ],
+    "screens": [
+      "conflict",
+      "administrator",
+      "member"
+    ],
+    "result": "passed"
+  },
+  "limits": [
+    "Dados inteiramente fictícios.",
+    "PostgreSQL local 16.15 difere da versão 17.7 usada na CI.",
+    "A prova local não substitui a CI completa nem as validações humanas das issues 3 e 6."
+  ],
+  "files": [
+    {
+      "path": "application.log",
+      "bytes": 3644,
+      "sha256": "e3ceb00b130a1e4633a831fd2cbb2f3ca36c87b6c051abd27a9d760f767b7740"
+    },
+    {
+      "path": "browser.log",
+      "bytes": 747,
+      "sha256": "484457aac7079efd6395e442cfde51b4cdc798ba62a8a54db62c5d9cfbcf7b43"
+    },
+    {
+      "path": "budget.json",
+      "bytes": 2321,
+      "sha256": "206eb699b9d11019ce775d61a93653aea1f78e3aee8095711abadcc1a8f3bfde"
+    },
+    {
+      "path": "build.json",
+      "bytes": 2873,
+      "sha256": "bfd4a1fe4b9eeb68eb2242e13a7e0918306aec333046d745264d8b6e061f1d83"
+    },
+    {
+      "path": "history-administrator-1280.png",
+      "bytes": 475747,
+      "sha256": "ba9ee0a67ec2288712f145f00af87da97aaadddada8a3f17720649e49c0158c8"
+    },
+    {
+      "path": "history-administrator-360.png",
+      "bytes": 463170,
+      "sha256": "4960c52e98f7894b492b44b7ca28b762c38907f322aca1977ca552ec675f827c"
+    },
+    {
+      "path": "history-conflict-1280.png",
+      "bytes": 548042,
+      "sha256": "4ef0c03fa9c350192bb44b197d20a2d59a6f17705483f3b84d165c033fe10bad"
+    },
+    {
+      "path": "history-conflict-360.png",
+      "bytes": 538294,
+      "sha256": "96b486393d03960ba15eb8f570b222fc3364fdf2147d5db8b06e19c0b5baf829"
+    },
+    {
+      "path": "history-interface.json",
+      "bytes": 2122,
+      "sha256": "896ad880ceddccb506fb6de427aba1e9866586cb037b215d631dc649e718d436"
+    },
+    {
+      "path": "history-member-1280.png",
+      "bytes": 121914,
+      "sha256": "e56e7bc1ce8994a98ee6a723febdf9f05c0e4cd87cf136681916781c59a078fe"
+    },
+    {
+      "path": "history-member-360.png",
+      "bytes": 118052,
+      "sha256": "320584bd0c35f9d3ca62077c2070e4dca53be666ffb6932709a1a7c098ea8822"
+    },
+    {
+      "path": "http.log",
+      "bytes": 983,
+      "sha256": "386fbfbc8a51aac2b035b867297c701dbae82cab2b83685cb3e93aea528cabd6"
+    },
+    {
+      "path": "native.log",
+      "bytes": 31380,
+      "sha256": "a1cd3457eb5f83bd78ce3daef69c19edd33315e1c7353832c1f569183f1e24d6"
+    },
+    {
+      "path": "persistence.log",
+      "bytes": 4257,
+      "sha256": "1923ffd8bebc199504c86a5439c34e2d222b9631e070473558501d8adc49e29b"
+    }
+  ]
+}

@@ -158,6 +158,9 @@ pub struct OrganizationResponse {
     pub invitation_code: Option<String>,
     pub access_code: Option<String>,
     pub invitation_preview: Option<InvitationPreview>,
+    /// Repetição confirmada da mesma operação; nenhum novo efeito foi produzido.
+    #[serde(default)]
+    pub replayed: bool,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct MemberSearch {

@@ -1,0 +1,783 @@
+//! Histórico da empresa (REL02), edição protegida do cadastro e comunicações.
+//! Toda leitura e mutação revalida sessão, empresa ativa, vínculo, papel e versão.
+use super::*;
+use crate::auth::protection::{edit_allocated, edit_lost};
+use canteiro_contracts::history::*;
+use canteiro_domain::concurrency::{EDIT_LEASE_SECONDS, FieldValue};
+use canteiro_persistence::history::{AuditFilter, StoredAuditEvent, StoredOutbox};
+use serde_json::{Map, Value};
+
+/// Eventos por página do relatório.
+pub const HISTORY_PAGE: i64 = 50;
+/// Limite de linhas por arquivo exportado.
+pub const HISTORY_EXPORT_LIMIT: i64 = 10_000;
+const ORGANIZATION: &str = "organization";
+
+/// Falha de comando com a versão atual quando a recusa decorre de versão antiga.
+#[derive(Debug)]
+pub struct HistoryError {
+    pub error: AuthError,
+    pub current: Option<Box<RecordSnapshot>>,
+}
+impl From<AuthError> for HistoryError {
+    fn from(error: AuthError) -> Self {
+        Self {
+            error,
+            current: None,
+        }
+    }
+}
+impl From<canteiro_persistence::auth::AuthStoreError> for HistoryError {
+    fn from(error: canteiro_persistence::auth::AuthStoreError) -> Self {
+        AuthError::from(error).into()
+    }
+}
+
+fn reason(value: &str) -> Result<String, AuthError> {
+    let text = value.trim();
+    let count = text.chars().count();
+    if !(3..=500).contains(&count) || text.chars().any(char::is_control) {
+        return Err(invalid(
+            "Informe o motivo da alteração, com 3 a 500 caracteres. Ele fica registrado no histórico.",
+        ));
+    }
+    Ok(text.to_owned())
+}
+
+fn lease(value: &str) -> Result<Uuid, AuthError> {
+    Uuid::parse_str(value).map_err(|_| edit_lost())
+}
+
+/// Confere a empresa ativa da sessão e trava o cadastro da empresa.
+async fn locked_context(
+    tx: &mut AuthTransaction,
+    actor: &Actor,
+    context: &HistoryContext,
+) -> Result<(StoredOrganization, StoredMember), AuthError> {
+    let tenant = id(&context.organization_id)?;
+    let selection = tx.org_selection(actor.session).await?;
+    if selection.tenant_id != Some(tenant) || selection.generation != context.context_version {
+        return Err(context_changed());
+    }
+    authorize(tx, actor, tenant).await
+}
+
+fn require_admin(actor: &Actor, own: &StoredMember) -> Result<(), AuthError> {
+    require_mfa(actor)?;
+    if own.role != "administrator" {
+        return Err(denied());
+    }
+    Ok(())
+}
+
+async fn snapshot(
+    tx: &mut AuthTransaction,
+    org: &StoredOrganization,
+) -> Result<RecordSnapshot, AuthError> {
+    let saved = tx
+        .audit_for_organization_version(org.tenant_id, org.version)
+        .await?;
+    Ok(RecordSnapshot {
+        entity_type: ORGANIZATION.into(),
+        entity_id: org.tenant_id.to_string(),
+        version: org.version,
+        fields: vec![FieldValue {
+            key: "name".into(),
+            label: "Nome da empresa".into(),
+            value: org.name.clone(),
+        }],
+        saved_by: saved.as_ref().map(author),
+        saved_at: saved.map(|e| e.recorded_at.to_rfc3339()),
+    })
+}
+
+fn author(event: &StoredAuditEvent) -> String {
+    match (&event.actor_email, event.origin.as_str()) {
+        (Some(email), _) => email.clone(),
+        (None, "job") => "Processo automático".into(),
+        (None, "migration") => "Registro anterior".into(),
+        _ => "Pessoa sem acesso atual".into(),
+    }
+}
+
+pub(crate) fn action_label(action: &str) -> &'static str {
+    match action {
+        "organization_created" => "Empresa criada",
+        "organization_renamed" => "Nome da empresa alterado",
+        "organization_selected" => "Empresa selecionada",
+        "organization_selection_cleared" => "Seleção de empresa encerrada",
+        "invitation_created" => "Convite criado",
+        "invitation_revoked" => "Convite revogado",
+        "invitation_accepted" => "Convite aceito",
+        "access_code_rotated" => "Código de acesso trocado",
+        "access_requested" => "Acesso solicitado",
+        "access_decided" => "Pedido de acesso decidido",
+        "member_changed" => "Vínculo alterado",
+        "member_removed" => "Vínculo encerrado",
+        "members_exported" => "Lista de membros exportada",
+        "access_scope_created" => "Obra, contrato ou orçamento cadastrado",
+        "access_grant_created" => "Acesso concedido",
+        "access_delegated" => "Acesso delegado",
+        "access_revoked" => "Acesso revogado",
+        "access_policy_changed" => "Regra de alçada alterada",
+        "authority_requested" => "Pedido de alçada registrado",
+        "authority_revised" => "Pedido de alçada revisado",
+        "authority_decided" => "Decisão de alçada registrada",
+        "communication_failed" => "Comunicação não entregue",
+        "communication_retried" => "Comunicação reenviada",
+        "history_exported" => "Histórico exportado",
+        _ => "Registro da empresa",
+    }
+}
+
+fn entity_label(entity: &str) -> &'static str {
+    match entity {
+        "organization" => "Empresa",
+        "organization_record" => "Registro anterior da empresa",
+        "member" => "Vínculo",
+        "invitation" => "Convite",
+        "access_request" => "Pedido de acesso",
+        "access_scope" => "Obra, contrato ou orçamento",
+        "access_grant" => "Acesso",
+        "access_policy" => "Regra de alçada",
+        "authority_request" => "Pedido de alçada",
+        "communication" => "Comunicação",
+        "history" => "Histórico",
+        _ => "Registro",
+    }
+}
+
+fn field_label(key: &str) -> String {
+    match key {
+        "name" => "Nome".into(),
+        "role" => "Papel".into(),
+        "valid_until" => "Validade do vínculo".into(),
+        "active" => "Vínculo ativo".into(),
+        "status" => "Situação".into(),
+        "versao_empresa" => "Versão da empresa".into(),
+        "detalhe" => "Detalhe".into(),
+        "origem" => "Origem".into(),
+        "kind" => "Tipo".into(),
+        "parent" => "Vinculado a".into(),
+        "scope" => "Referência".into(),
+        "user" => "Pessoa".into(),
+        "actions" => "Atos permitidos".into(),
+        "max_amount" => "Limite de valor".into(),
+        "version" => "Versão".into(),
+        "approve" => "Aprovação".into(),
+        "rows" => "Linhas".into(),
+        "attempts" => "Tentativas".into(),
+        "erro" => "Motivo da falha".into(),
+        "linhas" => "Linhas".into(),
+        "arquivo" => "Identificação do arquivo".into(),
+        "completo" => "Relatório completo".into(),
+        other => other.replace('_', " "),
+    }
+}
+
+fn display(value: Option<&Value>) -> String {
+    match value {
+        None | Some(Value::Null) => "Não informado".into(),
+        Some(Value::Bool(true)) => "Sim".into(),
+        Some(Value::Bool(false)) => "Não".into(),
+        Some(Value::String(text)) => match text.as_str() {
+            "administrator" => "Administrador".into(),
+            "member" => "Membro".into(),
+            "first_administrator" => "Primeiro administrador".into(),
+            "explicit_selection" => "Escolha feita pela pessoa".into(),
+            "explicit_clear" => "Encerramento feito pela pessoa".into(),
+            other if DateTime::parse_from_rfc3339(other).is_ok() => brasilia(other),
+            "unavailable" => "Serviço de avisos indisponível".into(),
+            "recipient_missing" => "Pessoa sem vínculo".into(),
+            "rejected" => "Aviso recusado".into(),
+            "failed" => "Não entregue".into(),
+            "pending" => "Aguardando envio".into(),
+            "" => "Não informado".into(),
+            other => other.into(),
+        },
+        Some(other) => other.to_string(),
+    }
+}
+
+/// Datas guardadas em UTC aparecem no horário de Brasília.
+fn brasilia(value: &str) -> String {
+    DateTime::parse_from_rfc3339(value)
+        .map(|d| {
+            d.with_timezone(&chrono_tz::America::Sao_Paulo)
+                .format("%d/%m/%Y %H:%M (horário de Brasília)")
+                .to_string()
+        })
+        .unwrap_or_else(|_| value.to_owned())
+}
+
+fn parse(text: Option<&str>) -> Map<String, Value> {
+    text.and_then(|t| serde_json::from_str::<Value>(t).ok())
+        .and_then(|v| match v {
+            Value::Object(map) => Some(map),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+fn changes(event: &StoredAuditEvent) -> Vec<ChangeView> {
+    let before = parse(event.before.as_deref());
+    let after = parse(event.after.as_deref());
+    let mut keys: Vec<&String> = before.keys().chain(after.keys()).collect();
+    keys.sort();
+    keys.dedup();
+    keys.into_iter()
+        .map(|key| ChangeView {
+            label: field_label(key),
+            before: if before.contains_key(key) {
+                display(before.get(key))
+            } else {
+                String::new()
+            },
+            after: display(after.get(key)),
+        })
+        .collect()
+}
+
+fn event_view(event: &StoredAuditEvent) -> AuditEventView {
+    AuditEventView {
+        sequence: event.sequence,
+        recorded_at: event.recorded_at.to_rfc3339(),
+        occurred_at: event.occurred_at.to_rfc3339(),
+        late: event.recorded_at - event.occurred_at > Duration::minutes(1),
+        author: author(event),
+        origin: match event.origin.as_str() {
+            "job" => "Processo automático",
+            "migration" => "Registro anterior",
+            _ => "Aplicação",
+        }
+        .into(),
+        action: event.action.clone(),
+        action_label: action_label(&event.action).into(),
+        entity_label: entity_label(&event.entity_type).into(),
+        entity_id: event.entity_id.map(|v| v.to_string()),
+        version: event.entity_version,
+        previous_version: event.previous_version,
+        reason: event.reason.clone(),
+        changes: changes(event),
+        hash_prefix: event
+            .hash
+            .iter()
+            .take(6)
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    }
+}
+
+fn communication_view(message: StoredOutbox) -> CommunicationView {
+    let topic = parse(Some(&message.payload))
+        .get("topic")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    CommunicationView {
+        id: message.id.to_string(),
+        topic: crate::jobs::topic_title(&topic).into(),
+        status_label: match message.status.as_str() {
+            "delivered" => "Entregue",
+            "failed" => "Não entregue",
+            _ if message.attempts > 0 => "Nova tentativa agendada",
+            _ => "Aguardando envio",
+        }
+        .into(),
+        status: message.status.clone(),
+        attempts: message.attempts,
+        error_label: message.last_error.as_deref().map(|code| {
+            match code {
+                "recipient_missing" => "A pessoa não tem mais vínculo com a empresa.",
+                "rejected" => "O aviso foi recusado pelo destino.",
+                _ => "O serviço de avisos estava indisponível.",
+            }
+            .into()
+        }),
+        created_at: message.created_at.to_rfc3339(),
+        delivered_at: message.delivered_at.map(|v| v.to_rfc3339()),
+        next_attempt_at: (message.status == "pending").then(|| message.available_at.to_rfc3339()),
+        version: message.version,
+    }
+}
+
+/// Filtro autorizado: administrador com segundo fator vê tudo; os demais, somente as
+/// obras, contratos e orçamentos que podem consultar agora.
+async fn authorized_filter(
+    tx: &mut AuthTransaction,
+    actor: &Actor,
+    own: &StoredMember,
+    tenant: Uuid,
+) -> Result<(bool, AuditFilter), AuthError> {
+    let full = own.role == "administrator" && actor.mfa;
+    let scopes = if full {
+        None
+    } else {
+        let now = tx.now().await?;
+        Some(access::readable_scopes(tx, tenant, actor.id, now).await?)
+    };
+    Ok((
+        full,
+        AuditFilter {
+            scopes,
+            ..AuditFilter::default()
+        },
+    ))
+}
+
+async fn history_state(
+    tx: &mut AuthTransaction,
+    actor: &Actor,
+    offset: Option<i64>,
+) -> Result<HistoryState, AuthError> {
+    let selection = tx.org_selection(actor.session).await?;
+    let mut state = HistoryState {
+        current_user_id: actor.id.to_string(),
+        current_user_email: actor.email.clone(),
+        organization: None,
+        context_version: selection.generation,
+        mfa_verified: actor.mfa,
+        full_history: false,
+        can_edit: false,
+        record: None,
+        allocation: None,
+        events: vec![],
+        total_events: 0,
+        offset: 0,
+        chain: None,
+        communications: vec![],
+        notices: vec![],
+    };
+    let Some(tenant) = selection.tenant_id else {
+        return Ok(state);
+    };
+    tx.org_set_tenant(tenant).await?;
+    let Some(own) = tx
+        .org_member(tenant, actor.id)
+        .await?
+        .filter(|m| m.effective)
+    else {
+        return Ok(state);
+    };
+    let Some(org) = tx.org_get(tenant, false).await? else {
+        return Ok(state);
+    };
+    state.organization = Some(summary(&org, &own)?);
+    let (full, filter) = authorized_filter(tx, actor, &own, tenant).await?;
+    state.full_history = full;
+    state.can_edit = full;
+    state.record = Some(snapshot(tx, &org).await?);
+    if let Some(current) = tx.allocation_peek(tenant, ORGANIZATION, tenant).await?
+        && current.live
+    {
+        let mine = current.holder_id == actor.id && current.session_id == actor.session;
+        state.allocation = Some(EditAllocationView {
+            holder_email: if current.holder_id == actor.id {
+                actor.email.clone()
+            } else {
+                current.holder_email
+            },
+            mine,
+            lease_id: mine.then(|| current.lease_id.to_string()),
+            base_version: current.base_version,
+            acquired_at: current.acquired_at.to_rfc3339(),
+            expires_at: current.expires_at.to_rfc3339(),
+        });
+    }
+    let total = tx.audit_total(tenant, &filter).await?;
+    // Sem página indicada, abre nos eventos mais recentes, ainda em ordem cronológica.
+    let start = offset
+        .unwrap_or_else(|| (total - HISTORY_PAGE).max(0))
+        .clamp(0, total.max(0));
+    state.total_events = total;
+    state.offset = start;
+    state.events = tx
+        .audit_page(tenant, &filter, HISTORY_PAGE, start)
+        .await?
+        .iter()
+        .map(event_view)
+        .collect();
+    if full {
+        let chain = tx.audit_verify(tenant).await?;
+        state.chain = Some(ChainView {
+            checked: chain.checked,
+            head: chain.head,
+            intact: chain.first_break.is_none() && chain.checked == chain.head,
+            first_break: chain.first_break,
+        });
+        state.communications = tx
+            .outbox_list(tenant, 50)
+            .await?
+            .into_iter()
+            .map(communication_view)
+            .collect();
+    }
+    state.notices = tx
+        .notices_for(tenant, actor.id, 20)
+        .await?
+        .into_iter()
+        .map(|n| NoticeView {
+            title: n.title,
+            body: n.body,
+            created_at: n.created_at.to_rfc3339(),
+        })
+        .collect();
+    Ok(state)
+}
+
+fn tsv(value: &str) -> String {
+    let clean: String = value
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    // Evita que planilhas interpretem o texto como fórmula.
+    if clean.starts_with(['=', '+', '-', '@']) {
+        format!("'{clean}")
+    } else {
+        clean
+    }
+}
+
+impl AuthService {
+    /// Relatório cronológico autorizado. `offset = None` abre a última página.
+    pub async fn history_context(
+        &self,
+        token: &str,
+        offset: Option<i64>,
+    ) -> Result<HistoryResponse, AuthError> {
+        self.limit("history-context", token, 120, 60).await?;
+        let (mut tx, actor) = self.organization_transaction(token).await?;
+        let state = history_state(&mut tx, &actor, offset).await?;
+        tx.commit().await?;
+        Ok(HistoryResponse {
+            state,
+            csrf: self.csrf(token),
+            message: String::new(),
+            replayed: false,
+        })
+    }
+
+    /// Exportação do relatório na mesma autorização da tela; o próprio ato é auditado.
+    pub async fn history_export(
+        &self,
+        token: &str,
+        organization_id: &str,
+        context_version: i64,
+    ) -> Result<String, AuthError> {
+        self.limit("history-export", token, 12, 60).await?;
+        let (mut tx, actor) = self.organization_transaction(token).await?;
+        let context = HistoryContext {
+            organization_id: organization_id.into(),
+            context_version,
+        };
+        let (org, own) = locked_context(&mut tx, &actor, &context).await?;
+        let tenant = org.tenant_id;
+        let (full, filter) = authorized_filter(&mut tx, &actor, &own, tenant).await?;
+        let total = tx.audit_total(tenant, &filter).await?;
+        if total > HISTORY_EXPORT_LIMIT {
+            return Err(invalid(
+                "O histórico tem mais de 10 mil registros. Consulte pela tela; a exportação por período será liberada junto com os relatórios gerenciais.",
+            ));
+        }
+        let mut out = String::from(
+            "sequencia\tregistrado_em\tocorrido_em\tautor\torigem\tato\tobjeto\tidentificador\tversao_anterior\tversao\tmotivo\talteracoes\tresumo_encadeamento\n",
+        );
+        let mut offset = 0;
+        while offset < total {
+            let page = tx.audit_page(tenant, &filter, 500, offset).await?;
+            if page.is_empty() {
+                break;
+            }
+            offset += page.len() as i64;
+            for event in &page {
+                let view = event_view(event);
+                let changes = view
+                    .changes
+                    .iter()
+                    .map(|c| format!("{}: {} > {}", c.label, c.before, c.after))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let row = [
+                    view.sequence.to_string(),
+                    view.recorded_at,
+                    view.occurred_at,
+                    view.author,
+                    view.origin,
+                    view.action_label,
+                    view.entity_label,
+                    view.entity_id.unwrap_or_default(),
+                    view.previous_version
+                        .map(|v| v.to_string())
+                        .unwrap_or_default(),
+                    view.version.map(|v| v.to_string()).unwrap_or_default(),
+                    view.reason,
+                    changes,
+                    view.hash_prefix,
+                ];
+                out.push_str(&row.iter().map(|v| tsv(v)).collect::<Vec<_>>().join("\t"));
+                out.push('\n');
+            }
+        }
+        protection::record(
+            &mut tx,
+            tenant,
+            actor.id,
+            AuditDraft::new("history_exported", "history", None)
+                .after("linhas", total)
+                .after("completo", full),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(out)
+    }
+
+    pub async fn history_execute(
+        &self,
+        token: &str,
+        command: HistoryCommand,
+        operation_key: Option<Uuid>,
+    ) -> Result<HistoryResponse, HistoryError> {
+        self.limit("history-command", token, 120, 60).await?;
+        let (mut tx, actor) = self.organization_transaction(token).await?;
+        let (org, own) = locked_context(&mut tx, &actor, command.context()).await?;
+        require_admin(&actor, &own)?;
+        let tenant = org.tenant_id;
+        let mut replayed = false;
+        let message: String = match command {
+            HistoryCommand::StartEdit { .. } => {
+                protection::allocate(
+                    &mut tx,
+                    tenant,
+                    ORGANIZATION,
+                    tenant,
+                    actor.id,
+                    actor.session,
+                    org.version,
+                    EDIT_LEASE_SECONDS,
+                )
+                .await
+                .map_err(|error| HistoryError {
+                    error,
+                    current: None,
+                })?;
+                "Edição reservada para você. A reserva é renovada enquanto esta página estiver aberta; outras pessoas podem consultar, mas não salvar.".into()
+            }
+            HistoryCommand::RenewEdit { lease_id, .. } => {
+                if !tx
+                    .allocation_renew(
+                        tenant,
+                        ORGANIZATION,
+                        tenant,
+                        lease(&lease_id)?,
+                        EDIT_LEASE_SECONDS,
+                    )
+                    .await?
+                {
+                    return Err(edit_lost().into());
+                }
+                String::new()
+            }
+            HistoryCommand::CancelEdit { lease_id, .. } => {
+                tx.allocation_release(tenant, ORGANIZATION, tenant, lease(&lease_id)?)
+                    .await?;
+                "Edição encerrada sem gravar. O cadastro continua na versão salva.".into()
+            }
+            HistoryCommand::RetryDelivery {
+                ref message_id,
+                message_version,
+                ..
+            } => {
+                let target = id(message_id)?;
+                let Some(message) = tx.outbox_get(tenant, target).await? else {
+                    return Err(denied().into());
+                };
+                if message.status != "failed"
+                    || !tx.outbox_retry(tenant, target, message_version).await?
+                {
+                    return Err(stale().into());
+                }
+                protection::record(
+                    &mut tx,
+                    tenant,
+                    actor.id,
+                    AuditDraft::new("communication_retried", "communication", Some(target))
+                        .versions(Some(message.version), message.version + 1)
+                        .before("status", "failed")
+                        .after("status", "pending"),
+                )
+                .await?;
+                "Comunicação recolocada na fila. Se já tiver sido entregue antes, a pessoa não receberá o aviso em duplicidade.".into()
+            }
+            HistoryCommand::SaveOrganization {
+                ref lease_id,
+                expected_version,
+                ref name,
+                ref reason,
+                ..
+            } => {
+                let hash = protection::request_hash(
+                    "history.save_organization",
+                    tenant,
+                    actor.id,
+                    &command,
+                )?;
+                let operation = protection::begin_operation(
+                    &mut tx,
+                    tenant,
+                    "history.save_organization",
+                    operation_key,
+                    actor.id,
+                    &hash,
+                )
+                .await?;
+                if let protection::Operation::Replay(result) = &operation {
+                    replayed = true;
+                    result.replay_text()
+                } else {
+                    let lease = lease(lease_id)?;
+                    match tx.allocation_lock(tenant, ORGANIZATION, tenant).await? {
+                        Some(current)
+                            if current.lease_id == lease && current.holder_id == actor.id => {}
+                        Some(current) if current.live && current.holder_id != actor.id => {
+                            return Err(HistoryError {
+                                error: edit_allocated(),
+                                current: Some(Box::new(snapshot(&mut tx, &org).await?)),
+                            });
+                        }
+                        _ => return Err(edit_lost().into()),
+                    }
+                    if org.version != expected_version {
+                        // Nada é gravado: a pessoa recebe a versão atual para comparar.
+                        let current = snapshot(&mut tx, &org).await?;
+                        return Err(HistoryError {
+                            error: stale(),
+                            current: Some(Box::new(current)),
+                        });
+                    }
+                    let title = super::name(name)?;
+                    let reason = self::reason(reason)?;
+                    if title == org.name {
+                        return Err(invalid(
+                            "O nome informado é igual ao salvo. Altere o nome ou encerre a edição.",
+                        )
+                        .into());
+                    }
+                    tx.org_rename(tenant, &title).await?;
+                    finish(
+                        &mut tx,
+                        &actor,
+                        &org,
+                        AuditDraft::new("organization_renamed", ORGANIZATION, Some(tenant))
+                            .versions(Some(org.version), org.version + 1)
+                            .reason(&reason)
+                            .before("name", org.name.clone())
+                            .after("name", title.clone()),
+                    )
+                    .await?;
+                    tx.allocation_release(tenant, ORGANIZATION, tenant, lease)
+                        .await?;
+                    let message = format!(
+                        "Alteração salva como versão {} do cadastro. A edição foi encerrada.",
+                        org.version + 1
+                    );
+                    protection::finish_operation(
+                        &mut tx,
+                        tenant,
+                        &operation,
+                        &protection::OperationResult {
+                            message: message.clone(),
+                            subject: Some(tenant.to_string()),
+                            replay_message: None,
+                            scope_id: None,
+                        },
+                        None,
+                        Some(ORGANIZATION),
+                        Some(tenant),
+                    )
+                    .await?;
+                    message
+                }
+            }
+        };
+        let state = history_state(&mut tx, &actor, None).await?;
+        tx.commit().await?;
+        Ok(HistoryResponse {
+            state,
+            csrf: self.csrf(token),
+            message,
+            replayed,
+        })
+    }
+}
+
+#[cfg(test)]
+mod unit {
+    use super::*;
+
+    #[test]
+    fn spreadsheet_formulas_are_neutralized_and_lines_kept_whole() {
+        assert_eq!(tsv("=SOMA(A1)"), "'=SOMA(A1)");
+        assert_eq!(tsv("linha\tnova\nfim"), "linha nova fim");
+        assert_eq!(tsv("Aurora"), "Aurora");
+    }
+
+    #[test]
+    fn every_known_action_has_a_portuguese_label() {
+        for action in [
+            "organization_renamed",
+            "member_changed",
+            "access_delegated",
+            "authority_decided",
+            "communication_failed",
+            "history_exported",
+        ] {
+            assert_ne!(action_label(action), "Registro da empresa");
+        }
+    }
+
+    #[test]
+    fn changes_join_before_and_after_with_readable_values() {
+        let event = StoredAuditEvent {
+            sequence: 3,
+            id: Uuid::nil(),
+            recorded_at: Utc::now(),
+            occurred_at: Utc::now(),
+            actor_id: None,
+            actor_email: None,
+            origin: "web".into(),
+            scope_id: None,
+            entity_type: "member".into(),
+            entity_id: None,
+            entity_version: Some(2),
+            previous_version: Some(1),
+            action: "member_changed".into(),
+            reason: String::new(),
+            before: Some(r#"{"role":"member","active":true}"#.into()),
+            after: Some(r#"{"role":"administrator","versao_empresa":4}"#.into()),
+            hash: vec![0xab; 32],
+        };
+        let view = event_view(&event);
+        assert_eq!(view.author, "Pessoa sem acesso atual");
+        assert_eq!(view.hash_prefix, "abababababab");
+        let role = view.changes.iter().find(|c| c.label == "Papel").unwrap();
+        assert_eq!(
+            (role.before.as_str(), role.after.as_str()),
+            ("Membro", "Administrador")
+        );
+        let active = view
+            .changes
+            .iter()
+            .find(|c| c.label == "Vínculo ativo")
+            .unwrap();
+        assert_eq!(
+            (active.before.as_str(), active.after.as_str()),
+            ("Sim", "Não informado")
+        );
+        let version = view
+            .changes
+            .iter()
+            .find(|c| c.label == "Versão da empresa")
+            .unwrap();
+        assert_eq!(version.before, "");
+    }
+}

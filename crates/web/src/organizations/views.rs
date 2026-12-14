@@ -401,12 +401,7 @@ fn OrganizationSettings() -> impl IntoView {
     let org = use_organizations();
     view! { <section class="org-card" aria-labelledby="org-settings-heading">
         <h3 id="org-settings-heading">"Dados e acesso da empresa"</h3>
-        <details id="org-rename-details"><summary>"Alterar o nome da empresa"</summary>
-            <form method="post" action="/organizacoes" on:submit=move |event|{event.prevent_default();let Some(scope)=org.scope()else{return;};let name=org.rename_name.get_untracked();if name.trim().is_empty(){org.local_error("Informe o novo nome da empresa.","org-rename-name");return;}org.submit(OrganizationCommand::Rename{scope,name});}>
-                <Field id="org-rename-name" label="Novo nome da empresa" value=org.rename_name required=true/>
-                <button id="org-rename-submit" class="secondary-button" type="submit" disabled=move ||org.blocked()>"Salvar nome"</button>
-            </form>
-        </details>
+        <p id="org-rename-link" class="org-footnote">"Para alterar o nome da empresa com motivo registrado e sem sobrescrever outra edição, use "<a class="text-link" href="/historico">"a edição protegida no histórico"</a>"."</p>
         <details id="org-code-details"><summary>"Gerar novo código para pedidos de acesso"</summary>
             <p>"O código anterior deixará de receber novos pedidos. As solicitações já recebidas continuam para análise."</p>
             <div class="org-row-actions"><button id="org-rotate-access-code" type="button" class="secondary-button" disabled=move ||org.blocked()

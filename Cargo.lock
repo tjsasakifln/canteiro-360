@@ -453,6 +453,7 @@ dependencies = [
  "canteiro-domain",
  "canteiro-persistence",
  "chrono",
+ "chrono-tz",
  "data-encoding",
  "hmac 0.12.1",
  "rand_core 0.6.4",
@@ -526,6 +527,9 @@ version = "0.1.0"
 dependencies = [
  "canteiro-application",
  "canteiro-persistence",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

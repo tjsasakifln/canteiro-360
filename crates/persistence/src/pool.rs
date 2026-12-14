@@ -104,6 +104,23 @@ async fn validate_runtime(
          AND NOT has_any_column_privilege(current_user, 'canteiro_auth.audit', 'UPDATE') \
          AND NOT has_table_privilege(current_user, 'canteiro.organization_audit', 'UPDATE,DELETE,TRUNCATE') \
          AND NOT has_any_column_privilege(current_user, 'canteiro.organization_audit', 'UPDATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.organization_audit', 'INSERT') \
+         AND NOT has_table_privilege(current_user, 'canteiro.audit_events', 'UPDATE,DELETE,TRUNCATE') \
+         AND NOT has_any_column_privilege(current_user, 'canteiro.audit_events', 'UPDATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.audit_heads', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') \
+         AND NOT has_any_column_privilege(current_user, 'canteiro.audit_heads', 'SELECT,INSERT,UPDATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.operation_keys', 'DELETE,TRUNCATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.operation_keys', 'request_hash', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.operation_keys', 'key', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.operation_keys', 'actor_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.operation_keys', 'tenant_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.operation_keys', 'act', 'UPDATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.outbox', 'DELETE,TRUNCATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.outbox', 'payload', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.outbox', 'dedup_key', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.outbox', 'tenant_id', 'UPDATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.notices', 'UPDATE,DELETE,TRUNCATE') \
+         AND NOT has_any_column_privilege(current_user, 'canteiro.notices', 'UPDATE') \
          AND NOT has_table_privilege(current_user, 'canteiro.access_request_versions', 'UPDATE,DELETE,TRUNCATE') \
          AND NOT has_any_column_privilege(current_user, 'canteiro.access_request_versions', 'UPDATE') \
          AND NOT has_table_privilege(current_user, 'canteiro.access_approvals', 'UPDATE,DELETE,TRUNCATE') \

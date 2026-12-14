@@ -353,8 +353,12 @@ impl AuthTransaction {
         subject: Option<Uuid>,
         detail: &str,
     ) -> Result<(), AuthStoreError> {
-        sqlx::query("INSERT INTO canteiro.organization_audit(tenant_id,id,actor_id,event,subject_id,detail) VALUES($1,$2,$3,$4,$5,$6)")
-            .bind(tenant).bind(Uuid::new_v4()).bind(actor).bind(event).bind(subject).bind(detail).execute(&mut *self.tx).await?;
+        // Eventos de contexto da empresa usam a trilha encadeada comum da issue 9.
+        if detail.chars().count() > 500 {
+            return Err(AuthStoreError);
+        }
+        sqlx::query("INSERT INTO canteiro.audit_events(tenant_id,sequence,id,actor_id,origin,entity_type,entity_id,action,after,previous_hash,hash) VALUES($1,1,$2,$3,'web','organization',$4,$5,jsonb_build_object('detalhe',$6::text),decode(repeat('00',32),'hex'),decode(repeat('00',32),'hex'))")
+            .bind(tenant).bind(Uuid::new_v4()).bind(actor).bind(subject).bind(event).bind(detail).execute(&mut *self.tx).await?;
         Ok(())
     }
 

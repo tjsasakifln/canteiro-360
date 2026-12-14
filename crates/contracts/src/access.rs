@@ -194,4 +194,7 @@ pub struct AccessResponse {
     pub state: AccessState,
     pub csrf: String,
     pub message: String,
+    /// Repetição confirmada da mesma operação; nenhum novo efeito foi produzido.
+    #[serde(default)]
+    pub replayed: bool,
 }

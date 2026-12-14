@@ -10,7 +10,7 @@ Implementação da issue [#8](https://github.com/tjsasakifln/canteiro-360/issues
 4. Configure a regra para aprovação de orçamento, alteração, autorização de pagamento ou aceite técnico. Defina o valor a partir do qual serão exigidas duas pessoas e se o proponente fica impedido de aprovar.
 5. A pessoa autorizada propõe um pedido com acréscimo e redução separados. Os responsáveis conferem a versão, os valores e os impedimentos antes de decidir. O pedido registra alçada; não executa pagamento, mede serviços ou altera um contrato.
 
-Concessão, delegação, encerramento de direitos e decisão exigem confirmação em duas etapas. Os comandos sensíveis apresentam uma conferência antes da gravação. Falhas preservam campos compatíveis da mesma pessoa e empresa. Após perda de resposta, confira os registros antes de repetir uma criação: a chave geral de idempotência pertence à issue #9.
+Concessão, delegação, encerramento de direitos e decisão exigem confirmação em duas etapas. Os comandos sensíveis apresentam uma conferência antes da gravação. Falhas preservam campos compatíveis da mesma pessoa e empresa. Desde a issue #9, os comandos aceitam a chave de operação do cabeçalho `Idempotency-Key`: a mesma chave e o mesmo conteúdo devolvem o resultado já gravado, sem repetir o efeito. Esta página ainda não envia a chave; após perda de resposta, confira os registros antes de repetir uma criação. Veja o [guia de auditoria e concorrência](auditoria-concorrencia.md).
 
 Campos ainda não gravados são protegidos nas trocas de formulário e na navegação interna. Retomar a página exige consultar novamente a sessão, a empresa e os direitos antes de restaurar o rascunho compatível. A conservação na memória da aba não representa gravação no servidor.
 

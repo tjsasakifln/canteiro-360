@@ -15,7 +15,7 @@ A empresa ativa aparece no cabeçalho da página. A troca exige confirmação qu
 
 | Papel | Acesso entregue |
 |---|---|
-| Administrador | Gerenciar o nome da empresa, membros, convites, pedidos de acesso e consulta/exportação da equipe, com verificação em duas etapas confirmada na sessão |
+| Administrador | Gerenciar o nome da empresa (pela edição protegida em `/historico`), membros, convites, pedidos de acesso e consulta/exportação da equipe, com verificação em duas etapas confirmada na sessão |
 | Membro | Selecionar a empresa, consultar o próprio vínculo e encerrá-lo |
 
 Os papéis de obra, segregação entre quem executa/confere/aprova/paga e concessões específicas são entregas posteriores. O nome **Membro** não significa acesso a todas as obras.

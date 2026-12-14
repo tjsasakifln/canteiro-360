@@ -296,6 +296,35 @@ fn conflicts(
     Ok(result.into_iter().collect())
 }
 
+fn access_act(command: &AccessCommand) -> &'static str {
+    match command {
+        AccessCommand::CreateScope { .. } => "access.create_scope",
+        AccessCommand::Grant { .. } => "access.grant",
+        AccessCommand::Delegate { .. } => "access.delegate",
+        AccessCommand::RevokeGrant { .. } => "access.revoke_grant",
+        AccessCommand::SetPolicy { .. } => "access.set_policy",
+        AccessCommand::Propose { .. } => "access.propose",
+        AccessCommand::ReviseRequest { .. } => "access.revise_request",
+        AccessCommand::Decide { .. } => "access.decide",
+    }
+}
+
+/// Referências que a pessoa pode consultar agora, usadas para filtrar o histórico.
+pub(super) async fn readable_scopes(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    actor: Uuid,
+    now: DateTime<Utc>,
+) -> Result<Vec<Uuid>, AuthError> {
+    let data = Snapshot::load(tx, tenant).await?;
+    Ok(data
+        .scopes
+        .iter()
+        .filter(|s| data.permits(actor, s.id, AccessAction::View, zero(), now))
+        .map(|s| s.id)
+        .collect())
+}
+
 impl AuthService {
     pub async fn access_context(&self, token: &str) -> Result<AccessResponse, AuthError> {
         self.limit("access-context", token, 120, 60).await?;
@@ -306,12 +335,24 @@ impl AuthService {
             state,
             csrf: self.csrf(token),
             message: String::new(),
+            replayed: false,
         })
     }
     pub async fn access_execute(
         &self,
         token: &str,
         command: AccessCommand,
+    ) -> Result<AccessResponse, AuthError> {
+        self.access_execute_keyed(token, command, None).await
+    }
+
+    /// Com chave de operação, a mesma chave e entrada devolvem o resultado anterior
+    /// depois de revalidar vínculo, papel, segundo fator e consulta à referência afetada.
+    pub async fn access_execute_keyed(
+        &self,
+        token: &str,
+        command: AccessCommand,
+        operation_key: Option<Uuid>,
     ) -> Result<AccessResponse, AuthError> {
         self.limit("access-command", token, 120, 60).await?;
         let (mut tx, actor) = self.organization_transaction(token).await?;
@@ -321,6 +362,59 @@ impl AuthService {
                 | AccessCommand::Grant { .. }
                 | AccessCommand::SetPolicy { .. }
         );
+        let act = access_act(&command);
+        let mut operation = protection::Operation::Untracked;
+        if operation_key.is_some() {
+            let context = command.context();
+            let tenant = id(&context.organization_id)?;
+            let selection = tx.org_selection(actor.session).await?;
+            if selection.tenant_id != Some(tenant)
+                || selection.generation != context.context_version
+            {
+                return Err(context_changed());
+            }
+            let (_, own) = authorize(&mut tx, &actor, tenant).await?;
+            if admin {
+                require_mfa(&actor)?;
+                if own.role != "administrator" {
+                    return Err(denied());
+                }
+            }
+            if matches!(
+                &command,
+                AccessCommand::Delegate { .. }
+                    | AccessCommand::RevokeGrant { .. }
+                    | AccessCommand::Decide { .. }
+            ) {
+                require_mfa(&actor)?;
+            }
+            let hash = protection::request_hash(act, tenant, actor.id, &command)?;
+            operation =
+                protection::begin_operation(&mut tx, tenant, act, operation_key, actor.id, &hash)
+                    .await?;
+            if let protection::Operation::Replay(result) = &operation {
+                let now = tx.now().await?;
+                if own.valid_until.is_some_and(|end| end <= now) {
+                    return Err(access_denied());
+                }
+                if let Some(scope) = result.scope_id
+                    && own.role != "administrator"
+                {
+                    let data = Snapshot::load(&mut tx, tenant).await?;
+                    if !data.permits(actor.id, scope, AccessAction::View, zero(), now) {
+                        return Err(access_denied());
+                    }
+                }
+                let state = access_state(&mut tx, &actor).await?;
+                tx.commit().await?;
+                return Ok(AccessResponse {
+                    state,
+                    csrf: self.csrf(token),
+                    message: result.replay_text(),
+                    replayed: true,
+                });
+            }
+        }
         let (org, own) = scoped(&mut tx, &actor, command.context(), admin).await?;
         let tenant = org.tenant_id;
         let data = Snapshot::load(&mut tx, tenant).await?;
@@ -328,519 +422,531 @@ impl AuthService {
         if own.valid_until.is_some_and(|end| end <= now) {
             return Err(access_denied());
         }
-        let (event, subject, detail, message) = match command {
-            AccessCommand::CreateScope {
-                kind,
-                name: input,
-                parent_id,
-                ..
-            } => {
-                if data.scopes.len() >= 500 {
-                    return Err(invalid(
-                        "O limite desta configuração é de 500 obras, contratos e orçamentos por empresa.",
-                    ));
+        let (draft, message, notice): (AuditDraft, &str, Option<(Uuid, &'static str)>) =
+            match command {
+                AccessCommand::CreateScope {
+                    kind,
+                    name: input,
+                    parent_id,
+                    ..
+                } => {
+                    if data.scopes.len() >= 500 {
+                        return Err(invalid(
+                            "O limite desta configuração é de 500 obras, contratos e orçamentos por empresa.",
+                        ));
+                    }
+                    let name = name(&input)?;
+                    let parent = parent_id.as_deref().map(id).transpose()?;
+                    if match kind {
+                        ScopeKind::Work => parent.is_some(),
+                        ScopeKind::Contract => parent.is_none_or(|p| {
+                            !data.scopes.iter().any(|s| s.id == p && s.kind == "work")
+                        }),
+                        ScopeKind::Budget => parent.is_none_or(|p| {
+                            !data
+                                .scopes
+                                .iter()
+                                .any(|s| s.id == p && s.kind == "contract")
+                        }),
+                    } {
+                        return Err(invalid(
+                            "Vincule o contrato a uma obra, e o orçamento a um contrato desta empresa.",
+                        ));
+                    }
+                    let new_id = Uuid::new_v4();
+                    tx.access_create_scope(tenant, new_id, kind.as_str(), &name, parent, actor.id)
+                        .await?;
+                    (
+                        AuditDraft::new("access_scope_created", "access_scope", Some(new_id))
+                            .scope(Some(new_id))
+                            .detail(&format!(
+                                "kind:{};parent:{}",
+                                kind.as_str(),
+                                parent.map(|p| p.to_string()).unwrap_or_default()
+                            )),
+                        "Referência criada. Conceda os acessos necessários à equipe.",
+                        None,
+                    )
                 }
-                let name = name(&input)?;
-                let parent = parent_id.as_deref().map(id).transpose()?;
-                if match kind {
-                    ScopeKind::Work => parent.is_some(),
-                    ScopeKind::Contract => parent
-                        .is_none_or(|p| !data.scopes.iter().any(|s| s.id == p && s.kind == "work")),
-                    ScopeKind::Budget => parent.is_none_or(|p| {
-                        !data
-                            .scopes
-                            .iter()
-                            .any(|s| s.id == p && s.kind == "contract")
-                    }),
-                } {
-                    return Err(invalid(
-                        "Vincule o contrato a uma obra, e o orçamento a um contrato desta empresa.",
-                    ));
-                }
-                let new_id = Uuid::new_v4();
-                tx.access_create_scope(tenant, new_id, kind.as_str(), &name, parent, actor.id)
-                    .await?;
-                (
-                    "access_scope_created",
-                    new_id,
-                    format!(
-                        "kind:{};parent:{}",
-                        kind.as_str(),
-                        parent.map(|p| p.to_string()).unwrap_or_default()
-                    ),
-                    "Referência criada. Conceda os acessos necessários à equipe.",
-                )
-            }
-            AccessCommand::Grant {
-                scope_id,
-                user_email,
-                role,
-                actions,
-                max_amount,
-                valid_from,
-                valid_until,
-                required,
-                ..
-            } => {
-                if data.grants.len() >= 2000 {
-                    return Err(invalid(
-                        "O limite desta configuração é de 2000 vínculos por empresa.",
-                    ));
-                }
-                validate_actions(&actions)?;
-                let scope_id = id(&scope_id)?;
-                let start = instant(&valid_from)?;
-                let end = valid_until.as_deref().map(instant).transpose()?;
-                if end.is_some_and(|e| e <= now) {
-                    return Err(invalid("O término do acesso precisa estar no futuro."));
-                }
-                let member = recipient(&mut tx, tenant, &user_email, end).await?;
-                let new_id = Uuid::new_v4();
-                let grant = rules::AccessGrant {
-                    id: new_id,
-                    user_id: member.user_id,
-                    scope: data.scope(scope_id)?,
-                    role,
-                    actions: actions.clone(),
-                    max_amount,
-                    valid_from: start,
-                    valid_until: end,
-                    revoked: false,
-                    source_grant_id: None,
-                };
-                rules::validate_grant(&grant).map_err(rule_error)?;
-                if required
-                    && (actions.iter().all(|a| *a == AccessAction::View)
-                        || end.is_some()
-                        || start > now
-                        || member.valid_until.is_some()
-                        || !matches!(
-                            role,
-                            AccessRole::Manager
-                                | AccessRole::TechnicalResponsible
-                                | AccessRole::Approver
-                        ))
-                {
-                    return Err(invalid(
-                        "A responsabilidade obrigatória exige gestor, responsável técnico ou aprovador ativo, sem vencimento do acesso ou da participação na empresa.",
-                    ));
-                }
-                let stored = StoredGrant {
-                    id: new_id,
+                AccessCommand::Grant {
                     scope_id,
-                    user_id: member.user_id,
-                    email: member.email,
-                    role: role.as_str().into(),
-                    actions: actions.iter().map(|a| a.as_str().into()).collect(),
-                    max_amount: max_amount.to_string(),
-                    valid_from: start,
-                    valid_until: end,
-                    revoked_at: None,
-                    source_grant_id: None,
-                    substitution: false,
-                    reason: String::new(),
-                    version: 1,
-                    member_effective: true,
-                    member_valid_until: member.valid_until,
+                    user_email,
+                    role,
+                    actions,
+                    max_amount,
+                    valid_from,
+                    valid_until,
                     required,
-                };
-                tx.access_insert_grant(tenant, &stored, actor.id).await?;
-                (
-                    "access_grant_created",
-                    new_id,
-                    format!(
+                    ..
+                } => {
+                    if data.grants.len() >= 2000 {
+                        return Err(invalid(
+                            "O limite desta configuração é de 2000 vínculos por empresa.",
+                        ));
+                    }
+                    validate_actions(&actions)?;
+                    let scope_id = id(&scope_id)?;
+                    let start = instant(&valid_from)?;
+                    let end = valid_until.as_deref().map(instant).transpose()?;
+                    if end.is_some_and(|e| e <= now) {
+                        return Err(invalid("O término do acesso precisa estar no futuro."));
+                    }
+                    let member = recipient(&mut tx, tenant, &user_email, end).await?;
+                    let new_id = Uuid::new_v4();
+                    let grant = rules::AccessGrant {
+                        id: new_id,
+                        user_id: member.user_id,
+                        scope: data.scope(scope_id)?,
+                        role,
+                        actions: actions.clone(),
+                        max_amount,
+                        valid_from: start,
+                        valid_until: end,
+                        revoked: false,
+                        source_grant_id: None,
+                    };
+                    rules::validate_grant(&grant).map_err(rule_error)?;
+                    if required
+                        && (actions.iter().all(|a| *a == AccessAction::View)
+                            || end.is_some()
+                            || start > now
+                            || member.valid_until.is_some()
+                            || !matches!(
+                                role,
+                                AccessRole::Manager
+                                    | AccessRole::TechnicalResponsible
+                                    | AccessRole::Approver
+                            ))
+                    {
+                        return Err(invalid(
+                            "A responsabilidade obrigatória exige gestor, responsável técnico ou aprovador ativo, sem vencimento do acesso ou da participação na empresa.",
+                        ));
+                    }
+                    let stored = StoredGrant {
+                        id: new_id,
+                        scope_id,
+                        user_id: member.user_id,
+                        email: member.email,
+                        role: role.as_str().into(),
+                        actions: actions.iter().map(|a| a.as_str().into()).collect(),
+                        max_amount: max_amount.to_string(),
+                        valid_from: start,
+                        valid_until: end,
+                        revoked_at: None,
+                        source_grant_id: None,
+                        substitution: false,
+                        reason: String::new(),
+                        version: 1,
+                        member_effective: true,
+                        member_valid_until: member.valid_until,
+                        required,
+                    };
+                    tx.access_insert_grant(tenant, &stored, actor.id).await?;
+                    (
+                    AuditDraft::new("access_grant_created", "access_grant", Some(new_id))
+                        .scope(Some(scope_id))
+                        .detail(&format!(
                         "scope:{scope_id};person:{};role:{};limit:{max_amount};required:{required}",
                         member.user_id,
                         role.as_str()
-                    ),
+                    )),
                     "Acesso concedido. A pessoa só poderá atuar nesta obra ou contrato, nos atos e limites definidos.",
+                    Some((member.user_id, "access_granted")),
                 )
-            }
-            AccessCommand::Delegate {
-                source_grant_id,
-                source_version,
-                user_email,
-                actions,
-                max_amount,
-                valid_from,
-                valid_until,
-                substitution,
-                reason: input_reason,
-                ..
-            } => {
-                require_mfa(&actor)?;
-                if data.grants.len() >= 2000 {
-                    return Err(invalid(
-                        "O limite desta configuração é de 2000 vínculos por empresa.",
-                    ));
                 }
-                let reason = input_reason.trim().to_owned();
-                if !(2..=200).contains(&reason.chars().count())
-                    || reason.chars().any(char::is_control)
-                {
-                    return Err(invalid(
-                        "Informe o motivo da delegação ou substituição com 2 a 200 caracteres, sem quebras de linha.",
-                    ));
-                }
-                let source_id = id(&source_grant_id)?;
-                let source = data
-                    .grants
-                    .iter()
-                    .find(|g| g.id == source_id && g.user_id == actor.id)
-                    .ok_or_else(access_denied)?;
-                if source.version != source_version {
-                    return Err(stale());
-                }
-                validate_actions(&actions)?;
-                let start = instant(&valid_from)?;
-                let end = instant(&valid_until)?;
-                if end <= now {
-                    return Err(invalid("O término da delegação precisa estar no futuro."));
-                }
-                let member = recipient(&mut tx, tenant, &user_email, Some(end)).await?;
-                let new_id = Uuid::new_v4();
-                let mut grant = data.right(source)?;
-                grant.id = new_id;
-                grant.user_id = member.user_id;
-                grant.actions = actions.clone();
-                grant.max_amount = max_amount;
-                grant.valid_from = start;
-                grant.valid_until = Some(end);
-                grant.source_grant_id = Some(source.id);
-                rules::validate_delegation(&grant, &data.right(source)?, now)
-                    .map_err(rule_error)?;
-                let stored = StoredGrant {
-                    id: new_id,
-                    scope_id: source.scope_id,
-                    user_id: member.user_id,
-                    email: member.email,
-                    role: source.role.clone(),
-                    actions: actions.iter().map(|a| a.as_str().into()).collect(),
-                    max_amount: max_amount.to_string(),
-                    valid_from: start,
-                    valid_until: Some(end),
-                    revoked_at: None,
-                    source_grant_id: Some(source.id),
+                AccessCommand::Delegate {
+                    source_grant_id,
+                    source_version,
+                    user_email,
+                    actions,
+                    max_amount,
+                    valid_from,
+                    valid_until,
                     substitution,
-                    reason: reason.clone(),
-                    version: 1,
-                    member_effective: true,
-                    member_valid_until: member.valid_until,
-                    required: false,
-                };
-                tx.access_insert_grant(tenant, &stored, actor.id).await?;
-                (
-                    "access_delegated",
-                    new_id,
-                    format!(
-                        "source:{};person:{};limit:{max_amount};substitution:{substitution};reason:{reason}",
-                        source.id, member.user_id
-                    ),
-                    "Delegação registrada. Ela depende da validade do vínculo original e termina na data definida.",
-                )
-            }
-            AccessCommand::RevokeGrant {
-                grant_id,
-                grant_version,
-                ..
-            } => {
-                require_mfa(&actor)?;
-                let grant_id = id(&grant_id)?;
-                let grant = data
-                    .grants
-                    .iter()
-                    .find(|g| g.id == grant_id)
-                    .ok_or_else(access_denied)?;
-                let delegated_by_actor = grant.source_grant_id.is_some_and(|id| {
-                    data.grants
+                    reason: input_reason,
+                    ..
+                } => {
+                    require_mfa(&actor)?;
+                    if data.grants.len() >= 2000 {
+                        return Err(invalid(
+                            "O limite desta configuração é de 2000 vínculos por empresa.",
+                        ));
+                    }
+                    let reason = input_reason.trim().to_owned();
+                    if !(2..=200).contains(&reason.chars().count())
+                        || reason.chars().any(char::is_control)
+                    {
+                        return Err(invalid(
+                            "Informe o motivo da delegação ou substituição com 2 a 200 caracteres, sem quebras de linha.",
+                        ));
+                    }
+                    let source_id = id(&source_grant_id)?;
+                    let source = data
+                        .grants
                         .iter()
-                        .any(|s| s.id == id && s.user_id == actor.id)
-                });
-                if own.role != "administrator" && !delegated_by_actor {
-                    return Err(access_denied());
-                }
-                if grant.version != grant_version {
-                    return Err(stale());
-                }
-                if tx
-                    .access_removal_blocked(tenant, None, Some(grant_id))
-                    .await?
-                {
-                    return Err(responsibility_required());
-                }
-                if !tx
-                    .access_revoke_grant(tenant, grant_id, grant_version)
-                    .await?
-                {
-                    return Err(stale());
-                }
-                (
-                    "access_revoked",
-                    grant_id,
-                    format!(
-                        "scope:{};person:{};version:{grant_version}",
-                        grant.scope_id, grant.user_id
-                    ),
-                    "Acesso encerrado. Delegações que dependem dele também deixam de autorizar operações.",
+                        .find(|g| g.id == source_id && g.user_id == actor.id)
+                        .ok_or_else(access_denied)?;
+                    if source.version != source_version {
+                        return Err(stale());
+                    }
+                    validate_actions(&actions)?;
+                    let start = instant(&valid_from)?;
+                    let end = instant(&valid_until)?;
+                    if end <= now {
+                        return Err(invalid("O término da delegação precisa estar no futuro."));
+                    }
+                    let member = recipient(&mut tx, tenant, &user_email, Some(end)).await?;
+                    let new_id = Uuid::new_v4();
+                    let mut grant = data.right(source)?;
+                    grant.id = new_id;
+                    grant.user_id = member.user_id;
+                    grant.actions = actions.clone();
+                    grant.max_amount = max_amount;
+                    grant.valid_from = start;
+                    grant.valid_until = Some(end);
+                    grant.source_grant_id = Some(source.id);
+                    rules::validate_delegation(&grant, &data.right(source)?, now)
+                        .map_err(rule_error)?;
+                    let stored = StoredGrant {
+                        id: new_id,
+                        scope_id: source.scope_id,
+                        user_id: member.user_id,
+                        email: member.email,
+                        role: source.role.clone(),
+                        actions: actions.iter().map(|a| a.as_str().into()).collect(),
+                        max_amount: max_amount.to_string(),
+                        valid_from: start,
+                        valid_until: Some(end),
+                        revoked_at: None,
+                        source_grant_id: Some(source.id),
+                        substitution,
+                        reason: reason.clone(),
+                        version: 1,
+                        member_effective: true,
+                        member_valid_until: member.valid_until,
+                        required: false,
+                    };
+                    tx.access_insert_grant(tenant, &stored, actor.id).await?;
+                    (
+                    AuditDraft::new("access_delegated", "access_grant", Some(new_id))
+                        .scope(Some(source.scope_id)).reason(&reason)
+                        .detail(&format!(
+                        "source:{};person:{};limit:{max_amount};substitution:{substitution}",
+                        source.id, member.user_id
+                    )),
+                    "Delegação registrada. Ela depende da validade do vínculo original e termina na data definida.",
+                    Some((member.user_id, "access_delegated")),
                 )
-            }
-            AccessCommand::SetPolicy {
-                scope_id,
-                action,
-                threshold,
-                approvals_above_threshold,
-                segregate_proposer,
-                expected_version,
-                ..
-            } => {
-                proposer_action(action)?;
-                let scope_id = id(&scope_id)?;
-                data.scope(scope_id)?;
-                rules::ApprovalRule {
+                }
+                AccessCommand::RevokeGrant {
+                    grant_id,
+                    grant_version,
+                    ..
+                } => {
+                    require_mfa(&actor)?;
+                    let grant_id = id(&grant_id)?;
+                    let grant = data
+                        .grants
+                        .iter()
+                        .find(|g| g.id == grant_id)
+                        .ok_or_else(access_denied)?;
+                    let delegated_by_actor = grant.source_grant_id.is_some_and(|id| {
+                        data.grants
+                            .iter()
+                            .any(|s| s.id == id && s.user_id == actor.id)
+                    });
+                    if own.role != "administrator" && !delegated_by_actor {
+                        return Err(access_denied());
+                    }
+                    if grant.version != grant_version {
+                        return Err(stale());
+                    }
+                    if tx
+                        .access_removal_blocked(tenant, None, Some(grant_id))
+                        .await?
+                    {
+                        return Err(responsibility_required());
+                    }
+                    if !tx
+                        .access_revoke_grant(tenant, grant_id, grant_version)
+                        .await?
+                    {
+                        return Err(stale());
+                    }
+                    (
+                        AuditDraft::new("access_revoked", "access_grant", Some(grant_id))
+                            .scope(Some(grant.scope_id))
+                            .detail(&format!(
+                                "scope:{};person:{};version:{grant_version}",
+                                grant.scope_id, grant.user_id
+                            )),
+                        "Acesso encerrado. Delegações que dependem dele também deixam de autorizar operações.",
+                        Some((grant.user_id, "access_revoked")),
+                    )
+                }
+                AccessCommand::SetPolicy {
+                    scope_id,
+                    action,
                     threshold,
                     approvals_above_threshold,
                     segregate_proposer,
-                }
-                .validate()
-                .map_err(rule_error)?;
-                let previous = data
-                    .policies
-                    .iter()
-                    .find(|p| p.scope_id == scope_id && p.action == action.as_str());
-                if previous.map(|p| p.version) != expected_version {
-                    return Err(stale());
-                }
-                let version =
-                    previous.map_or(Ok(1), |p| p.version.checked_add(1).ok_or_else(stale))?;
-                tx.access_put_policy(
-                    tenant,
-                    &StoredPolicy {
-                        scope_id,
-                        action: action.as_str().into(),
-                        threshold: threshold.to_string(),
-                        approvals_above_threshold: i16::from(approvals_above_threshold),
+                    expected_version,
+                    ..
+                } => {
+                    proposer_action(action)?;
+                    let scope_id = id(&scope_id)?;
+                    data.scope(scope_id)?;
+                    rules::ApprovalRule {
+                        threshold,
+                        approvals_above_threshold,
                         segregate_proposer,
-                        version,
-                    },
-                )
-                .await?;
-                let before = previous
-                    .map(|p| {
-                        format!(
-                            "{}/{}/{}",
-                            p.threshold, p.approvals_above_threshold, p.segregate_proposer
-                        )
-                    })
-                    .unwrap_or_else(|| "none".into());
-                (
-                    "access_policy_changed",
-                    scope_id,
-                    format!(
+                    }
+                    .validate()
+                    .map_err(rule_error)?;
+                    let previous = data
+                        .policies
+                        .iter()
+                        .find(|p| p.scope_id == scope_id && p.action == action.as_str());
+                    if previous.map(|p| p.version) != expected_version {
+                        return Err(stale());
+                    }
+                    let version =
+                        previous.map_or(Ok(1), |p| p.version.checked_add(1).ok_or_else(stale))?;
+                    tx.access_put_policy(
+                        tenant,
+                        &StoredPolicy {
+                            scope_id,
+                            action: action.as_str().into(),
+                            threshold: threshold.to_string(),
+                            approvals_above_threshold: i16::from(approvals_above_threshold),
+                            segregate_proposer,
+                            version,
+                        },
+                    )
+                    .await?;
+                    let before = previous
+                        .map(|p| {
+                            format!(
+                                "{}/{}/{}",
+                                p.threshold, p.approvals_above_threshold, p.segregate_proposer
+                            )
+                        })
+                        .unwrap_or_else(|| "none".into());
+                    (
+                    AuditDraft::new("access_policy_changed", "access_policy", Some(scope_id))
+                        .scope(Some(scope_id))
+                        .detail(&format!(
                         "act:{};version:{version};before:{before};after:{threshold}/{approvals_above_threshold}/{segregate_proposer}",
                         action.as_str()
-                    ),
+                    )),
                     "Regra de aprovação salva. Pedidos pendentes que usavam outra versão precisam ser revisados antes da decisão.",
+                    None,
                 )
-            }
-            AccessCommand::Propose {
-                scope_id,
-                action,
-                title: input,
-                increase,
-                decrease,
-                conflicted_user_ids,
-                ..
-            } => {
-                if data.requests.len() >= 1000 {
-                    return Err(invalid(
-                        "O limite desta etapa é de 1000 pedidos de decisão por empresa.",
-                    ));
                 }
-                let scope_id = id(&scope_id)?;
-                let impact = rules::MonetaryImpact::new(increase, decrease).map_err(rule_error)?;
-                if !data.permits(
-                    actor.id,
+                AccessCommand::Propose {
                     scope_id,
-                    proposer_action(action)?,
-                    impact.authority_amount(),
-                    now,
-                ) {
-                    return Err(access_denied());
-                }
-                let policy = data.policy(scope_id, action)?;
-                let request = StoredRequest {
-                    id: Uuid::new_v4(),
-                    scope_id,
-                    version: 1,
-                    status: "pending".into(),
-                    valid_approvals: 0,
-                    proposer_id: actor.id,
-                    proposer_email: actor.email.clone(),
-                    title: title(&input)?,
-                    action: action.as_str().into(),
-                    increase: increase.to_string(),
-                    decrease: decrease.to_string(),
-                    policy_version: policy.version,
-                    threshold: policy.threshold.clone(),
-                    approvals_above_threshold: policy.approvals_above_threshold,
-                    segregate_proposer: policy.segregate_proposer,
-                    conflicted_users: conflicts(&data, &conflicted_user_ids, scope_id, now)?,
-                };
-                tx.access_save_request(tenant, &request, true).await?;
-                (
-                    "authority_requested",
-                    request.id,
-                    format!(
+                    action,
+                    title: input,
+                    increase,
+                    decrease,
+                    conflicted_user_ids,
+                    ..
+                } => {
+                    if data.requests.len() >= 1000 {
+                        return Err(invalid(
+                            "O limite desta etapa é de 1000 pedidos de decisão por empresa.",
+                        ));
+                    }
+                    let scope_id = id(&scope_id)?;
+                    let impact =
+                        rules::MonetaryImpact::new(increase, decrease).map_err(rule_error)?;
+                    if !data.permits(
+                        actor.id,
+                        scope_id,
+                        proposer_action(action)?,
+                        impact.authority_amount(),
+                        now,
+                    ) {
+                        return Err(access_denied());
+                    }
+                    let policy = data.policy(scope_id, action)?;
+                    let request = StoredRequest {
+                        id: Uuid::new_v4(),
+                        scope_id,
+                        version: 1,
+                        status: "pending".into(),
+                        valid_approvals: 0,
+                        proposer_id: actor.id,
+                        proposer_email: actor.email.clone(),
+                        title: title(&input)?,
+                        action: action.as_str().into(),
+                        increase: increase.to_string(),
+                        decrease: decrease.to_string(),
+                        policy_version: policy.version,
+                        threshold: policy.threshold.clone(),
+                        approvals_above_threshold: policy.approvals_above_threshold,
+                        segregate_proposer: policy.segregate_proposer,
+                        conflicted_users: conflicts(&data, &conflicted_user_ids, scope_id, now)?,
+                    };
+                    tx.access_save_request(tenant, &request, true).await?;
+                    (
+                    AuditDraft::new("authority_requested", "authority_request", Some(request.id))
+                        .scope(Some(scope_id)).versions(None, 1)
+                        .detail(&format!(
                         "scope:{scope_id};act:{};increase:{increase};decrease:{decrease};policy:{}",
                         action.as_str(),
                         policy.version
-                    ),
+                    )),
                     "Pedido registrado para decisão. Esse registro não executa pagamento nem altera o contrato.",
+                    None,
                 )
-            }
-            AccessCommand::ReviseRequest {
-                request_id,
-                request_version,
-                title: input,
-                increase,
-                decrease,
-                conflicted_user_ids,
-                ..
-            } => {
-                let request_id = id(&request_id)?;
-                let mut request = data
-                    .requests
-                    .iter()
-                    .find(|r| r.id == request_id && r.proposer_id == actor.id)
-                    .cloned()
-                    .ok_or_else(access_denied)?;
-                if request.version != request_version || request.status != "pending" {
-                    return Err(stale());
                 }
-                let action: AccessAction = parse(&request.action)?;
-                let impact = rules::MonetaryImpact::new(increase, decrease).map_err(rule_error)?;
-                if !data.permits(
-                    actor.id,
-                    request.scope_id,
-                    proposer_action(action)?,
-                    impact.authority_amount(),
-                    now,
-                ) {
-                    return Err(access_denied());
-                }
-                let policy = data.policy(request.scope_id, action)?;
-                request.version = request.version.checked_add(1).ok_or_else(stale)?;
-                request.title = title(&input)?;
-                request.increase = increase.to_string();
-                request.decrease = decrease.to_string();
-                request.policy_version = policy.version;
-                request.threshold = policy.threshold.clone();
-                request.approvals_above_threshold = policy.approvals_above_threshold;
-                request.segregate_proposer = policy.segregate_proposer;
-                request.conflicted_users =
-                    conflicts(&data, &conflicted_user_ids, request.scope_id, now)?;
-                tx.access_save_request(tenant, &request, false).await?;
-                (
-                    "authority_revised",
-                    request.id,
-                    format!(
-                        "version:{};increase:{increase};decrease:{decrease};policy:{}",
-                        request.version, policy.version
-                    ),
-                    "Nova versão registrada. As decisões anteriores permanecem no histórico e não aprovam esta versão.",
-                )
-            }
-            AccessCommand::Decide {
-                request_id,
-                request_version,
-                grant_id,
-                grant_version,
-                approve,
-                ..
-            } => {
-                require_mfa(&actor)?;
-                let request_id = id(&request_id)?;
-                let request = data
-                    .requests
-                    .iter()
-                    .find(|r| r.id == request_id)
-                    .ok_or_else(access_denied)?;
-                if !data.permits(actor.id, request.scope_id, AccessAction::View, zero(), now) {
-                    return Err(access_denied());
-                }
-                if request.version != request_version || request.status != "pending" {
-                    return Err(stale());
-                }
-                let policy = data.policy(request.scope_id, parse(&request.action)?)?;
-                if policy.version != request.policy_version {
-                    return Err(AuthError::new(
-                        AuthErrorKind::Conflict,
-                        "policy_changed",
-                        "A regra de aprovação mudou. O proponente precisa revisar o pedido antes de uma nova decisão.",
-                    ));
-                }
-                let grant_id = id(&grant_id)?;
-                let grant = data
-                    .grants
-                    .iter()
-                    .find(|g| g.id == grant_id && g.user_id == actor.id)
-                    .ok_or_else(access_denied)?;
-                if grant.version != grant_version {
-                    return Err(stale());
-                }
-                let right = data
-                    .right_index
-                    .get(&grant.id)
-                    .and_then(|i| data.rights.get(*i))
-                    .cloned()
-                    .ok_or_else(access_denied)?;
-                let context = data.approval_context(request)?;
-                rules::authorize_approval(&context, &right, data.source(&right), actor.id, now)
-                    .map_err(rule_error)?;
-                let approval = StoredApproval {
+                AccessCommand::ReviseRequest {
                     request_id,
                     request_version,
-                    actor_id: actor.id,
-                    email: actor.email.clone(),
+                    title: input,
+                    increase,
+                    decrease,
+                    conflicted_user_ids,
+                    ..
+                } => {
+                    let request_id = id(&request_id)?;
+                    let mut request = data
+                        .requests
+                        .iter()
+                        .find(|r| r.id == request_id && r.proposer_id == actor.id)
+                        .cloned()
+                        .ok_or_else(access_denied)?;
+                    if request.version != request_version || request.status != "pending" {
+                        return Err(stale());
+                    }
+                    let action: AccessAction = parse(&request.action)?;
+                    let impact =
+                        rules::MonetaryImpact::new(increase, decrease).map_err(rule_error)?;
+                    if !data.permits(
+                        actor.id,
+                        request.scope_id,
+                        proposer_action(action)?,
+                        impact.authority_amount(),
+                        now,
+                    ) {
+                        return Err(access_denied());
+                    }
+                    let policy = data.policy(request.scope_id, action)?;
+                    request.version = request.version.checked_add(1).ok_or_else(stale)?;
+                    request.title = title(&input)?;
+                    request.increase = increase.to_string();
+                    request.decrease = decrease.to_string();
+                    request.policy_version = policy.version;
+                    request.threshold = policy.threshold.clone();
+                    request.approvals_above_threshold = policy.approvals_above_threshold;
+                    request.segregate_proposer = policy.segregate_proposer;
+                    request.conflicted_users =
+                        conflicts(&data, &conflicted_user_ids, request.scope_id, now)?;
+                    tx.access_save_request(tenant, &request, false).await?;
+                    (
+                        AuditDraft::new("authority_revised", "authority_request", Some(request.id))
+                            .scope(Some(request.scope_id))
+                            .versions(Some(request.version - 1), request.version)
+                            .detail(&format!(
+                                "version:{};increase:{increase};decrease:{decrease};policy:{}",
+                                request.version, policy.version
+                            )),
+                        "Nova versão registrada. As decisões anteriores permanecem no histórico e não aprovam esta versão.",
+                        None,
+                    )
+                }
+                AccessCommand::Decide {
+                    request_id,
+                    request_version,
                     grant_id,
                     grant_version,
-                    approved: approve,
-                    created_at: now,
-                };
-                if !tx.access_decide(tenant, &approval).await? {
-                    return Err(AuthError::new(
-                        AuthErrorKind::Conflict,
-                        "already_decided",
-                        "Sua decisão já foi registrada nesta versão. Atualize o pedido para conferir o resultado.",
-                    ));
-                }
-                let mut records = data.records();
-                if approve {
-                    records.push(rules::RecordedApproval {
-                        proposal_id: request_id,
+                    approve,
+                    ..
+                } => {
+                    require_mfa(&actor)?;
+                    let request_id = id(&request_id)?;
+                    let request = data
+                        .requests
+                        .iter()
+                        .find(|r| r.id == request_id)
+                        .ok_or_else(access_denied)?;
+                    if !data.permits(actor.id, request.scope_id, AccessAction::View, zero(), now) {
+                        return Err(access_denied());
+                    }
+                    if request.version != request_version || request.status != "pending" {
+                        return Err(stale());
+                    }
+                    let policy = data.policy(request.scope_id, parse(&request.action)?)?;
+                    if policy.version != request.policy_version {
+                        return Err(AuthError::new(
+                            AuthErrorKind::Conflict,
+                            "policy_changed",
+                            "A regra de aprovação mudou. O proponente precisa revisar o pedido antes de uma nova decisão.",
+                        ));
+                    }
+                    let grant_id = id(&grant_id)?;
+                    let grant = data
+                        .grants
+                        .iter()
+                        .find(|g| g.id == grant_id && g.user_id == actor.id)
+                        .ok_or_else(access_denied)?;
+                    if grant.version != grant_version {
+                        return Err(stale());
+                    }
+                    let right = data
+                        .right_index
+                        .get(&grant.id)
+                        .and_then(|i| data.rights.get(*i))
+                        .cloned()
+                        .ok_or_else(access_denied)?;
+                    let context = data.approval_context(request)?;
+                    rules::authorize_approval(&context, &right, data.source(&right), actor.id, now)
+                        .map_err(rule_error)?;
+                    let approval = StoredApproval {
+                        request_id,
+                        request_version,
                         actor_id: actor.id,
+                        email: actor.email.clone(),
                         grant_id,
-                        version: request_version,
-                    });
-                }
-                let quorum = rules::approval_quorum(&context, &records, &data.rights, now)
-                    .map_err(rule_error)?;
-                let status = if !approve {
-                    "rejected"
-                } else if quorum.approved {
-                    "approved"
-                } else {
-                    "pending"
-                };
-                tx.access_request_status(tenant, request_id, status, quorum.valid)
-                    .await?;
-                (
-                    "authority_decided",
-                    request_id,
-                    format!(
+                        grant_version,
+                        approved: approve,
+                        created_at: now,
+                    };
+                    if !tx.access_decide(tenant, &approval).await? {
+                        return Err(AuthError::new(
+                            AuthErrorKind::Conflict,
+                            "already_decided",
+                            "Sua decisão já foi registrada nesta versão. Atualize o pedido para conferir o resultado.",
+                        ));
+                    }
+                    let mut records = data.records();
+                    if approve {
+                        records.push(rules::RecordedApproval {
+                            proposal_id: request_id,
+                            actor_id: actor.id,
+                            grant_id,
+                            version: request_version,
+                        });
+                    }
+                    let quorum = rules::approval_quorum(&context, &records, &data.rights, now)
+                        .map_err(rule_error)?;
+                    let status = if !approve {
+                        "rejected"
+                    } else if quorum.approved {
+                        "approved"
+                    } else {
+                        "pending"
+                    };
+                    tx.access_request_status(tenant, request_id, status, quorum.valid)
+                        .await?;
+                    (
+                    AuditDraft::new("authority_decided", "authority_request", Some(request_id))
+                        .scope(Some(request.scope_id))
+                        .detail(&format!(
                         "version:{request_version};grant:{grant_id};grant_version:{grant_version};approve:{approve};status:{status};valid:{};required:{}",
                         quorum.valid, quorum.required
-                    ),
+                    )),
                     if !approve {
                         "Pedido recusado. A decisão e a versão foram preservadas."
                     } else if quorum.approved {
@@ -848,16 +954,38 @@ impl AuthService {
                     } else {
                         "Decisão registrada. Ainda falta outra aprovação independente e válida."
                     },
+                    None,
                 )
-            }
-        };
-        finish(&mut tx, &actor, &org, event, Some(subject), &detail).await?;
+                }
+            };
+        let scope_id = draft.scope_id;
+        let entity = (draft.entity_type, draft.entity_id);
+        let sequence = finish(&mut tx, &actor, &org, draft).await?;
+        if let Some((recipient, topic)) = notice {
+            protection::notify(&mut tx, tenant, recipient, topic, sequence).await?;
+        }
+        protection::finish_operation(
+            &mut tx,
+            tenant,
+            &operation,
+            &protection::OperationResult {
+                message: message.into(),
+                subject: entity.1.map(|v| v.to_string()),
+                replay_message: None,
+                scope_id: None,
+            },
+            scope_id,
+            Some(entity.0),
+            entity.1,
+        )
+        .await?;
         let state = access_state(&mut tx, &actor).await?;
         tx.commit().await?;
         Ok(AccessResponse {
             state,
             csrf: self.csrf(token),
             message: message.into(),
+            replayed: false,
         })
     }
 }

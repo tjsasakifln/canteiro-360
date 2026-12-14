@@ -1,0 +1,297 @@
+//! Consumidor da saída transacional. Cada mensagem é processada no contexto da sua
+//! empresa, com reserva por prazo, tentativas limitadas e entrega deduplicada no destino.
+//!
+//! Garantias para os próximos módulos:
+//! - o fato e a mensagem são gravados na mesma transação (`protection::notify` ou
+//!   `AuthTransaction::outbox_enqueue`); se o envio falhar, a mensagem continua pendente;
+//! - a entrega usa a identificação da mensagem como chave no destino, então reexecutar
+//!   após uma queda entre entregar e confirmar não duplica o aviso;
+//! - falhas temporárias voltam para a fila com espera crescente; esgotadas as tentativas,
+//!   a mensagem fica como não entregue e a falha é auditada separadamente do fato.
+use canteiro_persistence::{
+    auth::AuthStoreError,
+    history::{ClaimedMessage, OutboxWorker},
+};
+use serde::Deserialize;
+use std::future::Future;
+use uuid::Uuid;
+
+/// Tentativas antes de marcar a comunicação como não entregue.
+pub const MAX_ATTEMPTS: i32 = 5;
+/// Prazo de reserva de uma mensagem por um consumidor.
+pub const LEASE_SECONDS: i32 = 60;
+
+#[derive(Clone, Copy, Debug)]
+pub struct DispatcherConfig {
+    pub batch: i32,
+    pub lease_seconds: i32,
+    pub max_attempts: i32,
+}
+impl Default for DispatcherConfig {
+    fn default() -> Self {
+        Self {
+            batch: 50,
+            lease_seconds: LEASE_SECONDS,
+            max_attempts: MAX_ATTEMPTS,
+        }
+    }
+}
+
+/// Aviso pronto para entrega, já com texto em português.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub tenant: Uuid,
+    pub message_id: Uuid,
+    pub recipient: Uuid,
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeliveryFailure {
+    /// O destino não respondeu; tentar de novo mais tarde.
+    Unavailable,
+    /// O destino recusou o conteúdo; repetir não resolve.
+    Rejected,
+}
+
+/// Destino de entrega. Implementações devem ser idempotentes por `message_id`.
+pub trait Courier: Send + Sync {
+    fn deliver(&self, notice: &Notice) -> impl Future<Output = Result<(), DeliveryFailure>> + Send;
+}
+
+/// Destino interno: avisos exibidos ao destinatário na própria aplicação.
+#[derive(Clone)]
+pub struct InternalCourier {
+    worker: OutboxWorker,
+}
+impl InternalCourier {
+    pub fn new(worker: OutboxWorker) -> Self {
+        Self { worker }
+    }
+}
+impl Courier for InternalCourier {
+    async fn deliver(&self, notice: &Notice) -> Result<(), DeliveryFailure> {
+        // `false` indica entrega anterior com a mesma origem: sucesso sem duplicar.
+        self.worker
+            .deliver_notice(
+                notice.tenant,
+                notice.message_id,
+                notice.recipient,
+                &notice.title,
+                &notice.body,
+            )
+            .await
+            .map(|_| ())
+            .map_err(|_| DeliveryFailure::Unavailable)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RunSummary {
+    pub delivered: u32,
+    pub retrying: u32,
+    pub failed: u32,
+    /// Reservadas por outro consumidor ou com reserva perdida antes da confirmação.
+    pub skipped: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemberNotice {
+    recipient_id: Uuid,
+    topic: String,
+}
+
+/// Título curto do assunto, também usado na tela de comunicações.
+pub fn topic_title(topic: &str) -> &'static str {
+    match topic {
+        "member_changed" => "Seu vínculo foi alterado",
+        "access_approved" => "Seu pedido de acesso foi aprovado",
+        "access_granted" => "Você recebeu um novo acesso",
+        "access_delegated" => "Você recebeu um acesso delegado",
+        "access_revoked" => "Um acesso seu foi encerrado",
+        _ => "Aviso da empresa",
+    }
+}
+
+fn body(topic: &str, organization: &str) -> Option<String> {
+    let text = match topic {
+        "member_changed" => format!(
+            "O papel ou a validade do seu vínculo com {organization} mudou. Confira em Empresas o que vale a partir de agora."
+        ),
+        "access_approved" => format!(
+            "Seu pedido de acesso a {organization} foi aprovado. Selecione a empresa em Empresas para começar."
+        ),
+        "access_granted" => format!(
+            "Em {organization}, você recebeu acesso a uma obra, contrato ou orçamento. Confira em Permissões os atos e o limite de valor."
+        ),
+        "access_delegated" => format!(
+            "Em {organization}, alguém delegou a você parte do próprio acesso, com prazo definido. Confira em Permissões."
+        ),
+        "access_revoked" => format!(
+            "Em {organization}, um acesso seu foi encerrado. Se precisar dele, fale com o administrador da empresa."
+        ),
+        _ => return None,
+    };
+    Some(text)
+}
+
+/// Espera antes da próxima tentativa: 30 s, 60 s, 120 s... até 1 hora.
+pub fn backoff_seconds(attempts: i32) -> i32 {
+    let exponent = attempts.saturating_sub(1).clamp(0, 7) as u32;
+    (30_i32 << exponent).min(3_600)
+}
+
+pub struct Dispatcher<C: Courier> {
+    worker: OutboxWorker,
+    courier: C,
+    config: DispatcherConfig,
+}
+
+impl<C: Courier> Dispatcher<C> {
+    pub fn new(worker: OutboxWorker, courier: C, config: DispatcherConfig) -> Self {
+        Self {
+            worker,
+            courier,
+            config,
+        }
+    }
+
+    /// Processa um lote de mensagens prontas e devolve o resumo, sem conteúdo.
+    pub async fn run_once(&self) -> Result<RunSummary, AuthStoreError> {
+        let mut summary = RunSummary::default();
+        for (tenant, id) in self.worker.ready(self.config.batch).await? {
+            let Some(message) = self
+                .worker
+                .claim(tenant, id, self.config.lease_seconds)
+                .await?
+            else {
+                summary.skipped += 1;
+                continue;
+            };
+            self.process(message, &mut summary).await?;
+        }
+        Ok(summary)
+    }
+
+    async fn process(
+        &self,
+        message: ClaimedMessage,
+        summary: &mut RunSummary,
+    ) -> Result<(), AuthStoreError> {
+        let (tenant, id, lease) = (message.tenant_id, message.id, message.lease_id);
+        let parsed = (message.kind == "member_notice")
+            .then(|| serde_json::from_str::<MemberNotice>(&message.payload).ok())
+            .flatten();
+        let organization = self.worker.organization_name(tenant).await?;
+        let notice = parsed.and_then(|p| {
+            body(&p.topic, organization.as_deref()?).map(|text| Notice {
+                tenant,
+                message_id: id,
+                recipient: p.recipient_id,
+                title: topic_title(&p.topic).into(),
+                body: text,
+            })
+        });
+        let Some(notice) = notice else {
+            if self
+                .worker
+                .fail(tenant, id, lease, "rejected", None)
+                .await?
+            {
+                summary.failed += 1;
+            } else {
+                summary.skipped += 1;
+            }
+            return Ok(());
+        };
+        if !self
+            .worker
+            .recipient_active(tenant, notice.recipient)
+            .await?
+        {
+            if self
+                .worker
+                .fail(tenant, id, lease, "recipient_missing", None)
+                .await?
+            {
+                summary.failed += 1;
+            } else {
+                summary.skipped += 1;
+            }
+            return Ok(());
+        }
+        let outcome = self.courier.deliver(&notice).await;
+        let changed = match outcome {
+            Ok(()) => {
+                let done = self.worker.complete(tenant, id, lease).await?;
+                if done {
+                    summary.delivered += 1;
+                }
+                done
+            }
+            Err(DeliveryFailure::Rejected) => {
+                let done = self
+                    .worker
+                    .fail(tenant, id, lease, "rejected", None)
+                    .await?;
+                if done {
+                    summary.failed += 1;
+                }
+                done
+            }
+            Err(DeliveryFailure::Unavailable) => {
+                let last = message.attempts >= self.config.max_attempts;
+                let retry = (!last).then(|| backoff_seconds(message.attempts));
+                let done = self
+                    .worker
+                    .fail(tenant, id, lease, "unavailable", retry)
+                    .await?;
+                if done {
+                    if last {
+                        summary.failed += 1;
+                    } else {
+                        summary.retrying += 1;
+                    }
+                }
+                done
+            }
+        };
+        if !changed {
+            // A reserva venceu antes da confirmação; outra execução decide, sem duplicar.
+            summary.skipped += 1;
+        }
+        Ok(())
+    }
+
+    /// Descarta respostas guardadas vencidas das chaves de operação.
+    pub async fn purge_results(&self) -> Result<i64, AuthStoreError> {
+        self.worker.purge_results().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backoff_grows_and_is_capped() {
+        assert_eq!(backoff_seconds(1), 30);
+        assert_eq!(backoff_seconds(2), 60);
+        assert_eq!(backoff_seconds(4), 240);
+        assert_eq!(backoff_seconds(20), 3_600);
+        assert_eq!(backoff_seconds(0), 30);
+    }
+
+    #[test]
+    fn every_notice_topic_has_text_and_unknown_topics_are_rejected() {
+        for topic in crate::auth::protection::NOTICE_TOPICS {
+            assert_ne!(topic_title(topic), "Aviso da empresa");
+            let text = body(topic, "Construtora Fictícia").unwrap();
+            assert!(text.contains("Construtora Fictícia"));
+            assert!(!text.contains('—') && !text.contains('–'));
+        }
+        assert!(body("other", "X").is_none());
+    }
+}

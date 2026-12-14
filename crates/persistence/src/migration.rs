@@ -53,7 +53,13 @@ pub async fn migrate(
         GRANT SELECT (version, checksum, success) ON public._sqlx_migrations TO {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON canteiro.organizations, canteiro.organization_units TO {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON canteiro.organization_members, canteiro.organization_invites, canteiro.organization_access_requests TO {role}; \
-        GRANT SELECT, INSERT ON canteiro.organization_audit TO {role}; \
+        GRANT SELECT ON canteiro.organization_audit TO {role}; \
+        REVOKE INSERT ON canteiro.organization_audit FROM {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.owner_context(), canteiro.audit_verify(uuid), canteiro.outbox_ready(integer), canteiro.purge_operation_results() TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.audit_events, canteiro.operation_keys, canteiro.outbox, canteiro.notices TO {role}; \
+        GRANT UPDATE (result, completed_at, scope_id, entity_type, entity_id) ON canteiro.operation_keys TO {role}; \
+        GRANT UPDATE (status, attempts, available_at, lease_id, lease_until, last_error, version, delivered_at) ON canteiro.outbox TO {role}; \
+        GRANT SELECT, INSERT, UPDATE, DELETE ON canteiro.edit_allocations TO {role}; \
         GRANT SELECT, INSERT ON canteiro.access_scopes, canteiro.access_grants, canteiro.access_requirements, canteiro.access_policies, canteiro.access_requests, canteiro.access_request_versions, canteiro.access_approvals TO {role}; \
         GRANT UPDATE (revoked_at, version) ON canteiro.access_grants TO {role}; \
         GRANT UPDATE (min_amount) ON canteiro.access_requirements TO {role}; \

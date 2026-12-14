@@ -2,6 +2,7 @@
 //! qualquer organização ou obra. Esses vínculos são revalidados pelos módulos consumidores.
 mod crypto;
 pub mod organizations;
+pub(crate) mod protection;
 
 use canteiro_contracts::auth::{AuthCommand, AuthContext, AuthState, SessionSummary};
 use canteiro_persistence::{

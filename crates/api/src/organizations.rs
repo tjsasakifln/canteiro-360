@@ -83,6 +83,31 @@ pub(crate) fn authorize_http(
     Ok(token)
 }
 
+/// Chave de operação opcional. Presente, precisa ser única e um identificador válido.
+pub(crate) fn operation_key(headers: &HeaderMap) -> Result<Option<uuid::Uuid>, HttpRejection> {
+    let mut values = headers.get_all("idempotency-key").iter();
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() {
+        return Err(invalid_key());
+    }
+    value
+        .to_str()
+        .ok()
+        .and_then(|v| uuid::Uuid::parse_str(v.trim()).ok())
+        .filter(|v| !v.is_nil() && *v != uuid::Uuid::max())
+        .map(Some)
+        .ok_or_else(invalid_key)
+}
+fn invalid_key() -> HttpRejection {
+    HttpRejection(
+        StatusCode::BAD_REQUEST,
+        "invalid_input",
+        "Atualize a página para gerar uma nova identificação da operação. Nada foi gravado.",
+    )
+}
+
 async fn context(auth: Option<Extension<AuthHttp>>, headers: HeaderMap) -> Response {
     let Some(Extension(auth)) = auth else {
         return unavailable();
@@ -109,6 +134,10 @@ async fn command(
         Ok(v) => v,
         Err(r) => return r.into_response(),
     };
+    let key = match operation_key(&headers) {
+        Ok(v) => v,
+        Err(r) => return r.into_response(),
+    };
     let Json(command) = match input {
         Ok(v) => v,
         Err(_) => {
@@ -119,7 +148,11 @@ async fn command(
             );
         }
     };
-    match auth.service().organizations_execute(&token, command).await {
+    match auth
+        .service()
+        .organizations_execute_keyed(&token, command, key)
+        .await
+    {
         Ok(result) => private_json(result),
         Err(e) => application_failure(e),
     }

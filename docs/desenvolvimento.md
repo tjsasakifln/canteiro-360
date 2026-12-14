@@ -1,6 +1,6 @@
 # Desenvolvimento em Rust e PostgreSQL
 
-Este procedimento cobre a fundação, a persistência PostgreSQL e a sequência de interface, cálculos, autenticação e organizações até a issue 8. O aplicativo permanece em desenvolvimento. Cadastro verificado, sessões, recuperação, segundo fator e fila de e-mail de acesso estão descritos no [guia de segurança e acesso](seguranca-acesso.md). A rota `/organizacoes`, os convites, membros, pedidos de acesso e isolamento estão no [guia de empresas](organizacoes.md). A rota `/permissoes` e a política de direitos por obra e contrato estão no [guia de alçadas](permissoes-alcadas.md). Operações comerciais de obras e a fila geral de processamento acompanham as etapas seguintes.
+Este procedimento cobre a fundação, a persistência PostgreSQL e a sequência de interface, cálculos, autenticação e organizações até a issue 9. O aplicativo permanece em desenvolvimento. Cadastro verificado, sessões, recuperação, segundo fator e fila de e-mail de acesso estão descritos no [guia de segurança e acesso](seguranca-acesso.md). A rota `/organizacoes`, os convites, membros, pedidos de acesso e isolamento estão no [guia de empresas](organizacoes.md). A rota `/permissoes` e a política de direitos por obra e contrato estão no [guia de alçadas](permissoes-alcadas.md). A rota `/historico`, a auditoria encadeada, as chaves de operação, a saída transacional e o consumidor de avisos estão no [guia de auditoria e concorrência](auditoria-concorrencia.md). Operações comerciais de obras acompanham as etapas seguintes.
 
 ## 1. Requisitos
 
@@ -69,7 +69,14 @@ Abrir `http://127.0.0.1:3000`. A página contém apresentação útil mesmo sem 
 target/release/canteiro-jobs --check
 ```
 
-O comando acima verifica o executável reservado ao processamento. Sem `--check`, ele termina com erro explicando que o consumidor ainda não foi implementado. Não permanece ativo simulando uma fila funcional.
+O comando acima confere o executável sem conectar ao banco. O consumidor de avisos usa as mesmas entradas `CANTEIRO_ENV` e `CANTEIRO_DATABASE_URL` da API, com a identidade de execução:
+
+```sh
+target/release/canteiro-jobs --once
+target/release/canteiro-jobs
+```
+
+`--once` processa um lote de mensagens prontas e descarta respostas guardadas vencidas. Sem argumentos, o processo repete o lote a cada 5 segundos quando não há trabalho e encerra com o sinal do sistema, terminando o lote em andamento. As regras de reserva, tentativas e deduplicação estão no [guia de auditoria e concorrência](auditoria-concorrencia.md#saída-transacional).
 
 ## 4. Configuração e segredos
 

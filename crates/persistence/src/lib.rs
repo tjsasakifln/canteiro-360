@@ -3,6 +3,7 @@
 pub mod access;
 pub mod auth;
 mod error;
+pub mod history;
 mod migration;
 pub mod organizations;
 mod pool;

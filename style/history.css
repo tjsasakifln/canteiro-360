@@ -1,0 +1,50 @@
+.history-page { display: grid; gap: 1.5rem; min-width: 0; }
+.history-page p, .history-page li { overflow-wrap: anywhere; }
+.history-card { background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 1.25rem; min-width: 0; }
+.history-card > h2 { font-size: 1.3rem; margin: 0 0 .75rem; }
+.history-values { display: flex; flex-wrap: wrap; gap: .7rem 1.75rem; margin: 0 0 1rem; padding: .75rem; background: #f1f5f9; border-radius: 8px; }
+.history-values div { min-width: 0; }
+.history-values dt { font-size: .85rem; color: #475569; }
+.history-values dd { margin: 0; font-weight: 750; overflow-wrap: anywhere; }
+.history-note { border-left: 3px solid var(--primary); background: #eff6ff; padding: .7rem .9rem; margin: .75rem 0; }
+.history-lost, .history-late { border-left: 3px solid #a16207; background: #fff8e6; color: #713f12; padding: .7rem .9rem; }
+.history-edit { border-left: 4px solid var(--primary); }
+.history-page .field { margin: 0 0 1rem; min-width: 0; }
+.history-page .field label { display: block; margin-bottom: .35rem; font-weight: 650; }
+.history-page .field input, .history-page .field textarea { width: 100%; min-width: 0; min-height: 46px; border: 1px solid #64748b; border-radius: 7px; padding: .6rem .75rem; font: inherit; background: #fff; color: #172033; }
+.history-page .field input:disabled, .history-page .field textarea:disabled { background: #f1f5f9; color: #475569; }
+.history-page .field-hint { color: #475569; font-size: .9rem; margin: .35rem 0 0; }
+.history-page .primary-button, .history-page .secondary-button { white-space: normal; max-width: 100%; min-height: 44px; }
+.history-conflict { border: 2px solid #b45309; background: #fffbeb; }
+.history-conflict h2:focus { outline: 3px solid #1d4ed8; outline-offset: 3px; }
+.history-table-wrap { overflow-x: auto; margin: 1rem 0; }
+.history-table { width: 100%; border-collapse: collapse; background: #fff; }
+.history-table th, .history-table td { border: 1px solid #cbd5e1; padding: .55rem .65rem; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.history-table thead th { background: #f1f5f9; font-size: .9rem; }
+.history-table tr[data-state="conflict"] td:last-child { color: #991b1b; font-weight: 700; }
+.history-table .history-saved { font-weight: 700; }
+.history-toolbar { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+.history-toolbar p { margin: 0; flex: 1 1 16rem; }
+.history-chain { padding: .6rem .8rem; border-radius: 8px; background: #ecfdf5; border: 1px solid #15803d; color: #14532d; }
+.history-chain[data-intact="false"] { background: #fef2f2; border-color: #b91c1c; color: #991b1b; }
+.history-events, .history-list { list-style: none; padding: 0; margin: 1rem 0 0; display: grid; gap: .75rem; }
+.history-event, .history-list > li { border: 1px solid #cbd5e1; border-radius: 10px; padding: .85rem 1rem; min-width: 0; }
+.history-event p, .history-list p { margin: .25rem 0; }
+.history-event-head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; }
+.history-sequence { font-size: .85rem; font-weight: 700; color: #243b63; background: #e8eef8; border-radius: 20px; padding: .1rem .55rem; }
+.history-meta, .history-hash { color: #475569; font-size: .9rem; }
+.history-hash { font-family: ui-monospace, monospace; font-size: .8rem; }
+.history-changes { margin: .4rem 0 0; padding-left: 1.1rem; }
+.history-list > li[data-status="failed"] { border-color: #b91c1c; }
+.history-page .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 680px) {
+  .history-card { padding: 1rem; }
+  .history-page .access-heading { flex-direction: column; }
+  .history-values { flex-direction: column; gap: .5rem; }
+  .history-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .history-table, .history-table tbody, .history-table tr, .history-table th, .history-table td { display: block; width: 100%; }
+  .history-table tr { border: 1px solid #cbd5e1; border-radius: 8px; margin-bottom: .6rem; }
+  .history-table th, .history-table td { border: 0; border-bottom: 1px solid #e2e8f0; }
+  .history-table td::before { content: attr(data-label) ": "; font-weight: 650; color: #475569; }
+  .history-toolbar > button, .history-toolbar > a { flex: 1 1 auto; text-align: center; }
+}

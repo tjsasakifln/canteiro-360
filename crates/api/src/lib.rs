@@ -5,6 +5,7 @@ mod calculations;
 pub mod config;
 pub mod error;
 mod forms;
+mod history;
 mod organizations;
 
 use axum::{
@@ -32,6 +33,7 @@ pub fn router(config: &Config) -> Router {
         .merge(auth::routes())
         .merge(organizations::routes())
         .merge(access::routes())
+        .merge(history::routes())
         .route(
             "/api/prototipo/calculos/rateio",
             axum::routing::post(calculations::allocation)

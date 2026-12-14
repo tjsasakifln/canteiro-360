@@ -1,7 +1,7 @@
 //! A identidade deriva do cookie. O corpo informa intenção, nunca um papel confiável.
 use crate::{
     auth::{AuthHttp, application_failure, failure, unavailable},
-    organizations::{authorize_http, private_json},
+    organizations::{authorize_http, operation_key, private_json},
 };
 use axum::{
     Extension, Json, Router,
@@ -43,6 +43,10 @@ async fn command(
         Ok(v) => v,
         Err(e) => return e.into_response(),
     };
+    let key = match operation_key(&headers) {
+        Ok(v) => v,
+        Err(e) => return e.into_response(),
+    };
     let Ok(Json(input)) = input else {
         return failure(
             StatusCode::BAD_REQUEST,
@@ -50,7 +54,11 @@ async fn command(
             "Confira os campos, valores e datas. A operação não foi gravada.",
         );
     };
-    match auth.service().access_execute(&token, input).await {
+    match auth
+        .service()
+        .access_execute_keyed(&token, input, key)
+        .await
+    {
         Ok(v) => private_json(v),
         Err(e) => application_failure(e),
     }

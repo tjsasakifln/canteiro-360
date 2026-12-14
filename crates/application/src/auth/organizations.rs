@@ -1,6 +1,9 @@
 //! Organizações na mesma transação que valida a sessão e o vínculo atual.
 //! Seleção de empresa nunca é prova de autorização; toda operação a revalida.
-use super::{AuthError, AuthErrorKind, AuthService, crypto};
+use super::{
+    AuthError, AuthErrorKind, AuthService, crypto,
+    protection::{self, AuditDraft, stale},
+};
 use crate::organization_resources::{ResourceBoundary, ResourceKind};
 use canteiro_contracts::organizations::*;
 use canteiro_persistence::{
@@ -10,6 +13,8 @@ use canteiro_persistence::{
 use chrono::{DateTime, Duration, Utc};
 use uuid::Uuid;
 mod access;
+mod history;
+pub use history::{HISTORY_EXPORT_LIMIT, HISTORY_PAGE, HistoryError};
 
 struct Actor {
     id: Uuid,
@@ -26,13 +31,6 @@ fn denied() -> AuthError {
         AuthErrorKind::Forbidden,
         "organization_unavailable",
         "Esta empresa ou este registro não está disponível para seu acesso. Atualize a lista de empresas.",
-    )
-}
-fn stale() -> AuthError {
-    AuthError::new(
-        AuthErrorKind::Conflict,
-        "version_conflict",
-        "Este registro mudou desde sua consulta. Atualize os dados e confira a alteração antes de tentar novamente.",
     )
 }
 fn context_changed() -> AuthError {
@@ -186,6 +184,7 @@ impl AuthService {
             invitation_code: None,
             access_code: None,
             invitation_preview: None,
+            replayed: false,
         })
     }
 
@@ -193,6 +192,17 @@ impl AuthService {
         &self,
         token: &str,
         command: OrganizationCommand,
+    ) -> Result<OrganizationResponse, AuthError> {
+        self.organizations_execute_keyed(token, command, None).await
+    }
+
+    /// Com chave de operação, comandos da empresa ativa não repetem efeitos: a mesma
+    /// chave e entrada devolvem o resultado anterior após revalidar o acesso atual.
+    pub async fn organizations_execute_keyed(
+        &self,
+        token: &str,
+        command: OrganizationCommand,
+        operation_key: Option<Uuid>,
     ) -> Result<OrganizationResponse, AuthError> {
         self.limit("organizations-command", token, 120, 60).await?;
         // Cotas não podem tentar reservar uma segunda conexão enquanto a transação
@@ -221,6 +231,33 @@ impl AuthService {
         }
         let (mut tx, actor) = self.organization_transaction(token).await?;
         lock_command_context(&mut tx, &actor, &command).await?;
+        let keyed = keyed_target(&command)?;
+        let mut operation = protection::Operation::Untracked;
+        if let (Some((tenant, act)), Some(_)) = (keyed, operation_key) {
+            revalidate(&mut tx, &actor, &command, tenant).await?;
+            let hash = protection::request_hash(act, tenant, actor.id, &command)?;
+            operation =
+                protection::begin_operation(&mut tx, tenant, act, operation_key, actor.id, &hash)
+                    .await?;
+            if let protection::Operation::Replay(result) = &operation {
+                let state = organization_state(&mut tx, &actor).await?;
+                tx.commit().await?;
+                return Ok(OrganizationResponse {
+                    state,
+                    csrf: self.csrf(token),
+                    message: result.replay_text(),
+                    invitation_code: None,
+                    access_code: None,
+                    invitation_preview: None,
+                    replayed: true,
+                });
+            }
+        }
+        let replay_message = match &command {
+            OrganizationCommand::Invite { .. } => Some("Este convite já foi criado por esta mesma operação. Por segurança, o código não é exibido novamente. Se não o copiou, revogue o convite e crie outro.".to_owned()),
+            OrganizationCommand::RotateAccessCode { .. } => Some("O código de acesso já foi trocado por esta mesma operação. Por segurança, o novo código não é exibido novamente. Se não o copiou, gere outro.".to_owned()),
+            _ => None,
+        };
         let mut invitation_code = None;
         let mut access_code = None;
         let mut invitation_preview = None;
@@ -244,12 +281,15 @@ impl AuthService {
                 {
                     return Err(stale());
                 }
-                tx.org_audit(
+                protection::record(
+                    &mut tx,
                     tenant,
                     actor.id,
-                    "organization_created",
-                    Some(tenant),
-                    "first_administrator",
+                    AuditDraft::new("organization_created", "organization", Some(tenant))
+                        .versions(None, 1)
+                        .after("versao_empresa", 1)
+                        .after("name", title.clone())
+                        .after("role", "administrator"),
                 )
                 .await?;
                 access_code = Some(access);
@@ -271,12 +311,11 @@ impl AuthService {
                 {
                     return Err(context_changed());
                 }
-                tx.org_audit(
+                protection::record(
+                    &mut tx,
                     tenant,
                     actor.id,
-                    "organization_selected",
-                    None,
-                    "explicit_selection",
+                    AuditDraft::new("organization_selected", "organization", Some(tenant)),
                 )
                 .await?;
                 "Empresa ativa alterada. As próximas operações usarão somente esta empresa."
@@ -298,12 +337,15 @@ impl AuthService {
                         .await?
                         .is_some_and(|m| m.effective)
                     {
-                        tx.org_audit(
+                        protection::record(
+                            &mut tx,
                             tenant,
                             actor.id,
-                            "organization_selection_cleared",
-                            None,
-                            "explicit_clear",
+                            AuditDraft::new(
+                                "organization_selection_cleared",
+                                "organization",
+                                Some(tenant),
+                            ),
                         )
                         .await?;
                     }
@@ -313,21 +355,22 @@ impl AuthService {
             OrganizationCommand::Rename { scope, name: input } => {
                 let (org, _) = scoped(&mut tx, &actor, &scope, true).await?;
                 let title = name(&input)?;
+                protection::ensure_not_allocated_to_other(
+                    &mut tx,
+                    org.tenant_id,
+                    "organization",
+                    org.tenant_id,
+                    actor.id,
+                )
+                .await?;
                 tx.org_rename(org.tenant_id, &title).await?;
-                let detail = format!(
-                    "name_before({}):{};name_after({}):{}",
-                    org.name.chars().count(),
-                    org.name,
-                    title.chars().count(),
-                    title
-                );
                 finish(
                     &mut tx,
                     &actor,
                     &org,
-                    "organization_renamed",
-                    Some(org.tenant_id),
-                    &detail,
+                    AuditDraft::new("organization_renamed", "organization", Some(org.tenant_id))
+                        .before("name", org.name.clone())
+                        .after("name", title.clone()),
                 )
                 .await?;
                 "Nome da empresa atualizado."
@@ -391,9 +434,8 @@ impl AuthService {
                     &mut tx,
                     &actor,
                     &org,
-                    "invitation_created",
-                    Some(invitation_id),
-                    invited_role.as_str(),
+                    AuditDraft::new("invitation_created", "invitation", Some(invitation_id))
+                        .after("role", invited_role.as_str()),
                 )
                 .await?;
                 invitation_code = Some(invite);
@@ -419,9 +461,8 @@ impl AuthService {
                     &mut tx,
                     &actor,
                     &org,
-                    "invitation_revoked",
-                    Some(invitation),
-                    "revoked",
+                    AuditDraft::new("invitation_revoked", "invitation", Some(invitation))
+                        .after("status", "revoked"),
                 )
                 .await?;
                 "Convite revogado. O código não poderá conceder acesso."
@@ -470,9 +511,8 @@ impl AuthService {
                     &mut tx,
                     &actor,
                     &org,
-                    "invitation_accepted",
-                    Some(invite.id),
-                    &invite.role,
+                    AuditDraft::new("invitation_accepted", "invitation", Some(invite.id))
+                        .after("role", invite.role.clone()),
                 )
                 .await?;
                 "Convite aceito com sua conta atual. Selecione a empresa para continuar."
@@ -489,9 +529,8 @@ impl AuthService {
                     &mut tx,
                     &actor,
                     &org,
-                    "access_code_rotated",
-                    None,
-                    "previous_code_invalidated",
+                    AuditDraft::new("access_code_rotated", "organization", Some(org.tenant_id))
+                        .after("access_code", "replaced"),
                 )
                 .await?;
                 access_code = Some(access);
@@ -540,9 +579,12 @@ impl AuthService {
                         &mut tx,
                         &actor,
                         &org,
-                        "access_requested",
-                        Some(request_id),
-                        requested_role.as_str(),
+                        AuditDraft::new(
+                            "access_requested",
+                            "organization_access_request",
+                            Some(request_id),
+                        )
+                        .after("role", requested_role.as_str()),
                     )
                     .await?;
                 }
@@ -605,15 +647,28 @@ impl AuthService {
                 {
                     return Err(stale());
                 }
-                finish(
+                let sequence = finish(
                     &mut tx,
                     &actor,
                     &org,
-                    "access_decided",
-                    Some(request_id),
-                    decision,
+                    AuditDraft::new(
+                        "access_decided",
+                        "organization_access_request",
+                        Some(request_id),
+                    )
+                    .after("decision", decision),
                 )
                 .await?;
+                if approve {
+                    protection::notify(
+                        &mut tx,
+                        org.tenant_id,
+                        request.user_id,
+                        "access_approved",
+                        sequence,
+                    )
+                    .await?;
+                }
                 if approve {
                     "Solicitação aprovada. A pessoa poderá selecionar a empresa com a conta que já possui."
                 } else {
@@ -678,23 +733,33 @@ impl AuthService {
                 }
                 tx.org_revoke_pending_invites(org.tenant_id, &target.email)
                     .await?;
-                let detail = format!(
-                    "role:{}>{};valid_until:{}>{}",
-                    target.role,
-                    new_role.as_str(),
-                    target
-                        .valid_until
-                        .map(|v| v.to_rfc3339())
-                        .unwrap_or_default(),
-                    expiry.map(|v| v.to_rfc3339()).unwrap_or_default()
-                );
-                finish(
+                let sequence = finish(
                     &mut tx,
                     &actor,
                     &org,
+                    AuditDraft::new("member_changed", "member", Some(target_id))
+                        .versions(Some(member_version), member_version.saturating_add(1))
+                        .before("role", target.role.clone())
+                        .before(
+                            "valid_until",
+                            target
+                                .valid_until
+                                .map(|v| v.to_rfc3339())
+                                .unwrap_or_default(),
+                        )
+                        .after("role", new_role.as_str())
+                        .after(
+                            "valid_until",
+                            expiry.map(|v| v.to_rfc3339()).unwrap_or_default(),
+                        ),
+                )
+                .await?;
+                protection::notify(
+                    &mut tx,
+                    org.tenant_id,
+                    target_id,
                     "member_changed",
-                    Some(target_id),
-                    &detail,
+                    sequence,
                 )
                 .await?;
                 "Vínculo atualizado. As próximas operações revalidarão o papel e a validade."
@@ -749,14 +814,32 @@ impl AuthService {
                     &mut tx,
                     &actor,
                     &org,
-                    "member_removed",
-                    Some(target_id),
-                    "active>true_to_false",
+                    AuditDraft::new("member_removed", "member", Some(target_id))
+                        .before("active", true)
+                        .after("active", false),
                 )
                 .await?;
                 "Vínculo encerrado. O acesso será recusado na próxima operação e convites anteriores não poderão reativá-lo."
             }
         };
+        if let Some((tenant, _)) = keyed {
+            tx.org_set_tenant(tenant).await?;
+            protection::finish_operation(
+                &mut tx,
+                tenant,
+                &operation,
+                &protection::OperationResult {
+                    message: message.into(),
+                    subject: None,
+                    replay_message,
+                    scope_id: None,
+                },
+                None,
+                Some("organization"),
+                Some(tenant),
+            )
+            .await?;
+        }
         let state = organization_state(&mut tx, &actor).await?;
         tx.commit().await?;
         Ok(OrganizationResponse {
@@ -766,6 +849,7 @@ impl AuthService {
             invitation_code,
             access_code,
             invitation_preview,
+            replayed: false,
         })
     }
 
@@ -888,12 +972,13 @@ impl AuthService {
                 ));
             }
         }
-        tx.org_audit(
+        protection::record(
+            &mut tx,
             tenant,
             actor.id,
-            "members_exported",
-            None,
-            &format!("rows:{total};namespace:{}", export.as_str()),
+            AuditDraft::new("members_exported", "member", None)
+                .after("linhas", total)
+                .after("arquivo", export.as_str()),
         )
         .await?;
         tx.commit().await?;
@@ -973,6 +1058,43 @@ async fn lock_command_context(
     Ok(())
 }
 
+/// Empresa e ato dos comandos que aceitam chave de operação.
+fn keyed_target(command: &OrganizationCommand) -> Result<Option<(Uuid, &'static str)>, AuthError> {
+    let (scope, act) = match command {
+        OrganizationCommand::Rename { scope, .. } => (scope, "organization.rename"),
+        OrganizationCommand::Invite { scope, .. } => (scope, "organization.invite"),
+        OrganizationCommand::RevokeInvite { scope, .. } => (scope, "organization.revoke_invite"),
+        OrganizationCommand::RotateAccessCode { scope } => (scope, "organization.rotate_code"),
+        OrganizationCommand::DecideAccess { scope, .. } => (scope, "organization.decide_access"),
+        OrganizationCommand::ChangeMember { scope, .. } => (scope, "organization.change_member"),
+        OrganizationCommand::RemoveMember { scope, .. } => (scope, "organization.remove_member"),
+        _ => return Ok(None),
+    };
+    Ok(Some((id(&scope.organization_id)?, act)))
+}
+
+/// Revalida vínculo, papel e segundo fator antes de reservar ou repetir uma operação.
+async fn revalidate(
+    tx: &mut AuthTransaction,
+    actor: &Actor,
+    command: &OrganizationCommand,
+    tenant: Uuid,
+) -> Result<(), AuthError> {
+    let (_, own) = authorize(tx, actor, tenant).await?;
+    let own_exit = matches!(command, OrganizationCommand::RemoveMember { user_id, .. } if id(user_id)? == actor.id);
+    if own_exit {
+        if own.role == "administrator" {
+            require_mfa(actor)?;
+        }
+        return Ok(());
+    }
+    require_mfa(actor)?;
+    if own.role != "administrator" {
+        return Err(denied());
+    }
+    Ok(())
+}
+
 async fn membership_before_lock(
     tx: &mut AuthTransaction,
     actor: &Actor,
@@ -1032,16 +1154,15 @@ async fn finish(
     tx: &mut AuthTransaction,
     actor: &Actor,
     org: &StoredOrganization,
-    event: &str,
-    subject: Option<Uuid>,
-    detail: &str,
-) -> Result<(), AuthError> {
+    draft: AuditDraft,
+) -> Result<i64, AuthError> {
     if !tx.org_bump_version(org.tenant_id, org.version).await? {
         return Err(stale());
     }
-    tx.org_audit(org.tenant_id, actor.id, event, subject, detail)
-        .await?;
-    Ok(())
+    // Cada ato que muda a versão da empresa informa a versão produzida, usada para
+    // indicar quem salvou a versão atual numa comparação de conflito.
+    let draft = draft.after("versao_empresa", org.version.saturating_add(1));
+    protection::record(tx, org.tenant_id, actor.id, draft).await
 }
 async fn protect_last_admin(
     tx: &mut AuthTransaction,

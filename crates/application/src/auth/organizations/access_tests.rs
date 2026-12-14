@@ -6,6 +6,9 @@ use canteiro_contracts::access::{
 };
 use canteiro_domain::decimal::Money;
 
+#[path = "history_tests.rs"]
+mod history_tests;
+
 const DELEGATION_REASON: &str = "Ausência temporária do titular";
 
 fn money(value: &str) -> Money {
@@ -248,7 +251,7 @@ impl Fixture {
     }
 
     async fn access_rows(&self) -> (i64, i64, i64, i64, i64) {
-        sqlx::query_as("SELECT (SELECT count(*) FROM canteiro.access_grants),(SELECT count(*) FROM canteiro.access_requests),(SELECT count(*) FROM canteiro.access_request_versions),(SELECT count(*) FROM canteiro.access_approvals),(SELECT count(*) FROM canteiro.organization_audit)")
+        sqlx::query_as("SELECT (SELECT count(*) FROM canteiro.access_grants),(SELECT count(*) FROM canteiro.access_requests),(SELECT count(*) FROM canteiro.access_request_versions),(SELECT count(*) FROM canteiro.access_approvals),(SELECT count(*) FROM canteiro.audit_events)")
             .fetch_one(&self.admin).await.unwrap()
     }
 }
@@ -663,7 +666,7 @@ async fn access_delegation_is_bounded_and_loses_effect_when_its_source_or_member
             .reason,
         DELEGATION_REASON
     );
-    let detail: String = sqlx::query_scalar("SELECT detail FROM canteiro.organization_audit WHERE event='access_delegated' AND subject_id=$1")
+    let detail: String = sqlx::query_scalar("SELECT reason || ' ' || after::text FROM canteiro.audit_events WHERE action='access_delegated' AND entity_id=$1")
         .bind(Uuid::parse_str(&delegated.id).unwrap()).fetch_one(&f.admin).await.unwrap();
     assert!(detail.contains(DELEGATION_REASON));
     assert!(detail.contains(&source.id));

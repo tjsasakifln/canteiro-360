@@ -715,6 +715,7 @@ mod tests {
             invitation_code: None,
             access_code: None,
             invitation_preview: None,
+            replayed: false,
         }
     }
 
