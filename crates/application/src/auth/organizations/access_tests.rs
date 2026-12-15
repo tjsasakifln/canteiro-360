@@ -1273,3 +1273,144 @@ async fn access_replay_requires_the_same_right_as_the_original_act() {
     assert_eq!(f.access_rows().await, before);
     f.close().await;
 }
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn access_replay_of_decision_delegation_and_revocation_revalidates_the_original_right() {
+    let f = Fixture::new(4).await;
+    let owner = f.person("replay2-owner", true).await;
+    let proposer = f.person("replay2-proposer", true).await;
+    let approver = f.person("replay2-approver", true).await;
+    let target = f.person("replay2-target", true).await;
+    let (company, _) = f.create(&owner, "Empresa Repetição de Decisão").await;
+    f.select(&owner, &company).await;
+    for person in [&proposer, &approver, &target] {
+        f.join_access_company(&owner, person, &company).await;
+    }
+    let work = f
+        .access_scope(&owner, "Obra Repetição de Decisão", None)
+        .await;
+    f.access_policy(&owner, &work, "1000", 1, None).await;
+    f.give_access(&owner, &proposer, &work, Role::Manager, "5000", false)
+        .await;
+    let approval = f
+        .give_access(&owner, &approver, &work, Role::Approver, "5000", false)
+        .await;
+    let request = f
+        .propose_access(&proposer, &work, "Troca de piso fictícia", "800", "0")
+        .await;
+
+    // Decide: a repetição exige que o vínculo ainda alcance o valor do pedido.
+    let decide = AccessCommand::Decide {
+        context: f.current_scope(&approver).await,
+        request_id: request.id.clone(),
+        request_version: request.version,
+        grant_id: approval.id.clone(),
+        grant_version: approval.version,
+        approve: true,
+    };
+    let decide_key = Uuid::new_v4();
+    let first = f
+        .service
+        .access_execute_keyed(&approver.token, decide.clone(), Some(decide_key))
+        .await
+        .unwrap();
+    assert!(!first.replayed);
+    let again = f
+        .service
+        .access_execute_keyed(&approver.token, decide.clone(), Some(decide_key))
+        .await
+        .unwrap();
+    assert!(again.replayed && again.message == first.message);
+    // O produto ainda não edita limites de um vínculo; a redução é simulada na base
+    // para reproduzir o cenário da revisão (limite 5000 passa a 100, ato e consulta mantidos).
+    sqlx::query("UPDATE canteiro.access_grants SET max_amount=100 WHERE id=$1")
+        .bind(Uuid::parse_str(&approval.id).unwrap())
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    let before = f.access_rows().await;
+    let refused_decision = refused(
+        f.service
+            .access_execute_keyed(&approver.token, decide, Some(decide_key))
+            .await,
+    );
+    assert_eq!(refused_decision.code(), "access_denied");
+    assert_eq!(f.access_rows().await, before);
+
+    // Delegate e RevokeGrant: a repetição exige o vínculo de origem vigente.
+    let source = f
+        .give_access(&owner, &approver, &work, Role::Approver, "500", false)
+        .await;
+    let delegate = AccessCommand::Delegate {
+        context: f.current_scope(&approver).await,
+        source_grant_id: source.id.clone(),
+        source_version: source.version,
+        user_email: target.email.clone(),
+        actions: vec![Action::View, Action::ApproveChange],
+        max_amount: money("500"),
+        valid_from: source.valid_from.clone(),
+        valid_until: source.valid_until.clone().unwrap(),
+        substitution: true,
+        reason: DELEGATION_REASON.into(),
+    };
+    let delegate_key = Uuid::new_v4();
+    let delegated = f
+        .service
+        .access_execute_keyed(&approver.token, delegate.clone(), Some(delegate_key))
+        .await
+        .unwrap();
+    assert!(!delegated.replayed);
+    let delegated_grant = f
+        .access(&owner)
+        .await
+        .state
+        .grants
+        .into_iter()
+        .find(|g| g.source_grant_id.as_deref() == Some(source.id.as_str()))
+        .unwrap();
+    let revoke = AccessCommand::RevokeGrant {
+        context: f.current_scope(&approver).await,
+        grant_id: delegated_grant.id.clone(),
+        grant_version: delegated_grant.version,
+    };
+    let revoke_key = Uuid::new_v4();
+    let revoked = f
+        .service
+        .access_execute_keyed(&approver.token, revoke.clone(), Some(revoke_key))
+        .await
+        .unwrap();
+    assert!(!revoked.replayed);
+    for (command, key) in [(&delegate, delegate_key), (&revoke, revoke_key)] {
+        assert!(
+            f.service
+                .access_execute_keyed(&approver.token, command.clone(), Some(key))
+                .await
+                .unwrap()
+                .replayed
+        );
+    }
+    // O administrador revoga o vínculo de origem; a pessoa continua consultando a obra
+    // pelo vínculo de aprovação, mas não repete mais o que fez em nome da origem.
+    f.access_command(
+        &owner,
+        AccessCommand::RevokeGrant {
+            context: f.current_scope(&owner).await,
+            grant_id: source.id.clone(),
+            grant_version: source.version,
+        },
+    )
+    .await
+    .unwrap();
+    let before = f.access_rows().await;
+    for (command, key) in [(delegate, delegate_key), (revoke, revoke_key)] {
+        let error = refused(
+            f.service
+                .access_execute_keyed(&approver.token, command, Some(key))
+                .await,
+        );
+        assert_eq!(error.code(), "access_denied");
+    }
+    assert_eq!(f.access_rows().await, before);
+    f.close().await;
+}

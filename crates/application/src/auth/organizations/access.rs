@@ -393,10 +393,30 @@ fn replay_permitted(
             .requests
             .iter()
             .find(|r| id(request_id).is_ok_and(|v| v == r.id))
-            .and_then(|r| parse::<AccessAction>(&r.action).ok())
-            .is_some_and(|act| {
+            .and_then(|r| data.approval_context(r).ok())
+            .is_some_and(|context| {
+                // Como no ato original: o vínculo de decisão vigente precisa alcançar o
+                // valor do pedido, e não apenas o tipo de ato.
                 data.permits(actor, scope, AccessAction::View, zero(), now)
-                    && id(grant_id).is_ok_and(|g| own_grant(g, act))
+                    && id(grant_id).is_ok_and(|grant| {
+                        data.grants
+                            .iter()
+                            .any(|g| g.id == grant && g.user_id == actor)
+                            && data
+                                .right_index
+                                .get(&grant)
+                                .and_then(|i| data.rights.get(*i))
+                                .is_some_and(|right| {
+                                    rules::authorize_approval(
+                                        &context,
+                                        right,
+                                        data.source(right),
+                                        actor,
+                                        now,
+                                    )
+                                    .is_ok()
+                                })
+                    })
             }),
         // Atos de administrador já foram revalidados pelo papel e pelo segundo fator.
         AccessCommand::CreateScope { .. }

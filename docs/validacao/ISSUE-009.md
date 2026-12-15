@@ -74,7 +74,7 @@ Correções feitas durante a revisão: códigos internos e datas ISO apareciam n
 
 ## Correções pós-revisão
 
-Objeto testado: commit posterior a `3d203d6` (issue 10 integrada) no ramo `claude/charming-curie-n1nhbt`, com a migração 0008. As evidências acima, da entrega original em `1e6afbb`, foram preservadas sem alteração; as novas estão em [pos-revisao](issue-009/local/pos-revisao/) com [manifesto](issue-009/local/pos-revisao/manifest.json). Decisões de produto adotadas em [0004](../decisoes/0004-correcoes-revisao-issue-009.md).
+Objeto testado: commit posterior a `3d203d6` (issue 10 integrada) no ramo `claude/charming-curie-n1nhbt`, com a migração 0008. As evidências acima, da entrega original em `1e6afbb`, foram preservadas, exceto a correção anotada do código de conflito (`operation_key_reused`) na tabela de critérios; as novas estão em [pos-revisao](issue-009/local/pos-revisao/) com [manifesto](issue-009/local/pos-revisao/manifest.json). Decisões de produto adotadas em [0004](../decisoes/0004-correcoes-revisao-issue-009.md).
 
 | Achado | Confirmação no código atual | Correção | Teste negativo |
 |---|---|---|---|
@@ -110,5 +110,21 @@ Capturas novas: [administrador 360 px](issue-009/local/pos-revisao/history-admin
 
 - Os comandos com escopo das telas **Empresas** e **Permissões** continuam sem enviar a chave. A versão da empresa impede efeito duplicado; quem perde a resposta recebe recusa de versão antiga e, no convite e na troca de código, precisa gerar novo código. Registrado como pendência para ligar a chave nessas telas.
 - Pedido de acesso e aceite de convite seguem sem chave e agora a recusam; o efeito continua único pela unicidade do pedido e pelo uso único do convite.
-- Empresas criadas antes da migração 0008 sem evento de alteração de nome registram versão do cadastro 1; o autor exibido é o do evento de criação migrado, quando existir.
+- Empresas criadas antes da migração 0008 sem evento de alteração de nome registram versão do cadastro 1. Empresas anteriores à migração 0006 aparecem como **Registro anterior**, sem autor: os eventos migrados dessas empresas ficam com outro tipo de entidade e a consulta do autor não os considera (corrigido em N1; a frase anterior desta linha afirmava o contrário).
+- Renomeações gravadas entre `1e6afbb` e `2c8c5e6` registraram na auditoria a versão geral da empresa (por exemplo, "versão 7 para 8"). Depois da 0008, o cartão mostra a versão do cadastro (por exemplo, "Versão 2"). A auditoria não pode ser reescrita; o efeito se limita a bases que rodaram o commit intermediário (registrado em N3; o comentário da migração 0008 não é editado porque migrações aplicadas são imutáveis).
 - Execução em CI (PostgreSQL 17.7) não foi feita nesta etapa; a referência remota deve ser conferida pelo commit.
+
+## Achados menores da revisão das correções
+
+Revisão das correções (`2c8c5e6`) sem bloqueantes nem importantes; cinco achados menores, tratados em commit próprio posterior a `7dd1650`.
+
+| Achado | Tratamento |
+|---|---|
+| N1. A validação afirmava que empresas antigas mostravam o autor do evento de criação migrado | Texto corrigido em "Limites que permanecem": empresas anteriores à 0006 aparecem como registro anterior, sem autor. Código não alterado |
+| N2. Repetição de **Decidir** não revalidava o limite de valor da alçada | A repetição monta o contexto do pedido e chama a mesma autorização do ato original (`authorize_approval` com o valor do pedido). Teste `access_replay_of_decision_delegation_and_revocation_revalidates_the_original_right`: decisão repetida após o limite cair de 5000 para 100 (redução simulada na base, pois o produto ainda não edita limites), delegação e revogação repetidas após revogar o vínculo de origem; todas recusadas com `access_denied` e sem gravação. Com a correção desfeita, o teste falhou na repetição da decisão |
+| N3. Versões do cadastro mudam de significado para renomeações gravadas antes da 0008 | Limite registrado acima |
+| N4. "Preservadas sem alteração" contradizia a edição anotada da linha do código de conflito | Frase corrigida |
+| N5. O objeto testado não registrava o commit | Registrado: as evidências de [pos-revisao](issue-009/local/pos-revisao/) foram incluídas no commit `2c8c5e6f755f1e1a6cb4c59a0d66234d6b05d7fd`, que contém o código testado. O hash foi anotado depois, no manifesto e aqui; não há como provar retroativamente que a árvore não mudou entre a execução e o commit |
+
+Resultados locais desta correção (base `7dd1650`, PostgreSQL 16.15, Chrome for Testing 156.0.8078.80): `cargo fmt` e `cargo xtask check` aprovados; Clippy com todos os alvos aprovado com `-D warnings`; conjunto nativo com 200 aprovados, zero falhas e 110 ignorados (exigem PostgreSQL ou navegador); aplicação com PostgreSQL, 43 aprovados em 271,43 s em execução serial (inclui o teste novo); API HTTP, 10 aprovados em 118,01 s; compilação otimizada aprovada (WASM 949.060 de 1.048.576 bytes); navegador, percurso de permissões aprovado em 43,38 s.
+

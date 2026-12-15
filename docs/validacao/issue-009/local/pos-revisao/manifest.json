@@ -1,6 +1,8 @@
 {
   "objeto": "correções da revisão adversarial da issue 09",
   "base": "3d203d64019c18c8b8c5044737eba30aa0fadb58",
+  "commit_que_contem_as_evidencias": "2c8c5e6f755f1e1a6cb4c59a0d66234d6b05d7fd",
+  "nota_commit": "Hash anotado depois da execução, na correção N5 da revisão das correções.",
   "ambiente": {
     "postgresql": "16.15 local (CI usa 17.7)",
     "navegador": "Chrome for Testing 156.0.8078.80 completo"
