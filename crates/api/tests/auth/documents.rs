@@ -282,6 +282,14 @@ async fn document_http_serves_files_without_execution_and_never_exposes_rejected
         (status, body["code"].as_str()),
         (StatusCode::CONFLICT, Some("upload_not_waiting"))
     );
+    // Revisão M2: repetição com corpo maior que o recebido é recusada sem consumir tudo.
+    let mut larger = pdf.clone();
+    larger.extend(std::iter::repeat_n(b'x', 2 * 1024 * 1024));
+    let (status, body) = put(&f, &session, &url, larger, true, true).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::CONFLICT, Some("upload_not_waiting"))
+    );
 
     let listed = state(&f, &session).await;
     assert_eq!(listed.state.documents.len(), 1);

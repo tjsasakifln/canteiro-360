@@ -115,6 +115,7 @@ async fn run(mode: Mode) -> Result<(), Box<dyn Error + Send + Sync>> {
                 rejected = scanned.rejected,
                 quarantined = scanned.quarantined,
                 conflicts = scanned.conflicts,
+                failed = scanned.failed,
                 expired = scanned.expired,
                 "verificação de documentos"
             );
@@ -139,12 +140,13 @@ async fn run(mode: Mode) -> Result<(), Box<dyn Error + Send + Sync>> {
         // Um lote em andamento termina antes do encerramento; a reserva protege o restante.
         if let Some(documents) = &documents {
             match documents.run_once(SCAN_BATCH).await {
-                Ok(s) if s.accepted + s.rejected + s.conflicts > 0 || s.expired > 0 => {
+                Ok(s) if s.accepted + s.rejected + s.conflicts + s.failed > 0 || s.expired > 0 => {
                     tracing::info!(
                         accepted = s.accepted,
                         rejected = s.rejected,
                         quarantined = s.quarantined,
                         conflicts = s.conflicts,
+                        failed = s.failed,
                         expired = s.expired,
                         "verificação de documentos"
                     );

@@ -628,8 +628,8 @@ pub mod pdf {
     ];
     /// Chaves curtas: procuradas somente em texto de objetos, não em dados binários.
     const ACTIVE_KEYS: [&[u8]; 2] = [b"JS", b"AA"];
-    /// Trecho máximo examinado antes de `stream` para achar o dicionário do fluxo.
-    const DICTIONARY_WINDOW: usize = 65_536;
+    /// Tamanho máximo do dicionário de um fluxo; maior que isso é recusado.
+    const MAX_STREAM_DICTIONARY: usize = 65_536;
     const NAME_LIMIT: usize = 128;
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -743,17 +743,6 @@ pub mod pdf {
         })
     }
 
-    fn has_name(bytes: &[u8], wanted: &[u8]) -> bool {
-        each_name(bytes, |name| {
-            if name.as_slice() == wanted {
-                Err(Rejection::Uninspectable)
-            } else {
-                Ok(())
-            }
-        })
-        .is_err()
-    }
-
     fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         haystack
             .get(from..)?
@@ -778,11 +767,248 @@ pub mod pdf {
         before && after && bytes.get(at..at + word.len()) == Some(word)
     }
 
+    /// Item léxico do PDF. Cadeias e comentários são consumidos inteiros, de modo que
+    /// nada dentro deles é confundido com estrutura.
+    enum Token<'a> {
+        Name(Vec<u8>),
+        /// Cadeia literal `(...)` ou hexadecimal `<...>`.
+        Text,
+        DictOpen,
+        DictClose,
+        ArrayOpen,
+        ArrayClose,
+        Brace,
+        /// Número, palavra-chave ou referência (`obj`, `stream`, `R`, `true`...).
+        Word(&'a [u8]),
+    }
+
+    struct Lexer<'a> {
+        bytes: &'a [u8],
+        at: usize,
+    }
+
+    impl<'a> Lexer<'a> {
+        /// Próximo item e sua posição inicial. Sintaxe que não fecha (cadeia sem fim,
+        /// `)` ou `>` soltos, caractere inválido em cadeia hexadecimal) é recusada.
+        fn next(&mut self) -> Result<Option<(usize, Token<'a>)>, Rejection> {
+            loop {
+                let Some(&b) = self.bytes.get(self.at) else {
+                    return Ok(None);
+                };
+                if whitespace(b) {
+                    self.at += 1;
+                } else if b == b'%' {
+                    while self
+                        .bytes
+                        .get(self.at)
+                        .is_some_and(|c| *c != b'\r' && *c != b'\n')
+                    {
+                        self.at += 1;
+                    }
+                } else {
+                    break;
+                }
+            }
+            let start = self.at;
+            let next = self.bytes.get(start + 1).copied();
+            let token = match self.bytes[start] {
+                b'(' => {
+                    self.literal()?;
+                    Token::Text
+                }
+                b'<' if next == Some(b'<') => {
+                    self.at += 2;
+                    Token::DictOpen
+                }
+                b'<' => {
+                    self.hex_string()?;
+                    Token::Text
+                }
+                b'>' if next == Some(b'>') => {
+                    self.at += 2;
+                    Token::DictClose
+                }
+                b'[' => {
+                    self.at += 1;
+                    Token::ArrayOpen
+                }
+                b']' => {
+                    self.at += 1;
+                    Token::ArrayClose
+                }
+                b'{' | b'}' => {
+                    self.at += 1;
+                    Token::Brace
+                }
+                b'/' => {
+                    let name = name_at(self.bytes, start);
+                    self.at = name.end;
+                    Token::Name(name.as_slice().to_vec())
+                }
+                b')' | b'>' => return Err(Rejection::Uninspectable),
+                _ => {
+                    while self
+                        .bytes
+                        .get(self.at)
+                        .is_some_and(|c| !whitespace(*c) && !delimiter(*c))
+                    {
+                        self.at += 1;
+                    }
+                    Token::Word(&self.bytes[start..self.at])
+                }
+            };
+            Ok(Some((start, token)))
+        }
+
+        /// Cadeia literal com parênteses aninhados e escapes.
+        fn literal(&mut self) -> Result<(), Rejection> {
+            let mut depth = 0_usize;
+            while let Some(&c) = self.bytes.get(self.at) {
+                self.at += 1;
+                match c {
+                    b'\\' => self.at += 1,
+                    b'(' => depth += 1,
+                    b')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Ok(());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Err(Rejection::Uninspectable)
+        }
+
+        fn hex_string(&mut self) -> Result<(), Rejection> {
+            self.at += 1;
+            while let Some(&c) = self.bytes.get(self.at) {
+                self.at += 1;
+                if c == b'>' {
+                    return Ok(());
+                }
+                if !(whitespace(c) || hex(c).is_some()) {
+                    return Err(Rejection::Uninspectable);
+                }
+            }
+            Err(Rejection::Uninspectable)
+        }
+    }
+
+    /// Valor de um dicionário de fluxo, só com o necessário para decidir a decodificação.
+    enum Value {
+        Name(Vec<u8>),
+        Integer(i64),
+        Null,
+        Reference,
+        Dictionary(Dictionary),
+        Array(Vec<Value>),
+        Other,
+    }
+
+    struct Dictionary(Vec<(Vec<u8>, Value)>);
+
+    impl Dictionary {
+        fn get(&self, key: &[u8]) -> Option<&Value> {
+            self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+        }
+        fn name(&self, key: &[u8]) -> Option<&[u8]> {
+            match self.get(key) {
+                Some(Value::Name(name)) => Some(name),
+                _ => None,
+            }
+        }
+    }
+
+    const VALUE_DEPTH: usize = 32;
+
+    fn integer(word: &[u8]) -> Option<i64> {
+        std::str::from_utf8(word).ok()?.parse().ok()
+    }
+
+    fn value(lexer: &mut Lexer, token: Token, depth: usize) -> Result<Value, Rejection> {
+        if depth > VALUE_DEPTH {
+            return Err(Rejection::Uninspectable);
+        }
+        Ok(match token {
+            Token::Name(name) => Value::Name(name),
+            Token::Text => Value::Other,
+            Token::DictOpen => Value::Dictionary(dictionary_body(lexer, depth + 1)?),
+            Token::ArrayOpen => {
+                let mut items = Vec::new();
+                loop {
+                    match lexer.next()?.ok_or(Rejection::Uninspectable)? {
+                        (_, Token::ArrayClose) => break,
+                        (_, token) => items.push(value(lexer, token, depth + 1)?),
+                    }
+                }
+                Value::Array(items)
+            }
+            Token::Word(b"null") => Value::Null,
+            Token::Word(word) => match integer(word) {
+                Some(number) => {
+                    // Referência indireta `N G R`: confere à frente sem consumir se não for.
+                    let saved = lexer.at;
+                    let reference = matches!(lexer.next()?, Some((_, Token::Word(g))) if integer(g).is_some())
+                        && matches!(lexer.next()?, Some((_, Token::Word(b"R"))));
+                    if reference {
+                        Value::Reference
+                    } else {
+                        lexer.at = saved;
+                        Value::Integer(number)
+                    }
+                }
+                None => Value::Other,
+            },
+            Token::DictClose | Token::ArrayClose | Token::Brace => {
+                return Err(Rejection::Uninspectable);
+            }
+        })
+    }
+
+    /// Entradas até o `>>` correspondente. Chave repetida é ambígua e é recusada.
+    fn dictionary_body(lexer: &mut Lexer, depth: usize) -> Result<Dictionary, Rejection> {
+        let mut entries: Vec<(Vec<u8>, Value)> = Vec::new();
+        loop {
+            match lexer.next()?.ok_or(Rejection::Uninspectable)? {
+                (_, Token::DictClose) => return Ok(Dictionary(entries)),
+                (_, Token::Name(key)) => {
+                    let (_, token) = lexer.next()?.ok_or(Rejection::Uninspectable)?;
+                    let item = value(lexer, token, depth)?;
+                    if entries.iter().any(|(k, _)| *k == key) {
+                        return Err(Rejection::Uninspectable);
+                    }
+                    entries.push((key, item));
+                }
+                _ => return Err(Rejection::Uninspectable),
+            }
+        }
+    }
+
+    /// Lê o dicionário que ocupa exatamente o trecho informado (de `<<` a `>>`).
+    fn parse_dictionary(span: &[u8]) -> Result<Dictionary, Rejection> {
+        let mut lexer = Lexer { bytes: span, at: 0 };
+        let Some((_, Token::DictOpen)) = lexer.next()? else {
+            return Err(Rejection::Uninspectable);
+        };
+        let dictionary = dictionary_body(&mut lexer, 0)?;
+        if lexer.next()?.is_some() {
+            return Err(Rejection::Uninspectable);
+        }
+        Ok(dictionary)
+    }
+
     pub(super) fn inspect(bytes: &[u8]) -> Result<(), Rejection> {
         inspect_limited(bytes, MAX_EXPANDED_BYTES)
     }
 
     /// Mesma inspeção com limite de expansão informado (testes usam limites menores).
+    ///
+    /// O arquivo é percorrido pela sintaxe do PDF: comentários, cadeias e nomes não são
+    /// confundidos com estrutura. Cada `stream` precisa vir logo depois do `>>` que fecha
+    /// um dicionário de primeiro nível; esse dicionário, delimitado pelo `<<`
+    /// correspondente, decide como os dados são decodificados. Qualquer palavra
+    /// `stream` fora dos dados que essa leitura não reconheça torna o arquivo ambíguo.
     pub(super) fn inspect_limited(bytes: &[u8], limit: usize) -> Result<(), Rejection> {
         let version = bytes.get(5..8).ok_or(Rejection::Truncated)?;
         if !(version[0] == b'1' && version[1] == b'.' && (b'0'..=b'7').contains(&version[2])
@@ -803,36 +1029,110 @@ pub mod pdf {
             streams: 0,
             limit: limit.min(MAX_EXPANDED_BYTES),
         };
-        let mut at = 0;
+        let mut lexer = Lexer { bytes, at: 0 };
+        let mut open: Vec<usize> = Vec::new();
+        let mut arrays = 0_usize;
+        let mut last_dictionary: Option<(usize, usize)> = None;
+        // Posições das palavras `stream` reconhecidas e trechos de dados (até `endstream`).
+        let mut recognized: Vec<usize> = Vec::new();
+        let mut regions: Vec<(usize, usize)> = Vec::new();
         let mut objects_from = 0;
+        while let Some((start, token)) = lexer.next()? {
+            let closed = match token {
+                Token::DictOpen => {
+                    open.push(start);
+                    None
+                }
+                Token::DictClose => {
+                    let from = open.pop().ok_or(Rejection::Uninspectable)?;
+                    (open.is_empty() && arrays == 0).then_some((from, lexer.at))
+                }
+                Token::ArrayOpen => {
+                    arrays += 1;
+                    None
+                }
+                Token::ArrayClose => {
+                    arrays = arrays.checked_sub(1).ok_or(Rejection::Uninspectable)?;
+                    None
+                }
+                Token::Word(b"stream") => {
+                    let (from, to) = last_dictionary.ok_or(Rejection::Uninspectable)?;
+                    if to - from > MAX_STREAM_DICTIONARY {
+                        return Err(Rejection::Uninspectable);
+                    }
+                    // Texto de objetos antes do fluxo: todos os nomes.
+                    check_names(&bytes[objects_from..lexer.at], Scope::Objects)?;
+                    let mut data_start = lexer.at;
+                    if bytes.get(data_start) == Some(&b'\r') {
+                        data_start += 1;
+                    }
+                    if bytes.get(data_start) == Some(&b'\n') {
+                        data_start += 1;
+                    }
+                    let data_end =
+                        find(bytes, b"endstream", data_start).ok_or(Rejection::Truncated)?;
+                    let dictionary = parse_dictionary(&bytes[from..to])?;
+                    ensure_length(&dictionary, bytes, data_start, data_end)?;
+                    stream(&dictionary, &bytes[data_start..data_end], &mut budget)?;
+                    recognized.push(start);
+                    regions.push((data_start, data_end + 9));
+                    lexer.at = data_end + 9;
+                    objects_from = lexer.at;
+                    None
+                }
+                Token::Word(b"endstream") => return Err(Rejection::Uninspectable),
+                Token::Word(b"endobj") if !open.is_empty() || arrays > 0 => {
+                    return Err(Rejection::Uninspectable);
+                }
+                _ => None,
+            };
+            last_dictionary = closed;
+        }
+        if !open.is_empty() || arrays > 0 {
+            return Err(Rejection::Uninspectable);
+        }
+        check_names(&bytes[objects_from.min(bytes.len())..], Scope::Objects)?;
+        // Toda palavra `stream` fora dos dados precisa ter sido reconhecida acima; uma que
+        // ficou dentro de cadeia ou comentário pode ser lida como fluxo por outro leitor.
+        let mut at = 0;
         while let Some(found) = find(bytes, b"stream", at) {
+            at = found + 6;
             if !keyword(bytes, found, b"stream") {
-                at = found + 6;
                 continue;
             }
-            // Texto de objetos antes do fluxo: todos os nomes.
-            check_names(&bytes[objects_from..found], Scope::Objects)?;
-            let mut data_start = found + 6;
-            if bytes.get(data_start) == Some(&b'\r') {
-                data_start += 1;
+            let region = regions.partition_point(|(s, _)| *s <= found);
+            let inside = region > 0 && found < regions[region - 1].1;
+            if !inside && recognized.binary_search(&found).is_err() {
+                return Err(Rejection::Uninspectable);
             }
-            if bytes.get(data_start) == Some(&b'\n') {
-                data_start += 1;
-            }
-            let data_end = find(bytes, b"endstream", data_start).ok_or(Rejection::Truncated)?;
-            let window = found.saturating_sub(DICTIONARY_WINDOW).max(objects_from);
-            let header_start = rfind(&bytes[window..found], b"obj")
-                .map(|p| window + p + 3)
-                .unwrap_or(window);
-            stream(
-                &bytes[header_start..found],
-                &bytes[data_start..data_end],
-                &mut budget,
-            )?;
-            at = data_end + 9;
-            objects_from = at;
         }
-        check_names(&bytes[objects_from.min(bytes.len())..], Scope::Objects)
+        Ok(())
+    }
+
+    /// Com `/Length` direto, o fim declarado precisa coincidir com o primeiro
+    /// `endstream`; diferença indica dados que cada leitor delimitaria de um jeito.
+    fn ensure_length(
+        dictionary: &Dictionary,
+        bytes: &[u8],
+        data_start: usize,
+        data_end: usize,
+    ) -> Result<(), Rejection> {
+        match dictionary.get(b"Length") {
+            Some(Value::Reference) => Ok(()),
+            Some(Value::Integer(length)) => {
+                let declared = usize::try_from(*length)
+                    .ok()
+                    .and_then(|l| data_start.checked_add(l))
+                    .filter(|end| *end <= data_end)
+                    .ok_or(Rejection::Uninspectable)?;
+                if bytes[declared..data_end].iter().all(|b| whitespace(*b)) {
+                    Ok(())
+                } else {
+                    Err(Rejection::Uninspectable)
+                }
+            }
+            _ => Err(Rejection::Uninspectable),
+        }
     }
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -844,87 +1144,188 @@ pub mod pdf {
         Image,
     }
 
-    fn filter(name: &[u8]) -> Option<Filter> {
+    fn filter(name: &[u8]) -> Result<Filter, Rejection> {
         match name {
-            b"FlateDecode" | b"Fl" => Some(Filter::Flate),
-            b"ASCIIHexDecode" | b"AHx" => Some(Filter::AsciiHex),
-            b"ASCII85Decode" | b"A85" => Some(Filter::Ascii85),
+            b"FlateDecode" | b"Fl" => Ok(Filter::Flate),
+            b"ASCIIHexDecode" | b"AHx" => Ok(Filter::AsciiHex),
+            b"ASCII85Decode" | b"A85" => Ok(Filter::Ascii85),
             b"DCTDecode" | b"DCT" | b"JPXDecode" | b"CCITTFaxDecode" | b"CCF" | b"JBIG2Decode" => {
-                Some(Filter::Image)
+                Ok(Filter::Image)
             }
-            _ => None,
+            _ => Err(Rejection::Uninspectable),
         }
     }
 
     /// Filtros do dicionário do fluxo, na ordem de decodificação. Filtro desconhecido,
     /// referência indireta ou lista malformada tornam o fluxo impossível de conferir.
-    fn filters(dictionary: &[u8]) -> Result<Vec<Filter>, Rejection> {
-        let mut key_end = None;
-        each_name(dictionary, |name| {
-            if name.as_slice() == b"Filter" && key_end.is_none() {
-                key_end = Some(name.end);
-            }
-            Ok(())
-        })?;
-        let Some(key_end) = key_end else {
-            return Ok(vec![]);
-        };
-        let rest = &dictionary[key_end..];
-        let value_start = rest
-            .iter()
-            .position(|b| !whitespace(*b))
-            .ok_or(Rejection::Uninspectable)?;
-        let value = &rest[value_start..];
-        let mut list = Vec::new();
-        match value.first() {
-            Some(b'/') => list.push(filter(name_at(value, 0).as_slice())),
-            Some(b'[') => {
-                let close = value
-                    .iter()
-                    .position(|b| *b == b']')
-                    .ok_or(Rejection::Uninspectable)?;
-                let inner = &value[1..close];
-                if inner
-                    .iter()
-                    .any(|b| !(whitespace(*b) || *b == b'/' || b.is_ascii_alphanumeric()))
-                {
-                    return Err(Rejection::Uninspectable);
-                }
-                each_name(inner, |name| {
-                    list.push(filter(name.as_slice()));
-                    Ok(())
-                })?;
-            }
+    fn filters(dictionary: &Dictionary) -> Result<Vec<Filter>, Rejection> {
+        let list = match dictionary.get(b"Filter") {
+            None | Some(Value::Null) => return Ok(vec![]),
+            Some(Value::Name(name)) => vec![filter(name)?],
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(|item| match item {
+                    Value::Name(name) => filter(name),
+                    _ => Err(Rejection::Uninspectable),
+                })
+                .collect::<Result<Vec<_>, _>>()?,
             _ => return Err(Rejection::Uninspectable),
-        }
+        };
         if list.is_empty() || list.len() > 4 {
             return Err(Rejection::Uninspectable);
         }
-        list.into_iter()
-            .map(|f| f.ok_or(Rejection::Uninspectable))
-            .collect()
+        Ok(list)
     }
 
-    fn stream(dictionary: &[u8], data: &[u8], budget: &mut Budget) -> Result<(), Rejection> {
+    /// Preditor de `/DecodeParms` (PNG 10 a 15 ou TIFF 2).
+    struct Predictor {
+        kind: i64,
+        colors: usize,
+        bits: usize,
+        columns: usize,
+    }
+
+    fn predictor(parms: &Dictionary) -> Result<Option<Predictor>, Rejection> {
+        let int = |key: &[u8], default: i64| match parms.get(key) {
+            None => Ok(default),
+            Some(Value::Integer(v)) => Ok(*v),
+            _ => Err(Rejection::Uninspectable),
+        };
+        let kind = int(b"Predictor", 1)?;
+        if kind == 1 {
+            return Ok(None);
+        }
+        let colors = int(b"Colors", 1)?;
+        let bits = int(b"BitsPerComponent", 8)?;
+        let columns = int(b"Columns", 1)?;
+        if !(kind == 2 || (10..=15).contains(&kind))
+            || !(1..=32).contains(&colors)
+            || ![1, 2, 4, 8, 16].contains(&bits)
+            || !(1..=65_536).contains(&columns)
+        {
+            return Err(Rejection::Uninspectable);
+        }
+        Ok(Some(Predictor {
+            kind,
+            colors: colors as usize,
+            bits: bits as usize,
+            columns: columns as usize,
+        }))
+    }
+
+    /// Preditores por filtro. Parâmetros indiretos ou em quantidade diferente dos filtros
+    /// são recusados.
+    fn predictors(
+        dictionary: &Dictionary,
+        count: usize,
+    ) -> Result<Vec<Option<Predictor>>, Rejection> {
+        match dictionary.get(b"DecodeParms") {
+            None | Some(Value::Null) => Ok((0..count).map(|_| None).collect()),
+            Some(Value::Dictionary(parms)) if count == 1 => Ok(vec![predictor(parms)?]),
+            Some(Value::Array(items)) if items.len() == count => items
+                .iter()
+                .map(|item| match item {
+                    Value::Null => Ok(None),
+                    Value::Dictionary(parms) => predictor(parms),
+                    _ => Err(Rejection::Uninspectable),
+                })
+                .collect(),
+            _ => Err(Rejection::Uninspectable),
+        }
+    }
+
+    fn paeth(left: u8, up: u8, corner: u8) -> u8 {
+        let p = i16::from(left) + i16::from(up) - i16::from(corner);
+        let (a, b, c) = (
+            (p - i16::from(left)).abs(),
+            (p - i16::from(up)).abs(),
+            (p - i16::from(corner)).abs(),
+        );
+        if a <= b && a <= c {
+            left
+        } else if b <= c {
+            up
+        } else {
+            corner
+        }
+    }
+
+    /// Desfaz o preditor; o resultado nunca é maior que a entrada.
+    fn unpredict(data: &[u8], predictor: &Predictor) -> Result<Vec<u8>, Rejection> {
+        let pixel_bits = predictor.colors * predictor.bits;
+        let row = (pixel_bits * predictor.columns).div_ceil(8);
+        let step = pixel_bits.div_ceil(8);
+        if predictor.kind == 2 {
+            // TIFF: somente 8 bits por componente.
+            if predictor.bits != 8 {
+                return Err(Rejection::Uninspectable);
+            }
+            let mut out = data.to_vec();
+            for line in out.chunks_mut(row) {
+                for i in step..line.len() {
+                    line[i] = line[i].wrapping_add(line[i - step]);
+                }
+            }
+            return Ok(out);
+        }
+        let mut out = Vec::with_capacity(data.len());
+        let mut prior = vec![0_u8; row.min(data.len())];
+        for chunk in data.chunks(row + 1) {
+            let (&kind, line) = chunk.split_first().ok_or(Rejection::Uninspectable)?;
+            let mut current = line.to_vec();
+            for i in 0..current.len() {
+                let left = if i >= step { current[i - step] } else { 0 };
+                let up = prior[i];
+                let corner = if i >= step { prior[i - step] } else { 0 };
+                let add = match kind {
+                    0 => 0,
+                    1 => left,
+                    2 => up,
+                    3 => ((u16::from(left) + u16::from(up)) / 2) as u8,
+                    4 => paeth(left, up, corner),
+                    _ => return Err(Rejection::Uninspectable),
+                };
+                current[i] = current[i].wrapping_add(add);
+            }
+            prior[..current.len()].copy_from_slice(&current);
+            out.extend_from_slice(&current);
+        }
+        Ok(out)
+    }
+
+    /// Decodifica o fluxo e procura nomes ativos. Dados externos (`/F`) não podem ser
+    /// conferidos. Só imagem declarada pula a decodificação: fluxo com `/Type /ObjStm`,
+    /// `/N` ou `/First` é tratado como fluxo de objetos, que todo leitor precisa
+    /// decodificar por inteiro, e nunca como imagem.
+    fn stream(dictionary: &Dictionary, data: &[u8], budget: &mut Budget) -> Result<(), Rejection> {
         budget.streams += 1;
         if budget.streams > MAX_PDF_STREAMS {
             return Err(Rejection::Uninspectable);
         }
-        let object_stream = has_name(dictionary, b"ObjStm");
-        let image = has_name(dictionary, b"Image");
+        if [&b"F"[..], b"FFilter", b"FDecodeParms"]
+            .iter()
+            .any(|key| dictionary.get(key).is_some())
+        {
+            return Err(Rejection::Uninspectable);
+        }
         let chain = filters(dictionary)?;
-        if !object_stream && (image || chain.contains(&Filter::Image)) {
+        let object_stream = dictionary.name(b"Type") == Some(b"ObjStm")
+            || dictionary.get(b"N").is_some()
+            || dictionary.get(b"First").is_some();
+        let image = !object_stream
+            && dictionary.name(b"Subtype") == Some(b"Image")
+            && (dictionary.get(b"Type").is_none() || dictionary.name(b"Type") == Some(b"XObject"));
+        if image {
             // Dados de pixel não contêm objetos; os nomes longos já foram procurados nos bytes.
             return Ok(());
         }
-        if chain.contains(&Filter::Image) || (object_stream && has_name(dictionary, b"Predictor")) {
+        if chain.contains(&Filter::Image) {
+            // Codificação de imagem em fluxo que não é imagem declarada: não há como conferir.
             return Err(Rejection::Uninspectable);
         }
-        if chain.is_empty() {
-            return check_names(data, Scope::Objects);
-        }
+        let predictors = predictors(dictionary, chain.len())?;
         let mut current = data.to_vec();
-        for step in chain {
+        for (step, predictor) in chain.into_iter().zip(predictors) {
             let remaining = budget.limit.saturating_sub(budget.expanded);
             let decoded = match step {
                 Filter::Flate => {
@@ -934,6 +1335,11 @@ pub mod pdf {
                 Filter::AsciiHex => ascii_hex(&current, remaining)?,
                 Filter::Ascii85 => ascii85(&current, remaining)?,
                 Filter::Image => return Err(Rejection::Uninspectable),
+            };
+            let decoded = match predictor {
+                None => decoded,
+                Some(p) if step == Filter::Flate => unpredict(&decoded, &p)?,
+                Some(_) => return Err(Rejection::Uninspectable),
             };
             budget.expanded = budget.expanded.saturating_add(decoded.len());
             if budget.expanded > budget.limit {

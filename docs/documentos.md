@@ -1,6 +1,6 @@
 # Documentos, anexos e versões
 
-Guia da issue 10. As decisões de produto estão em [0003](decisoes/0003-documentos.md); a validação, em [ISSUE-010](validacao/ISSUE-010.md).
+Guia da issue 10. As decisões de produto estão em [0003](decisoes/0003-documentos.md) e, após a revisão adversarial, em [0005](decisoes/0005-correcoes-revisao-issue-010.md); a validação, em [ISSUE-010](validacao/ISSUE-010.md).
 
 ## 1. O que a pessoa vê
 
@@ -24,12 +24,14 @@ aberto/recebendo -> expirado (30 min) ; conflito -> aceito | descartado
 ```
 
 1. `start_upload` registra o envio com título, categoria, descrição, nome e tamanho declarado, conferindo sessão, empresa, versão do contexto, ato de anexar e, para nova versão, a versão esperada do documento. Aceita `Idempotency-Key`: a mesma chave com os mesmos dados devolve o mesmo envio; com dados diferentes, recusa.
-2. O arquivo vai por `PUT` no endereço devolvido, com origem, CSRF e `Content-Length` igual ao declarado. O servidor grava em área temporária privada, calcula SHA-256 enquanto recebe e para ao passar do limite. Transferência interrompida apaga o temporário e reabre o envio.
-3. Com o arquivo completo, o servidor identifica o formato pelos bytes, confere a extensão, inspeciona o PDF (inclusive fluxos comprimidos, com limite de 64 MiB expandidos) e aplica o verificador. Recusa apaga o arquivo; o banco guarda nome, tamanho, hash e motivo.
+2. O arquivo vai por `PUT` no endereço devolvido, com origem, CSRF e `Content-Length` igual ao declarado. O servidor reserva o envio para esta transferência (10 minutos), grava em área temporária privada com nome próprio da transferência, calcula SHA-256 enquanto recebe e para ao passar do limite. Transferência interrompida apaga o temporário e reabre o envio. Terminada a transferência, o envio é travado e a reserva conferida; só então o arquivo entra na quarentena, em `quarantine/{empresa}/{envio}.{transferência}`. Transferência com reserva vencida apaga o próprio arquivo e recebe "envio não aguarda mais arquivo", sem tocar o arquivo de outra transferência. Repetir a transferência de envio já decidido exige o mesmo tamanho recebido e devolve a situação quando o conteúdo é o mesmo.
+3. Com o arquivo completo, o servidor identifica o formato pelos bytes, confere a extensão, inspeciona o PDF e aplica o verificador. A inspeção do PDF segue a sintaxe do formato (seção 7), decodifica os fluxos com limite de 64 MiB expandidos e recusa o que não consegue delimitar com certeza. Recusa apaga o arquivo; o banco guarda nome, tamanho, hash e motivo.
 4. Aprovado, o direito de anexar do autor é conferido de novo. Para nova versão, a versão do documento precisa continuar a esperada; senão, conflito. Arquivo idêntico à versão ativa é recusado.
-5. O arquivo é promovido para `objects/{empresa}/{hash}` e documento, versão e auditoria são gravados na mesma transação. Sem conteúdo verificado não existe documento nem versão.
+5. Os bytes inspecionados são gravados em `objects/{empresa}/{hash}`, com o hash conferido de novo, e documento, versão e auditoria são gravados na mesma transação. A cópia da quarentena só é apagada depois da transação confirmada. Se algo falhar antes, nada é registrado, a reserva é liberada e o mesmo envio aceita nova transferência na hora; o objeto já gravado é reaproveitado. Sem conteúdo verificado não existe documento nem versão.
 
-Verificador indisponível mantém o arquivo em quarentena. O processo `canteiro-jobs` reexamina com espera crescente e recusa depois de 20 tentativas; quando decide, avisa o autor pela saída transacional da issue 9.
+Verificador indisponível mantém o arquivo em quarentena. O processo `canteiro-jobs` reexamina com espera crescente e recusa depois de 20 tentativas; quando decide, avisa o autor pela saída transacional da issue 9. Arquivo da quarentena que não pode ser lido conta como verificação não concluída, nunca como defeito do arquivo. A falha de um envio não interrompe os demais da rodada; o envio volta à fila quando vence a reserva do verificador.
+
+Registrar um envio em conflito inspeciona e verifica de novo os bytes com o verificador configurado naquele momento. Com o verificador indisponível, nada é gravado e o envio continua em conflito.
 
 ## 3. Entrega de arquivos
 
@@ -57,6 +59,8 @@ Envios recusados, em quarentena, em conflito ou abandonados não têm versão; n
 
 API e `canteiro-jobs` precisam da mesma raiz. Cada leitura confere o SHA-256 do arquivo guardado; divergência é auditada e o arquivo não é entregue.
 
+No banco (migrações 0007 e 0009): versões e assinaturas são permanentes; a versão ativa pertence ao próprio documento e tem o número registrado nele; envio aceito aponta para a versão criada a partir dele; envio de criação só produz a versão 1; título e categoria não mudam; a transferência dona do conteúdo, registrada no envio, não muda. Envios anteriores à migração 0009 usam o caminho antigo da quarentena, `quarantine/{empresa}/{envio}`.
+
 ## 5. Auditoria
 
 Eventos gravados na cadeia da issue 9: envio iniciado, quarentena, conflito, recusa (com motivo), envio descartado, versão aceita, assinatura registrada, documento retirado, download, prévia e falha de integridade. Decisões tomadas pelo trabalho em segundo plano têm origem automática. O relatório `/historico` mostra esses eventos com rótulos em português.
@@ -64,6 +68,21 @@ Eventos gravados na cadeia da issue 9: envio iniciado, quarentena, conflito, rec
 ## 6. Limites conhecidos
 
 - O verificador estrutural não substitui antivírus.
-- Se a gravação no banco falhar depois da promoção do arquivo, o objeto fica sem referência no armazenamento; não é alcançável por endereço, mas ocupa espaço até uma limpeza futura.
-- Não há correção de título ou categoria (decisão D5).
+- Se a gravação no banco falhar depois da gravação do objeto e o envio for abandonado, o objeto fica sem referência; não é alcançável por endereço, mas ocupa espaço até uma limpeza futura. Se o banco ficar inacessível no momento de desfazer uma tentativa, o arquivo dela fica na quarentena sem referência pelo mesmo motivo.
+- Não há correção de título ou categoria (decisão D5); o banco impede a alteração.
+- A inspeção recusa alguns PDFs legítimos por cautela (seção 7).
 - Vínculo direto ao orçamento, à revisão e à aprovação chega com essas entidades nas próximas issues.
+
+## 7. Inspeção de PDF
+
+O arquivo é lido pela sintaxe do PDF, sem executar nada. Comentários, cadeias e nomes são consumidos inteiros, de modo que palavras dentro deles não são tomadas por estrutura. O dicionário de cada fluxo é o que fecha com `>>` logo antes de `stream`, delimitado pelo `<<` correspondente; o que ele declara decide a decodificação. Os nomes ativos são procurados no texto dos objetos, em cada fluxo decodificado e, os longos, nos bytes do arquivo inteiro.
+
+| Situação | Resultado |
+|---|---|
+| Fluxo de objetos (`/Type /ObjStm`, `/N` ou `/First`), com ou sem `/Type` | Decodificado por inteiro (Flate, ASCIIHex, ASCII85, até 4 filtros), com preditor PNG ou TIFF aplicado |
+| Imagem declarada (`/Subtype /Image`, sem `/N` e `/First`) | Dados de pixel não decodificados; nomes longos procurados nos bytes |
+| Codificação de imagem em fluxo que não é imagem declarada | Recusado |
+| Dicionário maior que 64 KiB, chave repetida, valor indireto em filtro ou parâmetros, dados externos (`/F`) | Recusado |
+| `stream` fora de fluxo reconhecido (em cadeia ou comentário), `/Length` direto que não termina no `endstream`, sintaxe que não fecha | Recusado |
+
+Recusado aqui significa motivo "compactação desconhecida, danificada ou grande demais para ser verificada com segurança", com orientação de gerar o documento de novo.

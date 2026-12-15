@@ -27,6 +27,9 @@ use canteiro_contracts::documents::DocumentCommand;
 use http_body_util::BodyExt;
 use serde::Deserialize;
 
+/// Prazo para ler a repetição de uma transferência já concluída.
+const REPEAT_READ_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/api/documentos/contexto", get(context))
@@ -185,16 +188,21 @@ async fn content(
     let mut body = body;
     match start {
         ReceiveStart::Settled(mut settled) => {
-            // Repetição após a conclusão: mesmo conteúdo recebe a situação atual.
-            while let Some(frame) = body.frame().await {
-                match frame {
-                    Ok(frame) => {
-                        if let Some(data) = frame.data_ref() {
-                            settled.write(data);
+            // Repetição após a conclusão: mesmo conteúdo recebe a situação atual. Tamanho
+            // declarado diferente do recebido é recusado sem ler o corpo; a leitura para
+            // ao passar do tamanho registrado e tem prazo.
+            if settled.accepts_length(content_length(&headers)) {
+                let read = async {
+                    while let Some(Ok(frame)) = body.frame().await {
+                        if let Some(data) = frame.data_ref()
+                            && !settled.write(data)
+                        {
+                            break;
                         }
                     }
-                    Err(_) => break,
-                }
+                };
+                // Corpo incompleto no prazo não confere com o conteúdo registrado.
+                let _ = tokio::time::timeout(REPEAT_READ_LIMIT, read).await;
             }
             match settled.same_content() {
                 Ok(receipt) => sandboxed((StatusCode::OK, Json(receipt)).into_response()),

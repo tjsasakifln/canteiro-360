@@ -240,3 +240,71 @@ pub fn svg() -> Vec<u8> {
 pub fn executable() -> Vec<u8> {
     b"MZ\x90\x00\x03\x00\x00\x00programa ficticio".to_vec()
 }
+
+/// Corpo de fluxo de objetos com catálogo cuja ação de abertura executa JavaScript.
+/// Devolve o corpo e o deslocamento do primeiro objeto (`/First`).
+fn hidden_javascript_body() -> (Vec<u8>, usize) {
+    let catalog = b"<< /Type /Catalog /Pages 2 0 R /OpenAction 7 0 R >>";
+    let action = b"<< /S /JavaScript /JS (app.alert\\(1\\)) >>";
+    let header = format!("1 0 7 {} ", catalog.len() + 1);
+    let mut body = header.clone().into_bytes();
+    body.extend_from_slice(catalog);
+    body.push(b' ');
+    body.extend_from_slice(action);
+    (body, header.len())
+}
+
+/// Fluxo de objetos compactado com JavaScript, com o dicionário montado por `dictionary`
+/// a partir de `/N 2 /First n /Filter /FlateDecode`. Serve para conferir que a inspeção
+/// delimita o dicionário pela sintaxe, sem depender de palavras soltas nem de `/Type`.
+pub fn pdf_hidden_object_stream(dictionary: impl Fn(&str) -> String) -> Vec<u8> {
+    let (body, first) = hidden_javascript_body();
+    let data = compress_to_vec_zlib(&body, 6);
+    let mut object = format!(
+        "{} >>\nstream\n",
+        dictionary(&format!(
+            "<< /Length {} /N 2 /First {first} /Filter /FlateDecode",
+            data.len()
+        ))
+    )
+    .into_bytes();
+    object.extend_from_slice(&data);
+    object.extend_from_slice(b"\nendstream");
+    let mut objects = page_objects("Documento ficticio");
+    objects.push(object);
+    pdf_from(&objects, "")
+}
+
+/// Fluxo de objetos sem `/Type` com preditor PNG (filtro Sub em todas as linhas): sem
+/// aplicar o preditor, os nomes ficam diferenciados e não aparecem nem depois de inflar.
+pub fn pdf_predicted_object_stream() -> Vec<u8> {
+    let (body, first) = hidden_javascript_body();
+    let columns = 8;
+    let mut predicted = Vec::new();
+    for row in body.chunks(columns) {
+        predicted.push(1);
+        let mut previous = 0_u8;
+        for byte in row {
+            predicted.push(byte.wrapping_sub(previous));
+            previous = *byte;
+        }
+        // Linha final completada com zeros, como faz um codificador PNG.
+        for _ in row.len()..columns {
+            predicted.push(0_u8.wrapping_sub(previous));
+            previous = 0;
+        }
+    }
+    let mut objects = page_objects("Documento ficticio");
+    objects.push(stream_object(
+        &format!(
+            "/N 2 /First {first} /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns {columns} >>"
+        ),
+        &compress_to_vec_zlib(&predicted, 6),
+    ));
+    pdf_from(&objects, "")
+}
+
+/// Objetos de uma página simples, para testes que acrescentam objetos próprios.
+pub fn page_objects_for_tests() -> Vec<Vec<u8>> {
+    page_objects("Documento ficticio")
+}

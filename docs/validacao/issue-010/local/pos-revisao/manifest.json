@@ -1,0 +1,27 @@
+{
+  "objeto": "correções da revisão adversarial da issue 10",
+  "base": "2c8c5e6f755f1e1a6cb4c59a0d66234d6b05d7fd",
+  "data": "2026-12-15",
+  "ambiente": {
+    "postgresql": "16.15 local (CI usa 17.7)",
+    "navegador": "Chrome for Testing 156.0.8078.80 completo"
+  },
+  "arquivos": {
+    "application.log": "a584a986edcbd93661b608364477a66089a89c52a205c29bd55bf7cb590b73b6",
+    "build.json": "4ff4374a9bd31d41c090678e834077dba943d47e225cd4eb624272e32e44e325",
+    "documents-interface.json": "47c987fd73690ef5c3ca32661d363d954c94331cee89cba69472f8460478fec9",
+    "documents-preview-1280.png": "fa198f20c698f17ab3579bd068f3d4ad9423aa381c763e544b1577bc9e486cd4",
+    "documents-preview-360.png": "6c553fea1c6381b6024786f9f4606fb5701a7c6be96c04496171de09fd4f9887",
+    "documents-refused-360.png": "24e432d943ab0c1bbdeb08c09dde11a9dcc614ee6a7a9c2236ab19dbafc3cd45",
+    "documents-versions-1280.png": "782706d9f0c0b69fce41d40cabeefa693870797e5bc4fa9cce946eebcf279bcd",
+    "e2e-access.log": "90b4c9f58a216cc12d3a8e00e6c42ed1220ee3875516fcb17c7e044f71158ab4",
+    "e2e-documents.log": "3c6553e186320bacbead1a298b1b6438a0f20d550d540a31f1ad6ec9c59b4d56",
+    "e2e-history.log": "3cb674e0c46ac67938c4a1e22045fd8abdf6ff50fc7661a956ca9bffce842bdf",
+    "e2e-organizations.log": "995dba5f69d2e239d6ded5f1a23c036869f9d9cc68db5d7c958dfba9e0535006",
+    "http.log": "5139d2fd872b53b4984bdc7e521fb523488989a53d333732dcffd25d51aec0d2",
+    "migrate.log": "f00ec002a4a8556c34e552474dfa8f249f5428c2c7571b0693e83ec250293bcd",
+    "mutacoes.log": "4d145b9e651c59b895a158ec8f21a0349815669e1927aeb871b9d757d09da8b6",
+    "native.log": "7c94a8a80719ec2f9cb93d14623a57730935a4dffa3b5a04bd0afc7994df229a",
+    "persistence.log": "96e86e9deed370a5f0f81832462415d3033c0cbd4c5d43623f9f1787d8d55eed"
+  }
+}

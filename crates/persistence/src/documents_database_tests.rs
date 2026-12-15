@@ -231,7 +231,7 @@ async fn documents_are_isolated_by_company_and_foreign_ids_are_invisible() {
                 .unwrap()
                 .is_none()
         );
-        let changed = sqlx::query("UPDATE canteiro.documents SET title='Invasão fictícia',version=version+1 WHERE tenant_id=$1")
+        let changed = sqlx::query("UPDATE canteiro.documents SET status='withdrawn',withdrawn_reason='Invasão fictícia',version=version+1 WHERE tenant_id=$1")
             .bind(other.tenant).execute(&mut *tx.tx).await.unwrap();
         assert_eq!(changed.rows_affected(), 0);
         let tenant = other.tenant;
@@ -600,6 +600,169 @@ async fn scan_queue_is_claimed_once_and_stale_uploads_expire() {
             .await
             .unwrap();
     assert_eq!(status, "expired");
+    database.close().await;
+    fixture.cleanup().await;
+}
+
+/// Executa a instrução num ponto de salvamento e devolve o código do erro, se houver.
+async fn attempt(tx: &mut AuthTransaction, sql: &str) -> Option<String> {
+    sqlx::raw_sql("SAVEPOINT review_attempt")
+        .execute(&mut *tx.tx)
+        .await
+        .unwrap();
+    // Somente identificadores fixos e UUIDs gerados no teste compõem estas instruções.
+    let result = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+        .execute(&mut *tx.tx)
+        .await;
+    sqlx::raw_sql("ROLLBACK TO SAVEPOINT review_attempt")
+        .execute(&mut *tx.tx)
+        .await
+        .unwrap();
+    result.err().map(|e| sql_state(&e))
+}
+
+/// Revisão da issue 10 (I3 e M1): o banco garante, mesmo diante de instruções diretas
+/// do papel de execução, que a versão ativa pertence ao próprio documento com o número
+/// registrado, que envio aceito aponta para a versão criada a partir dele, que envio de
+/// criação não vira versão de documento existente e que título e categoria não mudam.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn review_current_version_accepted_upload_and_document_identity_are_bound() {
+    let fixture = Fixture::ready().await;
+    let a = company(&fixture, "Alfa").await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let first = accept_first(&store, &a, 7).await;
+    let (tenant, owner, scope, document) = (a.tenant, a.owner, a.scope, first.document);
+    let mut wrong = Vec::new();
+
+    // Documento novo cuja versão ativa é a de outro documento: recusado ao confirmar.
+    let mut tx = scoped(&store, tenant, owner).await;
+    let foreign = Uuid::new_v4();
+    let inserted = attempt(
+        &mut tx,
+        &format!(
+            "INSERT INTO canteiro.documents(tenant_id,id,scope_id,title,category,current_version_id,current_number,created_by) VALUES('{tenant}','{foreign}','{scope}','Documento ficticio','memorial','{}',1,'{owner}')",
+            first.version
+        ),
+    )
+    .await;
+    if inserted.is_none() {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO canteiro.documents(tenant_id,id,scope_id,title,category,current_version_id,current_number,created_by) VALUES('{tenant}','{foreign}','{scope}','Documento ficticio','memorial','{}',1,'{owner}')",
+            first.version
+        )))
+        .execute(&mut *tx.tx)
+        .await
+        .unwrap();
+        let committed = tx.tx.commit().await.err().map(|e| sql_state(&e));
+        println!("documento com versão ativa alheia: {committed:?}");
+        if committed.as_deref() != Some("23503") {
+            wrong.push(format!("documento com versão ativa alheia: {committed:?}"));
+        }
+    } else {
+        println!("documento com versão ativa alheia: {inserted:?}");
+        drop(tx);
+    }
+
+    let mut tx = scoped(&store, tenant, owner).await;
+    // Envio com conteúdo marcado como aceito sem versão própria.
+    let loose = open_upload(&mut tx, &a, Some((document, 1))).await;
+    let hash = sha(70);
+    assert!(
+        tx.document_upload_content(tenant, loose, content(&hash), "structural-1")
+            .await
+            .unwrap()
+    );
+    let creation = open_upload(&mut tx, &a, None).await;
+    let other = sha(71);
+    assert!(
+        tx.document_upload_content(tenant, creation, content(&other), "structural-1")
+            .await
+            .unwrap()
+    );
+    let cases = [
+        (
+            "envio aceito com versão inexistente",
+            format!(
+                "UPDATE canteiro.document_uploads SET status='accepted',version_id='{}',receive_lease=NULL,receive_until=NULL,finished_at=clock_timestamp() WHERE id='{loose}'",
+                Uuid::new_v4()
+            ),
+            "23503",
+        ),
+        (
+            "envio aceito com versão de outro envio",
+            format!(
+                "UPDATE canteiro.document_uploads SET status='accepted',version_id='{}',receive_lease=NULL,receive_until=NULL,finished_at=clock_timestamp() WHERE id='{loose}'",
+                first.version
+            ),
+            "23503",
+        ),
+        (
+            "envio de criação usado como versão de documento existente",
+            format!(
+                "INSERT INTO canteiro.document_versions(tenant_id,id,document_id,number,upload_id,sha256,size_bytes,media_type,original_name,description,storage_key,scanner,created_by,received_at) VALUES('{tenant}','{}','{document}',2,'{creation}','\\x{}',100,'application/pdf','memorial.pdf','Arquivo fictício de teste','objects/{tenant}/{}','structural-1','{owner}',clock_timestamp())",
+                Uuid::new_v4(),
+                hex(&other),
+                hex(&other)
+            ),
+            "23514",
+        ),
+        (
+            "documento novo já retirado ou em versão posterior",
+            format!(
+                "INSERT INTO canteiro.documents(tenant_id,id,scope_id,title,category,current_version_id,current_number,version,created_by) VALUES('{tenant}','{}','{scope}','Documento ficticio','memorial','{}',2,3,'{owner}')",
+                Uuid::new_v4(),
+                Uuid::new_v4()
+            ),
+            "23514",
+        ),
+        (
+            "transferência dona do conteúdo trocada",
+            format!(
+                "UPDATE canteiro.document_uploads SET content_lease='{}' WHERE id='{loose}'",
+                Uuid::new_v4()
+            ),
+            "42501",
+        ),
+        (
+            "título alterado",
+            format!(
+                "UPDATE canteiro.documents SET title='Outro titulo',version=version+1 WHERE id='{document}'"
+            ),
+            "42501",
+        ),
+        (
+            "categoria alterada",
+            format!(
+                "UPDATE canteiro.documents SET category='contrato',version=version+1 WHERE id='{document}'"
+            ),
+            "42501",
+        ),
+    ];
+    for (label, sql, expected) in cases {
+        let state = attempt(&mut tx, &sql).await;
+        println!("{label}: {state:?}");
+        if state.as_deref() != Some(expected) {
+            wrong.push(format!("{label}: {state:?}, esperado {expected}"));
+        }
+    }
+    drop(tx);
+    // O proprietário do esquema também não troca título nem categoria.
+    for column in ["title='Outro titulo'", "category='contrato'"] {
+        let state = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "UPDATE canteiro.documents SET {column},version=version+1 WHERE id='{document}'"
+        )))
+        .execute(&fixture.admin)
+        .await
+        .err()
+        .map(|e| sql_state(&e));
+        println!("administrador {column}: {state:?}");
+        if state.as_deref() != Some("42501") {
+            wrong.push(format!("administrador {column}: {state:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
     database.close().await;
     fixture.cleanup().await;
 }

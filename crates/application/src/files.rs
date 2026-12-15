@@ -3,8 +3,9 @@
 //! - nenhum caminho é derivado do nome enviado: quarentena por empresa e envio,
 //!   objetos definitivos por empresa e hash SHA-256 do conteúdo;
 //! - diretórios 0700 e arquivos 0600; a raiz não pode ser acessível a outros usuários;
-//! - o arquivo só sai da quarentena depois de inspeção estrutural e verificação aprovadas,
-//!   dentro da transação que registra a versão;
+//! - cada transferência tem arquivo próprio na quarentena, colocado só depois de
+//!   conferida a reserva; o objeto definitivo é gravado a partir dos bytes inspecionados,
+//!   com o hash conferido, e a quarentena só é limpa depois da transação confirmada;
 //! - a leitura de um objeto confere o hash antes de devolver qualquer byte.
 use canteiro_domain::documents::{MAX_DOCUMENT_BYTES, hex};
 use sha2::{Digest, Sha256};
@@ -63,7 +64,7 @@ fn private_dir(path: &Path) -> io::Result<()> {
     std::fs::create_dir_all(path)
 }
 
-/// Resultado de uma transferência completa, já na quarentena.
+/// Resultado de uma transferência completa.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Received {
     pub size: u64,
@@ -94,23 +95,67 @@ impl Receiving {
         Ok(())
     }
 
-    /// Grava em disco de forma durável e move para a quarentena do envio.
-    pub async fn finish(mut self) -> Result<Received, StoreError> {
+    /// Grava em disco de forma durável. O arquivo continua fora da quarentena até que
+    /// a reserva da transferência seja conferida e `Finished::place` seja chamado.
+    pub async fn finish(mut self) -> Result<Finished, StoreError> {
         let mut file = self.file.take().ok_or(StoreError::Unavailable)?;
-        file.flush().await?;
-        file.sync_all().await?;
+        let temporary = std::mem::take(&mut self.temporary);
+        let synced = async {
+            file.flush().await?;
+            file.sync_all().await
+        }
+        .await;
         drop(file);
-        tokio::fs::rename(&self.temporary, &self.destination).await?;
-        Ok(Received {
-            size: self.size,
-            sha256: std::mem::take(&mut self.digest).finalize().into(),
-        })
+        let finished = Finished {
+            received: Received {
+                size: self.size,
+                sha256: std::mem::take(&mut self.digest).finalize().into(),
+            },
+            temporary,
+            destination: std::mem::take(&mut self.destination),
+            placed: false,
+        };
+        synced?;
+        Ok(finished)
     }
 }
 impl Drop for Receiving {
     fn drop(&mut self) {
         if self.file.is_some() {
             // Transferência interrompida: nada fica no armazenamento.
+            let _ = std::fs::remove_file(&self.temporary);
+        }
+    }
+}
+
+/// Transferência completa, ainda no diretório temporário. Removida se não for colocada.
+pub struct Finished {
+    received: Received,
+    temporary: PathBuf,
+    destination: PathBuf,
+    placed: bool,
+}
+impl Finished {
+    pub fn received(&self) -> &Received {
+        &self.received
+    }
+
+    /// Coloca o arquivo na quarentena desta transferência. Só deve ser chamado depois
+    /// de conferir, com o envio travado, que a reserva ainda é desta transferência.
+    pub async fn place(mut self) -> Result<Received, StoreError> {
+        tokio::fs::rename(&self.temporary, &self.destination).await?;
+        self.placed = true;
+        if let Some(parent) = self.destination.parent()
+            && let Ok(dir) = tokio::fs::File::open(parent).await
+        {
+            let _ = dir.sync_all().await;
+        }
+        Ok(self.received.clone())
+    }
+}
+impl Drop for Finished {
+    fn drop(&mut self) {
+        if !self.placed {
             let _ = std::fs::remove_file(&self.temporary);
         }
     }
@@ -154,11 +199,18 @@ impl ObjectStore {
         format!("objects/{tenant}/{}", hex(sha256))
     }
 
-    fn quarantine_path(&self, tenant: Uuid, upload: Uuid) -> PathBuf {
+    /// Quarentena de uma transferência. Cada tentativa tem o próprio arquivo, de modo
+    /// que transferências sobrepostas do mesmo envio nunca trocam bytes entre si. Envios
+    /// anteriores à identificação da transferência usam o caminho do envio.
+    fn quarantine_path(&self, tenant: Uuid, upload: Uuid, lease: Option<Uuid>) -> PathBuf {
+        let name = match lease {
+            Some(lease) => format!("{upload}.{lease}"),
+            None => upload.to_string(),
+        };
         self.root
             .join("quarantine")
             .join(tenant.to_string())
-            .join(upload.to_string())
+            .join(name)
     }
 
     fn object_path(&self, key: &str) -> Result<PathBuf, StoreError> {
@@ -170,20 +222,18 @@ impl ObjectStore {
             .join(digest))
     }
 
-    /// Inicia a transferência de um envio com limite exato em bytes.
+    /// Inicia a transferência de um envio, identificada pela reserva, com limite exato.
     pub async fn receive(
         &self,
         tenant: Uuid,
         upload: Uuid,
+        lease: Uuid,
         limit: u64,
     ) -> Result<Receiving, StoreError> {
-        let destination = self.quarantine_path(tenant, upload);
+        let destination = self.quarantine_path(tenant, upload, Some(lease));
         let parent = destination.parent().ok_or(StoreError::Unavailable)?;
         private_dir(parent).map_err(|_| StoreError::Unavailable)?;
-        let temporary = self
-            .root
-            .join("tmp")
-            .join(format!("{upload}.{}", Uuid::new_v4()));
+        let temporary = self.root.join("tmp").join(format!("{upload}.{lease}"));
         let mut options = tokio::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -204,47 +254,71 @@ impl ObjectStore {
         &self,
         tenant: Uuid,
         upload: Uuid,
+        lease: Option<Uuid>,
         expected: &[u8],
     ) -> Result<Vec<u8>, StoreError> {
-        let bytes = tokio::fs::read(self.quarantine_path(tenant, upload)).await?;
+        let bytes = tokio::fs::read(self.quarantine_path(tenant, upload, lease)).await?;
         if sha256(&bytes) != expected {
             return Err(StoreError::Integrity);
         }
         Ok(bytes)
     }
 
-    /// Move o conteúdo aprovado da quarentena para o objeto definitivo (endereçado
-    /// pelo hash). Conteúdo idêntico já guardado na mesma empresa é reaproveitado
-    /// depois de conferido.
+    /// Grava o conteúdo aprovado no objeto definitivo (endereçado pelo hash) a partir
+    /// dos próprios bytes inspecionados, conferidos de novo com o hash. A quarentena
+    /// não é tocada: o chamador a remove depois de confirmar a transação, e uma falha
+    /// antes disso deixa o arquivo disponível para nova decisão. Conteúdo idêntico já
+    /// guardado na mesma empresa é reaproveitado depois de conferido.
     pub async fn promote(
         &self,
         tenant: Uuid,
-        upload: Uuid,
-        sha256: &[u8],
+        expected: &[u8],
+        bytes: &[u8],
     ) -> Result<String, StoreError> {
-        let key = Self::storage_key(tenant, sha256);
+        if sha256(bytes) != expected {
+            return Err(StoreError::Integrity);
+        }
+        let key = Self::storage_key(tenant, expected);
         let target = self.object_path(&key)?;
         let parent = target.parent().ok_or(StoreError::Unavailable)?;
         private_dir(parent).map_err(|_| StoreError::Unavailable)?;
-        let source = self.quarantine_path(tenant, upload);
         if tokio::fs::try_exists(&target).await? {
             let existing = tokio::fs::read(&target).await?;
-            if self::sha256(&existing) != sha256 {
+            if sha256(&existing) != expected {
                 return Err(StoreError::Integrity);
             }
-            let _ = tokio::fs::remove_file(&source).await;
             return Ok(key);
         }
-        tokio::fs::rename(&source, &target).await?;
+        let temporary = self
+            .root
+            .join("tmp")
+            .join(format!("objeto.{}", Uuid::new_v4()));
+        let written = async {
+            let mut options = tokio::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            options.mode(0o600);
+            let mut file = options.open(&temporary).await?;
+            file.write_all(bytes).await?;
+            file.flush().await?;
+            file.sync_all().await?;
+            drop(file);
+            tokio::fs::rename(&temporary, &target).await
+        }
+        .await;
+        if let Err(error) = written {
+            let _ = tokio::fs::remove_file(&temporary).await;
+            return Err(error.into());
+        }
         if let Ok(dir) = tokio::fs::File::open(parent).await {
             let _ = dir.sync_all().await;
         }
         Ok(key)
     }
 
-    /// Remove da quarentena o conteúdo recusado. Ausência não é erro.
-    pub async fn discard(&self, tenant: Uuid, upload: Uuid) {
-        let _ = tokio::fs::remove_file(self.quarantine_path(tenant, upload)).await;
+    /// Remove da quarentena o arquivo de uma transferência. Ausência não é erro.
+    pub async fn discard(&self, tenant: Uuid, upload: Uuid, lease: Option<Uuid>) {
+        let _ = tokio::fs::remove_file(self.quarantine_path(tenant, upload, lease)).await;
     }
 
     /// Lê um objeto definitivo e confere o hash antes de devolver o conteúdo.
@@ -366,43 +440,94 @@ mod tests {
         let path = root();
         let store = ObjectStore::open(&path).unwrap();
         let (tenant, upload) = (Uuid::new_v4(), Uuid::new_v4());
-        let mut receiving = store.receive(tenant, upload, 4).await.unwrap();
+        let mut receiving = store
+            .receive(tenant, upload, Uuid::new_v4(), 4)
+            .await
+            .unwrap();
         receiving.write(b"abc").await.unwrap();
         drop(receiving);
         assert_eq!(std::fs::read_dir(path.join("tmp")).unwrap().count(), 0);
-        let mut receiving = store.receive(tenant, upload, 4).await.unwrap();
+        let mut receiving = store
+            .receive(tenant, upload, Uuid::new_v4(), 4)
+            .await
+            .unwrap();
         receiving.write(b"abcd").await.unwrap();
         assert!(matches!(
             receiving.write(b"e").await,
             Err(StoreError::TooLarge)
         ));
         drop(receiving);
-        let mut receiving = store.receive(tenant, upload, 4).await.unwrap();
+        // Transferência concluída mas não colocada (reserva perdida): nada fica.
+        let mut receiving = store
+            .receive(tenant, upload, Uuid::new_v4(), 4)
+            .await
+            .unwrap();
+        receiving.write(b"zzzz").await.unwrap();
+        drop(receiving.finish().await.unwrap());
+        assert_eq!(std::fs::read_dir(path.join("tmp")).unwrap().count(), 0);
+        let lease = Uuid::new_v4();
+        let mut receiving = store.receive(tenant, upload, lease, 4).await.unwrap();
         receiving.write(b"abcd").await.unwrap();
-        let received = receiving.finish().await.unwrap();
+        let received = receiving.finish().await.unwrap().place().await.unwrap();
         assert_eq!(received.size, 4);
         let bytes = store
-            .quarantined(tenant, upload, &received.sha256)
+            .quarantined(tenant, upload, Some(lease), &received.sha256)
             .await
             .unwrap();
         assert_eq!(bytes, b"abcd");
         assert!(matches!(
-            store.quarantined(tenant, upload, &[0; 32]).await,
+            store
+                .quarantined(tenant, upload, Some(lease), &[0; 32])
+                .await,
+            Err(StoreError::Integrity)
+        ));
+        // Outra transferência do mesmo envio usa outro arquivo.
+        assert!(matches!(
+            store
+                .quarantined(tenant, upload, Some(Uuid::new_v4()), &received.sha256)
+                .await,
+            Err(StoreError::Missing)
+        ));
+        // A promoção confere o hash dos bytes e não toca a quarentena.
+        assert!(matches!(
+            store.promote(tenant, &received.sha256, b"abce").await,
             Err(StoreError::Integrity)
         ));
         let key = store
-            .promote(tenant, upload, &received.sha256)
+            .promote(tenant, &received.sha256, &bytes)
             .await
             .unwrap();
+        assert_eq!(
+            store
+                .quarantined(tenant, upload, Some(lease), &received.sha256)
+                .await
+                .unwrap(),
+            b"abcd"
+        );
+        // Promover de novo (nova tentativa depois de falha) reaproveita o objeto.
+        assert_eq!(
+            store
+                .promote(tenant, &received.sha256, &bytes)
+                .await
+                .unwrap(),
+            key
+        );
+        store.discard(tenant, upload, Some(lease)).await;
         assert!(matches!(
-            store.quarantined(tenant, upload, &received.sha256).await,
+            store
+                .quarantined(tenant, upload, Some(lease), &received.sha256)
+                .await,
             Err(StoreError::Missing)
         ));
         assert_eq!(store.read(&key, &received.sha256).await.unwrap(), b"abcd");
-        // Alteração de bytes no armazenamento é detectada na leitura.
+        // Alteração de bytes no armazenamento é detectada na leitura e na promoção.
         std::fs::write(store.object_file(&key).unwrap(), b"abce").unwrap();
         assert!(matches!(
             store.read(&key, &received.sha256).await,
+            Err(StoreError::Integrity)
+        ));
+        assert!(matches!(
+            store.promote(tenant, &received.sha256, &bytes).await,
             Err(StoreError::Integrity)
         ));
         for bad in [

@@ -2,6 +2,7 @@
 //! Cobre referência exata, versões, hash, quarentena, conflito, repetição, empresa
 //! errada, direito revogado e acesso direto por identificador.
 use super::*;
+use crate::auth::organizations::documents::faults;
 use crate::files::{DocumentFiles, ObjectStore, Scanner};
 use canteiro_contracts::documents::{
     ConflictDecision, DocumentCommand, DocumentsContext, DocumentsResponse,
@@ -584,6 +585,10 @@ async fn rejected_and_quarantined_files_are_never_reachable_by_any_url() {
         .unwrap()
     {
         ReceiveStart::Settled(mut settled) => {
+            assert!(
+                !settled.accepts_length(Some(10)),
+                "tamanho diferente do recebido"
+            );
             settled.write(b"0123456789");
             refused_doc(settled.same_content(), "upload_not_waiting");
         }
@@ -848,17 +853,347 @@ async fn concurrent_replacements_conflict_repeat_and_revoked_author_are_safe() {
     let outcome = f.transfer(&owner, files, &upload, &bytes).await.unwrap();
     assert_eq!(outcome.settled, Settled::Accepted { number: 4 });
     // Repetição da mesma transferência após a conclusão devolve a situação, sem efeito.
-    match f
-        .service
-        .document_receive_begin(&owner.token, &upload, Some(bytes.len() as u64), Some(files))
+    let repeat = || async {
+        match f
+            .service
+            .document_receive_begin(&owner.token, &upload, Some(bytes.len() as u64), Some(files))
+            .await
+            .unwrap()
+        {
+            ReceiveStart::Settled(settled) => settled,
+            ReceiveStart::Fresh(_) => panic!("envio concluído não reabre"),
+        }
+    };
+    let mut settled = repeat().await;
+    let length = bytes.len() as u64;
+    assert!(settled.accepts_length(Some(length)));
+    assert!(settled.write(&bytes));
+    assert_eq!(settled.same_content().unwrap().upload.status, "accepted");
+    // Revisão M2: tamanho declarado diferente é recusado antes de ler; corpo maior que
+    // o registrado interrompe a leitura e não confere.
+    let mut settled = repeat().await;
+    assert!(!settled.accepts_length(Some(length + 1)));
+    assert!(!settled.accepts_length(None));
+    assert!(settled.write(&bytes));
+    assert!(!settled.write(b"mais"));
+    refused_doc(settled.same_content(), "upload_not_waiting");
+    let mut settled = repeat().await;
+    assert!(settled.write(&bytes[..10]));
+    refused_doc(settled.same_content(), "upload_not_waiting");
+    f.close().await;
+}
+
+// Revisão da issue 10: falha depois da promoção, transferências sobrepostas,
+// quarentena sem dono, rodada do verificador e nova verificação no conflito.
+
+fn upload_uuid(id: &str) -> Uuid {
+    Uuid::parse_str(id).unwrap()
+}
+
+impl Fixture {
+    /// Baixa a versão ativa de cada documento e devolve o hash de cada arquivo entregue.
+    async fn active_hashes(&self, p: &Person, files: &DocumentFiles) -> Vec<String> {
+        let mut hashes = Vec::new();
+        for doc in self.docs(p, None, None).await.state.documents {
+            let token = self
+                .link(p, files, &doc.current_version_id, false)
+                .await
+                .unwrap();
+            let file = self.download(p, files, &token).await.unwrap();
+            hashes.push(sha_hex(&file.bytes));
+        }
+        hashes.sort();
+        hashes
+    }
+    /// Envio de substituição que termina em conflito: outra versão entra antes.
+    async fn conflicted(
+        &self,
+        p: &Person,
+        files: &DocumentFiles,
+        scope: &str,
+        late_text: &str,
+    ) -> (String, Vec<u8>) {
+        let document = self.docs(p, None, None).await.state.documents[0].clone();
+        let late_bytes = samples::pdf(late_text);
+        let late = self
+            .start(
+                p,
+                files,
+                &Send {
+                    document: Some((&document.id, document.version)),
+                    bytes: late_bytes.clone(),
+                    ..pdf_send(scope, "")
+                },
+            )
+            .await
+            .unwrap()
+            .upload
+            .unwrap()
+            .upload_id;
+        self.send(
+            p,
+            files,
+            Send {
+                document: Some((&document.id, document.version)),
+                ..pdf_send(scope, &format!("Antes de {late_text}"))
+            },
+        )
+        .await
+        .unwrap();
+        let outcome = self.transfer(p, files, &late, &late_bytes).await.unwrap();
+        assert_eq!(outcome.settled, Settled::Conflict);
+        (late, late_bytes)
+    }
+    async fn resolve(
+        &self,
+        p: &Person,
+        files: &DocumentFiles,
+        upload: &str,
+    ) -> Result<DocumentsResponse, AuthError> {
+        let state = self.docs(p, None, None).await;
+        let version = state.state.documents[0].version;
+        self.doc_command(
+            p,
+            files,
+            DocumentCommand::ResolveConflict {
+                context: dcontext(&state),
+                upload_id: upload.into(),
+                decision: ConflictDecision::Register,
+                expected_version: version,
+            },
+            None,
+        )
+        .await
+    }
+}
+
+/// I1 e M4: a rodada do verificador falha depois de promover o arquivo; o envio continua
+/// em quarentena, os demais envios da rodada seguem, e a nova rodada aceita o arquivo.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn review_worker_failure_after_promotion_retries_without_false_refusal() {
+    let f = Fixture::new(4).await;
+    let storage = Storage::new(Scanner::Structural);
+    let owner = f.person("dono", true).await;
+    let (_, aurora, _) = f.document_company(&owner, "Construtora Promocao").await;
+    let offline = storage.with(Scanner::Unavailable);
+    let (first, _) = f
+        .send(&owner, &offline, pdf_send(&aurora, "Primeiro"))
+        .await
+        .unwrap();
+    let (second, _) = f
+        .send(&owner, &offline, pdf_send(&aurora, "Segundo"))
+        .await
+        .unwrap();
+    for (upload, seconds) in [(&first, 2), (&second, 1)] {
+        sqlx::query("UPDATE canteiro.document_uploads SET scan_available_at=clock_timestamp()-($2::integer * interval '1 second') WHERE id=$1::uuid")
+            .bind(upload).bind(seconds).execute(&f.admin).await.unwrap();
+    }
+    faults::arm(upload_uuid(&first), "after_promote");
+    let jobs = DocumentJobs::new(f.database.clone());
+    let worker = DocumentWorker::new(jobs, storage.with(Scanner::Structural));
+    let summary = worker
+        .run_once(10)
+        .await
+        .expect("a falha de um envio não interrompe a rodada");
+    assert_eq!((summary.accepted, summary.failed), (1, 1), "{summary:?}");
+    // O envio que falhou segue em quarentena, com o arquivo; a nova rodada o aceita.
+    let state = f.docs(&owner, None, None).await.state;
+    let pending = state.uploads.iter().find(|u| u.id == first).unwrap();
+    assert_eq!(pending.status, "quarantined");
+    sqlx::query("UPDATE canteiro.document_uploads SET scan_available_at=clock_timestamp()-interval '1 second',scan_lease=NULL,scan_until=NULL WHERE id=$1::uuid")
+        .bind(&first).execute(&f.admin).await.unwrap();
+    let summary = worker.run_once(10).await.unwrap();
+    assert_eq!((summary.accepted, summary.rejected), (1, 0), "{summary:?}");
+    assert_eq!(f.active_hashes(&owner, &storage.files).await, {
+        let mut expected = vec![
+            sha_hex(&samples::pdf("Primeiro")),
+            sha_hex(&samples::pdf("Segundo")),
+        ];
+        expected.sort();
+        expected
+    });
+    assert_eq!(storage.files_in("quarantine"), 0);
+    f.close().await;
+}
+
+/// I1 e M3: falha depois da promoção ao resolver conflito e ao transferir; falha antes
+/// da promoção na transferência. Nada fica preso nem na quarentena.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn review_failure_in_conflict_resolution_and_transfer_recovers() {
+    let f = Fixture::new(4).await;
+    let storage = Storage::new(Scanner::Structural);
+    let files = &storage.files;
+    let owner = f.person("dono", true).await;
+    let (_, aurora, _) = f.document_company(&owner, "Construtora Retomada").await;
+    f.send(&owner, files, pdf_send(&aurora, "Base"))
+        .await
+        .unwrap();
+    let (late, late_bytes) = f.conflicted(&owner, files, &aurora, "Tardio").await;
+    faults::arm(upload_uuid(&late), "after_promote");
+    refused_doc(f.resolve(&owner, files, &late).await, "unavailable");
+    let registered = f.resolve(&owner, files, &late).await.unwrap();
+    assert!(
+        registered.message.contains("versão 3"),
+        "{}",
+        registered.message
+    );
+    assert_eq!(
+        f.active_hashes(&owner, files).await,
+        vec![sha_hex(&late_bytes)]
+    );
+
+    // Transferência: falha depois da promoção e falha antes dela.
+    for (number, point) in [(4, "after_promote"), (5, "settle")] {
+        let document = f.docs(&owner, None, None).await.state.documents[0].clone();
+        let bytes = samples::pdf(&format!("Versao {number}"));
+        let upload = f
+            .start(
+                &owner,
+                files,
+                &Send {
+                    document: Some((&document.id, document.version)),
+                    bytes: bytes.clone(),
+                    ..pdf_send(&aurora, "")
+                },
+            )
+            .await
+            .unwrap()
+            .upload
+            .unwrap()
+            .upload_id;
+        faults::arm(upload_uuid(&upload), point);
+        refused_doc(
+            f.transfer(&owner, files, &upload, &bytes).await,
+            "unavailable",
+        );
+        assert_eq!(
+            storage.files_in("quarantine"),
+            0,
+            "{point}: quarentena limpa"
+        );
+        assert_eq!(storage.files_in("tmp"), 0, "{point}: nada temporário");
+        // O mesmo envio aceita nova transferência imediatamente.
+        let outcome = f.transfer(&owner, files, &upload, &bytes).await.unwrap();
+        assert_eq!(outcome.settled, Settled::Accepted { number }, "{point}");
+        assert_eq!(f.active_hashes(&owner, files).await, vec![sha_hex(&bytes)]);
+    }
+    f.close().await;
+}
+
+/// I2: transferência antiga, com reserva vencida, termina enquanto a nova promove o
+/// arquivo. A versão guarda exatamente os bytes verificados da transferência vencedora.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn review_overlapping_transfers_never_swap_bytes() {
+    let f = Fixture::new(4).await;
+    let storage = Storage::new(Scanner::Structural);
+    let files = &storage.files;
+    let owner = f.person("dono", true).await;
+    let (_, aurora, _) = f.document_company(&owner, "Construtora Sobreposta").await;
+    let bytes_a = samples::pdf("Transferencia AAAA");
+    let bytes_b = samples::pdf("Transferencia BBBB");
+    assert_eq!(bytes_a.len(), bytes_b.len());
+    let upload = f
+        .start(
+            &owner,
+            files,
+            &Send {
+                bytes: bytes_b.clone(),
+                ..pdf_send(&aurora, "")
+            },
+        )
         .await
         .unwrap()
-    {
-        ReceiveStart::Settled(mut settled) => {
-            settled.write(&bytes);
-            assert_eq!(settled.same_content().unwrap().upload.status, "accepted");
+        .upload
+        .unwrap()
+        .upload_id;
+    let begin = || async {
+        match f
+            .service
+            .document_receive_begin(
+                &owner.token,
+                &upload,
+                Some(bytes_b.len() as u64),
+                Some(files),
+            )
+            .await
+            .unwrap()
+        {
+            ReceiveStart::Fresh(ticket) => ticket,
+            ReceiveStart::Settled(_) => panic!("envio deveria aguardar arquivo"),
         }
-        ReceiveStart::Fresh(_) => panic!("envio concluído não reabre"),
-    }
+    };
+    let mut a = begin().await;
+    a.write(&bytes_a).await.unwrap();
+    // A reserva da transferência A vence; B começa e recebe o arquivo completo.
+    sqlx::query("UPDATE canteiro.document_uploads SET receive_until=clock_timestamp()-interval '1 second' WHERE id=$1::uuid")
+        .bind(&upload).execute(&f.admin).await.unwrap();
+    let mut b = begin().await;
+    b.write(&bytes_b).await.unwrap();
+    let (reached, proceed) = faults::pause(upload_uuid(&upload));
+    let finish_b = f.service.document_receive_finish(*b, files);
+    let finish_a = async {
+        // A termina enquanto B está parada antes de promover.
+        reached.notified().await;
+        let (result, ()) = tokio::join!(f.service.document_receive_finish(*a, files), async {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            proceed.notify_one();
+        });
+        result
+    };
+    let (b_result, a_result) = tokio::join!(finish_b, finish_a);
+    assert_eq!(b_result.unwrap().settled, Settled::Accepted { number: 1 });
+    refused_doc(a_result, "upload_not_waiting");
+    assert_eq!(
+        f.active_hashes(&owner, files).await,
+        vec![sha_hex(&bytes_b)]
+    );
+    assert_eq!(storage.files_in("quarantine"), 0);
+    assert_eq!(storage.files_in("tmp"), 0);
+    // Um envio novo com o conteúdo B reaproveita o objeto íntegro.
+    let (_, outcome) = f
+        .send(
+            &owner,
+            files,
+            Send {
+                bytes: bytes_b.clone(),
+                ..pdf_send(&aurora, "")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.settled, Settled::Accepted { number: 1 });
+    f.close().await;
+}
+
+/// M5: registrar um envio em conflito passa de novo pelo verificador configurado.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn review_conflict_resolution_rechecks_with_the_configured_scanner() {
+    let f = Fixture::new(4).await;
+    let storage = Storage::new(Scanner::Structural);
+    let files = &storage.files;
+    let owner = f.person("dono", true).await;
+    let (_, aurora, _) = f.document_company(&owner, "Construtora Reverifica").await;
+    f.send(&owner, files, pdf_send(&aurora, "Base"))
+        .await
+        .unwrap();
+    let (late, _) = f.conflicted(&owner, files, &aurora, "Tardio").await;
+    let offline = storage.with(Scanner::Unavailable);
+    refused_doc(
+        f.resolve(&owner, &offline, &late).await,
+        "document_scan_unavailable",
+    );
+    let state = f.docs(&owner, None, None).await.state;
+    assert!(state.uploads.iter().any(|u| u.id == late && u.conflict));
+    assert_eq!(state.documents[0].current_number, 2);
+    let registered = f.resolve(&owner, files, &late).await.unwrap();
+    assert!(
+        registered.message.contains("versão 3"),
+        "{}",
+        registered.message
+    );
     f.close().await;
 }

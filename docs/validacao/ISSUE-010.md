@@ -77,3 +77,55 @@ Outras correções da revisão: o título da página e o campo de título usavam
 - A mensagem de sucesso continua visível depois de abrir outro documento; a navegação mostra "Entrar" com sessão ativa, comportamento herdado das etapas anteriores.
 - Vínculo à entidade orçamento, revisão e aprovação chega nas issues seguintes; cenários compostos pertencem à issue 70.
 - Esta etapa não declara execução de CI nem prontidão comercial (issue 72).
+
+## Correções pós-revisão
+
+Objeto testado: árvore do commit `fix: corrigir achados da revisão da issue 10`, imediatamente posterior a `2c8c5e6` (issue 10 com as correções da revisão da 09) no ramo `claude/charming-curie-n1nhbt`, com a nova migração `0009_document_integrity.sql`. As evidências acima, da entrega original, foram preservadas sem alteração; as novas estão em [pos-revisao](issue-010/local/pos-revisao/) com [manifesto](issue-010/local/pos-revisao/manifest.json). Decisões de produto adotadas em [0005](../decisoes/0005-correcoes-revisao-issue-010.md).
+
+| Achado | Confirmação no código anterior | Correção | Teste negativo |
+|---|---|---|---|
+| B1. Dicionário do fluxo achado por `rfind` de `obj`; `(obj)`, `/Xobj`, comentário ou dicionário maior que 64 KiB escondiam JavaScript em fluxo de objetos; fluxo de objetos sem `/Type` era pulado com qualquer nome `/Image` ou inflado sem preditor | Confirmado: seis PDFs maliciosos novos foram **aceitos** pelo código anterior ([registro](issue-010/local/pos-revisao/mutacoes.log)) | Leitura pela sintaxe do PDF: comentários, cadeias e nomes consumidos inteiros; dicionário delimitado do `<<` correspondente ao `>>` anterior a `stream`; chave repetida, dicionário acima de 64 KiB, `stream` não reconhecida fora dos dados, `/Length` direto divergente, dados externos e sintaxe que não fecha são recusados. Fluxo com `/Type /ObjStm`, `/N` ou `/First` é sempre decodificado, com preditor PNG ou TIFF; só imagem declarada pula a decodificação | Domínio: `stream_dictionary_is_found_by_syntax_not_by_loose_words` (7 variantes com JavaScript em ObjStm Flate) e `ambiguous_stream_structure_is_refused_and_legitimate_variants_pass` (12 recusas por ambiguidade e 5 PDFs legítimos aceitos: imagem JPEG, imagem com preditor, tabela de referências com preditor, comprimento indireto com comentário, texto com parênteses e nomes parecidos). Os testes anteriores de PDF continuam aprovados |
+| I1. Arquivo saía da quarentena antes do commit; falha posterior recusava arquivo limpo como "compactação desconhecida", prendia o conflito em "armazenamento indisponível" e a transferência por 10 minutos | Confirmado: com falha injetada depois da promoção, a nova rodada do verificador recusou o arquivo (`rejected: 1`) e a nova tentativa de registrar o conflito recebeu `document_storage_unavailable` | Objeto definitivo gravado a partir dos bytes inspecionados, com hash conferido; quarentena apagada só depois do commit; falha na transferência libera a reserva e apaga o arquivo se não ficou registrado; arquivo ilegível na quarentena conta como verificação não concluída, nunca como defeito do arquivo | `review_worker_failure_after_promotion_retries_without_false_refusal`, `review_failure_in_conflict_resolution_and_transfer_recovers` (conflito, transferência com falha depois e antes da promoção) |
+| I2. Transferências sobrepostas compartilhavam o caminho da quarentena; a versão podia guardar bytes de outra transferência | Confirmado: com a transferência vencida terminando durante a promoção da vencedora, o download da versão aceita falhou por integridade (`document_integrity`) | Arquivo de quarentena por transferência (`{envio}.{reserva}`), colocado só depois de conferida a reserva com o envio travado; transferência registrada uma única vez no envio (`content_lease`); promoção a partir dos bytes verificados | `review_overlapping_transfers_never_swap_bytes`; arquivo `files`: `interrupted_transfer_leaves_nothing_and_limit_is_exact` (transferência não colocada não deixa nada, outra transferência não lê o arquivo, promoção confere hash) |
+| I3. Banco aceitava versão ativa de outro documento, envio aceito sem versão própria e envio de criação virando versão de documento existente | Confirmado: as três instruções diretas do usuário de execução foram aceitas antes da migração 0009 | Migração 0009: chave estrangeira adiada `(empresa, documento, versão ativa, número)`, chave estrangeira do envio aceito para a versão criada dele, gatilho de versão exige envio de criação somente na versão 1, gatilho de inserção de documento | Persistência: `review_current_version_accepted_upload_and_document_identity_are_bound` (códigos 23503, 23514 e 42501 observados) |
+| M1. Título e categoria alteráveis no banco, contra D5 | Confirmado: alteração aceita pelo usuário de execução e pelo proprietário | Gatilho recusa a mudança; privilégio retirado; inicialização confere a ausência do privilégio | Mesmo teste de persistência (usuário de execução e administrador) |
+| M2. Repetição da transferência lia o corpo inteiro sem limite | Confirmado | Exige `Content-Length` igual ao recebido, sem ler o corpo quando difere; para ao passar do tamanho; prazo de 10 minutos | Aplicação: `concurrent_replacements_conflict_repeat_and_revoked_author_are_safe` (tamanho diferente, corpo maior, corpo incompleto). HTTP: repetição com corpo 2 MiB maior recebe 409 |
+| M3. Arquivo ficava na quarentena sem dono quando a decisão falhava | Confirmado | Falha depois de colocar o arquivo desfaz a tentativa (reserva liberada, arquivo apagado se não registrado) | `review_failure_in_conflict_resolution_and_transfer_recovers` confere quarentena e temporários vazios após cada falha |
+| M4. Erro de um envio interrompia a rodada do verificador | Confirmado: `run_once` devolveu erro e o segundo envio não foi processado | A rodada continua e conta a falha (`failed`), registrada também no `canteiro-jobs` | `review_worker_failure_after_promotion_retries_without_false_refusal` |
+| M5. Conflito resolvido reaproveitava verificação antiga | Confirmado: com o verificador fora do ar, o conflito foi registrado como versão | Nova inspeção e verificação dos bytes com o verificador configurado; indisponível mantém o conflito e orienta tentar mais tarde (`document_scan_unavailable`) | `review_conflict_resolution_rechecks_with_the_configured_scanner` |
+| M6. Resultado da marcação de conflito ignorado para documento retirado | Confirmado | Resultado conferido como nos demais ramos | Sem teste negativo próprio: com o envio travado a atualização não pode deixar de ocorrer; o caminho continua coberto pelos testes de conflito |
+
+Prova de que os testes novos detectam os defeitos: os testes de B1, I3/M1, I1, I2, M4 e M5 foram escritos e executados **antes** da correção e falharam pelos motivos acima. Depois da correção, quatro mutações (M2, M3, M4, M5) foram aplicadas isoladamente e fizeram o teste correspondente falhar; o código foi restaurado em seguida ([registro](issue-010/local/pos-revisao/mutacoes.log)).
+
+A migração do banco de desenvolvimento revelou um defeito adicional da própria correção: com RLS forçada, a conferência das chaves estrangeiras novas sobre dados existentes não enxergava as linhas e acusou falta de versão (e a da versão ativa passaria sem conferir nada). A migração retira a força só durante a criação das chaves, dentro da sua transação, e a restaura; as duas chaves ficaram validadas sobre os 26 envios aceitos existentes.
+
+### Resultados locais
+
+Objeto testado: árvore de trabalho sobre a base `2c8c5e6`, a mesma registrada no commit desta correção. Ambiente local com PostgreSQL 16.15; a CI usa 17.7. Navegador Chrome for Testing 156.0.8078.80. Registros em `issue-010/local/pos-revisao/`, com hashes em `manifest.json`.
+
+| Verificação | Resultado |
+|---|---|
+| `cargo fmt --all --check` | aprovado |
+| `cargo xtask check` | aprovado (72 issues, 192 regras; política em 696 arquivos) |
+| clippy SSR, todos os alvos, `-D warnings` | aprovado |
+| clippy WASM (hydrate), `-D warnings` | aprovado |
+| Suíte nativa | 200 aprovados, 0 falhas, 109 ignorados (dependem de banco) |
+| Persistência | 44 aprovados, 0 falhas |
+| Aplicação | 42 aprovados, 0 falhas |
+| HTTP | 10 aprovados, 0 falhas |
+| Migração do banco de desenvolvimento até 0009 | aprovada (`migrate.log`) |
+| `cargo xtask build` e orçamento | aprovado: WASM 949060 de 1048576 B, JS 9177 de 81920 B, CSS 12148 de 61440 B |
+| e2e documentos | 1 aprovado |
+| e2e histórico | 1 aprovado |
+| e2e organizações | 1 aprovado |
+| e2e permissões | 1 aprovado |
+
+As capturas de documentos (360 e 1280 px, inclusive envio recusado e lista de versões) foram conferidas visualmente após a correção.
+
+### Limites que permanecem
+
+- O verificador estrutural continua sem substituir antivírus (issue 72).
+- A inspeção recusa por cautela PDFs legítimos com a palavra `stream` em texto fora de fluxo, `/Length` direto errado ou chave repetida no dicionário de fluxo.
+- Objeto definitivo gravado antes de uma falha de banco fica sem referência se o envio for abandonado; arquivo de tentativa cuja limpeza falhe por banco inacessível fica na quarentena sem referência. Nenhum dos dois é alcançável por endereço; a limpeza periódica não faz parte desta etapa.
+- M6 sem teste negativo dedicado, como descrito acima.
+- Execução em CI (PostgreSQL 17.7) não foi feita nesta etapa; a referência remota deve ser conferida pelo commit.

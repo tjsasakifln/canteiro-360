@@ -1,0 +1,86 @@
+# Falhas pré-correção e mutações da revisão da issue 10
+# Base: 2c8c5e6. Dados fictícios. Saídas resumidas (somente linhas de resultado).
+
+## B1: testes novos de domínio executados ANTES da correção (heurística rfind de obj)
+comando: cargo test -p canteiro-domain --lib stream_dictionary -- --nocapture
+texto (obj) no dicionário: Ok(Inspected { format: Pdf, dimensions: None })
+nome /Xobj no dicionário: Ok(Inspected { format: Pdf, dimensions: None })
+comentário com obj no dicionário: Ok(Inspected { format: Pdf, dimensions: None })
+dicionário maior que a janela de inspeção: Ok(Inspected { format: Pdf, dimensions: None })
+fluxo de objetos sem /Type com nome /Image: Ok(Inspected { format: Pdf, dimensions: None })
+fluxo de objetos sem /Type nem nome: Err(ActiveContent)
+fluxo de objetos sem /Type com preditor PNG: Ok(Inspected { format: Pdf, dimensions: None })
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.01s
+
+## I3 e M1: teste novo de persistência ANTES da migração 0009 (PostgreSQL 16.15)
+comando: cargo test -p canteiro-persistence review_current_version -- --ignored --nocapture
+documento com versão ativa alheia: None (confirmado sem erro)
+envio aceito com versão inexistente: None
+envio aceito com versão de outro envio: None
+envio de criação usado como versão de documento existente: None
+título alterado: None
+categoria alterada: None
+administrador title='Outro titulo': None
+administrador category='contrato': None
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 46 filtered out; finished in 0.30s
+
+## I1, I2, M4, M5: testes novos de aplicação ANTES da correção (com os pontos de falha de teste já instalados)
+comando: cargo test -p canteiro-application review_ -- --ignored --test-threads=1
+test auth::organizations::tests::access_tests::documents_tests::review_conflict_resolution_rechecks_with_the_configured_scanner ... FAILED
+test auth::organizations::tests::access_tests::documents_tests::review_failure_in_conflict_resolution_and_transfer_recovers ... FAILED
+test auth::organizations::tests::access_tests::documents_tests::review_overlapping_transfers_never_swap_bytes ... FAILED
+test auth::organizations::tests::access_tests::documents_tests::review_worker_failure_after_promotion_retries_without_false_refusal ... FAILED
+  falha em review_conflict_resolution_rechecks_with_the_configured_scanner' (629) panicked at crates/application/src/auth/organizations/documents_tests.rs:75:18:
+  falha em review_failure_in_conflict_resolution_and_transfer_recovers' (639) panicked at crates/application/src/auth/organizations/documents_tests.rs:1020:60:
+called `Result::unwrap()` on an `Err` value: AuthError { kind: Unavailable, code: "document_storage_unavailable", message: "O armazenamento de arquivos não está disponível agora. Nada foi registrado; tente novamente mais tarde." }
+  falha em review_overlapping_transfers_never_swap_bytes' (649) panicked at crates/application/src/auth/organizations/documents_tests.rs:883:62:
+called `Result::unwrap()` on an `Err` value: AuthError { kind: Unavailable, code: "document_integrity", message: "O arquivo armazenado não confere com o registro. O download foi bloqueado e o fato ficou no histórico; avise o administrador da empresa." }
+  falha em review_worker_failure_after_promotion_retries_without_false_refusal' (659) panicked at crates/application/src/auth/organizations/documents_tests.rs:979:10:
+a falha de um envio não interrompe a rodada: AuthError { kind: Unavailable, code: "unavailable", message: "Não foi possível concluir agora. Seu formulário foi preservado. Tente novamente." }
+test result: FAILED. 3 passed; 4 failed; 0 ignored; 0 measured; 64 filtered out; finished in 22.25s
+
+## I1 (verificador): variante do mesmo teste sem a exigência de M4, ANTES da correção
+test auth::organizations::tests::access_tests::documents_tests::review_worker_failure_after_promotion_retries_without_false_refusal ... primeira rodada (variante sem M4): Err(AuthError { kind: Unavailable, code: "unavailable", message: "Não foi possível concluir agora. Seu formulário foi preservado. Tente novamente." })
+segundo envio: Ok(ScanSummary { accepted: 1, rejected: 0, quarantined: 0, conflicts: 0, skipped: 0, expired: 0 })
+  panicked at crates/application/src/auth/organizations/documents_tests.rs:987:5:
+assertion `left == right` failed: ScanSummary { accepted: 0, rejected: 1, quarantined: 0, conflicts: 0, skipped: 0, expired: 0 }
+  left: (0, 1)
+ right: (1, 0)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 70 filtered out; finished in 2.93s
+
+## Mutações aplicadas DEPOIS da correção (cada uma desfeita em seguida)
+== mutação M3 (falha na transferência não desfaz a tentativa) (teste review_failure_in_conflict)
+test auth::organizations::tests::access_tests::documents_tests::review_failure_in_conflict_resolution_and_transfer_recovers ... FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::review_failure_in_conflict_resolution_and_transfer_recovers' (6350) panicked at crates/application/src/auth/organizations/documents_tests.rs:1071:9:
+assertion `left == right` failed: after_promote: quarentena limpa
+  left: 1
+ right: 0
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 70 filtered out; finished in 3.08s
+== mutação M4 (erro de um envio interrompe a rodada) (teste review_worker)
+test auth::organizations::tests::access_tests::documents_tests::review_worker_failure_after_promotion_retries_without_false_refusal ... FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::review_worker_failure_after_promotion_retries_without_false_refusal' (6649) panicked at crates/application/src/auth/organizations/documents_tests.rs:998:10:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 70 filtered out; finished in 4.40s
+== mutação M5 (conflito registrado sem nova verificação) (teste review_conflict_resolution)
+test auth::organizations::tests::access_tests::documents_tests::review_conflict_resolution_rechecks_with_the_configured_scanner ... FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::review_conflict_resolution_rechecks_with_the_configured_scanner' (6952) panicked at crates/application/src/auth/organizations/documents_tests.rs:75:18:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 70 filtered out; finished in 3.94s
+== mutação M2 (repetição aceita qualquer tamanho) (teste concurrent_replacements)
+test auth::organizations::tests::access_tests::documents_tests::concurrent_replacements_conflict_repeat_and_revoked_author_are_safe ... FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::concurrent_replacements_conflict_repeat_and_revoked_author_are_safe' (7254) panicked at crates/application/src/auth/organizations/documents_tests.rs:875:5:
+assertion failed: !settled.accepts_length(Some(length + 1))
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 70 filtered out; finished in 4.72s
+
+## Depois da correção
+B1:
+  ver native.log: stream_dictionary_is_found_by_syntax_not_by_loose_words ok; ambiguous_stream_structure_is_refused_and_legitimate_variants_pass ok
+I3/M1 (persistência, depois da migração 0009):
+  documento com versão ativa alheia: Some("23503")
+  envio aceito com versão inexistente: Some("23503")
+  envio aceito com versão de outro envio: Some("23503")
+  envio de criação usado como versão de documento existente: Some("23514")
+  transferência dona do conteúdo trocada: Some("42501")
+  título alterado: Some("42501")
+  categoria alterada: Some("42501")
+  administrador title='Outro titulo': Some("42501")
+  administrador category='contrato': Some("42501")
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 46 filtered out; finished in 0.48s

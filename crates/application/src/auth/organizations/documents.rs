@@ -426,9 +426,53 @@ async fn audit(
     }
 }
 
+/// Pontos de falha e pausa usados só pelos testes deste módulo, para provocar a falha
+/// depois da promoção do arquivo e transferências sobrepostas de forma determinística.
+#[cfg(test)]
+pub(crate) mod faults {
+    use std::{
+        collections::{HashMap, HashSet},
+        sync::{Arc, Mutex, OnceLock},
+    };
+    use tokio::sync::Notify;
+    use uuid::Uuid;
+
+    type Pause = (Arc<Notify>, Arc<Notify>);
+    fn failures() -> &'static Mutex<HashSet<(Uuid, &'static str)>> {
+        static F: OnceLock<Mutex<HashSet<(Uuid, &'static str)>>> = OnceLock::new();
+        F.get_or_init(Default::default)
+    }
+    fn pauses() -> &'static Mutex<HashMap<Uuid, Pause>> {
+        static P: OnceLock<Mutex<HashMap<Uuid, Pause>>> = OnceLock::new();
+        P.get_or_init(Default::default)
+    }
+    /// Próxima passagem do envio pelo ponto informado falha uma vez.
+    pub(crate) fn arm(upload: Uuid, point: &'static str) {
+        failures().lock().unwrap().insert((upload, point));
+    }
+    pub(crate) fn fails(upload: Uuid, point: &'static str) -> bool {
+        failures().lock().unwrap().remove(&(upload, point))
+    }
+    /// Próxima promoção do envio para antes de começar até `proceed`.
+    pub(crate) fn pause(upload: Uuid) -> Pause {
+        let pair = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        pauses().lock().unwrap().insert(upload, pair.clone());
+        pair
+    }
+    pub(crate) async fn wait(upload: Uuid) {
+        let pair = pauses().lock().unwrap().remove(&upload);
+        if let Some((reached, proceed)) = pair {
+            reached.notify_one();
+            proceed.notified().await;
+        }
+    }
+}
+
 /// Decide o envio dentro da transação: recusa, quarentena, conflito ou nova versão.
-/// O conteúdo aprovado sai da quarentena antes do commit; o recusado é descartado
-/// pelo chamador depois do commit.
+/// O conteúdo aprovado é gravado no armazenamento definitivo a partir dos bytes
+/// inspecionados (`bytes`), com o hash conferido de novo. A quarentena só é limpa pelo
+/// chamador depois do commit: se algo falhar antes, o arquivo continua disponível para
+/// nova decisão e o objeto já gravado é reaproveitado.
 #[allow(clippy::too_many_arguments)]
 async fn settle(
     tx: &mut AuthTransaction,
@@ -436,10 +480,15 @@ async fn settle(
     upload: &StoredUpload,
     tenant: Uuid,
     received: &Received,
+    bytes: Option<&[u8]>,
     inspected: Result<MediaFormat, Rejection>,
     scan: ScanOutcome,
     decider: Decider,
 ) -> Result<Settled, AuthError> {
+    #[cfg(test)]
+    if faults::fails(upload.id, "settle") {
+        return Err(AuthError::unavailable());
+    }
     let media = inspected.ok().map(MediaFormat::mime);
     let content = ReceivedContent {
         size: i64::try_from(received.size).map_err(|_| AuthError::unavailable())?,
@@ -545,13 +594,17 @@ async fn settle(
             }
             Ok(()) if doc.status != "active" => {
                 // Retirado depois do início do envio: a pessoa só pode descartar.
-                tx.document_upload_conflict(
-                    tenant,
-                    upload.id,
-                    content,
-                    scanner.unwrap_or("structural-1"),
-                )
-                .await?;
+                if !tx
+                    .document_upload_conflict(
+                        tenant,
+                        upload.id,
+                        content,
+                        scanner.unwrap_or("structural-1"),
+                    )
+                    .await?
+                {
+                    return Err(not_waiting());
+                }
                 return Ok(Settled::Conflict);
             }
             Ok(()) => {}
@@ -595,11 +648,21 @@ async fn settle(
     {
         return Err(not_waiting());
     }
+    #[cfg(test)]
+    faults::wait(upload.id).await;
     let key = files
         .store
-        .promote(tenant, upload.id, &received.sha256)
+        .promote(
+            tenant,
+            &received.sha256,
+            bytes.ok_or_else(AuthError::unavailable)?,
+        )
         .await
         .map_err(|_| storage_unavailable())?;
+    #[cfg(test)]
+    if faults::fails(upload.id, "after_promote") {
+        return Err(AuthError::unavailable());
+    }
     let version_id = Uuid::new_v4();
     let (document_id, number, previous, title) = match target {
         Some(doc) => {
@@ -672,11 +735,11 @@ async fn settle(
     Ok(Settled::Accepted { number })
 }
 
-fn inspect_blocking(
-    name: String,
-    bytes: Vec<u8>,
-    scanner: crate::files::Scanner,
-) -> (Result<MediaFormat, Rejection>, ScanOutcome) {
+/// Inspeção estrutural e verificação de segurança fora do executor assíncrono. Devolve
+/// os próprios bytes, que são os gravados no armazenamento definitivo se aprovados.
+type Inspection = (Vec<u8>, Result<MediaFormat, Rejection>, ScanOutcome);
+
+fn inspect_blocking(name: String, bytes: Vec<u8>, scanner: crate::files::Scanner) -> Inspection {
     let inspected = DocumentName::parse(&name)
         .map_err(|_| Rejection::UnsupportedFormat)
         .and_then(|n| rules::inspect(&n, &bytes))
@@ -687,7 +750,25 @@ fn inspect_blocking(
     } else {
         ScanOutcome::Unavailable
     };
-    (inspected, scan)
+    (bytes, inspected, scan)
+}
+
+async fn inspect_async(
+    name: String,
+    bytes: Vec<u8>,
+    scanner: crate::files::Scanner,
+) -> Result<Inspection, AuthError> {
+    tokio::task::spawn_blocking(move || inspect_blocking(name, bytes, scanner))
+        .await
+        .map_err(|_| AuthError::unavailable())
+}
+
+fn scan_pending() -> AuthError {
+    AuthError::new(
+        AuthErrorKind::Unavailable,
+        "document_scan_unavailable",
+        "A verificação de segurança está indisponível agora. Nenhuma versão foi criada e o envio continua aguardando sua decisão; tente registrar novamente mais tarde.",
+    )
 }
 
 /// Transferência em andamento de um envio reservado para a própria pessoa.
@@ -706,25 +787,37 @@ impl ReceiveTicket {
 }
 
 /// Envio que já não aguarda arquivo: uma repetição com o mesmo conteúdo recebe a
-/// situação atual; conteúdo diferente é recusado.
+/// situação atual; conteúdo diferente é recusado. A repetição precisa declarar o mesmo
+/// tamanho já recebido e a leitura para assim que passar dele.
 pub struct SettledUpload {
     pub sha256: Option<[u8; 32]>,
     pub receipt: UploadReceipt,
+    expected: Option<u64>,
     digest: Sha256,
     size: u64,
 }
 impl SettledUpload {
-    pub fn write(&mut self, chunk: &[u8]) {
+    /// Tamanho informado pela repetição igual ao conteúdo já recebido. Sem conteúdo
+    /// registrado nenhuma repetição confere, e o corpo nem precisa ser lido.
+    pub fn accepts_length(&self, length: Option<u64>) -> bool {
+        self.expected.is_some() && length == self.expected
+    }
+    /// Acrescenta um trecho; devolve falso quando passou do tamanho registrado.
+    pub fn write(&mut self, chunk: &[u8]) -> bool {
         self.size = self.size.saturating_add(chunk.len() as u64);
-        if self.size <= rules::MAX_DOCUMENT_BYTES {
-            self.digest.update(chunk);
+        if self.expected.is_none_or(|expected| self.size > expected) {
+            return false;
         }
+        self.digest.update(chunk);
+        true
     }
     /// Mesmo conteúdo já recebido por este envio.
     pub fn same_content(self) -> Result<UploadReceipt, AuthError> {
         let digest: [u8; 32] = self.digest.finalize().into();
-        match self.sha256 {
-            Some(stored) if stored == digest => Ok(self.receipt),
+        match (self.sha256, self.expected) {
+            (Some(stored), Some(expected)) if stored == digest && self.size == expected => {
+                Ok(self.receipt)
+            }
             _ => Err(not_waiting()),
         }
     }
@@ -1037,7 +1130,7 @@ impl AuthService {
                                 .after("arquivo", upload.original_name.clone()),
                             )
                             .await?;
-                            discard = Some(upload.id);
+                            discard = Some((upload.id, upload.content_lease));
                             "Envio descartado. A versão atual do documento foi mantida.".to_owned()
                         }
                         ConflictDecision::Register => {
@@ -1058,11 +1151,19 @@ impl AuthService {
                                 .clone()
                                 .and_then(|s| s.try_into().ok())
                                 .ok_or_else(AuthError::unavailable)?;
-                            files
+                            let bytes = files
                                 .store
-                                .quarantined(tenant, upload.id, &sha)
+                                .quarantined(tenant, upload.id, upload.content_lease, &sha)
                                 .await
                                 .map_err(|_| storage_unavailable())?;
+                            // Nova inspeção e nova verificação com o verificador configurado
+                            // agora; a decisão anterior não é reaproveitada.
+                            let (bytes, inspected, scan) =
+                                inspect_async(upload.original_name.clone(), bytes, files.scanner)
+                                    .await?;
+                            if inspected.is_ok() && scan == ScanOutcome::Unavailable {
+                                return Err(scan_pending());
+                            }
                             if !tx
                                 .document_upload_rebase(tenant, upload.id, doc.version)
                                 .await?
@@ -1078,32 +1179,27 @@ impl AuthService {
                                     .unwrap_or_default(),
                                 sha256: sha,
                             };
-                            let media = rebased
-                                .media_type
-                                .as_deref()
-                                .and_then(MediaFormat::from_mime)
-                                .ok_or_else(AuthError::unavailable)?;
-                            let scanner = match rebased.scanner.as_deref() {
-                                Some("structural-1") => "structural-1",
-                                _ => return Err(AuthError::unavailable()),
-                            };
                             match settle(
                                 &mut tx,
                                 files,
                                 &rebased,
                                 tenant,
                                 &received,
-                                Ok(media),
-                                ScanOutcome::Clean { scanner },
+                                Some(&bytes),
+                                inspected,
+                                scan,
                                 Decider::Person(actor.id),
                             )
                             .await?
                             {
-                                Settled::Accepted { number } => format!(
-                                    "Arquivo registrado como versão {number}. As versões anteriores continuam vinculadas ao documento."
-                                ),
+                                Settled::Accepted { number } => {
+                                    discard = Some((upload.id, upload.content_lease));
+                                    format!(
+                                        "Arquivo registrado como versão {number}. As versões anteriores continuam vinculadas ao documento."
+                                    )
+                                }
                                 Settled::Rejected(rejection) => {
-                                    discard = Some(upload.id);
+                                    discard = Some((upload.id, upload.content_lease));
                                     rejection.message().to_owned()
                                 }
                                 Settled::Conflict | Settled::Quarantined => {
@@ -1396,8 +1492,8 @@ impl AuthService {
         let state =
             documents_state(&mut tx, &actor, view_scope, view_document, files.is_some()).await?;
         tx.commit().await?;
-        if let (Some(upload), Some(files)) = (discard, files) {
-            files.store.discard(tenant, upload).await;
+        if let (Some((upload, lease)), Some(files)) = (discard, files) {
+            files.store.discard(tenant, upload, lease).await;
         }
         Ok(DocumentsResponse {
             state,
@@ -1449,6 +1545,7 @@ impl AuthService {
                     message: upload_view(&upload).explanation,
                     upload: upload_view(&upload),
                 },
+                expected: upload.received_size.and_then(|s| u64::try_from(s).ok()),
                 digest: Sha256::new(),
                 size: 0,
             })));
@@ -1466,7 +1563,11 @@ impl AuthService {
             return Err(not_waiting());
         }
         tx.commit().await?;
-        let receiving = match files.store.receive(tenant, upload.id, declared).await {
+        let receiving = match files
+            .store
+            .receive(tenant, upload.id, lease, declared)
+            .await
+        {
             Ok(r) => r,
             Err(_) => {
                 self.release_receive(tenant, actor.id, upload.id, lease)
@@ -1511,6 +1612,11 @@ impl AuthService {
     }
 
     /// Arquivo completo: inspeção, verificação e decisão na mesma transação.
+    ///
+    /// A reserva é conferida com o envio travado antes de o arquivo entrar na
+    /// quarentena desta transferência; uma transferência vencida nunca toca o arquivo
+    /// de outra. Em qualquer falha a tentativa é desfeita: a reserva é liberada para
+    /// nova transferência e o arquivo, se não ficou registrado, é apagado.
     pub async fn document_receive_finish(
         &self,
         ticket: ReceiveTicket,
@@ -1524,8 +1630,8 @@ impl AuthService {
             declared,
             receiving,
         } = ticket;
-        let received = match receiving.finish().await {
-            Ok(r) => r,
+        let finished = match receiving.finish().await {
+            Ok(f) => f,
             Err(_) => {
                 self.release_receive(tenant, actor, upload_id, lease).await;
                 return Err(storage_unavailable());
@@ -1539,43 +1645,68 @@ impl AuthService {
             .await?
             .ok_or_else(AuthError::unavailable)?;
         if upload.status != "receiving" || upload.receive_lease != Some(lease) {
+            // Reserva perdida: o arquivo desta transferência é apagado sem tocar outro.
             drop(tx);
-            files.store.discard(tenant, upload_id).await;
+            drop(finished);
             return Err(not_waiting());
         }
-        let (inspected, scan) = match rules::ensure_size(declared, received.size) {
-            Err(rejection) => (Err(rejection), ScanOutcome::Unavailable),
-            Ok(()) => {
-                let bytes = files
-                    .store
-                    .quarantined(tenant, upload_id, &received.sha256)
-                    .await
-                    .map_err(|_| storage_unavailable())?;
-                let name = upload.original_name.clone();
-                let scanner = files.scanner;
-                tokio::task::spawn_blocking(move || inspect_blocking(name, bytes, scanner))
-                    .await
-                    .map_err(|_| AuthError::unavailable())?
+        let received = match finished.place().await {
+            Ok(r) => r,
+            Err(_) => {
+                drop(tx);
+                self.release_receive(tenant, actor, upload_id, lease).await;
+                return Err(storage_unavailable());
             }
         };
-        let settled = settle(
-            &mut tx,
-            files,
-            &upload,
-            tenant,
-            &received,
-            inspected,
-            scan,
-            Decider::Person(actor),
-        )
-        .await?;
-        let current = tx
-            .document_upload(tenant, upload_id, false)
-            .await?
-            .ok_or_else(AuthError::unavailable)?;
-        tx.commit().await?;
-        if matches!(settled, Settled::Rejected(_)) {
-            files.store.discard(tenant, upload_id).await;
+        let decided = async {
+            let (bytes, inspected, scan) = match rules::ensure_size(declared, received.size) {
+                Err(rejection) => (None, Err(rejection), ScanOutcome::Unavailable),
+                Ok(()) => {
+                    let bytes = files
+                        .store
+                        .quarantined(tenant, upload_id, Some(lease), &received.sha256)
+                        .await
+                        .map_err(|_| storage_unavailable())?;
+                    let (bytes, inspected, scan) =
+                        inspect_async(upload.original_name.clone(), bytes, files.scanner).await?;
+                    (Some(bytes), inspected, scan)
+                }
+            };
+            let settled = settle(
+                &mut tx,
+                files,
+                &upload,
+                tenant,
+                &received,
+                bytes.as_deref(),
+                inspected,
+                scan,
+                Decider::Person(actor),
+            )
+            .await?;
+            let current = tx
+                .document_upload(tenant, upload_id, false)
+                .await?
+                .ok_or_else(AuthError::unavailable)?;
+            Ok::<_, AuthError>((settled, current))
+        }
+        .await;
+        let (settled, current) = match decided {
+            Ok(v) => v,
+            Err(error) => {
+                drop(tx);
+                self.abandon_attempt(files, tenant, actor, upload_id, lease)
+                    .await;
+                return Err(error);
+            }
+        };
+        if let Err(error) = tx.commit().await {
+            self.abandon_attempt(files, tenant, actor, upload_id, lease)
+                .await;
+            return Err(error.into());
+        }
+        if matches!(settled, Settled::Rejected(_) | Settled::Accepted { .. }) {
+            files.store.discard(tenant, upload_id, Some(lease)).await;
         }
         let view = upload_view(&current);
         Ok(ReceiveOutcome {
@@ -1585,6 +1716,33 @@ impl AuthService {
                 upload: view,
             },
         })
+    }
+
+    /// Desfaz uma tentativa que falhou depois de colocar o arquivo na quarentena: libera
+    /// a reserva e apaga o arquivo se ele não ficou registrado no envio. Se o resultado
+    /// da transação for incerto e o arquivo tiver sido registrado, ele é mantido.
+    async fn abandon_attempt(
+        &self,
+        files: &DocumentFiles,
+        tenant: Uuid,
+        actor: Uuid,
+        upload: Uuid,
+        lease: Uuid,
+    ) {
+        let release = async {
+            let mut tx = self.store.begin().await?;
+            tx.org_set_actor(actor).await?;
+            tx.org_set_tenant(tenant).await?;
+            tx.document_upload_reopen(tenant, upload, lease).await?;
+            let current = tx.document_upload(tenant, upload, false).await?;
+            tx.commit().await?;
+            Ok::<_, canteiro_persistence::auth::AuthStoreError>(current.map(|u| u.content_lease))
+        };
+        if let Ok(Some(owner)) = release.await
+            && owner != Some(lease)
+        {
+            files.store.discard(tenant, upload, Some(lease)).await;
+        }
     }
 
     /// Entrega uma versão pelo endereço temporário. Qualquer falha de vínculo, empresa,
@@ -1709,6 +1867,9 @@ pub struct ScanSummary {
     pub quarantined: u32,
     pub conflicts: u32,
     pub skipped: u32,
+    /// Envios cuja decisão falhou nesta rodada; continuam em quarentena e voltam à fila
+    /// quando a reserva do verificador vence.
+    pub failed: u32,
     pub expired: i64,
 }
 
@@ -1736,12 +1897,14 @@ impl DocumentWorker {
                 summary.skipped += 1;
                 continue;
             }
-            match self.process(tenant, upload, lease).await? {
-                Some(Settled::Accepted { .. }) => summary.accepted += 1,
-                Some(Settled::Rejected(_)) => summary.rejected += 1,
-                Some(Settled::Quarantined) => summary.quarantined += 1,
-                Some(Settled::Conflict) => summary.conflicts += 1,
-                None => summary.skipped += 1,
+            // A falha de um envio não interrompe os demais da rodada.
+            match self.process(tenant, upload, lease).await {
+                Ok(Some(Settled::Accepted { .. })) => summary.accepted += 1,
+                Ok(Some(Settled::Rejected(_))) => summary.rejected += 1,
+                Ok(Some(Settled::Quarantined)) => summary.quarantined += 1,
+                Ok(Some(Settled::Conflict)) => summary.conflicts += 1,
+                Ok(None) => summary.skipped += 1,
+                Err(_) => summary.failed += 1,
             }
         }
         Ok(summary)
@@ -1768,19 +1931,24 @@ impl DocumentWorker {
             size: u64::try_from(size).unwrap_or_default(),
             sha256: sha,
         };
-        let (inspected, scan) = match self.files.store.quarantined(tenant, upload_id, &sha).await {
+        let content_lease = upload.content_lease;
+        let (bytes, inspected, scan) = match self
+            .files
+            .store
+            .quarantined(tenant, upload_id, content_lease, &sha)
+            .await
+        {
             Ok(bytes) => {
-                let name = upload.original_name.clone();
-                let scanner = self.files.scanner;
-                tokio::task::spawn_blocking(move || inspect_blocking(name, bytes, scanner))
-                    .await
-                    .map_err(|_| AuthError::unavailable())?
+                let (bytes, inspected, scan) =
+                    inspect_async(upload.original_name.clone(), bytes, self.files.scanner).await?;
+                (Some(bytes), inspected, scan)
             }
-            // Conteúdo ausente ou alterado na quarentena nunca é liberado.
-            Err(StoreError::Missing | StoreError::Integrity) => {
-                (Err(Rejection::Uninspectable), ScanOutcome::Unavailable)
-            }
+            // Arquivo ilegível agora (ausente, alterado ou armazenamento fora do ar): nunca
+            // é liberado e conta como verificação não concluída. Depois do limite de
+            // tentativas o envio é recusado pedindo novo envio, sem atribuir ao arquivo
+            // um defeito que ele não tem.
             Err(_) => (
+                None,
                 Ok(
                     MediaFormat::from_mime(upload.media_type.as_deref().unwrap_or_default())
                         .unwrap_or(MediaFormat::Pdf),
@@ -1794,14 +1962,18 @@ impl DocumentWorker {
             &upload,
             tenant,
             &received,
+            bytes.as_deref(),
             inspected,
             scan,
             Decider::Job,
         )
         .await?;
         tx.commit().await?;
-        if matches!(settled, Settled::Rejected(_)) {
-            self.files.store.discard(tenant, upload_id).await;
+        if matches!(settled, Settled::Rejected(_) | Settled::Accepted { .. }) {
+            self.files
+                .store
+                .discard(tenant, upload_id, content_lease)
+                .await;
         }
         Ok(Some(settled))
     }
@@ -1858,6 +2030,7 @@ mod unit {
                 scanner: None,
                 scan_attempts: 0,
                 scan_lease: None,
+                content_lease: None,
                 version_id: None,
                 version_number: Some(2),
                 created_by: Uuid::nil(),

@@ -351,3 +351,174 @@ fn codes_round_trip_and_messages_are_complete() {
     assert!(!MediaFormat::Pdf.previewable());
     assert!(MediaFormat::Png.previewable() && MediaFormat::Jpeg.previewable());
 }
+
+/// Revisão da issue 10 (B1): o dicionário do fluxo é delimitado pela sintaxe do PDF.
+/// Cada variante esconde JavaScript num fluxo de objetos compactado.
+#[test]
+fn stream_dictionary_is_found_by_syntax_not_by_loose_words() {
+    let pad = format!("/Pad [{}]", "0 ".repeat(40_000));
+    let cases: Vec<(&str, Vec<u8>, Rejection)> = vec![
+        (
+            "texto (obj) no dicionário",
+            samples::pdf_hidden_object_stream(|d| format!("{d} /Type /ObjStm /X (obj)")),
+            Rejection::ActiveContent,
+        ),
+        (
+            "nome /Xobj no dicionário",
+            samples::pdf_hidden_object_stream(|d| format!("{d} /Type /ObjStm /Xobj 1")),
+            Rejection::ActiveContent,
+        ),
+        (
+            "comentário com obj no dicionário",
+            samples::pdf_hidden_object_stream(|d| format!("{d} /Type /ObjStm % obj\n")),
+            Rejection::ActiveContent,
+        ),
+        (
+            "dicionário maior que a janela de inspeção",
+            samples::pdf_hidden_object_stream(|d| format!("{d} /Type /ObjStm {pad}")),
+            Rejection::Uninspectable,
+        ),
+        (
+            "fluxo de objetos sem /Type com nome /Image",
+            samples::pdf_hidden_object_stream(|d| format!("{d} /Subtype /Image")),
+            Rejection::ActiveContent,
+        ),
+        (
+            "fluxo de objetos sem /Type nem nome",
+            samples::pdf_hidden_object_stream(|d| d.to_owned()),
+            Rejection::ActiveContent,
+        ),
+        (
+            "fluxo de objetos sem /Type com preditor PNG",
+            samples::pdf_predicted_object_stream(),
+            Rejection::ActiveContent,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (label, bytes, expected) in cases {
+        let result = inspect(&named("x.pdf"), &bytes);
+        println!("{label}: {result:?}");
+        if result != Err(expected) {
+            wrong.push(format!("{label}: {result:?}, esperado {expected:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Revisão da issue 10 (B1): o que não pode ser delimitado com certeza é recusado, e
+/// arquivos legítimos com imagens, preditor e comprimento indireto continuam aceitos.
+#[test]
+fn ambiguous_stream_structure_is_refused_and_legitimate_variants_pass() {
+    let base = || samples::page_objects_for_tests();
+    let with = |extra: Vec<u8>| {
+        let mut objects = base();
+        objects.push(extra);
+        samples::pdf_from(&objects, "")
+    };
+    let flate = |text: &[u8]| miniz_oxide::deflate::compress_to_vec_zlib(text, 6);
+    let pixels = [0x12_u8, 0x34, 0x56, 0x78, 0x9a];
+    let ambiguous: Vec<(&str, Vec<u8>)> = vec![
+        (
+            "palavra stream em cadeia de texto",
+            with(b"<< /Title (relatorio\nstream\nfinal) >>".to_vec()),
+        ),
+        (
+            "stream sem dicionário imediatamente antes",
+            with(b"<< /Length 3 >> 5 stream\nabc\nendstream".to_vec()),
+        ),
+        (
+            "endstream dentro dos dados declarados",
+            with(
+                b"<< /Length 30 >>\nstream\nabc\nendstream\n<< /JS 1 >> 12345\nendstream".to_vec(),
+            ),
+        ),
+        (
+            "comprimento direto que não termina no endstream",
+            with(b"<< /Length 2 >>\nstream\nabcdef\nendstream".to_vec()),
+        ),
+        (
+            "codificação de imagem em fluxo que não é imagem",
+            with(samples::stream_object("/Filter /DCTDecode", &pixels)),
+        ),
+        (
+            "fluxo de objetos disfarçado de imagem",
+            with(samples::stream_object(
+                "/Subtype /Image /N 1 /First 4 /Filter /DCTDecode",
+                &pixels,
+            )),
+        ),
+        (
+            "dados em arquivo externo",
+            with(samples::stream_object("/F (dados.bin)", b"")),
+        ),
+        (
+            "filtro repetido no dicionário",
+            with(samples::stream_object(
+                "/Filter /FlateDecode /Filter /ASCIIHexDecode",
+                &flate(b"x"),
+            )),
+        ),
+        (
+            "parâmetros indiretos",
+            with(samples::stream_object(
+                "/Filter /FlateDecode /DecodeParms 9 0 R",
+                &flate(b"x"),
+            )),
+        ),
+        ("cadeia sem fim", with(b"<< /Title (sem fim >>".to_vec())),
+        ("dicionário sem fim", with(b"<< /Title (x)".to_vec())),
+        ("fechamento solto", with(b"<< /A 1 >> >>".to_vec())),
+    ];
+    for (label, bytes) in ambiguous {
+        assert_eq!(
+            inspect(&named("x.pdf"), &bytes),
+            Err(Rejection::Uninspectable),
+            "{label}"
+        );
+    }
+    let legitimate: Vec<(&str, Vec<u8>)> = vec![
+        (
+            "imagem JPEG declarada",
+            with(samples::stream_object(
+                "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
+                &pixels,
+            )),
+        ),
+        (
+            "imagem compactada com preditor",
+            with(samples::stream_object(
+                "/Subtype /Image /Width 1 /Height 1 /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 3 /Columns 1 >>",
+                &flate(&[2, 1, 2, 3]),
+            )),
+        ),
+        (
+            "tabela de referências compactada com preditor",
+            with(samples::stream_object(
+                "/Type /XRef /Size 7 /W [1 2 1] /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 4 >>",
+                &flate(&[2, 1, 0, 16, 0, 2, 0, 1, 0, 0]),
+            )),
+        ),
+        (
+            "comprimento indireto e comentário no dicionário",
+            with(
+                b"<< /Length 9 0 R % tamanho em outro objeto\n /Filter /FlateDecode >>\nstream\n"
+                    .iter()
+                    .copied()
+                    .chain(flate(b"BT ET"))
+                    .chain(b"\nendstream".iter().copied())
+                    .collect(),
+            ),
+        ),
+        (
+            "texto com parênteses, escapes e nomes semelhantes",
+            with(b"<< /Title (obra \\(fase 2\\) obj endobj) /Xobj (a) /Note <4f626a> >>".to_vec()),
+        ),
+    ];
+    for (label, bytes) in legitimate {
+        assert_eq!(
+            inspect(&named("x.pdf"), &bytes).map(|i| i.format),
+            Ok(MediaFormat::Pdf),
+            "{label}"
+        );
+    }
+}

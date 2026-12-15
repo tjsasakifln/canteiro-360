@@ -148,6 +148,8 @@ async fn validate_runtime(
          AND NOT has_column_privilege(current_user, 'canteiro.documents', 'scope_id', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.documents', 'created_by', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.documents', 'tenant_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.documents', 'title', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.documents', 'category', 'UPDATE') \
          AND NOT has_table_privilege(current_user, 'canteiro.document_uploads', 'DELETE,TRUNCATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.document_uploads', 'scope_id', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.document_uploads', 'created_by', 'UPDATE') \
