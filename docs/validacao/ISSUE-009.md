@@ -14,7 +14,7 @@ Base: `30fd26dfefc2a354234238f0003e23abdf612d5c` (PR #81 integrada). O commit de
 | Mesma chave devolve o mesmo resultado e um único evento efetivo | Aplicação: `history_same_key_returns_the_same_result_once_and_different_input_conflicts` com chaves concorrentes em renomeação e concessão (uma concessão, uma mensagem no outbox, um evento). Persistência: `operation_key_waits_for_the_first_commit_and_keeps_identity_after_result_expiry`. HTTP: repetição pelo cabeçalho `Idempotency-Key` com `replayed` verdadeiro |
 | Falha entre commit e envio mantém evento pendente; reexecução não duplica | Aplicação: `outbox_failure_between_commit_and_delivery_stays_pending_and_rerun_does_not_duplicate` (falha recuperável, queda entre entrega e confirmação, destinatário ausente, limite de tentativas, nova tentativa autorizada com versão, mensagem de outra empresa). Persistência: `outbox_is_deduplicated_leased_and_delivered_once_after_a_lost_acknowledgement` |
 | Usuário operacional não altera nem remove auditoria; relatório mantém o encadeamento | Persistência: `legacy_history_is_chained_in_order_and_runtime_cannot_rewrite_it` (UPDATE, DELETE e TRUNCATE recusados ao usuário de execução, cadeia migrada verificada) e `concurrent_audit_writes_receive_gapless_sequences_and_rollback_releases_the_head`. Aplicação: `history_report_is_chronological_authorized_exported_and_chain_verified`. Navegador: relatório em ordem, versão salva por autor e exportação |
-| Mesma chave com conteúdo diferente retorna conflito, nunca o sucesso antigo | Domínio: classificação por hash canônico. Aplicação e HTTP: segunda chamada com outra entrada recebe `idempotency_conflict` |
+| Mesma chave com conteúdo diferente retorna conflito, nunca o sucesso antigo | Domínio: classificação por hash canônico. Aplicação e HTTP: segunda chamada com outra entrada recebe `operation_key_reused` (texto corrigido após a revisão; o código sempre usou este identificador) |
 | Resultado repetido revalida acesso; revogado e outra empresa não consultam efeito anterior | Aplicação: `history_replay_revalidates_access_and_never_crosses_person_or_company` (outra pessoa, outra empresa, administrador rebaixado, membro removido). Persistência: RLS isola chaves por empresa |
 
 Também se verificam: autorização no servidor em cada comando, CSRF, contexto de empresa alterado, motivo obrigatório (3 a 500 caracteres), nome idêntico recusado, membro sem administração vendo apenas eventos dos próprios escopos, neutralização de fórmulas na exportação e datas exibidas no horário de Brasília.
@@ -71,3 +71,44 @@ Correções feitas durante a revisão: códigos internos e datas ISO apareciam n
 - A cabeça da cadeia por empresa serializa a gravação de auditoria; o volume suportado deve ser medido nas etapas com carga financeira.
 - Avisos de membros removidos deixam de ser lidos por eles.
 - Cenários compostos com contratos, medições e pagamentos pertencem à issue 70. Esta etapa não declara prontidão comercial (issue 72) nem execução de CI; o resultado remoto deve ser conferido pelo commit da execução.
+
+## Correções pós-revisão
+
+Objeto testado: commit posterior a `3d203d6` (issue 10 integrada) no ramo `claude/charming-curie-n1nhbt`, com a migração 0008. As evidências acima, da entrega original em `1e6afbb`, foram preservadas sem alteração; as novas estão em [pos-revisao](issue-009/local/pos-revisao/) com [manifesto](issue-009/local/pos-revisao/manifest.json). Decisões de produto adotadas em [0004](../decisoes/0004-correcoes-revisao-issue-009.md).
+
+| Achado | Confirmação no código atual | Correção | Teste negativo |
+|---|---|---|---|
+| I1. Criação de empresa ignorava a chave e podia duplicar a empresa | Confirmado: `keyed_target` devolvia nada para a criação e a chave era descartada | Criação aceita a chave; identificador da empresa derivado da pessoa e da chave; inclusão sem duplicidade e reserva da chave na mesma transação; repetição revalida o vínculo e não repete o código. Comandos sem repetição protegida recusam a chave (400). A tela **Empresas** envia a chave na criação | Aplicação: `review_create_with_the_same_key_creates_one_company_and_unsupported_keys_are_refused` (repetição, duas abas simultâneas, outro nome com a mesma chave, outra pessoa, pessoa removida, cinco comandos sem suporte). HTTP: criação repetida e `clear_selection` com chave |
+| I2. Renomear pela API de organizações contornava reserva, motivo e comparação | Confirmado | Comando `rename` retirado do contrato; o nome só muda pela edição protegida | Unidade: `public_commands_reject_unknown_identity_or_scope_fields` recusa `rename`. HTTP: `rename` recebe 400 e o nome não muda |
+| I3. Membro via e-mail e horário de quem produziu a última versão, inclusive de pessoa de fora | Confirmado | Autor, horário e titular da edição enviados só a quem vê o histórico completo; o autor é sempre o ato que produziu a versão do cadastro. A tela oculta as linhas para os demais | `review_member_never_sees_who_saved_and_team_acts_do_not_conflict_with_the_name` |
+| M1. Conflito do nome usava a versão geral da empresa | Confirmado | Versão própria do cadastro (migração 0008, com contagem das alterações já auditadas) e gravação condicionada a ela | Mesmo teste: convite e troca de código durante a edição não impedem salvar. Persistência: `profile_version_counts_past_renames_and_only_moves_on_the_expected_version` |
+| M2. Segunda aba da mesma pessoa recebia recusa sem comparação | Confirmado com outra causa: a empresa já era bloqueada antes da comparação, mas a reserva era conferida antes da versão e a segunda aba recebia `edit_lost` sem a versão salva | Versão conferida antes da reserva; recusa de versão sempre volta com a fotografia atual | `review_two_tabs_of_the_same_person_get_the_comparison_and_cancel_tells_the_truth` |
+| M3. Conferência completa da cadeia a cada leitura e dentro dos comandos | Confirmado | Conferência só quando pedida (`verify=true`, botão **Conferir encadeamento**), com cota de 6 por minuto; comandos nunca a executam | `history_report_is_chronological_authorized_exported_and_chain_verified`, HTTP e navegador |
+| M4. Encerrar edição informava sucesso sem liberar nada | Confirmado | Mensagem própria quando a reserva já tinha terminado; a reserva atual é mantida | `review_two_tabs_of_the_same_person_get_the_comparison_and_cancel_tells_the_truth` |
+| M5. Textos incompatíveis com o código | Confirmado | Código de conflito corrigido acima; "issues 6 a 8" corrigido para "issues 7 e 8" no guia e na decisão 0002 | Revisão documental |
+| M6. Repetição em permissões revalidava só a consulta | Confirmado | A repetição revalida o direito exigido pelo ato original (propor, revisar, delegar, revogar delegação, decidir) | `access_replay_requires_the_same_right_as_the_original_act` |
+
+Prova de que os testes novos detectam os defeitos: cada correção foi desfeita isoladamente no código e o teste correspondente foi executado. Oito mutações (I1 criação, I1 chave sem suporte, I3, M1, M2, M3, M4, M6) fizeram o teste falhar; o código foi restaurado em seguida ([registro](issue-009/local/pos-revisao/mutacoes.log)).
+
+### Resultados locais
+
+| Verificação | Resultado observado |
+|---|---|
+| `cargo fmt`, `cargo xtask check` | Aprovados (72 issues, 192 regras; política sobre 674 arquivos) |
+| Clippy SSR com todos os alvos e WASM hidratado | Aprovados com `-D warnings` |
+| Conjunto nativo | 198 aprovados, zero falhas, 104 ignorados (exigem PostgreSQL ou navegador) |
+| Persistência com PostgreSQL 16.15 | 43 aprovados, migrações 1 a 8 |
+| Aplicação com PostgreSQL | 38 aprovados em 300,21 s, execução serial |
+| Migração do banco de desenvolvimento | Aprovada, usuário de execução conferido |
+| API HTTP | 10 aprovados em 140,16 s |
+| Compilação otimizada e limites | WASM 949.060 de 1.048.576 bytes; JS 9.177 de 81.920; CSS 12.148 de 61.440 |
+| Navegador | Histórico 47,01 s; organizações 41,31 s; permissões 54,07 s; documentos 16,71 s; todos aprovados |
+
+Capturas novas: [administrador 360 px](issue-009/local/pos-revisao/history-administrator-360.png), [administrador 1280 px](issue-009/local/pos-revisao/history-administrator-1280.png), [membro 360 px](issue-009/local/pos-revisao/history-member-360.png), [membro 1280 px](issue-009/local/pos-revisao/history-member-1280.png), [conflito 360 px](issue-009/local/pos-revisao/history-conflict-360.png), [conflito 1280 px](issue-009/local/pos-revisao/history-conflict-1280.png). Conferidas: o membro vê nome e versão do cadastro sem autor; o administrador vê o autor e o pedido de conferência do encadeamento.
+
+### Limites que permanecem
+
+- Os comandos com escopo das telas **Empresas** e **Permissões** continuam sem enviar a chave. A versão da empresa impede efeito duplicado; quem perde a resposta recebe recusa de versão antiga e, no convite e na troca de código, precisa gerar novo código. Registrado como pendência para ligar a chave nessas telas.
+- Pedido de acesso e aceite de convite seguem sem chave e agora a recusam; o efeito continua único pela unicidade do pedido e pelo uso único do convite.
+- Empresas criadas antes da migração 0008 sem evento de alteração de nome registram versão do cadastro 1; o autor exibido é o do evento de criação migrado, quando existir.
+- Execução em CI (PostgreSQL 17.7) não foi feita nesta etapa; a referência remota deve ser conferida pelo commit.

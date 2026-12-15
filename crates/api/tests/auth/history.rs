@@ -220,8 +220,112 @@ async fn history_http_replays_by_key_returns_conflict_comparison_and_exports_aut
     assert!(replies[0]["access_code"].is_string());
     assert!(replies[1]["access_code"].is_null() && replies[1]["replayed"] == true);
 
+    // A conferência completa da cadeia só ocorre quando pedida.
     let report = context(&f, &session).await.state;
-    assert!(report.chain.unwrap().intact);
+    assert!(report.chain.is_none());
+    let (status, _, body) = history_request(
+        &f,
+        &session,
+        "/api/history/context?verify=true",
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let verified: HistoryResponse = serde_json::from_slice(&body).unwrap();
+    assert!(verified.state.chain.unwrap().intact);
+    let (status, _, _) = history_request(
+        &f,
+        &session,
+        "/api/history/context?verify=sim",
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Criação com chave: a repetição devolve a empresa já criada, sem outra empresa.
+    // Comandos sem repetição protegida recusam a chave; renomear fora da edição não existe.
+    let organization_post = |body: Value, key: Option<String>| {
+        let csrf = csrf.clone();
+        let cookie = session
+            .cookie
+            .as_ref()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+        let app = f.app.clone();
+        async move {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri("/api/organizations/command")
+                .header(header::COOKIE, cookie)
+                .header(header::ORIGIN, ORIGIN)
+                .header("x-csrf-token", &csrf)
+                .header(header::CONTENT_TYPE, "application/json");
+            if let Some(key) = key {
+                request = request.header("idempotency-key", key);
+            }
+            let response = app
+                .oneshot(request.body(Body::from(body.to_string())).unwrap())
+                .await
+                .unwrap();
+            let status = response.status();
+            let body: Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 524_288).await.unwrap())
+                    .unwrap();
+            (status, body)
+        }
+    };
+    let create = json!({"action":"create","name":"Empresa Fictícia Chave Única"});
+    let key = Uuid::new_v4().to_string();
+    let (status, first) = organization_post(create.clone(), Some(key.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert!(first["access_code"].is_string() && first["replayed"] == false);
+    let (status, again) = organization_post(create, Some(key.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(again["access_code"].is_null() && again["replayed"] == true);
+    let named = |body: &Value| {
+        body["state"]["organizations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|o| o["name"] == "Empresa Fictícia Chave Única")
+            .count()
+    };
+    assert_eq!(named(&again), 1);
+    let (status, body) = organization_post(
+        json!({"action":"create","name":"Empresa Fictícia Outro Nome"}),
+        Some(key),
+    )
+    .await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::CONFLICT, Some("operation_key_reused"))
+    );
+    let (status, body) = organization_post(
+        json!({"action":"clear_selection","expected_context_version":report.context_version}),
+        Some(Uuid::new_v4().to_string()),
+    )
+    .await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("invalid_input"))
+    );
+    let (status, _) = organization_post(
+        json!({"action":"rename","name":"Atalho","scope":{"organization_id":org,"context_version":report.context_version,"organization_version":1}}),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        context(&f, &session).await.state.record.unwrap().fields[0].value,
+        "Empresa Fictícia Histórico Sul"
+    );
     assert_eq!(
         report
             .events

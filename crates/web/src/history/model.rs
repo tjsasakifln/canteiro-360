@@ -175,10 +175,23 @@ impl History {
     }
 
     pub fn load(self, offset: Option<i64>, announce: bool) {
+        self.fetch(offset, announce, false);
+    }
+
+    /// Confere o encadeamento completo da auditoria, somente quando a pessoa pede.
+    pub fn verify_chain(self) {
+        if self.busy.get_untracked() {
+            return;
+        }
+        let offset = self.state.with_untracked(|s| s.as_ref().map(|s| s.offset));
+        self.fetch(offset, false, true);
+    }
+
+    fn fetch(self, offset: Option<i64>, announce: bool, verify: bool) {
         let active = self.active.get_value();
         self.busy.set(true);
         leptos::task::spawn_local(async move {
-            let result = network::context(offset).await;
+            let result = network::context(offset, verify).await;
             if !active.load(Ordering::Acquire) {
                 return;
             }

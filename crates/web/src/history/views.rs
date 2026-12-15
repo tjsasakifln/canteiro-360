@@ -26,14 +26,16 @@ pub(super) fn RecordPanel() -> impl IntoView {
     let record = move || h.state.get().and_then(|s| s.record);
     let allocation = move || h.state.get().and_then(|s| s.allocation);
     let other_editing = move || allocation().is_some_and(|a| !a.mine);
+    // Autor e horário da versão só aparecem para quem vê o histórico completo.
+    let full = move || h.state.get().is_some_and(|s| s.full_history);
     view! {
         <section class="history-card" aria-labelledby="history-record-title">
             <h2 id="history-record-title">"Cadastro da empresa"</h2>
             <dl class="history-values">
                 <div><dt>"Nome salvo"</dt><dd id="history-saved-name">{move || record().map(|r| field(&r, "name").to_owned()).unwrap_or_default()}</dd></div>
                 <div><dt>"Versão"</dt><dd id="history-version">{move || record().map(|r| r.version.to_string()).unwrap_or_default()}</dd></div>
-                <div><dt>"Salva por"</dt><dd>{move || record().and_then(|r| r.saved_by).unwrap_or_else(|| "Registro anterior".into())}</dd></div>
-                <div><dt>"Em"</dt><dd>{move || record().and_then(|r| r.saved_at).map(|v| instant(&v)).unwrap_or_else(|| "Não informado".into())}</dd></div>
+                <div hidden=move || !full()><dt>"Salva por"</dt><dd>{move || record().and_then(|r| r.saved_by).unwrap_or_else(|| "Registro anterior".into())}</dd></div>
+                <div hidden=move || !full()><dt>"Em"</dt><dd>{move || record().and_then(|r| r.saved_at).map(|v| instant(&v)).unwrap_or_else(|| "Não informado".into())}</dd></div>
             </dl>
             <p id="history-allocation" class="history-note" hidden=move || allocation().is_none()>
                 {move || allocation().map(|a| if a.mine {
@@ -225,6 +227,13 @@ pub(super) fn ReportPanel() -> impl IntoView {
                 } else {
                     format!("Atenção: o encadeamento não confere a partir do registro {}. Acione o suporte e preserve este relatório.", c.first_break.unwrap_or(c.checked + 1))
                 })}
+            </p>
+            <p id="history-chain-pending" class="history-chain" hidden=move || !state().is_some_and(|s| s.full_history && s.chain.is_none())>
+                "O encadeamento confere que nenhum registro foi alterado, removido ou incluído fora de ordem. A conferência percorre todo o histórico e é feita quando você pedir."
+                " "
+                <button id="history-verify" type="button" class="secondary-button"
+                    disabled=move || h.busy.get()
+                    on:click=move |_| h.verify_chain()>"Conferir encadeamento"</button>
             </p>
             <div class="history-toolbar">
                 <p id="history-range" role="status">{range}</p>

@@ -1,0 +1,27 @@
+{
+  "objeto": "correções da revisão adversarial da issue 09",
+  "base": "3d203d64019c18c8b8c5044737eba30aa0fadb58",
+  "ambiente": {
+    "postgresql": "16.15 local (CI usa 17.7)",
+    "navegador": "Chrome for Testing 156.0.8078.80 completo"
+  },
+  "arquivos": {
+    "application.log": "73d5f88108cf4bb2c66061327c930b83c9a545044b057667d354f547ad463bc9",
+    "build.json": "85e69462f19681646f04c1d289d2f9c0bfb05b984a831b42e317bc3e438d7180",
+    "e2e-access.log": "3ef3c9850c5c6914b17a62a9c1399bf5f0acacb8c10c041f6b4556fce4c358a7",
+    "e2e-documents.log": "98885400c8c91b260ee90370b23febc081811b28a6696ae29c9b4afbee1616c5",
+    "e2e-history.log": "b9e45696a0af6f494ccec2060e89ca4a40e1ee5c8b9ff5bbc8be8b624e5bd664",
+    "e2e-organizations.log": "8efdf7119dccbc9e8bf9cca11df7a696f41b708f3387524a1685c9c9f0885f8a",
+    "history-administrator-1280.png": "1fd8fd5c33441145efdd063688b61801a1392106114766e97575ca4719050d79",
+    "history-administrator-360.png": "f6939c9e8923006bbe171e6a3464c445872c48c0162f6d68938c340b24c5c638",
+    "history-conflict-1280.png": "f07377f83eaf019dfcb39acc3aeac38eaa9d5d7fd88c77b7270eb759fddfe428",
+    "history-conflict-360.png": "23f434ce0e2e96ccab76c32359a6724d9978dea746748930c569a908f6cfb81c",
+    "history-interface.json": "574635b841e18c183556129a643c9a089c0ea06b7836e258cf334aa30c0f0aed",
+    "history-member-1280.png": "94549d998af3c493d8d06897fe0448350e138af644fa2db65fa4a3a46ff91e90",
+    "history-member-360.png": "e45488e3370432c9d984111ac5b377304a3dd2bbc7d5d810c67fbda91e9fc498",
+    "http.log": "7839ee66c5accef8ff86de50233fbf75d136cb5b7c42fcf049daed3b2f8915c5",
+    "mutacoes.log": "f21548ddefc580b9d5ed846a3fd02ad56cf3fcdb3aaafd466c27370ca4cd424f",
+    "native.log": "87e79771f07b7823e91d3cb58e96a3391fefce7c05d758380df55d1af0b5f856",
+    "persistence.log": "229376752304323ec8c53d1ba3b468da8d797fc30d0d1cff17ac98dcd5ffa304"
+  }
+}

@@ -1,0 +1,39 @@
+I1-create
+  exit
+  101
+  test auth::organizations::tests::access_tests::history_tests::review_create_with_the_same_key_creates_one_company_and_unsupported_keys_are_refused ... FAILED
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 66 filtered out; finished in 2.81s
+I1-unsupported
+  exit
+  101
+  test auth::organizations::tests::access_tests::history_tests::review_create_with_the_same_key_creates_one_company_and_unsupported_keys_are_refused ... FAILED
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 66 filtered out; finished in 2.61s
+I3
+  exit
+  101
+  test auth::organizations::tests::access_tests::history_tests::review_member_never_sees_who_saved_and_team_acts_do_not_conflict_with_the_name ... FAILED
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 66 filtered out; finished in 3.05s
+M1
+  exit
+  101
+  test auth::organizations::tests::access_tests::history_tests::review_member_never_sees_who_saved_and_team_acts_do_not_conflict_with_the_name ... FAILED
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 66 filtered out; finished in 3.24s
+M3
+  exit
+  101
+  test auth::organizations::tests::access_tests::history_tests::history_report_is_chronological_authorized_exported_and_chain_verified ... FAILED
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 66 filtered out; finished in 3.30s
+M4
+  exit
+  101
+  test auth::organizations::tests::access_tests::history_tests::review_two_tabs_of_the_same_person_get_the_comparison_and_cancel_tells_the_truth ... FAILED
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 66 filtered out; finished in 3.27s
+M6
+  exit
+  101
+  test auth::organizations::tests::access_tests::access_replay_requires_the_same_right_as_the_original_act ... FAILED
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 66 filtered out; finished in 3.10s
+M2 exit
+  101
+  test auth::organizations::tests::access_tests::history_tests::review_two_tabs_of_the_same_person_get_the_comparison_and_cancel_tells_the_truth ... FAILED
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 66 filtered out; finished in 2.98s

@@ -10,6 +10,8 @@ pub struct StoredOrganization {
     pub tenant_id: Uuid,
     pub name: String,
     pub version: i64,
+    /// Versão do cadastro (nome), distinta da versão geral que serializa os atos.
+    pub profile_version: i64,
     pub access_code_hash: Option<Vec<u8>>,
 }
 
@@ -97,16 +99,17 @@ impl AuthTransaction {
             .bind(actor).fetch_all(&mut *self.tx).await?)
     }
 
+    /// Cria a empresa. Devolve falso quando o identificador já existe, inclusive se outra
+    /// transação o criou e confirmou enquanto esta esperava.
     pub async fn org_create(
         &mut self,
         id: Uuid,
         name: &str,
         actor: Uuid,
         access_hash: &[u8],
-    ) -> Result<(), AuthStoreError> {
-        sqlx::query("INSERT INTO canteiro.organizations(tenant_id,name,created_by,access_code_hash) VALUES($1,$2,$3,$4)")
-            .bind(id).bind(name).bind(actor).bind(access_hash).execute(&mut *self.tx).await?;
-        Ok(())
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query("INSERT INTO canteiro.organizations(tenant_id,name,created_by,access_code_hash) VALUES($1,$2,$3,$4) ON CONFLICT(tenant_id) DO NOTHING")
+            .bind(id).bind(name).bind(actor).bind(access_hash).execute(&mut *self.tx).await?.rows_affected() == 1)
     }
 
     pub async fn org_get(
@@ -115,9 +118,9 @@ impl AuthTransaction {
         lock: bool,
     ) -> Result<Option<StoredOrganization>, AuthStoreError> {
         let query = if lock {
-            "SELECT tenant_id,name,version,access_code_hash FROM canteiro.organizations WHERE tenant_id=$1 FOR UPDATE"
+            "SELECT tenant_id,name,version,profile_version,access_code_hash FROM canteiro.organizations WHERE tenant_id=$1 FOR UPDATE"
         } else {
-            "SELECT tenant_id,name,version,access_code_hash FROM canteiro.organizations WHERE tenant_id=$1"
+            "SELECT tenant_id,name,version,profile_version,access_code_hash FROM canteiro.organizations WHERE tenant_id=$1"
         };
         Ok(sqlx::query_as(query)
             .bind(id)
@@ -134,13 +137,20 @@ impl AuthTransaction {
             .bind(id).bind(expected).execute(&mut *self.tx).await?.rows_affected()==1)
     }
 
-    pub async fn org_rename(&mut self, tenant: Uuid, name: &str) -> Result<(), AuthStoreError> {
-        sqlx::query("UPDATE canteiro.organizations SET name=$2 WHERE tenant_id=$1")
+    /// Altera o nome somente na versão do cadastro esperada e avança essa versão.
+    pub async fn org_rename(
+        &mut self,
+        tenant: Uuid,
+        name: &str,
+        expected_profile: i64,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query("UPDATE canteiro.organizations SET name=$2,profile_version=profile_version+1 WHERE tenant_id=$1 AND profile_version=$3 AND profile_version<9223372036854775807")
             .bind(tenant)
             .bind(name)
+            .bind(expected_profile)
             .execute(&mut *self.tx)
-            .await?;
-        Ok(())
+            .await?
+            .rows_affected() == 1)
     }
 
     pub async fn org_set_access_hash(

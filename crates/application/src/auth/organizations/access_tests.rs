@@ -1213,3 +1213,63 @@ async fn access_external_budgeter_only_operates_the_granted_budget_during_curren
     assert!(f.access(&external).await.state.requests.is_empty());
     f.close().await;
 }
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn access_replay_requires_the_same_right_as_the_original_act() {
+    let f = Fixture::new(4).await;
+    let owner = f.person("replay-owner", true).await;
+    let proposer = f.person("replay-proposer", false).await;
+    let (company, _) = f.create(&owner, "Empresa Repetição de Pedido").await;
+    f.select(&owner, &company).await;
+    f.join_access_company(&owner, &proposer, &company).await;
+    let work = f.access_scope(&owner, "Obra Repetição", None).await;
+    f.access_policy(&owner, &work, "1000", 1, None).await;
+    let manager = f
+        .give_access(&owner, &proposer, &work, Role::Manager, "5000", false)
+        .await;
+    let command = AccessCommand::Propose {
+        context: f.current_scope(&proposer).await,
+        scope_id: work.clone(),
+        action: Action::ApproveChange,
+        title: "Troca de revestimento fictícia".into(),
+        increase: money("800"),
+        decrease: money("0"),
+        conflicted_user_ids: vec![],
+    };
+    let key = Uuid::new_v4();
+    let first = f
+        .service
+        .access_execute_keyed(&proposer.token, command.clone(), Some(key))
+        .await
+        .unwrap();
+    assert!(!first.replayed);
+    let again = f
+        .service
+        .access_execute_keyed(&proposer.token, command.clone(), Some(key))
+        .await
+        .unwrap();
+    assert!(again.replayed && again.message == first.message);
+    // O direito de propor é retirado; a consulta à obra continua.
+    f.access_command(
+        &owner,
+        AccessCommand::RevokeGrant {
+            context: f.current_scope(&owner).await,
+            grant_id: manager.id.clone(),
+            grant_version: manager.version,
+        },
+    )
+    .await
+    .unwrap();
+    f.give_access(&owner, &proposer, &work, Role::Viewer, "0", false)
+        .await;
+    let before = f.access_rows().await;
+    let refused = refused(
+        f.service
+            .access_execute_keyed(&proposer.token, command, Some(key))
+            .await,
+    );
+    assert_eq!(refused.code(), "access_denied");
+    assert_eq!(f.access_rows().await, before);
+    f.close().await;
+}

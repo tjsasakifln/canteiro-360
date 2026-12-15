@@ -38,7 +38,16 @@ fn refused_history(
 
 impl Fixture {
     async fn history(&self, p: &Person) -> HistoryResponse {
-        self.service.history_context(&p.token, None).await.unwrap()
+        self.service
+            .history_context(&p.token, None, false)
+            .await
+            .unwrap()
+    }
+    async fn history_verified(&self, p: &Person) -> HistoryResponse {
+        self.service
+            .history_context(&p.token, None, true)
+            .await
+            .unwrap()
     }
     async fn history_command(
         &self,
@@ -92,6 +101,17 @@ impl Fixture {
     async fn organization_version(&self, p: &Person) -> i64 {
         self.history(p).await.state.organization.unwrap().version
     }
+    async fn named(&self, name: &str) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM canteiro.organizations WHERE name=$1")
+            .bind(name)
+            .fetch_one(&self.admin)
+            .await
+            .unwrap()
+    }
+    /// Versão do cadastro (nome), usada pela edição protegida.
+    async fn record_version(&self, p: &Person) -> i64 {
+        self.history(p).await.state.record.unwrap().version
+    }
 }
 
 /// Destino que falha sempre, para simular indisponibilidade do serviço de avisos.
@@ -113,9 +133,9 @@ async fn history_two_editors_on_version_one_get_a_recoverable_comparison_without
     f.select(&a, &company).await;
     f.add(&a, &b, OrganizationRole::Administrator).await;
     f.select(&b, &company).await;
-    let base = f.organization_version(&a).await;
+    let base = f.record_version(&a).await;
     // As duas pessoas abriram o mesmo cadastro na mesma versão.
-    assert_eq!(f.organization_version(&b).await, base);
+    assert_eq!(f.record_version(&b).await, base);
 
     let (_, lease_a) = f.start_edit(&a).await.unwrap();
     let busy = f.start_edit(&b).await;
@@ -123,18 +143,6 @@ async fn history_two_editors_on_version_one_get_a_recoverable_comparison_without
     let seen = f.history(&b).await.state.allocation.unwrap();
     assert!(!seen.mine && seen.lease_id.is_none());
     assert_eq!(seen.holder_email, a.email);
-    // Nem o caminho antigo de renomear ignora a edição reservada por outra pessoa.
-    error(
-        f.execute(
-            &b,
-            OrganizationCommand::Rename {
-                scope: f.current_scope(&b).await,
-                name: "Atalho".into(),
-            },
-        )
-        .await,
-        "edit_allocated",
-    );
     let current = refused_history(
         f.save_name(&b, &Uuid::new_v4().to_string(), base, "Nome B", None)
             .await,
@@ -273,7 +281,7 @@ async fn history_same_key_returns_the_same_result_once_and_different_input_confl
     let a = f.person("owner", true).await;
     let (company, _) = f.create(&a, "Construtora Boreal").await;
     f.select(&a, &company).await;
-    let base = f.organization_version(&a).await;
+    let base = f.record_version(&a).await;
     let (_, lease) = f.start_edit(&a).await.unwrap();
     let key = Uuid::new_v4();
     let first = f
@@ -288,7 +296,7 @@ async fn history_same_key_returns_the_same_result_once_and_different_input_confl
         .unwrap();
     assert!(again.replayed);
     assert_eq!(again.message, first.message);
-    assert_eq!(f.organization_version(&a).await, base + 1);
+    assert_eq!(f.record_version(&a).await, base + 1);
     assert_eq!(
         f.count("SELECT count(*) FROM canteiro.audit_events WHERE action='organization_renamed'")
             .await,
@@ -304,13 +312,11 @@ async fn history_same_key_returns_the_same_result_once_and_different_input_confl
         "Construtora Boreal Engenharia"
     );
 
-    // Duas repetições simultâneas pelo caminho de cadastro: um único efeito.
+    // Duas repetições simultâneas de um comando da empresa: um único efeito.
+    let general = f.organization_version(&a).await;
     let scope = f.current_scope(&a).await;
     let key = Uuid::new_v4();
-    let command = OrganizationCommand::Rename {
-        scope,
-        name: "Construtora Boreal Paralela".into(),
-    };
+    let command = OrganizationCommand::RotateAccessCode { scope };
     let (x, y) = tokio::join!(
         f.service
             .organizations_execute_keyed(&a.token, command.clone(), Some(key)),
@@ -319,20 +325,21 @@ async fn history_same_key_returns_the_same_result_once_and_different_input_confl
     );
     let (x, y) = (x.unwrap(), y.unwrap());
     assert_ne!(x.replayed, y.replayed, "somente uma execução produz efeito");
+    // O código de uso único aparece somente na execução que o gerou.
+    assert_ne!(x.access_code.is_some(), y.access_code.is_some());
     assert_eq!(
-        f.count("SELECT count(*) FROM canteiro.audit_events WHERE action='organization_renamed'")
+        f.count("SELECT count(*) FROM canteiro.audit_events WHERE action='access_code_rotated'")
             .await,
-        2
+        1
     );
-    assert_eq!(f.organization_version(&a).await, base + 2);
-    // A mesma chave com a versão nova do cadastro é outra entrada: conflito, sem efeito.
+    assert_eq!(f.organization_version(&a).await, general + 1);
+    // A mesma chave com a versão nova da empresa é outra entrada: conflito, sem efeito.
     let other_act = f
         .service
         .organizations_execute_keyed(
             &a.token,
-            OrganizationCommand::Rename {
+            OrganizationCommand::RotateAccessCode {
                 scope: f.current_scope(&a).await,
-                name: "Construtora Boreal Paralela".into(),
             },
             Some(key),
         )
@@ -393,9 +400,8 @@ async fn history_replay_revalidates_access_and_never_crosses_person_or_company()
     f.add(&a, &b, OrganizationRole::Administrator).await;
     f.select(&b, &company).await;
     let key = Uuid::new_v4();
-    let command = OrganizationCommand::Rename {
+    let command = OrganizationCommand::RotateAccessCode {
         scope: f.current_scope(&a).await,
-        name: "Construtora Cobalto Obras".into(),
     };
     f.service
         .organizations_execute_keyed(&a.token, command.clone(), Some(key))
@@ -413,13 +419,13 @@ async fn history_replay_revalidates_access_and_never_crosses_person_or_company()
         .organizations_execute_keyed(&c.token, command.clone(), Some(key))
         .await;
     error(foreign, "context_changed");
-    let foreign = f.service.history_context(&c.token, None).await.unwrap();
+    let foreign = f.history(&c).await;
     assert!(
         foreign
             .state
             .events
             .iter()
-            .all(|e| e.action != "organization_renamed")
+            .all(|e| e.action != "access_code_rotated")
     );
     assert_eq!(foreign.state.organization.unwrap().name, "Construtora Duna");
     // A perde o papel de administrador: a repetição é recusada, não devolve o resultado.
@@ -486,13 +492,17 @@ async fn history_report_is_chronological_authorized_exported_and_chain_verified(
     f.join_access_company(&a, &viewer, &company).await;
     f.give_access(&a, &viewer, &work, Role::Viewer, "0", false)
         .await;
-    let base = f.organization_version(&a).await;
+    let base = f.record_version(&a).await;
     let (_, lease) = f.start_edit(&a).await.unwrap();
-    f.save_name(&a, &lease, base, "Construtora Estrela Azul", None)
+    let saved = f
+        .save_name(&a, &lease, base, "Construtora Estrela Azul", None)
         .await
         .unwrap();
+    // O comando não percorre a cadeia enquanto segura os bloqueios da empresa.
+    assert!(saved.state.chain.is_none());
+    assert!(f.history(&a).await.state.chain.is_none());
 
-    let report = f.history(&a).await.state;
+    let report = f.history_verified(&a).await.state;
     assert!(report.full_history && report.can_edit);
     let chain = report.chain.unwrap();
     assert!(chain.intact && chain.checked == chain.head && chain.head == report.total_events);
@@ -507,7 +517,12 @@ async fn history_report_is_chronological_authorized_exported_and_chain_verified(
     assert!(report.events.iter().all(|e| !e.action_label.is_empty()));
 
     // Quem não administra vê apenas eventos das obras que pode consultar agora.
-    let limited = f.history(&viewer).await.state;
+    let limited = f
+        .service
+        .history_context(&viewer.token, None, true)
+        .await
+        .unwrap()
+        .state;
     assert!(!limited.full_history && !limited.can_edit && limited.chain.is_none());
     assert!(limited.communications.is_empty());
     assert!(!limited.events.is_empty());
@@ -779,5 +794,271 @@ async fn outbox_failure_between_commit_and_delivery_stays_pending_and_rerun_does
         .await,
         "organization_unavailable",
     );
+    f.close().await;
+}
+
+// Correções da revisão adversarial da issue 9 (I1, I3, M1, M2, M4).
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn review_create_with_the_same_key_creates_one_company_and_unsupported_keys_are_refused() {
+    let f = Fixture::new(4).await;
+    let a = f.person("creator", true).await;
+    let key = Uuid::new_v4();
+    let create = |name: &str| OrganizationCommand::Create { name: name.into() };
+    let first = f
+        .service
+        .organizations_execute_keyed(&a.token, create("Construtora Única"), Some(key))
+        .await
+        .unwrap();
+    assert!(!first.replayed && first.access_code.is_some());
+    // Resposta perdida: o mesmo pedido com a mesma chave devolve a empresa já criada.
+    let again = f
+        .service
+        .organizations_execute_keyed(&a.token, create("Construtora Única"), Some(key))
+        .await
+        .unwrap();
+    assert!(again.replayed);
+    assert!(
+        again.access_code.is_none(),
+        "o código não é exibido de novo"
+    );
+    assert!(again.message.contains("já foi criada"));
+    assert_eq!(f.named("Construtora Única").await, 1);
+    assert_eq!(
+        again
+            .state
+            .organizations
+            .iter()
+            .filter(|o| o.name == "Construtora Única")
+            .count(),
+        1
+    );
+    assert_eq!(
+        f.count("SELECT count(*) FROM canteiro.audit_events WHERE action='organization_created'")
+            .await,
+        1
+    );
+    // Mesma chave com outro nome: conflito, nenhuma empresa nova.
+    error(
+        f.service
+            .organizations_execute_keyed(&a.token, create("Outra Construtora"), Some(key))
+            .await,
+        "operation_key_reused",
+    );
+    assert_eq!(f.named("Outra Construtora").await, 0);
+    // Duas abas simultâneas com a mesma chave: uma única empresa.
+    let parallel = Uuid::new_v4();
+    let (x, y) = tokio::join!(
+        f.service.organizations_execute_keyed(
+            &a.token,
+            create("Construtora Paralela"),
+            Some(parallel)
+        ),
+        f.service.organizations_execute_keyed(
+            &a.token,
+            create("Construtora Paralela"),
+            Some(parallel)
+        ),
+    );
+    let (x, y) = (x.unwrap(), y.unwrap());
+    assert_ne!(x.replayed, y.replayed);
+    assert_eq!(f.named("Construtora Paralela").await, 1);
+    // Outra pessoa com a mesma chave cria a própria empresa e não alcança a de A.
+    let b = f.person("other-creator", true).await;
+    let other = f
+        .service
+        .organizations_execute_keyed(&b.token, create("Construtora Única"), Some(key))
+        .await
+        .unwrap();
+    assert!(!other.replayed && other.access_code.is_some());
+    assert_eq!(other.state.organizations.len(), 1);
+    assert_eq!(f.named("Construtora Única").await, 2);
+    // Removida da empresa criada, a pessoa não recebe a resposta guardada.
+    let company = first
+        .state
+        .organizations
+        .iter()
+        .find(|o| o.name == "Construtora Única")
+        .unwrap()
+        .id
+        .clone();
+    f.select(&a, &company).await;
+    let co_admin = f.person("co-admin", true).await;
+    f.add(&a, &co_admin, OrganizationRole::Administrator).await;
+    sqlx::query(
+        "UPDATE canteiro.organization_members SET active=false WHERE user_id=$1 AND tenant_id=$2",
+    )
+    .bind(a.id)
+    .bind(Uuid::parse_str(&company).unwrap())
+    .execute(&f.admin)
+    .await
+    .unwrap();
+    error(
+        f.service
+            .organizations_execute_keyed(&a.token, create("Construtora Única"), Some(key))
+            .await,
+        "organization_unavailable",
+    );
+    // Comandos sem repetição protegida recusam a chave em vez de ignorá-la.
+    let context = f.context(&b).await.state.context_version;
+    for command in [
+        OrganizationCommand::Select {
+            organization_id: other.state.organizations[0].id.clone(),
+            expected_context_version: context,
+        },
+        OrganizationCommand::ClearSelection {
+            expected_context_version: context,
+        },
+        OrganizationCommand::RequestAccess {
+            code: format!("{}.codigo", Uuid::new_v4()),
+            requested_role: OrganizationRole::Member,
+        },
+        OrganizationCommand::PreviewInvitation {
+            token: format!("{}.codigo", Uuid::new_v4()),
+        },
+        OrganizationCommand::AcceptInvitation {
+            token: format!("{}.codigo", Uuid::new_v4()),
+        },
+    ] {
+        error(
+            f.service
+                .organizations_execute_keyed(&b.token, command, Some(Uuid::new_v4()))
+                .await,
+            "invalid_input",
+        );
+    }
+    assert_eq!(f.context(&b).await.state.context_version, context);
+    f.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn review_member_never_sees_who_saved_and_team_acts_do_not_conflict_with_the_name() {
+    let f = Fixture::new(4).await;
+    let a = f.person("owner", true).await;
+    let m = f.person("member", false).await;
+    let outsider = f.person("outsider", false).await;
+    let (company, access) = f.create(&a, "Construtora Sigilo").await;
+    f.select(&a, &company).await;
+    f.add(&a, &m, OrganizationRole::Member).await;
+    f.select(&m, &company).await;
+    // Pessoa de fora pede acesso: muda a versão geral, não o cadastro.
+    f.execute(
+        &outsider,
+        OrganizationCommand::RequestAccess {
+            code: access,
+            requested_role: OrganizationRole::Member,
+        },
+    )
+    .await
+    .unwrap();
+    let seen = f.history(&m).await.state.record.unwrap();
+    assert!(seen.saved_by.is_none() && seen.saved_at.is_none());
+    assert_eq!(seen.version, 1);
+    let full = f.history(&a).await.state.record.unwrap();
+    assert_eq!(full.version, 1);
+    assert_eq!(full.saved_by.as_deref(), Some(a.email.as_str()));
+    assert!(full.saved_by.as_deref() != Some(outsider.email.as_str()));
+
+    // A abre a edição; convites e troca de código mudam a versão geral no meio.
+    let (_, lease) = f.start_edit(&a).await.unwrap();
+    // Quem não pode editar também não recebe o e-mail de quem detém a edição.
+    assert!(f.history(&m).await.state.allocation.is_none());
+    assert!(f.history(&a).await.state.allocation.unwrap().mine);
+    let guest = f.person("guest", false).await;
+    f.invite(&a, &guest, OrganizationRole::Member).await;
+    f.execute(
+        &a,
+        OrganizationCommand::RotateAccessCode {
+            scope: f.current_scope(&a).await,
+        },
+    )
+    .await
+    .unwrap();
+    let saved = f
+        .save_name(&a, &lease, 1, "Construtora Sigilo Engenharia", None)
+        .await
+        .unwrap();
+    assert!(saved.message.contains("versão 2"));
+    let record = saved.state.record.unwrap();
+    assert_eq!(record.version, 2);
+    assert_eq!(record.saved_by.as_deref(), Some(a.email.as_str()));
+    let member_view = f.history(&m).await.state.record.unwrap();
+    assert_eq!(member_view.fields[0].value, "Construtora Sigilo Engenharia");
+    assert!(member_view.saved_by.is_none() && member_view.saved_at.is_none());
+    f.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn review_two_tabs_of_the_same_person_get_the_comparison_and_cancel_tells_the_truth() {
+    let f = Fixture::new(4).await;
+    let a = f.person("owner", true).await;
+    let (company, _) = f.create(&a, "Construtora Abas").await;
+    f.select(&a, &company).await;
+    let base = f.record_version(&a).await;
+    let (_, lease) = f.start_edit(&a).await.unwrap();
+    let context = hcontext(&f.history(&a).await);
+    let save = |name: &str| HistoryCommand::SaveOrganization {
+        context: context.clone(),
+        lease_id: lease.clone(),
+        expected_version: base,
+        name: name.into(),
+        reason: REASON.into(),
+    };
+    let (x, y) = tokio::join!(
+        f.history_command(&a, save("Construtora Aba Um"), Some(Uuid::new_v4())),
+        f.history_command(&a, save("Construtora Aba Dois"), Some(Uuid::new_v4())),
+    );
+    let (winner, loser) = match (x, y) {
+        (Ok(w), Err(l)) | (Err(l), Ok(w)) => (w, l),
+        _ => panic!("somente uma das abas grava"),
+    };
+    assert_eq!(loser.error.code(), "version_conflict");
+    let current = loser.current.expect("a segunda aba recebe a versão salva");
+    assert_eq!(current.version, base + 1);
+    assert_eq!(
+        current.fields[0].value,
+        winner.state.record.unwrap().fields[0].value
+    );
+    assert_eq!(current.saved_by.as_deref(), Some(a.email.as_str()));
+    assert_eq!(
+        f.count("SELECT count(*) FROM canteiro.audit_events WHERE action='organization_renamed'")
+            .await,
+        1
+    );
+
+    // Reserva retomada em outra aba: encerrar com a reserva antiga não diz que liberou.
+    let (_, old) = f.start_edit(&a).await.unwrap();
+    let (_, current) = f.start_edit(&a).await.unwrap();
+    assert_ne!(old, current);
+    let cancelled = f
+        .history_command(
+            &a,
+            HistoryCommand::CancelEdit {
+                context: hcontext(&f.history(&a).await),
+                lease_id: old,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(cancelled.message.contains("já tinha terminado"));
+    let kept = cancelled.state.allocation.unwrap();
+    assert!(kept.mine && kept.lease_id.as_deref() == Some(current.as_str()));
+    let closed = f
+        .history_command(
+            &a,
+            HistoryCommand::CancelEdit {
+                context: hcontext(&f.history(&a).await),
+                lease_id: current,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(closed.message.starts_with("Edição encerrada sem gravar"));
+    assert!(closed.state.allocation.is_none());
     f.close().await;
 }

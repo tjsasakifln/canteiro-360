@@ -25,7 +25,6 @@ pub(super) struct SuspendedDraft {
     user_id: String,
     organization_id: Option<String>,
     create_name: String,
-    rename_name: String,
     invite_email: String,
     invite_role: OrganizationRole,
     invite_hours: String,
@@ -44,7 +43,6 @@ pub(super) struct Organizations {
     pub error: RwSignal<Option<AuthFailure>>,
     pub message: RwSignal<String>,
     pub create_name: RwSignal<String>,
-    pub rename_name: RwSignal<String>,
     pub invite_email: RwSignal<String>,
     pub invite_role: RwSignal<OrganizationRole>,
     pub invite_hours: RwSignal<String>,
@@ -63,6 +61,9 @@ pub(super) struct Organizations {
     pub suspended: RwSignal<Option<SuspendedDraft>>,
     pub pending: RwSignal<Option<Confirmation>>,
     mutation_in_flight: RwSignal<bool>,
+    /// Nome e chave da criação pendente: reenviar o mesmo nome reutiliza a chave, e o
+    /// servidor devolve a empresa já criada em vez de criar outra.
+    create_key: StoredValue<Option<(String, String)>>,
     refresh_after_mutation: RwSignal<bool>,
     generation: RwSignal<u64>,
     search_generation: RwSignal<u64>,
@@ -96,7 +97,6 @@ impl Organizations {
             error: RwSignal::new(None),
             message: RwSignal::new(String::new()),
             create_name: RwSignal::new(String::new()),
-            rename_name: RwSignal::new(String::new()),
             invite_email: RwSignal::new(String::new()),
             invite_role: RwSignal::new(OrganizationRole::Member),
             invite_hours: RwSignal::new("72".into()),
@@ -115,6 +115,7 @@ impl Organizations {
             suspended: RwSignal::new(None),
             pending: RwSignal::new(None),
             mutation_in_flight: RwSignal::new(false),
+            create_key: StoredValue::new(None),
             refresh_after_mutation: RwSignal::new(false),
             generation: RwSignal::new(0),
             search_generation: RwSignal::new(0),
@@ -175,7 +176,6 @@ impl Organizations {
 
     fn has_nonsecret_work(self) -> bool {
         !self.create_name.get_untracked().is_empty()
-            || !self.rename_name.get_untracked().is_empty()
             || !self.invite_email.get_untracked().is_empty()
             || !self.invite_until.get_untracked().is_empty()
             || self.invite_role.get_untracked() != OrganizationRole::Member
@@ -184,8 +184,8 @@ impl Organizations {
     }
 
     fn clear_forms(self) {
+        self.create_key.set_value(None);
         self.create_name.set(String::new());
-        self.rename_name.set(String::new());
         self.invite_email.set(String::new());
         self.invite_role.set(OrganizationRole::Member);
         self.invite_hours.set("72".into());
@@ -219,7 +219,6 @@ impl Organizations {
                 user_id: state.current_user_id,
                 organization_id: state.active.map(|a| a.organization.id),
                 create_name: self.create_name.get_untracked(),
-                rename_name: self.rename_name.get_untracked(),
                 invite_email: self.invite_email.get_untracked(),
                 invite_role: self.invite_role.get_untracked(),
                 invite_hours: self.invite_hours.get_untracked(),
@@ -309,7 +308,6 @@ impl Organizations {
             self.clear_forms();
         }
         if previously_admin && !now_admin {
-            self.rename_name.set(String::new());
             self.invite_email.set(String::new());
             self.invite_until.set(String::new());
             self.invitation_code.set(None);
@@ -358,7 +356,6 @@ impl Organizations {
             } else if same_organization {
                 self.create_name.set(draft.create_name);
                 if now_admin {
-                    self.rename_name.set(draft.rename_name);
                     self.invite_email.set(draft.invite_email);
                     self.invite_role.set(draft.invite_role);
                     self.invite_hours.set(draft.invite_hours);
@@ -541,10 +538,11 @@ impl Organizations {
             self.clear_forms();
             self.state.update(|s| s.active = None);
         }
+        let key = self.operation_key(&command);
         let csrf = self.csrf.get_untracked();
         let active = self.active.get_value();
         leptos::task::spawn_local(async move {
-            let result = network::command(&command, &csrf).await;
+            let result = network::command(&command, &csrf, key.as_deref()).await;
             if !active.load(Ordering::Acquire) {
                 return;
             }
@@ -563,8 +561,10 @@ impl Organizations {
                 Ok(response) => {
                     self.accept(response);
                     match command {
-                        OrganizationCommand::Create { .. } => self.create_name.set(String::new()),
-                        OrganizationCommand::Rename { .. } => self.rename_name.set(String::new()),
+                        OrganizationCommand::Create { .. } => {
+                            self.create_key.set_value(None);
+                            self.create_name.set(String::new());
+                        }
                         OrganizationCommand::Invite { .. } => {
                             self.invite_email.set(String::new());
                             self.invite_until.set(String::new());
@@ -597,6 +597,23 @@ impl Organizations {
                 }
             });
         });
+    }
+
+    /// Chave da criação de empresa. Os demais comandos com escopo continuam protegidos
+    /// pela versão da empresa; a criação não tem versão anterior que barre a repetição.
+    fn operation_key(self, command: &OrganizationCommand) -> Option<String> {
+        let OrganizationCommand::Create { name } = command else {
+            return None;
+        };
+        // Qualquer diferença no texto enviado é outra operação, com outra chave.
+        let name = name.clone();
+        let key = match self.create_key.get_value() {
+            Some((pending, key)) if pending == name => Some(key),
+            _ => network::new_key(),
+        };
+        self.create_key
+            .set_value(key.clone().map(|key| (name, key)));
+        key
     }
 
     pub fn search(self, offset: i64) {
@@ -725,7 +742,6 @@ mod tests {
             let org = Organizations::new();
             org.accept(response("pessoa-a", Some("empresa-a")));
             org.invite_email.set("rascunho@example.invalid".into());
-            org.rename_name.set("Nome em revisão".into());
             org.member_drafts.update(|rows| {
                 rows.insert(
                     ("empresa-a".into(), "pessoa-b".into(), 1),
@@ -747,7 +763,6 @@ mod tests {
             assert!(org.invite_email.get_untracked().is_empty());
             org.accept(response("pessoa-a", Some("empresa-a")));
             assert_eq!(org.invite_email.get_untracked(), "rascunho@example.invalid");
-            assert_eq!(org.rename_name.get_untracked(), "Nome em revisão");
             assert_eq!(org.member_drafts.get_untracked().len(), 1);
             assert!(org.invitation_code.get_untracked().is_none());
         });

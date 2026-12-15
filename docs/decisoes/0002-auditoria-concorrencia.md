@@ -1,6 +1,6 @@
 # Decisão 0002: auditoria, concorrência e repetição de operações
 
-Data: 14/12/2026. Escopo: issue 9 (REL02, BR09, BR18 e UX04).
+Data: 14/12/2026. Escopo: issue 9 (REL02, BR09, BR18 e UX04). Complementada pela [decisão 0004](0004-correcoes-revisao-issue-009.md) após a revisão adversarial, que restringe o autor da versão e a conferência do encadeamento e trata a chave na criação de empresa.
 
 Estas decisões são do produto. Não são atribuídas ao SICOP. REL02 vem da [fonte adaptada](https://www.sicop.sc.gov.br/download/sicop/AT-SICOP-ModuloMedicao.2010.0002.pdf) (SIC-003, p.47 impressa, PDF p.48) apenas quanto à ordem cronológica dos eventos e à geração do relatório.
 
@@ -8,7 +8,7 @@ Estas decisões são do produto. Não são atribuídas ao SICOP. REL02 vem da [f
 
 Todos os atos de empresa passam a gravar em `canteiro.audit_events`, com sequência sem lacunas por empresa e resumo encadeado do registro anterior. A ordem do relatório é a sequência de gravação, que coincide com a data de registro. Quando o fato ocorreu antes do registro, as duas datas aparecem e a inclusão tardia é sinalizada; o banco recusa data de fato no futuro.
 
-O histórico das issues 6 a 8 foi copiado na migração, preservando data, autor e detalhe original, e a tabela anterior ficou somente para leitura. A auditoria de identidade e a fila de e-mails de autenticação continuam separadas, porque não pertencem a uma empresa e a fila contém códigos de uso único.
+O histórico de empresa das issues 7 e 8 (`organization_audit`) foi copiado na migração, preservando data, autor e detalhe original, e a tabela anterior ficou somente para leitura. A auditoria de identidade da issue 6 e a fila de e-mails de autenticação continuam separadas, porque não pertencem a uma empresa e a fila contém códigos de uso único.
 
 Consequência: as gravações auditadas de uma empresa são serializadas pelo bloqueio da cabeça do encadeamento. A vazão por empresa deve ser medida antes da operação comercial.
 

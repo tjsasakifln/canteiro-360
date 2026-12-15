@@ -210,18 +210,16 @@ impl AuthTransaction {
             .await?)
     }
 
-    /// Evento que produziu uma versão da empresa, informada em `after.versao_empresa`.
-    pub async fn audit_for_organization_version(
+    /// Último ato que produziu a versão vigente do cadastro (criação ou alteração do nome).
+    pub async fn audit_last_profile_change(
         &mut self,
         tenant: Uuid,
-        version: i64,
     ) -> Result<Option<StoredAuditEvent>, AuthStoreError> {
         let query = format!(
-            "SELECT {AUDIT_COLUMNS} FROM canteiro.audit_events e LEFT JOIN canteiro_auth.users u ON u.id=e.actor_id WHERE e.tenant_id=$1 AND e.after ? 'versao_empresa' AND e.after->>'versao_empresa'=$2::bigint::text ORDER BY e.sequence DESC LIMIT 1"
+            "SELECT {AUDIT_COLUMNS} FROM canteiro.audit_events e LEFT JOIN canteiro_auth.users u ON u.id=e.actor_id WHERE e.tenant_id=$1 AND e.entity_type='organization' AND e.entity_id=$1 AND e.action IN ('organization_created','organization_renamed') ORDER BY e.sequence DESC LIMIT 1"
         );
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(query))
             .bind(tenant)
-            .bind(version)
             .fetch_optional(&mut *self.tx)
             .await?)
     }

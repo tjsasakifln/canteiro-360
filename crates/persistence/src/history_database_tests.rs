@@ -239,6 +239,76 @@ async fn legacy_history_is_chained_in_order_and_runtime_cannot_rewrite_it() {
 
 #[tokio::test]
 #[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn profile_version_counts_past_renames_and_only_moves_on_the_expected_version() {
+    let fixture = Fixture::new().await;
+    let mut migrator = PgConnection::connect_with(&fixture.migrator.options())
+        .await
+        .unwrap();
+    initialize_environment(&mut migrator, DatabaseEnvironment::Test)
+        .await
+        .unwrap();
+    MIGRATOR.run_to(5, &mut migrator).await.unwrap();
+    let alice = user(&fixture, "alice").await;
+    let renamed = organization(&fixture, alice).await;
+    let untouched = organization(&fixture, alice).await;
+    for (index, event) in [
+        "organization_created",
+        "organization_renamed",
+        "member_changed",
+        "organization_renamed",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sqlx::query("INSERT INTO canteiro.organization_audit(tenant_id,id,actor_id,event,detail,created_at) VALUES($1,$2,$3,$4,'fictício',TIMESTAMPTZ '2026-01-01 10:00:00+00'+($5::integer * interval '1 minute'))")
+            .bind(renamed).bind(Uuid::new_v4()).bind(alice).bind(event).bind(index as i32)
+            .execute(&fixture.admin).await.unwrap();
+    }
+    drop(migrator);
+    migrate(
+        &fixture.migrator,
+        &fixture.runtime,
+        DatabaseEnvironment::Test,
+    )
+    .await
+    .unwrap();
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let mut work = scoped(&store, renamed, Some(alice)).await;
+    let org = work.org_get(renamed, true).await.unwrap().unwrap();
+    // Duas alterações de nome já auditadas: o cadastro está na versão 3.
+    assert_eq!(org.profile_version, 3);
+    assert!(!work.org_rename(renamed, "Nome antigo", 2).await.unwrap());
+    assert!(work.org_rename(renamed, "Nome novo", 3).await.unwrap());
+    assert!(!work.org_rename(renamed, "Outro nome", 3).await.unwrap());
+    let org = work.org_get(renamed, false).await.unwrap().unwrap();
+    assert_eq!((org.name.as_str(), org.profile_version), ("Nome novo", 4));
+    // A versão geral não muda com o cadastro; quem a avança é o ato auditado.
+    assert_eq!(org.version, 1);
+    // O mesmo identificador não cria uma segunda empresa nem falha a transação.
+    assert!(
+        !work
+            .org_create(renamed, "Duplicada", alice, &[7; 32])
+            .await
+            .unwrap()
+    );
+    work.commit().await.unwrap();
+    let mut work = scoped(&store, untouched, Some(alice)).await;
+    assert_eq!(
+        work.org_get(untouched, false)
+            .await
+            .unwrap()
+            .unwrap()
+            .profile_version,
+        1
+    );
+    drop(work);
+    database.close().await;
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
 async fn concurrent_audit_writes_receive_gapless_sequences_and_rollback_releases_the_head() {
     let fixture = Fixture::ready().await;
     let alice = user(&fixture, "alice").await;

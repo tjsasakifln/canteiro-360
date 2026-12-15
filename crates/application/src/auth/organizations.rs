@@ -210,6 +210,14 @@ impl AuthService {
         operation_key: Option<Uuid>,
     ) -> Result<OrganizationResponse, AuthError> {
         self.limit("organizations-command", token, 120, 60).await?;
+        if operation_key.is_some()
+            && keyed_target(&command)?.is_none()
+            && !matches!(&command, OrganizationCommand::Create { .. })
+        {
+            // Uma chave enviada nunca é ignorada em silêncio: o comando sem repetição
+            // protegida é recusado antes de qualquer leitura ou efeito.
+            return Err(key_unsupported());
+        }
         // Cotas não podem tentar reservar uma segunda conexão enquanto a transação
         // do comando segura a única conexão de um pool pequeno.
         if matches!(
@@ -236,9 +244,58 @@ impl AuthService {
         }
         let (mut tx, actor) = self.organization_transaction(token).await?;
         lock_command_context(&mut tx, &actor, &command).await?;
-        let keyed = keyed_target(&command)?;
+        let mut keyed = keyed_target(&command)?;
         let mut operation = protection::Operation::Untracked;
-        if let (Some((tenant, act)), Some(_)) = (keyed, operation_key) {
+        let mut prepared: Option<(Uuid, String)> = None;
+        if let (OrganizationCommand::Create { name: input }, Some(key)) = (&command, operation_key)
+        {
+            require_mfa(&actor)?;
+            let title = name(input)?;
+            // O identificador da empresa deriva da pessoa e da chave: a repetição encontra a
+            // mesma empresa, e uma criação concorrente com a mesma chave espera a primeira.
+            let tenant = created_tenant(actor.id, key);
+            let hash = protection::request_hash(CREATE_ACT, tenant, actor.id, &command)?;
+            tx.org_set_tenant(tenant).await?;
+            let access = code(tenant);
+            let inserted = tx
+                .org_create(
+                    tenant,
+                    &title,
+                    actor.id,
+                    &crypto::hash("organization-access", &access),
+                )
+                .await?;
+            operation = protection::begin_operation(
+                &mut tx,
+                tenant,
+                CREATE_ACT,
+                operation_key,
+                actor.id,
+                &hash,
+            )
+            .await?;
+            match &operation {
+                protection::Operation::Replay(result) => {
+                    // A repetição revalida o vínculo atual com a empresa criada.
+                    authorize(&mut tx, &actor, tenant).await?;
+                    let state = organization_state(&mut tx, &actor).await?;
+                    tx.commit().await?;
+                    return Ok(OrganizationResponse {
+                        state,
+                        csrf: self.csrf(token),
+                        message: result.replay_text(),
+                        invitation_code: None,
+                        access_code: None,
+                        invitation_preview: None,
+                        replayed: true,
+                    });
+                }
+                protection::Operation::Fresh { .. } if inserted => {}
+                _ => return Err(protection::key_reused()),
+            }
+            keyed = Some((tenant, CREATE_ACT));
+            prepared = Some((tenant, access));
+        } else if let (Some((tenant, act)), Some(_)) = (keyed, operation_key) {
             revalidate(&mut tx, &actor, &command, tenant).await?;
             let hash = protection::request_hash(act, tenant, actor.id, &command)?;
             operation =
@@ -259,6 +316,7 @@ impl AuthService {
             }
         }
         let replay_message = match &command {
+            OrganizationCommand::Create { .. } => Some("Esta empresa já foi criada por esta mesma operação. Nenhuma outra empresa foi criada. Por segurança, o código de solicitação de acesso não é exibido novamente; se precisar dele, gere outro na gestão da empresa.".to_owned()),
             OrganizationCommand::Invite { .. } => Some("Este convite já foi criado por esta mesma operação. Por segurança, o código não é exibido novamente. Se não o copiou, revogue o convite e crie outro.".to_owned()),
             OrganizationCommand::RotateAccessCode { .. } => Some("O código de acesso já foi trocado por esta mesma operação. Por segurança, o novo código não é exibido novamente. Se não o copiou, gere outro.".to_owned()),
             _ => None,
@@ -270,16 +328,27 @@ impl AuthService {
             OrganizationCommand::Create { name: input } => {
                 require_mfa(&actor)?;
                 let title = name(&input)?;
-                let tenant = Uuid::new_v4();
-                let access = code(tenant);
+                let (tenant, access) = match prepared.take() {
+                    Some(created) => created,
+                    None => {
+                        let tenant = Uuid::new_v4();
+                        let access = code(tenant);
+                        tx.org_set_tenant(tenant).await?;
+                        if !tx
+                            .org_create(
+                                tenant,
+                                &title,
+                                actor.id,
+                                &crypto::hash("organization-access", &access),
+                            )
+                            .await?
+                        {
+                            return Err(AuthError::unavailable());
+                        }
+                        (tenant, access)
+                    }
+                };
                 tx.org_set_tenant(tenant).await?;
-                tx.org_create(
-                    tenant,
-                    &title,
-                    actor.id,
-                    &crypto::hash("organization-access", &access),
-                )
-                .await?;
                 if !tx
                     .org_put_member(tenant, actor.id, "administrator", true, None, None)
                     .await?
@@ -293,6 +362,7 @@ impl AuthService {
                     AuditDraft::new("organization_created", "organization", Some(tenant))
                         .versions(None, 1)
                         .after("versao_empresa", 1)
+                        .after("versao_cadastro", 1)
                         .after("name", title.clone())
                         .after("role", "administrator"),
                 )
@@ -356,29 +426,6 @@ impl AuthService {
                     }
                 }
                 "Seleção de empresa encerrada."
-            }
-            OrganizationCommand::Rename { scope, name: input } => {
-                let (org, _) = scoped(&mut tx, &actor, &scope, true).await?;
-                let title = name(&input)?;
-                protection::ensure_not_allocated_to_other(
-                    &mut tx,
-                    org.tenant_id,
-                    "organization",
-                    org.tenant_id,
-                    actor.id,
-                )
-                .await?;
-                tx.org_rename(org.tenant_id, &title).await?;
-                finish(
-                    &mut tx,
-                    &actor,
-                    &org,
-                    AuditDraft::new("organization_renamed", "organization", Some(org.tenant_id))
-                        .before("name", org.name.clone())
-                        .after("name", title.clone()),
-                )
-                .await?;
-                "Nome da empresa atualizado."
             }
             OrganizationCommand::Invite {
                 scope,
@@ -1009,8 +1056,7 @@ async fn lock_command_context(
             membership_before_lock(tx, actor, tenant).await?;
             Some(tenant)
         }
-        OrganizationCommand::Rename { scope, .. }
-        | OrganizationCommand::Invite { scope, .. }
+        OrganizationCommand::Invite { scope, .. }
         | OrganizationCommand::RevokeInvite { scope, .. }
         | OrganizationCommand::RotateAccessCode { scope }
         | OrganizationCommand::DecideAccess { scope, .. }
@@ -1063,10 +1109,33 @@ async fn lock_command_context(
     Ok(())
 }
 
-/// Empresa e ato dos comandos que aceitam chave de operação.
+const CREATE_ACT: &str = "organization.create";
+/// Prefixo fixo do identificador derivado de empresa criada com chave de operação.
+const CREATE_NAMESPACE: &[u8] = b"canteiro-organization-create-v1\n";
+
+/// Identificador da empresa criada com chave: determinístico para a mesma pessoa e chave,
+/// imprevisível sem a chave e marcado como versão própria, sem colidir com os aleatórios.
+fn created_tenant(actor: Uuid, key: Uuid) -> Uuid {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(CREATE_NAMESPACE);
+    digest.update(actor.as_bytes());
+    digest.update(key.as_bytes());
+    let bytes: [u8; 32] = digest.finalize().into();
+    let mut custom = [0u8; 16];
+    custom.copy_from_slice(&bytes[..16]);
+    uuid::Builder::from_custom_bytes(custom).into_uuid()
+}
+
+fn key_unsupported() -> AuthError {
+    invalid(
+        "Esta operação não usa identificação de repetição. Atualize a página e tente novamente; nada foi gravado.",
+    )
+}
+
+/// Empresa e ato dos comandos com escopo que aceitam chave de operação.
 fn keyed_target(command: &OrganizationCommand) -> Result<Option<(Uuid, &'static str)>, AuthError> {
     let (scope, act) = match command {
-        OrganizationCommand::Rename { scope, .. } => (scope, "organization.rename"),
         OrganizationCommand::Invite { scope, .. } => (scope, "organization.invite"),
         OrganizationCommand::RevokeInvite { scope, .. } => (scope, "organization.revoke_invite"),
         OrganizationCommand::RotateAccessCode { scope } => (scope, "organization.rotate_code"),

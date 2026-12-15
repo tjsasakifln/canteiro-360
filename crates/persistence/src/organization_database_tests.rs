@@ -196,9 +196,11 @@ async fn organization_creation_and_audit_failure_roll_back_without_orphan_or_sec
     let mut work = store.begin().await.unwrap();
     work.org_set_actor(person).await.unwrap();
     work.org_set_tenant(organization).await.unwrap();
-    work.org_create(organization, "Empresa fictícia", person, &[9; 32])
-        .await
-        .unwrap();
+    assert!(
+        work.org_create(organization, "Empresa fictícia", person, &[9; 32])
+            .await
+            .unwrap()
+    );
     assert!(
         work.org_put_member(organization, person, "administrator", true, None, None)
             .await

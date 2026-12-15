@@ -64,8 +64,11 @@ fn names_codes_deadlines_and_spreadsheet_cells_are_bounded() {
 fn public_commands_reject_unknown_identity_or_scope_fields() {
     let injected = serde_json::json!({"action":"create","name":"Aurora","user_id":Uuid::new_v4()});
     assert!(serde_json::from_value::<OrganizationCommand>(injected).is_err());
-    let injected = serde_json::json!({"action":"rename","name":"Aurora","scope":{"organization_id":Uuid::new_v4(),"context_version":1,"organization_version":1,"administrator":true}});
+    let injected = serde_json::json!({"action":"rotate_access_code","scope":{"organization_id":Uuid::new_v4(),"context_version":1,"organization_version":1,"administrator":true}});
     assert!(serde_json::from_value::<OrganizationCommand>(injected).is_err());
+    // O nome só muda pela edição protegida, com reserva e motivo conferidos no servidor.
+    let rename = serde_json::json!({"action":"rename","name":"Aurora","scope":{"organization_id":Uuid::new_v4(),"context_version":1,"organization_version":1}});
+    assert!(serde_json::from_value::<OrganizationCommand>(rename).is_err());
     assert!(serde_json::from_value::<OrganizationRole>(serde_json::json!("owner")).is_err());
 }
 
@@ -621,14 +624,8 @@ async fn last_administrator_survives_concurrent_removal_and_old_versions() {
     f.add(&a, &b, OrganizationRole::Administrator).await;
     f.select(&b, &tenant).await;
     error(
-        f.execute(
-            &a,
-            OrganizationCommand::Rename {
-                scope: old,
-                name: "Nome antigo".into(),
-            },
-        )
-        .await,
+        f.execute(&a, OrganizationCommand::RotateAccessCode { scope: old })
+            .await,
         "version_conflict",
     );
     let ca = f.context(&a).await;
@@ -687,9 +684,8 @@ async fn membership_expiry_session_revocation_and_administrator_mfa_are_rechecke
     error(
         f.execute(
             &a,
-            OrganizationCommand::Rename {
+            OrganizationCommand::RotateAccessCode {
                 scope: scope(&without_factor),
-                name: "Não alterar".into(),
             },
         )
         .await,
@@ -859,10 +855,7 @@ async fn stale_selection_blocks_cross_tab_writes_and_foreign_locks_reveal_nothin
     error(
         f.execute(
             &a,
-            OrganizationCommand::Rename {
-                scope: old.clone(),
-                name: "Empresa errada".into(),
-            },
+            OrganizationCommand::RotateAccessCode { scope: old.clone() },
         )
         .await,
         "context_changed",

@@ -5,15 +5,31 @@ use canteiro_contracts::{
 use serde::de::DeserializeOwned;
 
 pub async fn context() -> Result<OrganizationResponse, AuthFailure> {
-    request("/api/organizations/context", None, None).await
+    request("/api/organizations/context", None, None, None).await
 }
 
+/// `key` identifica a operação para que a repetição não produza um segundo efeito.
 pub async fn command(
     input: &OrganizationCommand,
     csrf: &str,
+    key: Option<&str>,
 ) -> Result<OrganizationResponse, AuthFailure> {
     let body = serde_json::to_string(input).map_err(|_| unavailable())?;
-    request("/api/organizations/command", Some(body), Some(csrf)).await
+    request("/api/organizations/command", Some(body), Some(csrf), key).await
+}
+
+/// Identificação única da operação, gerada pelo navegador.
+pub fn new_key() -> Option<String> {
+    #[cfg(feature = "hydrate")]
+    {
+        web_sys::window()
+            .and_then(|w| w.crypto().ok())
+            .map(|c| c.random_uuid())
+    }
+    #[cfg(not(feature = "hydrate"))]
+    {
+        None
+    }
 }
 
 pub fn query_component(value: &str) -> String {
@@ -54,6 +70,7 @@ pub async fn members(
         &members_url(organization, generation, query, offset, false),
         None,
         None,
+        None,
     )
     .await
 }
@@ -69,6 +86,7 @@ async fn request<T: DeserializeOwned>(
     path: &str,
     body: Option<String>,
     csrf: Option<&str>,
+    key: Option<&str>,
 ) -> Result<T, AuthFailure> {
     #[cfg(feature = "hydrate")]
     {
@@ -94,6 +112,11 @@ async fn request<T: DeserializeOwned>(
                 .set("X-CSRF-Token", csrf)
                 .map_err(|_| unavailable())?;
         }
+        if let Some(key) = key {
+            headers
+                .set("Idempotency-Key", key)
+                .map_err(|_| unavailable())?;
+        }
         options.set_headers(&headers);
         let response = JsFuture::from(window.fetch_with_str_and_init(path, &options))
             .await
@@ -113,7 +136,7 @@ async fn request<T: DeserializeOwned>(
     }
     #[cfg(not(feature = "hydrate"))]
     {
-        let _ = (path, body, csrf);
+        let _ = (path, body, csrf, key);
         Err(unavailable())
     }
 }

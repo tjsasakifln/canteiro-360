@@ -43,10 +43,6 @@ pub enum OrganizationCommand {
     ClearSelection {
         expected_context_version: i64,
     },
-    Rename {
-        scope: OrganizationScope,
-        name: String,
-    },
     Invite {
         scope: OrganizationScope,
         email: String,

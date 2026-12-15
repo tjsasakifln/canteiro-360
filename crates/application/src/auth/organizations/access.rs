@@ -309,6 +309,102 @@ fn access_act(command: &AccessCommand) -> &'static str {
     }
 }
 
+/// A repetição de um ato que não é de administrador revalida o mesmo direito que o
+/// comando original exigiu, e não apenas a consulta à referência afetada.
+fn replay_permitted(
+    data: &Snapshot,
+    actor: Uuid,
+    command: &AccessCommand,
+    scope: Option<Uuid>,
+    now: DateTime<Utc>,
+) -> bool {
+    let amount = |increase: Money, decrease: Money| {
+        rules::MonetaryImpact::new(increase, decrease)
+            .ok()
+            .map(|i| i.authority_amount())
+    };
+    // O vínculo de origem continua da pessoa e vigente para o ato indicado.
+    let own_grant = |grant: Uuid, action: AccessAction| {
+        data.grants
+            .iter()
+            .any(|g| g.id == grant && g.user_id == actor)
+            && data
+                .right_index
+                .get(&grant)
+                .and_then(|i| data.rights.get(*i))
+                .is_some_and(|right| {
+                    rules::authorize(
+                        right,
+                        data.source(right),
+                        &rules::PermissionRequest {
+                            actor_id: actor,
+                            scope: right.scope,
+                            action,
+                            amount: zero(),
+                            at: now,
+                        },
+                    )
+                    .is_ok()
+                })
+    };
+    let Some(scope) = scope else {
+        return false;
+    };
+    match command {
+        AccessCommand::Propose {
+            action,
+            increase,
+            decrease,
+            ..
+        } => proposer_action(*action).is_ok_and(|act| {
+            amount(*increase, *decrease)
+                .is_some_and(|value| data.permits(actor, scope, act, value, now))
+        }),
+        AccessCommand::ReviseRequest {
+            request_id,
+            increase,
+            decrease,
+            ..
+        } => data
+            .requests
+            .iter()
+            .find(|r| id(request_id).is_ok_and(|v| v == r.id) && r.proposer_id == actor)
+            .and_then(|r| parse::<AccessAction>(&r.action).ok())
+            .and_then(|a| proposer_action(a).ok())
+            .is_some_and(|act| {
+                amount(*increase, *decrease)
+                    .is_some_and(|value| data.permits(actor, scope, act, value, now))
+            }),
+        AccessCommand::Delegate {
+            source_grant_id, ..
+        } => id(source_grant_id).is_ok_and(|g| own_grant(g, AccessAction::View)),
+        AccessCommand::RevokeGrant { grant_id, .. } => id(grant_id).is_ok_and(|target| {
+            data.grants
+                .iter()
+                .find(|g| g.id == target)
+                .and_then(|g| g.source_grant_id)
+                .is_some_and(|source| own_grant(source, AccessAction::View))
+        }),
+        AccessCommand::Decide {
+            request_id,
+            grant_id,
+            ..
+        } => data
+            .requests
+            .iter()
+            .find(|r| id(request_id).is_ok_and(|v| v == r.id))
+            .and_then(|r| parse::<AccessAction>(&r.action).ok())
+            .is_some_and(|act| {
+                data.permits(actor, scope, AccessAction::View, zero(), now)
+                    && id(grant_id).is_ok_and(|g| own_grant(g, act))
+            }),
+        // Atos de administrador já foram revalidados pelo papel e pelo segundo fator.
+        AccessCommand::CreateScope { .. }
+        | AccessCommand::Grant { .. }
+        | AccessCommand::SetPolicy { .. } => false,
+    }
+}
+
 /// Referências que a pessoa pode consultar agora, usadas para filtrar o histórico.
 pub(super) async fn readable_scopes(
     tx: &mut AuthTransaction,
@@ -437,11 +533,9 @@ impl AuthService {
                 if own.valid_until.is_some_and(|end| end <= now) {
                     return Err(access_denied());
                 }
-                if let Some(scope) = result.scope_id
-                    && own.role != "administrator"
-                {
+                if own.role != "administrator" {
                     let data = Snapshot::load(&mut tx, tenant).await?;
-                    if !data.permits(actor.id, scope, AccessAction::View, zero(), now) {
+                    if !replay_permitted(&data, actor.id, &command, result.scope_id, now) {
                         return Err(access_denied());
                     }
                 }

@@ -333,9 +333,29 @@ async fn protected_edit_conflict_comparison_and_chronological_history_work_in_th
     let browser = Browser::start(&h).await?;
     let colleague = Browser::start(&h).await?;
     enter(&h, &browser, &owner.session).await?;
+    // A cadeia não é percorrida a cada leitura; a conferência é pedida pela pessoa.
+    assert_eq!(
+        browser
+            .execute("return document.querySelector('#history-chain').hidden&&!document.querySelector('#history-chain-pending').hidden;")
+            .await?,
+        true
+    );
+    press(&browser, "#history-verify").await?;
+    browser
+        .wait(
+            "return !document.querySelector('#history-chain').hidden;",
+            WAIT,
+        )
+        .await?;
     assert_eq!(
         browser.attribute("#history-chain", "data-intact").await?,
         "true"
+    );
+    assert!(
+        browser
+            .execute("return document.querySelector('#history-chain-pending').hidden;")
+            .await?
+            == true
     );
     let base_version: i64 = browser.text("#history-version").await?.trim().parse()?;
     press(&browser, "#history-edit").await?;
@@ -367,7 +387,7 @@ async fn protected_edit_conflict_comparison_and_chronological_history_work_in_th
         .history_execute(
             &second.session,
             HistoryCommand::StartEdit {
-                context: context(&h.auth.history_context(&second.session, None).await?),
+                context: context(&h.auth.history_context(&second.session, None, false).await?),
             },
             None,
         )
@@ -402,7 +422,7 @@ async fn protected_edit_conflict_comparison_and_chronological_history_work_in_th
         .history_execute(
             &second.session,
             HistoryCommand::StartEdit {
-                context: context(&h.auth.history_context(&second.session, None).await?),
+                context: context(&h.auth.history_context(&second.session, None, false).await?),
             },
             None,
         )
@@ -418,7 +438,7 @@ async fn protected_edit_conflict_comparison_and_chronological_history_work_in_th
         .history_execute(
             &second.session,
             HistoryCommand::SaveOrganization {
-                context: context(&h.auth.history_context(&second.session, None).await?),
+                context: context(&h.auth.history_context(&second.session, None, false).await?),
                 lease_id: lease,
                 expected_version: base_version,
                 name: "Construtora Fictícia Sul".into(),
@@ -536,7 +556,7 @@ async fn protected_edit_conflict_comparison_and_chronological_history_work_in_th
     enter(&h, &colleague, &member.session).await?;
     assert_eq!(
         colleague
-            .execute("return !document.querySelector('#history-edit')?.offsetParent&&!document.querySelector('#history-communications')&&!document.querySelector('#history-chain:not([hidden])');")
+            .execute("return !document.querySelector('#history-edit')?.offsetParent&&!document.querySelector('#history-communications')&&!document.querySelector('#history-chain:not([hidden])')&&!document.querySelector('#history-chain-pending:not([hidden])');")
             .await?,
         true
     );
@@ -555,7 +575,7 @@ async fn protected_edit_conflict_comparison_and_chronological_history_work_in_th
     }
     write_json(
         &h.evidence.join("history-interface.json"),
-        &json!({"status":"passed","environment":h.environment,"layouts":layouts,"scenarios":["public SSR without private data","exclusive edit allocation shown to colleague","session drop releases allocation to another administrator","old reservation refused with draft preserved","reopen keeps draft and original base version","conflict comparison names saved version author and keeps draft","local refusal before deciding the conflict","keep draft over saved version and save","chronological gapless report with versions, reason and changes","pending communication visible to administrator","member sees no edit, communications or chain","no private browser storage"]}),
+        &json!({"status":"passed","environment":h.environment,"layouts":layouts,"scenarios":["public SSR without private data","exclusive edit allocation shown to colleague","session drop releases allocation to another administrator","old reservation refused with draft preserved","reopen keeps draft and original base version","conflict comparison names saved version author and keeps draft","local refusal before deciding the conflict","keep draft over saved version and save","chronological gapless report with versions, reason and changes","pending communication visible to administrator","chain verified only on request","member sees no edit, communications or chain","no private browser storage"]}),
     )?;
     browser.close().await?;
     colleague.close().await?;

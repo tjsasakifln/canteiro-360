@@ -1,11 +1,22 @@
 use canteiro_contracts::history::{HistoryCommand, HistoryFailure, HistoryResponse};
 
-pub async fn context(offset: Option<i64>) -> Result<HistoryResponse, HistoryFailure> {
-    let path = match offset {
-        Some(value) => format!("/api/history/context?offset={value}"),
-        None => "/api/history/context".into(),
-    };
-    request(&path, None, None, None).await
+pub async fn context(offset: Option<i64>, verify: bool) -> Result<HistoryResponse, HistoryFailure> {
+    request(&context_path(offset, verify), None, None, None).await
+}
+
+fn context_path(offset: Option<i64>, verify: bool) -> String {
+    let mut query = vec![];
+    if let Some(value) = offset {
+        query.push(format!("offset={value}"));
+    }
+    if verify {
+        query.push("verify=true".to_owned());
+    }
+    if query.is_empty() {
+        "/api/history/context".into()
+    } else {
+        format!("/api/history/context?{}", query.join("&"))
+    }
 }
 
 pub async fn command(
@@ -95,5 +106,24 @@ async fn request(
     {
         let _ = (path, body, csrf, key);
         Err(unavailable())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::context_path;
+
+    #[test]
+    fn chain_verification_is_requested_only_explicitly() {
+        assert_eq!(context_path(None, false), "/api/history/context");
+        assert_eq!(
+            context_path(Some(50), false),
+            "/api/history/context?offset=50"
+        );
+        assert_eq!(
+            context_path(Some(0), true),
+            "/api/history/context?offset=0&verify=true"
+        );
+        assert_eq!(context_path(None, true), "/api/history/context?verify=true");
     }
 }

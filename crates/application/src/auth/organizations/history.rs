@@ -70,17 +70,22 @@ fn require_admin(actor: &Actor, own: &StoredMember) -> Result<(), AuthError> {
     Ok(())
 }
 
+/// Versão salva do cadastro. Autor e horário só vão a quem vê o histórico completo:
+/// para os demais membros, o e-mail de quem salvou é dado pessoal sem necessidade.
 async fn snapshot(
     tx: &mut AuthTransaction,
     org: &StoredOrganization,
+    full: bool,
 ) -> Result<RecordSnapshot, AuthError> {
-    let saved = tx
-        .audit_for_organization_version(org.tenant_id, org.version)
-        .await?;
+    let saved = if full {
+        tx.audit_last_profile_change(org.tenant_id).await?
+    } else {
+        None
+    };
     Ok(RecordSnapshot {
         entity_type: ORGANIZATION.into(),
         entity_id: org.tenant_id.to_string(),
-        version: org.version,
+        version: org.profile_version,
         fields: vec![FieldValue {
             key: "name".into(),
             label: "Nome da empresa".into(),
@@ -169,6 +174,7 @@ fn field_label(key: &str) -> String {
         "active" => "Vínculo ativo".into(),
         "status" => "Situação".into(),
         "versao_empresa" => "Versão da empresa".into(),
+        "versao_cadastro" => "Versão do cadastro".into(),
         "detalhe" => "Detalhe".into(),
         "origem" => "Origem".into(),
         "kind" => "Tipo".into(),
@@ -352,10 +358,13 @@ async fn authorized_filter(
     ))
 }
 
+/// `verify` confere o encadeamento completo. É pedido explicitamente pela pessoa e nunca
+/// roda dentro de um comando, que mantém bloqueados a empresa e a cabeça da auditoria.
 async fn history_state(
     tx: &mut AuthTransaction,
     actor: &Actor,
     offset: Option<i64>,
+    verify: bool,
 ) -> Result<HistoryState, AuthError> {
     let selection = tx.org_selection(actor.session).await?;
     let mut state = HistoryState {
@@ -393,8 +402,10 @@ async fn history_state(
     let (full, filter) = authorized_filter(tx, actor, &own, tenant).await?;
     state.full_history = full;
     state.can_edit = full;
-    state.record = Some(snapshot(tx, &org).await?);
-    if let Some(current) = tx.allocation_peek(tenant, ORGANIZATION, tenant).await?
+    state.record = Some(snapshot(tx, &org, full).await?);
+    // Quem detém a edição só é mostrado a quem pode editar; os demais apenas consultam.
+    if full
+        && let Some(current) = tx.allocation_peek(tenant, ORGANIZATION, tenant).await?
         && current.live
     {
         let mine = current.holder_id == actor.id && current.session_id == actor.session;
@@ -425,13 +436,15 @@ async fn history_state(
         .map(event_view)
         .collect();
     if full {
-        let chain = tx.audit_verify(tenant).await?;
-        state.chain = Some(ChainView {
-            checked: chain.checked,
-            head: chain.head,
-            intact: chain.first_break.is_none() && chain.checked == chain.head,
-            first_break: chain.first_break,
-        });
+        if verify {
+            let chain = tx.audit_verify(tenant).await?;
+            state.chain = Some(ChainView {
+                checked: chain.checked,
+                head: chain.head,
+                intact: chain.first_break.is_none() && chain.checked == chain.head,
+                first_break: chain.first_break,
+            });
+        }
         state.communications = tx
             .outbox_list(tenant, 50)
             .await?
@@ -467,14 +480,19 @@ fn tsv(value: &str) -> String {
 
 impl AuthService {
     /// Relatório cronológico autorizado. `offset = None` abre a última página.
+    /// `verify` confere o encadeamento completo, com cota própria por ser custoso.
     pub async fn history_context(
         &self,
         token: &str,
         offset: Option<i64>,
+        verify: bool,
     ) -> Result<HistoryResponse, AuthError> {
         self.limit("history-context", token, 120, 60).await?;
+        if verify {
+            self.limit("history-verify", token, 6, 60).await?;
+        }
         let (mut tx, actor) = self.organization_transaction(token).await?;
-        let state = history_state(&mut tx, &actor, offset).await?;
+        let state = history_state(&mut tx, &actor, offset, verify).await?;
         tx.commit().await?;
         Ok(HistoryResponse {
             state,
@@ -579,7 +597,7 @@ impl AuthService {
                     tenant,
                     actor.id,
                     actor.session,
-                    org.version,
+                    org.profile_version,
                     EDIT_LEASE_SECONDS,
                 )
                 .await
@@ -605,9 +623,15 @@ impl AuthService {
                 String::new()
             }
             HistoryCommand::CancelEdit { lease_id, .. } => {
-                tx.allocation_release(tenant, ORGANIZATION, tenant, lease(&lease_id)?)
-                    .await?;
-                "Edição encerrada sem gravar. O cadastro continua na versão salva.".into()
+                if tx
+                    .allocation_release(tenant, ORGANIZATION, tenant, lease(&lease_id)?)
+                    .await?
+                {
+                    "Edição encerrada sem gravar. O cadastro continua na versão salva.".into()
+                } else {
+                    // A reserva já tinha vencido ou sido retomada: nada foi liberado agora.
+                    "Sua reserva de edição já tinha terminado, por prazo ou porque a edição foi retomada. Nada foi gravado e a reserva atual, se houver, foi mantida.".into()
+                }
             }
             HistoryCommand::RetryDelivery {
                 ref message_id,
@@ -662,24 +686,26 @@ impl AuthService {
                     result.replay_text()
                 } else {
                     let lease = lease(lease_id)?;
+                    // A versão é conferida primeiro: com o cadastro bloqueado, quem chega depois
+                    // de outra gravação, inclusive da mesma pessoa em outra aba, recebe a versão
+                    // atual para comparar, mesmo que a reserva já tenha sido encerrada por ela.
+                    if org.profile_version != expected_version {
+                        let current = snapshot(&mut tx, &org, true).await?;
+                        return Err(HistoryError {
+                            error: stale(),
+                            current: Some(Box::new(current)),
+                        });
+                    }
                     match tx.allocation_lock(tenant, ORGANIZATION, tenant).await? {
                         Some(current)
                             if current.lease_id == lease && current.holder_id == actor.id => {}
                         Some(current) if current.live && current.holder_id != actor.id => {
                             return Err(HistoryError {
                                 error: edit_allocated(),
-                                current: Some(Box::new(snapshot(&mut tx, &org).await?)),
+                                current: Some(Box::new(snapshot(&mut tx, &org, true).await?)),
                             });
                         }
                         _ => return Err(edit_lost().into()),
-                    }
-                    if org.version != expected_version {
-                        // Nada é gravado: a pessoa recebe a versão atual para comparar.
-                        let current = snapshot(&mut tx, &org).await?;
-                        return Err(HistoryError {
-                            error: stale(),
-                            current: Some(Box::new(current)),
-                        });
                     }
                     let title = super::name(name)?;
                     let reason = self::reason(reason)?;
@@ -689,23 +715,42 @@ impl AuthService {
                         )
                         .into());
                     }
-                    tx.org_rename(tenant, &title).await?;
-                    finish(
-                        &mut tx,
-                        &actor,
-                        &org,
-                        AuditDraft::new("organization_renamed", ORGANIZATION, Some(tenant))
-                            .versions(Some(org.version), org.version + 1)
-                            .reason(&reason)
-                            .before("name", org.name.clone())
-                            .after("name", title.clone()),
-                    )
-                    .await?;
+                    let next = org.profile_version.saturating_add(1);
+                    let renamed = tx.org_rename(tenant, &title, expected_version).await?;
+                    let recorded = if renamed {
+                        finish(
+                            &mut tx,
+                            &actor,
+                            &org,
+                            AuditDraft::new("organization_renamed", ORGANIZATION, Some(tenant))
+                                .versions(Some(org.profile_version), next)
+                                .reason(&reason)
+                                .before("name", org.name.clone())
+                                .after("name", title.clone())
+                                .after("versao_cadastro", next),
+                        )
+                        .await
+                        .map(|_| ())
+                    } else {
+                        Err(stale())
+                    };
+                    if let Err(error) = recorded {
+                        // Defesa adicional: toda recusa de versão volta com a comparação. A
+                        // recusa por versão não é erro do banco, então a leitura segue válida.
+                        if error.code() == "version_conflict"
+                            && let Some(now) = tx.org_get(tenant, false).await?
+                        {
+                            return Err(HistoryError {
+                                error,
+                                current: Some(Box::new(snapshot(&mut tx, &now, true).await?)),
+                            });
+                        }
+                        return Err(error.into());
+                    }
                     tx.allocation_release(tenant, ORGANIZATION, tenant, lease)
                         .await?;
                     let message = format!(
-                        "Alteração salva como versão {} do cadastro. A edição foi encerrada.",
-                        org.version + 1
+                        "Alteração salva como versão {next} do cadastro. A edição foi encerrada."
                     );
                     protection::finish_operation(
                         &mut tx,
@@ -726,7 +771,7 @@ impl AuthService {
                 }
             }
         };
-        let state = history_state(&mut tx, &actor, None).await?;
+        let state = history_state(&mut tx, &actor, None, false).await?;
         tx.commit().await?;
         Ok(HistoryResponse {
             state,

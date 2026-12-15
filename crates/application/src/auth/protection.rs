@@ -13,7 +13,7 @@ use canteiro_domain::concurrency::{
 };
 use canteiro_persistence::{
     auth::AuthTransaction,
-    history::{AuditOrigin, AuditRecord, OperationReservation, StoredAllocation},
+    history::{AuditOrigin, AuditRecord, OperationReservation},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -428,24 +428,6 @@ pub(crate) async fn allocate(
             Ok(lease)
         }
     }
-}
-
-/// Recusa gravar enquanto outra pessoa detém alocação vigente; a versão continua decidindo.
-pub(crate) async fn ensure_not_allocated_to_other(
-    tx: &mut AuthTransaction,
-    tenant: Uuid,
-    entity_type: &str,
-    entity_id: Uuid,
-    actor: Uuid,
-) -> Result<Option<StoredAllocation>, AuthError> {
-    let current = tx.allocation_lock(tenant, entity_type, entity_id).await?;
-    if current
-        .as_ref()
-        .is_some_and(|a| a.live && a.holder_id != actor)
-    {
-        return Err(edit_allocated());
-    }
-    Ok(current)
 }
 
 #[cfg(test)]

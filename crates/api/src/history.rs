@@ -31,6 +31,9 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
 struct ContextQuery {
     #[serde(default)]
     offset: Option<i64>,
+    /// Confere o encadeamento completo somente quando pedido.
+    #[serde(default)]
+    verify: bool,
 }
 
 #[derive(Deserialize)]
@@ -63,7 +66,11 @@ async fn context(
     let Ok(Query(query)) = query else {
         return invalid_query();
     };
-    match auth.service().history_context(&token, query.offset).await {
+    match auth
+        .service()
+        .history_context(&token, query.offset, query.verify)
+        .await
+    {
         Ok(v) => private_json(v),
         Err(e) => application_failure(e),
     }
