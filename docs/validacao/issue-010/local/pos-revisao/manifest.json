@@ -1,6 +1,7 @@
 {
   "objeto": "correções da revisão adversarial da issue 10",
   "base": "2c8c5e6f755f1e1a6cb4c59a0d66234d6b05d7fd",
+  "commit_testado": "95549b2516a61502dd6260f9674e0c482a3050ce",
   "data": "2026-12-15",
   "ambiente": {
     "postgresql": "16.15 local (CI usa 17.7)",

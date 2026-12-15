@@ -101,7 +101,7 @@ A migração do banco de desenvolvimento revelou um defeito adicional da própri
 
 ### Resultados locais
 
-Objeto testado: árvore de trabalho sobre a base `2c8c5e6`, a mesma registrada no commit desta correção. Ambiente local com PostgreSQL 16.15; a CI usa 17.7. Navegador Chrome for Testing 156.0.8078.80. Registros em `issue-010/local/pos-revisao/`, com hashes em `manifest.json`.
+Objeto testado: commit `95549b2516a61502dd6260f9674e0c482a3050ce` (base `2c8c5e6`). As verificações rodaram sobre a árvore de trabalho idêntica ao código desse commit; o commit seguinte só registra esta referência. Ambiente local com PostgreSQL 16.15; a CI usa 17.7. Navegador Chrome for Testing 156.0.8078.80. Registros em `issue-010/local/pos-revisao/`, com hashes em `manifest.json`.
 
 | Verificação | Resultado |
 |---|---|
