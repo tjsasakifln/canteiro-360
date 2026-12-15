@@ -1,0 +1,17 @@
+fmt rc=1 10s
+check rc=0 12s
+clippy rc=0 52s
+clippywasm rc=0 16s
+native rc=0 94s
+persistence rc=0 16s
+application rc=0 276s
+migrate rc=0 7s
+http rc=0 137s
+build rc=0 179s
+budget rc=0 0s
+e2e-documents rc=0 38s
+e2e-history rc=0 59s
+e2e-organizations rc=0 43s
+e2e-access rc=0 55s
+FIM
+fmt reexecutado após cargo fmt --all: aprovado (diferença era só de quebra de linha em crates/api/src/documents.rs)

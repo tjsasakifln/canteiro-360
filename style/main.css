@@ -2,6 +2,7 @@
 @import url("organizations.css");
 @import url("access.css");
 @import url("history.css");
+@import url("documents.css");
 
 :root {
   color-scheme: light;

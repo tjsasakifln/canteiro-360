@@ -134,3 +134,10 @@ cargo xtask ci
 ```
 
 A integração contínua executa os testes de banco antes dos ensaios do navegador e preserva os logs em `target/evidence/`. Os resultados de execução e da revisão adversarial devem ser associados ao commit efetivamente conferido, sem usar evidência de uma revisão antiga como aprovação da atual.
+
+## Documentos (issue 10)
+
+A migração `0007_documents.sql` cria `document_uploads`, `documents`, `document_versions` e `document_signatures`, todas com `tenant_id`, chaves compostas e RLS forçada. Gatilhos impedem alterar ou apagar versões e assinaturas, exigem que a assinatura use o hash da versão indicada e limitam as transições do envio. O usuário de execução não recebe `DELETE` nessas tabelas. Os arquivos ficam fora do banco, no diretório de `CANTEIRO_OBJECT_ROOT`; o banco guarda chave de armazenamento, hash, tamanho e formato verificado.
+
+Leituras com bloqueio de documento ou envio travam primeiro a linha sem junção e leem os dados em seguida. Com `FOR UPDATE` sobre consulta com junção, o PostgreSQL em `READ COMMITTED` reavalia a linha travada contra a linha antiga da junção e pode devolver nada quando outra transação acabou de trocar a versão ativa; a revisão da issue 10 encontrou esse caso no teste de substituições concorrentes. Detalhes do fluxo no [guia de documentos](documentos.md).
+

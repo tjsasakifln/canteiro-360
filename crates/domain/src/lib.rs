@@ -8,6 +8,7 @@ pub mod access;
 pub mod calendar;
 pub mod concurrency;
 pub mod decimal;
+pub mod documents;
 pub mod units;
 
 pub use values::{

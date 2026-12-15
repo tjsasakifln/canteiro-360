@@ -126,6 +126,17 @@ pub(crate) fn action_label(action: &str) -> &'static str {
         "communication_failed" => "Comunicação não entregue",
         "communication_retried" => "Comunicação reenviada",
         "history_exported" => "Histórico exportado",
+        "document_upload_started" => "Envio de documento iniciado",
+        "document_quarantined" => "Arquivo mantido em quarentena",
+        "document_upload_conflict" => "Envio em conflito com versão mais nova",
+        "document_upload_rejected" => "Arquivo recusado na verificação",
+        "document_upload_abandoned" => "Envio de documento descartado",
+        "document_version_accepted" => "Versão de documento registrada",
+        "document_signature_recorded" => "Assinatura externa registrada",
+        "document_withdrawn" => "Documento retirado",
+        "document_downloaded" => "Documento baixado",
+        "document_previewed" => "Prévia de imagem aberta",
+        "document_integrity_failed" => "Arquivo divergente do registro bloqueado",
         _ => "Registro da empresa",
     }
 }
@@ -143,6 +154,9 @@ fn entity_label(entity: &str) -> &'static str {
         "authority_request" => "Pedido de alçada",
         "communication" => "Comunicação",
         "history" => "Histórico",
+        "document" => "Documento",
+        "document_upload" => "Envio de documento",
+        "document_signature" => "Assinatura externa",
         _ => "Registro",
     }
 }
@@ -171,6 +185,19 @@ fn field_label(key: &str) -> String {
         "linhas" => "Linhas".into(),
         "arquivo" => "Identificação do arquivo".into(),
         "completo" => "Relatório completo".into(),
+        "titulo" => "Título".into(),
+        "tamanho" => "Tamanho".into(),
+        "hash" => "Hash SHA-256".into(),
+        "numero_versao" => "Número da versão".into(),
+        "verificador" => "Verificação de segurança".into(),
+        "motivo" => "Motivo".into(),
+        "tentativas" => "Tentativas de verificação".into(),
+        "documento" => "Documento".into(),
+        "versao_esperada" => "Versão esperada".into(),
+        "versao_atual" => "Versão atual".into(),
+        "assinante" => "Assinante".into(),
+        "tipo_assinatura" => "Tipo de assinatura".into(),
+        "situacao" => "Situação".into(),
         other => other.replace('_', " "),
     }
 }

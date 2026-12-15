@@ -27,6 +27,9 @@ pub struct Harness {
     _driver: ChildGuard,
     _temporary: TempDirectory,
     pub evidence: PathBuf,
+    /// Raiz privada dos arquivos enviados nesta execução (issue 10).
+    #[allow(dead_code)] // Only the documents suite inspects stored files.
+    pub object_root: PathBuf,
     pub app_url: String,
     driver_url: String,
     browser_bin: PathBuf,
@@ -67,6 +70,13 @@ impl Harness {
         if !site.join("pkg/canteiro-web_bg.wasm").is_file() {
             return Err("Missing release WASM in target/site; run cargo xtask build".into());
         }
+        let object_root = temporary.0.join("objects");
+        fs::create_dir(&object_root)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&object_root, fs::Permissions::from_mode(0o700))?;
+        }
         let app_port = free_port()?;
         let driver_port = free_port()?;
         let mut api_command = Command::new(&api_bin);
@@ -88,6 +98,8 @@ impl Harness {
             .current_dir(&root)
             .env("CANTEIRO_ENV", "development")
             .env("CANTEIRO_SITE_ROOT", &site)
+            .env("CANTEIRO_OBJECT_ROOT", &object_root)
+            .env("CANTEIRO_DOCUMENT_SCAN", "structural")
             .env(
                 "CANTEIRO_AUTH_KEY",
                 base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(auth_key),
@@ -132,6 +144,7 @@ impl Harness {
             _driver: driver,
             _temporary: temporary,
             evidence,
+            object_root,
             app_url,
             driver_url,
             browser_bin,

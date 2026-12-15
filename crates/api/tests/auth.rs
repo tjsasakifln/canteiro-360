@@ -1,6 +1,8 @@
 //! Exercita a fronteira HTTP real com PostgreSQL, cookies e origens distintas.
 #[path = "auth/access.rs"]
 mod access;
+#[path = "auth/documents.rs"]
+mod documents;
 #[path = "auth/history.rs"]
 mod history;
 #[path = "auth/organizations.rs"]
@@ -31,6 +33,8 @@ struct Fixture {
     app: Router,
     service: AuthService,
     database: Database,
+    /// Armazenamento temporário de documentos, removido ao fim do processo de teste.
+    object_root: std::path::PathBuf,
 }
 struct Reply {
     status: StatusCode,
@@ -61,6 +65,11 @@ impl Reply {
             .to_owned()
     }
 }
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.object_root);
+    }
+}
 impl Fixture {
     async fn new() -> Self {
         let connection =
@@ -87,11 +96,20 @@ impl Fixture {
             bind_addr: "127.0.0.1:3100".parse().unwrap(),
             site_root: "target/site".into(),
         };
-        let app = router(&config).layer(Extension(AuthHttp::new(service.clone(), ORIGIN.into())));
+        let object_root =
+            std::env::temp_dir().join(format!("canteiro-http-docs-{}", Uuid::new_v4()));
+        let files = canteiro_application::files::DocumentFiles {
+            store: canteiro_application::files::ObjectStore::open(&object_root).unwrap(),
+            scanner: canteiro_application::files::Scanner::Structural,
+        };
+        let app = router(&config)
+            .layer(Extension(files))
+            .layer(Extension(AuthHttp::new(service.clone(), ORIGIN.into())));
         Self {
             app,
             service,
             database,
+            object_root,
         }
     }
 

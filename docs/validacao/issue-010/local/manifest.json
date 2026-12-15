@@ -1,0 +1,30 @@
+{
+  "issue": 10,
+  "baseCommit": "1e6afbbdfb9356038bbed8f2d7f087190ee61222",
+  "branch": "claude/charming-curie-n1nhbt",
+  "generatedAt": "2026-12-15",
+  "note": "Evidências locais com dados fictícios. O commit desta etapa é o primeiro após a base no ramo indicado.",
+  "postgres": {
+    "local": "16.15",
+    "ci": "17.7"
+  },
+  "browser": "Chrome for Testing 156.0.8078.80 (completo)",
+  "files": {
+    "application.log": "c624d92b73bbf6e11bde267688f4eec00ad731a392db3e82827f15c847200bca",
+    "budget.json": "74f9a1c8f1064b13392a834c01def15b64b82d812c1e018ddc9c769e938e25b3",
+    "build.json": "1154224940209324f5ef244ab860e82acab671d9637baeb0d55e3c96e41792cf",
+    "documents-interface.json": "c70e69f4f499d7c534a6b7e29bd007f137029e301b6d09da39bf5f15782c49bc",
+    "documents-preview-1280.png": "eeb16d1bc6c7d03749f7c4ae8ffed832bbe8603aa0f3bc2f08c7485559032068",
+    "documents-preview-360.png": "fe765e8cbad871d626dec30652ba44669e40cce5d9c9b4c61da0914141223958",
+    "documents-refused-360.png": "3366e64b95035b398c4d79d6b85d42f40920ae45f278f869581a4e2f9cc312b3",
+    "documents-versions-1280.png": "17d4f6f3adabf4d477ae571a7e3d07fec5b23e3ba39114fd9c6c546bd0ae3008",
+    "e2e-access.log": "945b9b928e263d810b5efbc397d85c73671f256eae9a071cdbcdc6aee57f23e6",
+    "e2e-documents.log": "89ad5914e5b25c9f8c06496530bbb3a66188531de4a22abcf4345105dbc70def",
+    "e2e-history.log": "b748b038519f782daa24dfce47388a98b8b78dc37582bba7a9d5d7ae1780e1fd",
+    "e2e-organizations.log": "f2c01ffb0b7950f8a91d2dc708493e0cd85dc4a5b71222b1aa48ca188b41ad19",
+    "gates.txt": "3f4d648f3688f382a8b633aebf21844d183d562fff1d53ca996446f8d22b63ec",
+    "http.log": "3fc7a81a56615049a523f3ad775555aec9e0518f2714b0599f72d2937694640a",
+    "native.log": "a9896ea66d14b20bf5e3109ccffbfe92b66de20f3ede2290cca1ee784825a1c0",
+    "persistence.log": "2f93c34064b23a17170da523b7fa04fa0ab345e0b63e7ee525b8c73de6e3ec40"
+  }
+}

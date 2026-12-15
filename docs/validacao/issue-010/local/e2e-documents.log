@@ -1,0 +1,3 @@
+     Running tests/documents.rs (target/debug/deps/documents-5063f45eea2b9273)
+test documents_upload_versions_preview_and_safe_delivery_work_in_the_browser ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.67s

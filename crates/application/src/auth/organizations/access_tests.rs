@@ -9,6 +9,9 @@ use canteiro_domain::decimal::Money;
 #[path = "history_tests.rs"]
 mod history_tests;
 
+#[path = "documents_tests.rs"]
+mod documents_tests;
+
 const DELEGATION_REASON: &str = "Ausência temporária do titular";
 
 fn money(value: &str) -> Money {

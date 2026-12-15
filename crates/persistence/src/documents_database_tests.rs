@@ -1,0 +1,605 @@
+//! Documentos com papel SQL real: isolamento por empresa, versões definitivas,
+//! coerência entre envio e versão, concorrência na versão ativa e fila de verificação.
+use super::*;
+use crate::{
+    auth::{AuthStore, AuthTransaction},
+    documents::{DocumentJobs, NewDocument, NewSignature, NewUpload, NewVersion, ReceivedContent},
+};
+
+const TABLES: [&str; 4] = [
+    "document_uploads",
+    "documents",
+    "document_versions",
+    "document_signatures",
+];
+
+struct Company {
+    tenant: Uuid,
+    owner: Uuid,
+    scope: Uuid,
+}
+
+struct Accepted {
+    document: Uuid,
+    version: Uuid,
+    sha: Vec<u8>,
+}
+
+async fn person(fixture: &Fixture, label: &str) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO canteiro_auth.users(id,email,password_hash,verified) VALUES($1,$2,'fixture-only',true)")
+        .bind(id).bind(format!("{label}-{id}@example.invalid"))
+        .execute(&fixture.admin).await.unwrap();
+    id
+}
+
+async fn company(fixture: &Fixture, label: &str) -> Company {
+    let owner = person(fixture, label).await;
+    let tenant = Uuid::new_v4();
+    let scope = Uuid::new_v4();
+    sqlx::query("INSERT INTO canteiro.organizations(tenant_id,name,created_by) VALUES($1,$2,$3)")
+        .bind(tenant)
+        .bind(format!("Empresa fictícia {label}"))
+        .bind(owner)
+        .execute(&fixture.admin)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO canteiro.access_scopes(tenant_id,id,kind,name,created_by) VALUES($1,$2,'work',$3,$4)")
+        .bind(tenant).bind(scope).bind(format!("Obra {label}")).bind(owner)
+        .execute(&fixture.admin).await.unwrap();
+    Company {
+        tenant,
+        owner,
+        scope,
+    }
+}
+
+async fn scoped(store: &AuthStore, tenant: Uuid, user: Uuid) -> AuthTransaction {
+    let mut tx = store.begin().await.unwrap();
+    tx.org_set_actor(user).await.unwrap();
+    tx.org_set_tenant(tenant).await.unwrap();
+    tx
+}
+
+fn sha(seed: u8) -> Vec<u8> {
+    (0..32).map(|i| seed.wrapping_add(i)).collect()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+async fn open_upload(
+    tx: &mut AuthTransaction,
+    company: &Company,
+    document: Option<(Uuid, i64)>,
+) -> Uuid {
+    let id = Uuid::new_v4();
+    tx.document_upload_insert(&NewUpload {
+        tenant: company.tenant,
+        id,
+        scope_id: company.scope,
+        document_id: document.map(|d| d.0),
+        expected_document_version: document.map(|d| d.1),
+        title: document.is_none().then_some("Memorial fictício"),
+        category: document.is_none().then_some("memorial"),
+        description: "Arquivo fictício de teste",
+        original_name: "memorial.pdf",
+        declared_size: 100,
+        created_by: company.owner,
+        valid_seconds: 1800,
+    })
+    .await
+    .unwrap();
+    assert!(
+        tx.document_upload_begin_receive(company.tenant, id, Uuid::new_v4(), 600)
+            .await
+            .unwrap()
+    );
+    id
+}
+
+fn content(hash: &[u8]) -> ReceivedContent<'_> {
+    ReceivedContent {
+        size: 100,
+        sha256: hash,
+        media_type: Some("application/pdf"),
+    }
+}
+
+async fn accept_first(store: &AuthStore, company: &Company, seed: u8) -> Accepted {
+    let mut tx = scoped(store, company.tenant, company.owner).await;
+    let upload = open_upload(&mut tx, company, None).await;
+    let hash = sha(seed);
+    assert!(
+        tx.document_upload_content(company.tenant, upload, content(&hash), "structural-1")
+            .await
+            .unwrap()
+    );
+    let document = Uuid::new_v4();
+    let version = Uuid::new_v4();
+    tx.document_insert(&NewDocument {
+        tenant: company.tenant,
+        id: document,
+        scope_id: company.scope,
+        title: "Memorial fictício",
+        category: "memorial",
+        version_id: version,
+        created_by: company.owner,
+    })
+    .await
+    .unwrap();
+    let key = format!("objects/{}/{}", company.tenant, hex(&hash));
+    tx.document_version_insert(&NewVersion {
+        tenant: company.tenant,
+        id: version,
+        document_id: document,
+        number: 1,
+        upload_id: upload,
+        sha256: &hash,
+        size_bytes: 100,
+        media_type: "application/pdf",
+        original_name: "memorial.pdf",
+        description: "Arquivo fictício de teste",
+        storage_key: &key,
+        scanner: "structural-1",
+        created_by: company.owner,
+        received_at: chrono::Utc::now(),
+    })
+    .await
+    .unwrap();
+    assert!(
+        tx.document_upload_accept(company.tenant, upload, version)
+            .await
+            .unwrap()
+    );
+    tx.document_signature_insert(&NewSignature {
+        tenant: company.tenant,
+        id: Uuid::new_v4(),
+        document_id: document,
+        version_id: version,
+        version_sha256: &hash,
+        kind: "external_electronic",
+        signer_name: "Pessoa Fictícia",
+        signer_role: "Responsável técnico",
+        signed_at: chrono::Utc::now() - chrono::Duration::hours(1),
+        recorded_by: company.owner,
+    })
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    Accepted {
+        document,
+        version,
+        sha: hash,
+    }
+}
+
+async fn denied(tx: &mut AuthTransaction, sql: String, state: &str) {
+    sqlx::raw_sql("SAVEPOINT denied_statement")
+        .execute(&mut *tx.tx)
+        .await
+        .unwrap();
+    // Somente identificadores fixos e UUIDs gerados no teste compõem estas instruções.
+    let error = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.clone()))
+        .execute(&mut *tx.tx)
+        .await
+        .unwrap_err();
+    assert_eq!(sql_state(&error), state, "{sql}");
+    sqlx::raw_sql("ROLLBACK TO SAVEPOINT denied_statement")
+        .execute(&mut *tx.tx)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn documents_are_isolated_by_company_and_foreign_ids_are_invisible() {
+    let fixture = Fixture::ready().await;
+    let a = company(&fixture, "Alfa").await;
+    let b = company(&fixture, "Beta").await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let doc_a = accept_first(&store, &a, 1).await;
+    let doc_b = accept_first(&store, &b, 2).await;
+    for (current, other, foreign) in [(&a, &b, &doc_b), (&b, &a, &doc_a)] {
+        let mut tx = scoped(&store, current.tenant, current.owner).await;
+        for table in TABLES {
+            let sql = format!("SELECT count(*) FROM canteiro.{table}");
+            let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+                .fetch_one(&mut *tx.tx)
+                .await
+                .unwrap();
+            assert_eq!(count, 1, "somente a própria empresa: {table}");
+        }
+        assert!(
+            tx.document(current.tenant, foreign.document, false)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            tx.document(other.tenant, foreign.document, false)
+                .await
+                .unwrap()
+                .is_none(),
+            "nem pedindo a empresa alheia explicitamente"
+        );
+        assert!(
+            tx.document_version(other.tenant, foreign.version)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let changed = sqlx::query("UPDATE canteiro.documents SET title='Invasão fictícia',version=version+1 WHERE tenant_id=$1")
+            .bind(other.tenant).execute(&mut *tx.tx).await.unwrap();
+        assert_eq!(changed.rows_affected(), 0);
+        let tenant = other.tenant;
+        let owner = current.owner;
+        let scope = other.scope;
+        denied(
+            &mut tx,
+            format!(
+                "INSERT INTO canteiro.document_uploads(tenant_id,id,scope_id,title,category,description,original_name,declared_size,created_by,expires_at) VALUES('{tenant}','{}','{scope}','Invasão','outro','Invasão fictícia','x.pdf',10,'{owner}',clock_timestamp()+interval '1 hour')",
+                Uuid::new_v4()
+            ),
+            "42501",
+        )
+        .await;
+        // Mesmo na própria empresa, o autor do envio é sempre o ator da transação.
+        let own = current.tenant;
+        let own_scope = current.scope;
+        let stranger = other.owner;
+        denied(
+            &mut tx,
+            format!(
+                "INSERT INTO canteiro.document_uploads(tenant_id,id,scope_id,title,category,description,original_name,declared_size,created_by,expires_at) VALUES('{own}','{}','{own_scope}','Autor trocado','outro','Autoria fictícia','x.pdf',10,'{stranger}',clock_timestamp()+interval '1 hour')",
+                Uuid::new_v4()
+            ),
+            "42501",
+        )
+        .await;
+        tx.commit().await.unwrap();
+    }
+    let mut connection = database.pool.acquire().await.unwrap();
+    for table in TABLES {
+        let sql = format!("SELECT count(*) FROM canteiro.{table}");
+        let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .fetch_one(&mut *connection)
+            .await
+            .unwrap();
+        assert_eq!(count, 0, "sem contexto não há dados: {table}");
+    }
+    drop(connection);
+    database.close().await;
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn versions_and_signatures_are_permanent_even_for_the_schema_owner() {
+    let fixture = Fixture::ready().await;
+    let a = company(&fixture, "Alfa").await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let accepted = accept_first(&store, &a, 3).await;
+    let mut tx = scoped(&store, a.tenant, a.owner).await;
+    let version = accepted.version;
+    let document = accepted.document;
+    for sql in [
+        format!("UPDATE canteiro.document_versions SET description='Trocada' WHERE id='{version}'"),
+        format!("DELETE FROM canteiro.document_versions WHERE id='{version}'"),
+        format!(
+            "UPDATE canteiro.document_signatures SET signer_name='Trocado' WHERE version_id='{version}'"
+        ),
+        format!("DELETE FROM canteiro.document_signatures WHERE version_id='{version}'"),
+        format!("DELETE FROM canteiro.documents WHERE id='{document}'"),
+        format!("UPDATE canteiro.documents SET scope_id=scope_id WHERE id='{document}'"),
+        format!(
+            "DELETE FROM canteiro.document_uploads WHERE tenant_id='{}'",
+            a.tenant
+        ),
+        "TRUNCATE canteiro.document_versions".to_string(),
+    ] {
+        denied(&mut tx, sql, "42501").await;
+    }
+    // Retirada é definitiva; depois dela o documento não recebe versões nem nova retirada.
+    assert!(
+        tx.document_withdraw(a.tenant, document, 1, "Substituído por documento externo")
+            .await
+            .unwrap()
+    );
+    denied(
+        &mut tx,
+        format!("UPDATE canteiro.documents SET status='active',withdrawn_reason=NULL,version=version+1 WHERE id='{document}'"),
+        "42501",
+    )
+    .await;
+    tx.commit().await.unwrap();
+    for sql in [
+        format!("UPDATE canteiro.document_versions SET description='Trocada' WHERE id='{version}'"),
+        format!("DELETE FROM canteiro.document_signatures WHERE version_id='{version}'"),
+        "TRUNCATE canteiro.document_signatures CASCADE".to_string(),
+    ] {
+        let error = sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+            .execute(&fixture.admin)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            sql_state(&error),
+            "42501",
+            "administrador também é impedido"
+        );
+    }
+    let stored: Vec<u8> =
+        sqlx::query_scalar("SELECT sha256 FROM canteiro.document_versions WHERE id=$1")
+            .bind(version)
+            .fetch_one(&fixture.admin)
+            .await
+            .unwrap();
+    assert_eq!(stored, accepted.sha);
+    database.close().await;
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn versions_must_match_the_verified_upload_and_follow_the_sequence() {
+    let fixture = Fixture::ready().await;
+    let a = company(&fixture, "Alfa").await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let first = accept_first(&store, &a, 4).await;
+    let mut tx = scoped(&store, a.tenant, a.owner).await;
+    let upload = open_upload(&mut tx, &a, Some((first.document, 1))).await;
+    let hash = sha(40);
+    assert!(
+        tx.document_upload_content(a.tenant, upload, content(&hash), "structural-1")
+            .await
+            .unwrap()
+    );
+    let tenant = a.tenant;
+    let owner = a.owner;
+    let document = first.document;
+    let good_key = format!("objects/{tenant}/{}", hex(&hash));
+    let attempts = [
+        // Hash diferente do conteúdo recebido.
+        (3, hex(&sha(41)), good_key.clone(), 2),
+        // Numeração com lacuna.
+        (3, hex(&hash), good_key.clone(), 3),
+        // Local de armazenamento que não corresponde ao hash.
+        (
+            3,
+            hex(&hash),
+            format!("objects/{tenant}/{}", hex(&sha(42))),
+            2,
+        ),
+    ];
+    for (_, digest, key, number) in attempts {
+        denied(
+            &mut tx,
+            format!(
+                "INSERT INTO canteiro.document_versions(tenant_id,id,document_id,number,upload_id,sha256,size_bytes,media_type,original_name,description,storage_key,scanner,created_by,received_at) VALUES('{tenant}','{}','{document}',{number},'{upload}','\\x{digest}',100,'application/pdf','memorial.pdf','Arquivo fictício de teste','{key}','structural-1','{owner}',clock_timestamp())",
+                Uuid::new_v4()
+            ),
+            "23514",
+        )
+        .await;
+    }
+    // Versão ativa só avança para a versão registrada com o número seguinte.
+    denied(
+        &mut tx,
+        format!("UPDATE canteiro.documents SET current_version_id='{}',current_number=2,version=version+1 WHERE id='{document}'", Uuid::new_v4()),
+        "42501",
+    )
+    .await;
+    // Envio sem conteúdo verificado nunca vira versão, nem aceito.
+    let empty = Uuid::new_v4();
+    tx.document_upload_insert(&NewUpload {
+        tenant,
+        id: empty,
+        scope_id: a.scope,
+        document_id: Some(document),
+        expected_document_version: Some(1),
+        title: None,
+        category: None,
+        description: "Arquivo fictício de teste",
+        original_name: "memorial.pdf",
+        declared_size: 100,
+        created_by: owner,
+        valid_seconds: 1800,
+    })
+    .await
+    .unwrap();
+    denied(
+        &mut tx,
+        format!("UPDATE canteiro.document_uploads SET status='accepted',version_id='{}',finished_at=clock_timestamp() WHERE id='{empty}'", first.version),
+        "42501",
+    )
+    .await;
+    tx.commit().await.unwrap();
+    database.close().await;
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn concurrent_replacements_lock_the_document_and_the_late_one_sees_a_stale_version() {
+    let fixture = Fixture::ready().await;
+    let a = company(&fixture, "Alfa").await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let first = accept_first(&store, &a, 5).await;
+    let mut prepared = Vec::new();
+    for seed in [50_u8, 60] {
+        let mut tx = scoped(&store, a.tenant, a.owner).await;
+        let upload = open_upload(&mut tx, &a, Some((first.document, 1))).await;
+        let hash = sha(seed);
+        assert!(
+            tx.document_upload_content(a.tenant, upload, content(&hash), "structural-1")
+                .await
+                .unwrap()
+        );
+        tx.commit().await.unwrap();
+        prepared.push((upload, hash));
+    }
+    async fn replace(
+        store: AuthStore,
+        company: (Uuid, Uuid),
+        document: Uuid,
+        upload: Uuid,
+        hash: Vec<u8>,
+        hold: Duration,
+    ) -> bool {
+        let (tenant, owner) = company;
+        let mut tx = scoped(&store, tenant, owner).await;
+        let current = tx.document(tenant, document, true).await.unwrap().unwrap();
+        tokio::time::sleep(hold).await;
+        if current.version != 1 {
+            tx.commit().await.unwrap();
+            return false;
+        }
+        let version = Uuid::new_v4();
+        let key = format!("objects/{tenant}/{}", hex(&hash));
+        tx.document_version_insert(&NewVersion {
+            tenant,
+            id: version,
+            document_id: document,
+            number: current.current_number + 1,
+            upload_id: upload,
+            sha256: &hash,
+            size_bytes: 100,
+            media_type: "application/pdf",
+            original_name: "memorial.pdf",
+            description: "Arquivo fictício de teste",
+            storage_key: &key,
+            scanner: "structural-1",
+            created_by: owner,
+            received_at: chrono::Utc::now(),
+        })
+        .await
+        .unwrap();
+        assert!(
+            tx.document_advance(tenant, document, 1, version, current.current_number + 1)
+                .await
+                .unwrap()
+        );
+        assert!(
+            tx.document_upload_accept(tenant, upload, version)
+                .await
+                .unwrap()
+        );
+        tx.commit().await.unwrap();
+        true
+    }
+    let first_task = tokio::spawn(replace(
+        store.clone(),
+        (a.tenant, a.owner),
+        first.document,
+        prepared[0].0,
+        prepared[0].1.clone(),
+        Duration::from_millis(300),
+    ));
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let second_task = tokio::spawn(replace(
+        store.clone(),
+        (a.tenant, a.owner),
+        first.document,
+        prepared[1].0,
+        prepared[1].1.clone(),
+        Duration::ZERO,
+    ));
+    let outcomes = [first_task.await.unwrap(), second_task.await.unwrap()];
+    assert_eq!(
+        outcomes,
+        [true, false],
+        "somente a primeira substituição vale"
+    );
+    let mut tx = scoped(&store, a.tenant, a.owner).await;
+    let document = tx
+        .document(a.tenant, first.document, false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((document.current_number, document.version), (2, 2));
+    let versions = tx
+        .document_versions(a.tenant, first.document)
+        .await
+        .unwrap();
+    assert_eq!(versions.len(), 2, "a versão anterior continua vinculada");
+    assert_eq!(versions[1].sha256, first.sha);
+    // A versão esperada antiga não avança o documento.
+    assert!(
+        !tx.document_advance(a.tenant, first.document, 1, versions[0].id, 3)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+    database.close().await;
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn scan_queue_is_claimed_once_and_stale_uploads_expire() {
+    let fixture = Fixture::ready().await;
+    let a = company(&fixture, "Alfa").await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let jobs = DocumentJobs::new(database.clone());
+    let mut tx = scoped(&store, a.tenant, a.owner).await;
+    let upload = open_upload(&mut tx, &a, None).await;
+    let hash = sha(70);
+    assert!(
+        tx.document_upload_quarantine(a.tenant, upload, content(&hash), 0, 1)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+    let ready = jobs.ready(10).await.unwrap();
+    assert_eq!(ready, vec![(a.tenant, upload)]);
+    assert!(
+        jobs.claim(a.tenant, upload, Uuid::new_v4(), 60)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !jobs
+            .claim(a.tenant, upload, Uuid::new_v4(), 60)
+            .await
+            .unwrap(),
+        "outro verificador não pega o mesmo envio"
+    );
+    assert!(jobs.ready(10).await.unwrap().is_empty());
+    // Envio em quarentena não aceita ser reaberto nem trocar de conteúdo.
+    let mut tx = scoped(&store, a.tenant, a.owner).await;
+    assert!(
+        !tx.document_upload_begin_receive(a.tenant, upload, Uuid::new_v4(), 60)
+            .await
+            .unwrap()
+    );
+    denied(
+        &mut tx,
+        format!(
+            "UPDATE canteiro.document_uploads SET sha256='\\x{}' WHERE id='{upload}'",
+            hex(&sha(71))
+        ),
+        "42501",
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let late = Uuid::new_v4();
+    sqlx::query("INSERT INTO canteiro.document_uploads(tenant_id,id,scope_id,title,category,description,original_name,declared_size,created_by,created_at,expires_at) VALUES($1,$2,$3,'Atrasado','outro','Envio fictício atrasado','a.pdf',10,$4,clock_timestamp()-interval '2 hours',clock_timestamp()-interval '1 hour')")
+        .bind(a.tenant).bind(late).bind(a.scope).bind(a.owner)
+        .execute(&fixture.admin).await.unwrap();
+    assert_eq!(jobs.expire(100).await.unwrap(), 1);
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM canteiro.document_uploads WHERE id=$1")
+            .bind(late)
+            .fetch_one(&fixture.admin)
+            .await
+            .unwrap();
+    assert_eq!(status, "expired");
+    database.close().await;
+    fixture.cleanup().await;
+}

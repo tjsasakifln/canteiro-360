@@ -40,12 +40,19 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     .await?;
     let authentication = canteiro_api::auth::AuthHttp::from_env(database.clone(), &config).await?;
     let mail_worker = authentication.start_mail_worker(config.environment)?;
+    let documents = canteiro_application::files::DocumentFiles::from_env()?;
+    if documents.is_none() {
+        tracing::warn!("CANTEIRO_OBJECT_ROOT ausente: documentos indisponíveis neste servidor");
+    }
     let listener = TcpListener::bind(config.bind_addr).await?;
     tracing::info!(address = %listener.local_addr()?, environment = ?config.environment, "Canteiro 360 iniciado");
+    let mut app = router(&config);
+    if let Some(documents) = documents {
+        app = app.layer(axum::Extension(documents));
+    }
     axum::serve(
         listener,
-        router(&config)
-            .layer(axum::Extension(database.clone()))
+        app.layer(axum::Extension(database.clone()))
             .layer(axum::Extension(authentication))
             .into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )

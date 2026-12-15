@@ -11,6 +11,7 @@ canteiro-calculation-verification = { path = "../calculation-verification" }
 canteiro-application = { path = "../../crates/application" }
 canteiro-persistence = { path = "../../crates/persistence" }
 canteiro-contracts = { path = "../../crates/contracts" }
+canteiro-domain = { path = "../../crates/domain", features = ["samples"] }
 getrandom = "=0.4.3"
 hmac = "=0.12.1"
 sha1 = "=0.10.7"

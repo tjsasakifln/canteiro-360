@@ -76,7 +76,7 @@ target/release/canteiro-jobs --once
 target/release/canteiro-jobs
 ```
 
-`--once` processa um lote de mensagens prontas e descarta respostas guardadas vencidas. Sem argumentos, o processo repete o lote a cada 5 segundos quando não há trabalho e encerra com o sinal do sistema, terminando o lote em andamento. As regras de reserva, tentativas e deduplicação estão no [guia de auditoria e concorrência](auditoria-concorrencia.md#saída-transacional).
+`--once` processa um lote de mensagens prontas, reexamina até 20 arquivos em quarentena cujo prazo chegou (somente com `CANTEIRO_OBJECT_ROOT` definido, a mesma raiz da API), encerra envios de documento vencidos e descarta respostas guardadas vencidas. Sem `CANTEIRO_OBJECT_ROOT`, o processo avisa e não toca em arquivos. Sem argumentos, o processo repete o lote a cada 5 segundos quando não há trabalho e encerra com o sinal do sistema, terminando o lote em andamento. As regras de reserva, tentativas e deduplicação estão no [guia de auditoria e concorrência](auditoria-concorrencia.md#saída-transacional).
 
 ## 4. Configuração e segredos
 
@@ -88,6 +88,8 @@ target/release/canteiro-jobs
 | `CANTEIRO_SITE_ROOT` | Diretório dos arquivos compilados, padrão `target/site` | Caminho do artefato da mesma versão |
 | `CANTEIRO_DATABASE_URL` | Conexão externa da identidade de execução | Conexão de outro banco e outra identidade, próprios da homologação |
 | `CANTEIRO_MIGRATION_DATABASE_URL` | Somente no processo de migração | Somente no processo de migração da homologação |
+| `CANTEIRO_OBJECT_ROOT` | Diretório privado (0700, caminho absoluto) dos documentos enviados; sem ele, envios e downloads ficam suspensos | Volume privado e com cópia de segurança, compartilhado somente entre API e `canteiro-jobs` |
+| `CANTEIRO_DOCUMENT_SCAN` | `structural` (padrão) ou `unavailable` para ensaiar quarentena | Registrar o verificador usado; liberação comercial exige antivírus real ([decisão 0003](decisoes/0003-documentos.md)) |
 
 As bases públicas estão em `config/development.toml` e `config/homologation.toml`. Ambientes não reconhecidos são recusados. A fundação ainda não habilita o ambiente de produção.
 

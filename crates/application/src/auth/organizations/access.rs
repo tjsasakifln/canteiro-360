@@ -325,6 +325,46 @@ pub(super) async fn readable_scopes(
         .collect())
 }
 
+/// Referências que a pessoa pode consultar agora, com nome legível e se pode anexar
+/// documentos. Direito exato na referência, sem herança (decisão da issue 08).
+pub(super) async fn document_scopes(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    actor: Uuid,
+    now: DateTime<Utc>,
+) -> Result<Vec<(Uuid, String, bool)>, AuthError> {
+    let data = Snapshot::load(tx, tenant).await?;
+    Ok(data
+        .scopes
+        .iter()
+        .filter(|s| data.permits(actor, s.id, AccessAction::View, zero(), now))
+        .map(|s| {
+            let kind = parse::<rules::ScopeKind>(&s.kind)
+                .map(|k| k.label())
+                .unwrap_or("Referência");
+            (
+                s.id,
+                format!("{kind}: {}", s.name),
+                data.permits(actor, s.id, AccessAction::AttachDocument, zero(), now),
+            )
+        })
+        .collect())
+}
+
+/// O ato está permitido agora para a pessoa na referência exata.
+pub(super) async fn permitted(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    actor: Uuid,
+    scope: Uuid,
+    action: AccessAction,
+    now: DateTime<Utc>,
+) -> Result<bool, AuthError> {
+    Ok(Snapshot::load(tx, tenant)
+        .await?
+        .permits(actor, scope, action, zero(), now))
+}
+
 impl AuthService {
     pub async fn access_context(&self, token: &str) -> Result<AccessResponse, AuthError> {
         self.limit("access-context", token, 120, 60).await?;

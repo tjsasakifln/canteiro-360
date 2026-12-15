@@ -1,5 +1,6 @@
 //! Casos de uso e autenticação. Identidade não substitui autorização de obra.
 pub mod auth;
+pub mod files;
 pub mod jobs;
 pub mod organization_resources;
 use canteiro_contracts::{Liveness, ProcessStatus};

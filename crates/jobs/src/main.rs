@@ -1,8 +1,13 @@
 //! Consumidor da saída transacional: entrega avisos no contexto da empresa de cada
 //! mensagem, com reserva por prazo, tentativas limitadas e deduplicação no destino.
-use canteiro_application::jobs::{Dispatcher, DispatcherConfig, InternalCourier};
+use canteiro_application::{
+    auth::organizations::DocumentWorker,
+    files::DocumentFiles,
+    jobs::{Dispatcher, DispatcherConfig, InternalCourier},
+};
 use canteiro_persistence::{
-    Database, DatabaseEnvironment, DatabaseSettings, TransactionLimits, history::OutboxWorker,
+    Database, DatabaseEnvironment, DatabaseSettings, TransactionLimits, documents::DocumentJobs,
+    history::OutboxWorker,
 };
 use std::{error::Error, process::ExitCode, time::Duration};
 
@@ -10,6 +15,8 @@ const USAGE: &str =
     "Use canteiro-jobs --check, canteiro-jobs --once ou canteiro-jobs (execução contínua).";
 /// Intervalo entre lotes quando a fila está vazia.
 const IDLE: Duration = Duration::from_secs(5);
+/// Arquivos em quarentena verificados por rodada.
+const SCAN_BATCH: i32 = 20;
 /// Limpeza de respostas guardadas vencidas, uma vez por hora.
 const PURGE_EVERY: u32 = 720;
 
@@ -54,7 +61,7 @@ fn main() -> ExitCode {
     };
     if mode == Mode::Check {
         println!(
-            "Canteiro 360: consumidor de avisos disponível. Use --once para processar um lote."
+            "Canteiro 360: consumidor de avisos e verificador de documentos disponível. Use --once para processar um lote."
         );
         return ExitCode::SUCCESS;
     }
@@ -88,7 +95,30 @@ async fn run(mode: Mode) -> Result<(), Box<dyn Error + Send + Sync>> {
         InternalCourier::new(worker),
         DispatcherConfig::default(),
     );
+    let documents = match DocumentFiles::from_env()? {
+        Some(files) => Some(DocumentWorker::new(
+            DocumentJobs::new(database.clone()),
+            files,
+        )),
+        None => {
+            tracing::warn!(
+                "CANTEIRO_OBJECT_ROOT ausente: arquivos em quarentena não serão verificados"
+            );
+            None
+        }
+    };
     if mode == Mode::Once {
+        if let Some(documents) = &documents {
+            let scanned = documents.run_once(SCAN_BATCH).await?;
+            tracing::info!(
+                accepted = scanned.accepted,
+                rejected = scanned.rejected,
+                quarantined = scanned.quarantined,
+                conflicts = scanned.conflicts,
+                expired = scanned.expired,
+                "verificação de documentos"
+            );
+        }
         let summary = dispatcher.run_once().await?;
         let purged = dispatcher.purge_results().await?;
         tracing::info!(
@@ -107,6 +137,22 @@ async fn run(mode: Mode) -> Result<(), Box<dyn Error + Send + Sync>> {
     tokio::pin!(stop);
     loop {
         // Um lote em andamento termina antes do encerramento; a reserva protege o restante.
+        if let Some(documents) = &documents {
+            match documents.run_once(SCAN_BATCH).await {
+                Ok(s) if s.accepted + s.rejected + s.conflicts > 0 || s.expired > 0 => {
+                    tracing::info!(
+                        accepted = s.accepted,
+                        rejected = s.rejected,
+                        quarantined = s.quarantined,
+                        conflicts = s.conflicts,
+                        expired = s.expired,
+                        "verificação de documentos"
+                    );
+                }
+                Ok(_) => {}
+                Err(_) => tracing::warn!("verificação de documentos adiada para o próximo ciclo"),
+            }
+        }
         match dispatcher.run_once().await {
             Ok(summary) if summary.delivered + summary.retrying + summary.failed > 0 => {
                 tracing::info!(

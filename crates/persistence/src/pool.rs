@@ -140,6 +140,20 @@ async fn validate_runtime(
          AND NOT has_column_privilege(current_user, 'canteiro.access_grants', 'tenant_id', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.access_grants', 'created_by', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.access_grants', 'created_at', 'UPDATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.document_versions', 'UPDATE,DELETE,TRUNCATE') \
+         AND NOT has_any_column_privilege(current_user, 'canteiro.document_versions', 'UPDATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.document_signatures', 'UPDATE,DELETE,TRUNCATE') \
+         AND NOT has_any_column_privilege(current_user, 'canteiro.document_signatures', 'UPDATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.documents', 'DELETE,TRUNCATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.documents', 'scope_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.documents', 'created_by', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.documents', 'tenant_id', 'UPDATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.document_uploads', 'DELETE,TRUNCATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.document_uploads', 'scope_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.document_uploads', 'created_by', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.document_uploads', 'description', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.document_uploads', 'original_name', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.document_uploads', 'tenant_id', 'UPDATE') \
          AND NOT EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'canteiro_auth'::regnamespace \
              AND relkind = 'r' AND has_table_privilege(current_user, oid, 'TRUNCATE')) \
          AND NOT EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'canteiro'::regnamespace \

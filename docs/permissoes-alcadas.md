@@ -21,14 +21,16 @@ O papel delimita tarefas possíveis; cada vínculo concede expressamente um subc
 | Papel | Tarefas que podem ser concedidas |
 |---|---|
 | Leitor e cliente | Consulta |
-| Gestor | Consulta e proposta de alteração |
-| Orçamentista | Consulta, edição e conferência de orçamento como atos separados, e proposta de alteração |
-| Fiscal | Consulta, registro de execução, conferência de medição e proposta de alteração |
+| Gestor | Consulta, proposta de alteração e anexar documentos |
+| Orçamentista | Consulta, edição e conferência de orçamento como atos separados, proposta de alteração e anexar documentos |
+| Fiscal | Consulta, registro de execução, conferência de medição, proposta de alteração e anexar documentos |
 | Responsável técnico | Tarefas do fiscal e aceite técnico |
 | Aprovador | Consulta, aprovação de orçamento, alteração ou autorização de pagamento |
-| Financeiro | Consulta e registro de pagamento |
+| Financeiro | Consulta, registro de pagamento e anexar documentos |
 | Fornecedor | Consulta, registro de execução e proposta de alteração |
 | Suporte | Consulta, obrigatoriamente com término |
+
+"Anexar documentos" (issue 10) permite enviar arquivos e novas versões, registrar assinatura externa e retirar documento na referência; baixar e ver prévia exigem consulta na referência exata. Detalhes no [guia de documentos](documentos.md) e na [decisão 0003](decisoes/0003-documentos.md).
 
 Administrador configura direitos, mas não recebe função técnica ou aprovação financeira automaticamente. A consulta aos valores dos pedidos exige vínculo no escopo exato da obra, do contrato ou do orçamento. Funções distintas exigem vínculos pertinentes; múltiplos papéis não anulam conflito de interesse.
 

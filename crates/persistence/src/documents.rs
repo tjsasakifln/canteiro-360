@@ -1,0 +1,556 @@
+//! Documentos, envios, versões e assinaturas. A aplicação autoriza empresa, vínculo,
+//! direito na referência, versão e situação; o banco acrescenta isolamento por empresa,
+//! imutabilidade das versões e coerência entre versão e envio verificado.
+use crate::{
+    Database,
+    auth::{AuthStoreError, AuthTransaction},
+};
+use chrono::{DateTime, Utc};
+use uuid::Uuid;
+
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct StoredUpload {
+    pub id: Uuid,
+    pub scope_id: Uuid,
+    pub document_id: Option<Uuid>,
+    pub expected_document_version: Option<i64>,
+    pub title: Option<String>,
+    pub category: Option<String>,
+    pub description: String,
+    pub original_name: String,
+    pub declared_size: i64,
+    pub status: String,
+    pub receive_lease: Option<Uuid>,
+    pub receive_attempts: i32,
+    pub received_size: Option<i64>,
+    pub sha256: Option<Vec<u8>>,
+    pub media_type: Option<String>,
+    pub rejection: Option<String>,
+    pub scanner: Option<String>,
+    pub scan_attempts: i32,
+    pub scan_lease: Option<Uuid>,
+    pub version_id: Option<Uuid>,
+    pub version_number: Option<i32>,
+    pub created_by: Uuid,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub finished_at: Option<DateTime<Utc>>,
+    /// Arrendamento de recebimento ainda vigente.
+    pub receive_live: bool,
+    /// Prazo para enviar o conteúdo já encerrado.
+    pub past_deadline: bool,
+}
+
+pub struct NewUpload<'a> {
+    pub tenant: Uuid,
+    pub id: Uuid,
+    pub scope_id: Uuid,
+    pub document_id: Option<Uuid>,
+    pub expected_document_version: Option<i64>,
+    pub title: Option<&'a str>,
+    pub category: Option<&'a str>,
+    pub description: &'a str,
+    pub original_name: &'a str,
+    pub declared_size: i64,
+    pub created_by: Uuid,
+    pub valid_seconds: i32,
+}
+
+/// Conteúdo recebido e conferido antes da decisão sobre o envio.
+#[derive(Clone, Copy, Debug)]
+pub struct ReceivedContent<'a> {
+    pub size: i64,
+    pub sha256: &'a [u8],
+    pub media_type: Option<&'a str>,
+}
+
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct StoredDocument {
+    pub id: Uuid,
+    pub scope_id: Uuid,
+    pub title: String,
+    pub category: String,
+    pub current_version_id: Uuid,
+    pub current_number: i32,
+    pub status: String,
+    pub withdrawn_reason: Option<String>,
+    pub version: i64,
+    pub created_by: Uuid,
+    pub author_email: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub current_sha256: Vec<u8>,
+    pub current_media_type: String,
+    pub current_size: i64,
+}
+
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct StoredVersion {
+    pub id: Uuid,
+    pub document_id: Uuid,
+    pub number: i32,
+    pub sha256: Vec<u8>,
+    pub size_bytes: i64,
+    pub media_type: String,
+    pub original_name: String,
+    pub description: String,
+    pub storage_key: String,
+    pub scanner: String,
+    pub created_by: Uuid,
+    pub author_email: Option<String>,
+    pub received_at: DateTime<Utc>,
+    pub accepted_at: DateTime<Utc>,
+    /// Referência e situação do documento, para autorizar leitura e download.
+    pub scope_id: Uuid,
+    pub document_status: String,
+    pub current_version_id: Uuid,
+}
+
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct StoredSignature {
+    pub id: Uuid,
+    pub document_id: Uuid,
+    pub version_id: Uuid,
+    pub version_number: i32,
+    pub version_sha256: Vec<u8>,
+    pub kind: String,
+    pub signer_name: String,
+    pub signer_role: String,
+    pub signed_at: DateTime<Utc>,
+    pub verification: String,
+    pub recorded_by: Uuid,
+    pub recorder_email: Option<String>,
+    pub recorded_at: DateTime<Utc>,
+}
+
+pub struct NewDocument<'a> {
+    pub tenant: Uuid,
+    pub id: Uuid,
+    pub scope_id: Uuid,
+    pub title: &'a str,
+    pub category: &'a str,
+    pub version_id: Uuid,
+    pub created_by: Uuid,
+}
+
+pub struct NewVersion<'a> {
+    pub tenant: Uuid,
+    pub id: Uuid,
+    pub document_id: Uuid,
+    pub number: i32,
+    pub upload_id: Uuid,
+    pub sha256: &'a [u8],
+    pub size_bytes: i64,
+    pub media_type: &'a str,
+    pub original_name: &'a str,
+    pub description: &'a str,
+    pub storage_key: &'a str,
+    pub scanner: &'a str,
+    pub created_by: Uuid,
+    pub received_at: DateTime<Utc>,
+}
+
+pub struct NewSignature<'a> {
+    pub tenant: Uuid,
+    pub id: Uuid,
+    pub document_id: Uuid,
+    pub version_id: Uuid,
+    pub version_sha256: &'a [u8],
+    pub kind: &'a str,
+    pub signer_name: &'a str,
+    pub signer_role: &'a str,
+    pub signed_at: DateTime<Utc>,
+    pub recorded_by: Uuid,
+}
+
+const UPLOAD_SELECT: &str = "SELECT u.id,u.scope_id,u.document_id,u.expected_document_version,u.title,u.category,u.description,u.original_name,u.declared_size,u.status,u.receive_lease,u.receive_attempts,u.received_size,u.sha256,u.media_type,u.rejection,u.scanner,u.scan_attempts,u.scan_lease,u.version_id,v.number AS version_number,u.created_by,u.created_at,u.expires_at,u.finished_at,(u.receive_until IS NOT NULL AND u.receive_until>clock_timestamp()) AS receive_live,(u.expires_at<=clock_timestamp()) AS past_deadline FROM canteiro.document_uploads u LEFT JOIN canteiro.document_versions v ON v.tenant_id=u.tenant_id AND v.id=u.version_id";
+const DOCUMENT_SELECT: &str = "SELECT d.id,d.scope_id,d.title,d.category,d.current_version_id,d.current_number,d.status,d.withdrawn_reason,d.version,d.created_by,a.email AS author_email,d.created_at,d.updated_at,v.sha256 AS current_sha256,v.media_type AS current_media_type,v.size_bytes AS current_size FROM canteiro.documents d JOIN canteiro.document_versions v ON v.tenant_id=d.tenant_id AND v.id=d.current_version_id LEFT JOIN canteiro_auth.users a ON a.id=d.created_by";
+const VERSION_SELECT: &str = "SELECT v.id,v.document_id,v.number,v.sha256,v.size_bytes,v.media_type,v.original_name,v.description,v.storage_key,v.scanner,v.created_by,a.email AS author_email,v.received_at,v.accepted_at,d.scope_id,d.status AS document_status,d.current_version_id FROM canteiro.document_versions v JOIN canteiro.documents d ON d.tenant_id=v.tenant_id AND d.id=v.document_id LEFT JOIN canteiro_auth.users a ON a.id=v.created_by";
+
+impl AuthTransaction {
+    pub async fn document_upload_insert(
+        &mut self,
+        upload: &NewUpload<'_>,
+    ) -> Result<(), AuthStoreError> {
+        sqlx::query("INSERT INTO canteiro.document_uploads(tenant_id,id,scope_id,document_id,expected_document_version,title,category,description,original_name,declared_size,created_by,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp()+($12::integer * interval '1 second'))")
+            .bind(upload.tenant).bind(upload.id).bind(upload.scope_id).bind(upload.document_id)
+            .bind(upload.expected_document_version).bind(upload.title).bind(upload.category)
+            .bind(upload.description).bind(upload.original_name).bind(upload.declared_size)
+            .bind(upload.created_by).bind(upload.valid_seconds.clamp(60, 86_400))
+            .execute(&mut *self.tx).await?;
+        Ok(())
+    }
+
+    pub async fn document_upload(
+        &mut self,
+        tenant: Uuid,
+        id: Uuid,
+        lock: bool,
+    ) -> Result<Option<StoredUpload>, AuthStoreError> {
+        if lock {
+            // Mesmo cuidado de `document`: trava sem junção e lê em seguida.
+            let found: Option<i32> = sqlx::query_scalar(
+                "SELECT 1 FROM canteiro.document_uploads WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
+            )
+            .bind(tenant)
+            .bind(id)
+            .fetch_optional(&mut *self.tx)
+            .await?;
+            if found.is_none() {
+                return Ok(None);
+            }
+        }
+        let query = format!("{UPLOAD_SELECT} WHERE u.tenant_id=$1 AND u.id=$2");
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(query))
+            .bind(tenant)
+            .bind(id)
+            .fetch_optional(&mut *self.tx)
+            .await?)
+    }
+
+    /// Envios recentes da própria pessoa, para acompanhar a situação.
+    pub async fn document_uploads_by(
+        &mut self,
+        tenant: Uuid,
+        author: Uuid,
+        scope: Option<Uuid>,
+        limit: i64,
+    ) -> Result<Vec<StoredUpload>, AuthStoreError> {
+        let query = format!(
+            "{UPLOAD_SELECT} WHERE u.tenant_id=$1 AND u.created_by=$2 AND ($3::uuid IS NULL OR u.scope_id=$3) ORDER BY u.created_at DESC,u.id LIMIT $4"
+        );
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(query))
+            .bind(tenant)
+            .bind(author)
+            .bind(scope)
+            .bind(limit.clamp(1, 50))
+            .fetch_all(&mut *self.tx)
+            .await?)
+    }
+
+    /// Envios em andamento da pessoa, para o limite por pessoa e empresa.
+    pub async fn document_uploads_pending(
+        &mut self,
+        tenant: Uuid,
+        author: Uuid,
+    ) -> Result<i64, AuthStoreError> {
+        Ok(sqlx::query_scalar("SELECT count(*) FROM canteiro.document_uploads WHERE tenant_id=$1 AND created_by=$2 AND status IN ('open','receiving','quarantined','conflict') AND (status<>'open' OR expires_at>clock_timestamp())")
+            .bind(tenant).bind(author).fetch_one(&mut *self.tx).await?)
+    }
+
+    /// Reserva o recebimento do conteúdo. Só um recebimento vigente por envio.
+    pub async fn document_upload_begin_receive(
+        &mut self,
+        tenant: Uuid,
+        id: Uuid,
+        lease: Uuid,
+        seconds: i32,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query("UPDATE canteiro.document_uploads SET status='receiving',receive_lease=$3,receive_until=clock_timestamp()+($4::integer * interval '1 second') WHERE tenant_id=$1 AND id=$2 AND expires_at>clock_timestamp() AND (status='open' OR (status='receiving' AND receive_until<=clock_timestamp()))")
+            .bind(tenant).bind(id).bind(lease).bind(seconds.clamp(30, 3600))
+            .execute(&mut *self.tx).await?.rows_affected() == 1)
+    }
+
+    /// Interrupção: volta a aguardar o arquivo, sem conteúdo registrado.
+    pub async fn document_upload_reopen(
+        &mut self,
+        tenant: Uuid,
+        id: Uuid,
+        lease: Uuid,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query("UPDATE canteiro.document_uploads SET status='open',receive_lease=NULL,receive_until=NULL,receive_attempts=LEAST(receive_attempts+1,20) WHERE tenant_id=$1 AND id=$2 AND status='receiving' AND receive_lease=$3")
+            .bind(tenant).bind(id).bind(lease).execute(&mut *self.tx).await?.rows_affected() == 1)
+    }
+
+    /// Recusa definitiva com motivo. O conteúdo recebido fica descrito, nunca disponível.
+    pub async fn document_upload_reject(
+        &mut self,
+        tenant: Uuid,
+        id: Uuid,
+        rejection: &str,
+        content: Option<ReceivedContent<'_>>,
+        scanner: Option<&str>,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query("UPDATE canteiro.document_uploads SET status='rejected',rejection=$3,received_size=COALESCE(received_size,$4),sha256=COALESCE(sha256,$5),media_type=COALESCE(media_type,$6),scanner=COALESCE($7,scanner),receive_lease=NULL,receive_until=NULL,scan_lease=NULL,scan_until=NULL,scan_available_at=NULL,finished_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2 AND status IN ('receiving','quarantined','conflict')")
+            .bind(tenant).bind(id).bind(rejection)
+            .bind(content.map(|c| c.size)).bind(content.map(|c| c.sha256.to_vec()))
+            .bind(content.and_then(|c| c.media_type)).bind(scanner)
+            .execute(&mut *self.tx).await?.rows_affected() == 1)
+    }
+
+    /// Conteúdo íntegro aguardando verificação de segurança; nova tentativa após o prazo.
+    pub async fn document_upload_quarantine(
+        &mut self,
+        tenant: Uuid,
+        id: Uuid,
+        content: ReceivedContent<'_>,
+        retry_seconds: i32,
+        attempts: i32,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query("UPDATE canteiro.document_uploads SET status='quarantined',received_size=$3,sha256=$4,media_type=$5,scan_available_at=clock_timestamp()+($6::integer * interval '1 second'),scan_attempts=$7,scan_lease=NULL,scan_until=NULL,receive_lease=NULL,receive_until=NULL WHERE tenant_id=$1 AND id=$2 AND status IN ('receiving','quarantined')")
+            .bind(tenant).bind(id).bind(content.size).bind(content.sha256.to_vec())
+            .bind(content.media_type).bind(retry_seconds.clamp(0, 86_400)).bind(attempts.clamp(0, 20))
+            .execute(&mut *self.tx).await?.rows_affected() == 1)
+    }
+
+    /// Verificado, mas outra versão foi registrada antes: aguarda decisão da pessoa.
+    pub async fn document_upload_conflict(
+        &mut self,
+        tenant: Uuid,
+        id: Uuid,
+        content: ReceivedContent<'_>,
+        scanner: &str,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query("UPDATE canteiro.document_uploads SET status='conflict',received_size=$3,sha256=$4,media_type=$5,scanner=$6,receive_lease=NULL,receive_until=NULL,scan_lease=NULL,scan_until=NULL,scan_available_at=NULL WHERE tenant_id=$1 AND id=$2 AND status IN ('receiving','quarantined')")
+            .bind(tenant).bind(id).bind(content.size).bind(content.sha256.to_vec())
+            .bind(content.media_type).bind(scanner)
+            .execute(&mut *self.tx).await?.rows_affected() == 1)
+    }
+
+    /// Registra o conteúdo verificado antes de criar a versão (a versão confere com ele).
+    pub async fn document_upload_content(
+        &mut self,
+        tenant: Uuid,
+        id: Uuid,
+        content: ReceivedContent<'_>,
+        scanner: &str,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query("UPDATE canteiro.document_uploads SET received_size=$3,sha256=$4,media_type=$5,scanner=$6 WHERE tenant_id=$1 AND id=$2 AND status IN ('receiving','quarantined','conflict')")
+            .bind(tenant).bind(id).bind(content.size).bind(content.sha256.to_vec())
+            .bind(content.media_type).bind(scanner)
+            .execute(&mut *self.tx).await?.rows_affected() == 1)
+    }
+
+    pub async fn document_upload_accept(
+        &mut self,
+        tenant: Uuid,
+        id: Uuid,
+        version: Uuid,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query("UPDATE canteiro.document_uploads SET status='accepted',version_id=$3,receive_lease=NULL,receive_until=NULL,scan_lease=NULL,scan_until=NULL,scan_available_at=NULL,finished_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2 AND status IN ('receiving','quarantined','conflict')")
+            .bind(tenant).bind(id).bind(version).execute(&mut *self.tx).await?.rows_affected() == 1)
+    }
+
+    /// Nova versão esperada informada pela pessoa ao resolver o conflito.
+    pub async fn document_upload_rebase(
+        &mut self,
+        tenant: Uuid,
+        id: Uuid,
+        expected: i64,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query("UPDATE canteiro.document_uploads SET expected_document_version=$3 WHERE tenant_id=$1 AND id=$2 AND status='conflict' AND document_id IS NOT NULL")
+            .bind(tenant).bind(id).bind(expected).execute(&mut *self.tx).await?.rows_affected() == 1)
+    }
+
+    pub async fn document_upload_abandon(
+        &mut self,
+        tenant: Uuid,
+        id: Uuid,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query("UPDATE canteiro.document_uploads SET status='abandoned',receive_lease=NULL,receive_until=NULL,finished_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2 AND status IN ('open','conflict')")
+            .bind(tenant).bind(id).execute(&mut *self.tx).await?.rows_affected() == 1)
+    }
+
+    pub async fn document(
+        &mut self,
+        tenant: Uuid,
+        id: Uuid,
+        lock: bool,
+    ) -> Result<Option<StoredDocument>, AuthStoreError> {
+        if lock {
+            // Trava primeiro só a linha do documento. Com junção, o PostgreSQL reavalia
+            // a linha travada contra a versão antiga da junção depois da espera e pode
+            // não devolver nada quando outra transação acabou de trocar a versão ativa.
+            // A leitura seguinte, em nova instrução, já vê o que foi confirmado.
+            let found: Option<i32> = sqlx::query_scalar(
+                "SELECT 1 FROM canteiro.documents WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
+            )
+            .bind(tenant)
+            .bind(id)
+            .fetch_optional(&mut *self.tx)
+            .await?;
+            if found.is_none() {
+                return Ok(None);
+            }
+        }
+        let query = format!("{DOCUMENT_SELECT} WHERE d.tenant_id=$1 AND d.id=$2");
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(query))
+            .bind(tenant)
+            .bind(id)
+            .fetch_optional(&mut *self.tx)
+            .await?)
+    }
+
+    pub async fn documents_in_scope(
+        &mut self,
+        tenant: Uuid,
+        scope: Uuid,
+        limit: i64,
+    ) -> Result<Vec<StoredDocument>, AuthStoreError> {
+        let query = format!(
+            "{DOCUMENT_SELECT} WHERE d.tenant_id=$1 AND d.scope_id=$2 ORDER BY d.updated_at DESC,d.id LIMIT $3"
+        );
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(query))
+            .bind(tenant)
+            .bind(scope)
+            .bind(limit.clamp(1, 500))
+            .fetch_all(&mut *self.tx)
+            .await?)
+    }
+
+    pub async fn document_insert(&mut self, doc: &NewDocument<'_>) -> Result<(), AuthStoreError> {
+        sqlx::query("INSERT INTO canteiro.documents(tenant_id,id,scope_id,title,category,current_version_id,current_number,created_by) VALUES($1,$2,$3,$4,$5,$6,1,$7)")
+            .bind(doc.tenant).bind(doc.id).bind(doc.scope_id).bind(doc.title).bind(doc.category)
+            .bind(doc.version_id).bind(doc.created_by)
+            .execute(&mut *self.tx).await?;
+        Ok(())
+    }
+
+    pub async fn document_version_insert(
+        &mut self,
+        version: &NewVersion<'_>,
+    ) -> Result<(), AuthStoreError> {
+        sqlx::query("INSERT INTO canteiro.document_versions(tenant_id,id,document_id,number,upload_id,sha256,size_bytes,media_type,original_name,description,storage_key,scanner,created_by,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)")
+            .bind(version.tenant).bind(version.id).bind(version.document_id).bind(version.number)
+            .bind(version.upload_id).bind(version.sha256.to_vec()).bind(version.size_bytes)
+            .bind(version.media_type).bind(version.original_name).bind(version.description)
+            .bind(version.storage_key).bind(version.scanner).bind(version.created_by)
+            .bind(version.received_at)
+            .execute(&mut *self.tx).await?;
+        Ok(())
+    }
+
+    /// Torna ativa a versão seguinte. A anterior permanece íntegra e consultável.
+    pub async fn document_advance(
+        &mut self,
+        tenant: Uuid,
+        id: Uuid,
+        expected_version: i64,
+        version_id: Uuid,
+        number: i32,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query("UPDATE canteiro.documents SET current_version_id=$4,current_number=$5,version=version+1,updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2 AND version=$3 AND status='active' AND version<9223372036854775807")
+            .bind(tenant).bind(id).bind(expected_version).bind(version_id).bind(number)
+            .execute(&mut *self.tx).await?.rows_affected() == 1)
+    }
+
+    pub async fn document_withdraw(
+        &mut self,
+        tenant: Uuid,
+        id: Uuid,
+        expected_version: i64,
+        reason: &str,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query("UPDATE canteiro.documents SET status='withdrawn',withdrawn_reason=$4,version=version+1,updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2 AND version=$3 AND status='active' AND version<9223372036854775807")
+            .bind(tenant).bind(id).bind(expected_version).bind(reason)
+            .execute(&mut *self.tx).await?.rows_affected() == 1)
+    }
+
+    pub async fn document_versions(
+        &mut self,
+        tenant: Uuid,
+        document: Uuid,
+    ) -> Result<Vec<StoredVersion>, AuthStoreError> {
+        let query = format!(
+            "{VERSION_SELECT} WHERE v.tenant_id=$1 AND v.document_id=$2 ORDER BY v.number DESC"
+        );
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(query))
+            .bind(tenant)
+            .bind(document)
+            .fetch_all(&mut *self.tx)
+            .await?)
+    }
+
+    pub async fn document_version(
+        &mut self,
+        tenant: Uuid,
+        id: Uuid,
+    ) -> Result<Option<StoredVersion>, AuthStoreError> {
+        let query = format!("{VERSION_SELECT} WHERE v.tenant_id=$1 AND v.id=$2");
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(query))
+            .bind(tenant)
+            .bind(id)
+            .fetch_optional(&mut *self.tx)
+            .await?)
+    }
+
+    pub async fn document_signatures(
+        &mut self,
+        tenant: Uuid,
+        document: Uuid,
+    ) -> Result<Vec<StoredSignature>, AuthStoreError> {
+        Ok(sqlx::query_as("SELECT s.id,s.document_id,s.version_id,v.number AS version_number,s.version_sha256,s.kind,s.signer_name,s.signer_role,s.signed_at,s.verification,s.recorded_by,a.email AS recorder_email,s.recorded_at FROM canteiro.document_signatures s JOIN canteiro.document_versions v ON v.tenant_id=s.tenant_id AND v.id=s.version_id LEFT JOIN canteiro_auth.users a ON a.id=s.recorded_by WHERE s.tenant_id=$1 AND s.document_id=$2 ORDER BY v.number DESC,s.recorded_at,s.id")
+            .bind(tenant).bind(document).fetch_all(&mut *self.tx).await?)
+    }
+
+    pub async fn document_signature_insert(
+        &mut self,
+        signature: &NewSignature<'_>,
+    ) -> Result<(), AuthStoreError> {
+        sqlx::query("INSERT INTO canteiro.document_signatures(tenant_id,id,document_id,version_id,version_sha256,kind,signer_name,signer_role,signed_at,recorded_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
+            .bind(signature.tenant).bind(signature.id).bind(signature.document_id)
+            .bind(signature.version_id).bind(signature.version_sha256.to_vec()).bind(signature.kind)
+            .bind(signature.signer_name).bind(signature.signer_role).bind(signature.signed_at)
+            .bind(signature.recorded_by)
+            .execute(&mut *self.tx).await?;
+        Ok(())
+    }
+}
+
+/// Acesso do processo de trabalhos à fila de verificação. Cada envio é tratado no
+/// contexto da sua empresa, sem autor pessoal.
+#[derive(Clone)]
+pub struct DocumentJobs {
+    database: Database,
+}
+
+impl DocumentJobs {
+    pub fn new(database: Database) -> Self {
+        Self { database }
+    }
+
+    /// Transação no contexto da empresa, sem ator pessoal (origem automática).
+    pub async fn begin(&self, tenant: Uuid) -> Result<AuthTransaction, AuthStoreError> {
+        let mut tx = self.database.pool.begin().await?;
+        sqlx::query("SELECT set_config('canteiro.tenant_id',$1,true), set_config('canteiro.actor_id','',true), set_config('canteiro.operation_id',$2,true)")
+            .bind(tenant.to_string()).bind(Uuid::new_v4().to_string())
+            .execute(&mut *tx).await?;
+        Ok(AuthTransaction { tx })
+    }
+
+    /// Identificadores de envios em quarentena prontos para verificação, sem conteúdo.
+    pub async fn ready(&self, limit: i32) -> Result<Vec<(Uuid, Uuid)>, AuthStoreError> {
+        Ok(
+            sqlx::query_as("SELECT tenant_id,id FROM canteiro.document_scans_ready($1)")
+                .bind(limit)
+                .fetch_all(&self.database.pool)
+                .await?,
+        )
+    }
+
+    /// Reserva o envio para um verificador, com prazo. Outro verificador não o pega.
+    pub async fn claim(
+        &self,
+        tenant: Uuid,
+        id: Uuid,
+        lease: Uuid,
+        seconds: i32,
+    ) -> Result<bool, AuthStoreError> {
+        let mut tx = self.begin(tenant).await?;
+        let claimed = sqlx::query("WITH selected AS (SELECT tenant_id,id FROM canteiro.document_uploads WHERE tenant_id=$1 AND id=$2 AND status='quarantined' AND scan_available_at<=clock_timestamp() AND (scan_until IS NULL OR scan_until<=clock_timestamp()) FOR UPDATE SKIP LOCKED) UPDATE canteiro.document_uploads u SET scan_lease=$3,scan_until=clock_timestamp()+($4::integer * interval '1 second') FROM selected WHERE u.tenant_id=selected.tenant_id AND u.id=selected.id")
+            .bind(tenant).bind(id).bind(lease).bind(seconds.clamp(10, 3600))
+            .execute(&mut *tx.tx).await?.rows_affected() == 1;
+        tx.commit().await?;
+        Ok(claimed)
+    }
+
+    /// Encerra envios sem conteúdo após o prazo. Devolve quantos foram encerrados.
+    pub async fn expire(&self, limit: i32) -> Result<i64, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT canteiro.document_uploads_expire($1)")
+                .bind(limit)
+                .fetch_one(&self.database.pool)
+                .await?,
+        )
+    }
+}

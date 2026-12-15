@@ -27,8 +27,10 @@ base64.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 reqwest = { workspace = true, features = ["rustls"] }
+http-body-util = "=0.1.5"
 
 [dev-dependencies]
+canteiro-domain = { path = "../domain", features = ["samples"] }
 brotli.workspace = true
 getrandom = "=0.4.3"
 uuid = { workspace = true, features = ["v4"] }

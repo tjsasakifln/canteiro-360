@@ -13,7 +13,12 @@ use canteiro_persistence::{
 use chrono::{DateTime, Duration, Utc};
 use uuid::Uuid;
 mod access;
+mod documents;
 mod history;
+pub use documents::{
+    DocumentWorker, DownloadFile, LINK_SECONDS, MAX_OPEN_UPLOADS, ReceiveOutcome, ReceiveStart,
+    ReceiveTicket, SCAN_ATTEMPTS, ScanSummary, Settled, SettledUpload, UPLOAD_SECONDS,
+};
 pub use history::{HISTORY_EXPORT_LIMIT, HISTORY_PAGE, HistoryError};
 
 struct Actor {

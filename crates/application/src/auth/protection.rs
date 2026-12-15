@@ -269,6 +269,25 @@ pub(crate) async fn record(
     actor: Uuid,
     draft: AuditDraft,
 ) -> Result<i64, AuthError> {
+    append(tx, tenant, Some(actor), AuditOrigin::Web, draft).await
+}
+
+/// Auditoria de processo automático (sem pessoa autora), na transação corrente.
+pub(crate) async fn record_job(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    draft: AuditDraft,
+) -> Result<i64, AuthError> {
+    append(tx, tenant, None, AuditOrigin::Job, draft).await
+}
+
+async fn append(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    actor: Option<Uuid>,
+    origin: AuditOrigin,
+    draft: AuditDraft,
+) -> Result<i64, AuthError> {
     let before = draft
         .before
         .map(|v| serde_json::to_string(&Value::Object(v)))
@@ -285,8 +304,8 @@ pub(crate) async fn record(
     Ok(tx
         .audit_append(&AuditRecord {
             tenant,
-            actor: Some(actor),
-            origin: AuditOrigin::Web,
+            actor,
+            origin,
             operation_id: None,
             occurred_at: None,
             scope_id: draft.scope_id,
@@ -303,12 +322,14 @@ pub(crate) async fn record(
 }
 
 /// Assuntos de aviso aceitos pelo consumidor. O texto é composto na entrega.
-pub(crate) const NOTICE_TOPICS: [&str; 5] = [
+pub(crate) const NOTICE_TOPICS: [&str; 7] = [
     "member_changed",
     "access_approved",
     "access_granted",
     "access_delegated",
     "access_revoked",
+    "document_accepted",
+    "document_rejected",
 ];
 
 /// Registra um aviso na saída transacional, deduplicado pelo evento de auditoria.

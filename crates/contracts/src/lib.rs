@@ -20,5 +20,6 @@ pub enum ProcessStatus {
 }
 pub mod access;
 pub mod auth;
+pub mod documents;
 pub mod history;
 pub mod organizations;

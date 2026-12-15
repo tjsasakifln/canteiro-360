@@ -77,23 +77,28 @@ impl AccessRole {
         }
         match self {
             Self::Viewer | Self::Client | Self::Support => false,
-            Self::Manager => matches!(action, A::ProposeChange),
-            Self::Budgeter => {
-                matches!(action, A::EditBudget | A::ReviewBudget | A::ProposeChange)
-            }
+            Self::Manager => matches!(action, A::ProposeChange | A::AttachDocument),
+            Self::Budgeter => matches!(
+                action,
+                A::EditBudget | A::ReviewBudget | A::ProposeChange | A::AttachDocument
+            ),
             Self::Inspector => matches!(
                 action,
-                A::RecordExecution | A::ReviewMeasurement | A::ProposeChange
+                A::RecordExecution | A::ReviewMeasurement | A::ProposeChange | A::AttachDocument
             ),
             Self::TechnicalResponsible => matches!(
                 action,
-                A::RecordExecution | A::ReviewMeasurement | A::ProposeChange | A::TechnicalAccept
+                A::RecordExecution
+                    | A::ReviewMeasurement
+                    | A::ProposeChange
+                    | A::TechnicalAccept
+                    | A::AttachDocument
             ),
             Self::Approver => matches!(
                 action,
                 A::ApproveBudget | A::ApproveChange | A::AuthorizePayment
             ),
-            Self::Finance => matches!(action, A::RecordPayment),
+            Self::Finance => matches!(action, A::RecordPayment | A::AttachDocument),
             Self::Supplier => matches!(action, A::RecordExecution | A::ProposeChange),
         }
     }
@@ -113,10 +118,11 @@ pub enum AccessAction {
     AuthorizePayment,
     RecordPayment,
     TechnicalAccept,
+    AttachDocument,
 }
 
 impl AccessAction {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::View,
         Self::EditBudget,
         Self::ReviewBudget,
@@ -128,6 +134,7 @@ impl AccessAction {
         Self::AuthorizePayment,
         Self::RecordPayment,
         Self::TechnicalAccept,
+        Self::AttachDocument,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -143,6 +150,7 @@ impl AccessAction {
             Self::AuthorizePayment => "authorize_payment",
             Self::RecordPayment => "record_payment",
             Self::TechnicalAccept => "technical_accept",
+            Self::AttachDocument => "attach_document",
         }
     }
 
@@ -159,6 +167,7 @@ impl AccessAction {
             Self::AuthorizePayment => "Autorizar pagamento",
             Self::RecordPayment => "Registrar pagamento",
             Self::TechnicalAccept => "Dar aceite técnico",
+            Self::AttachDocument => "Anexar documentos",
         }
     }
 

@@ -1,0 +1,1875 @@
+//! Documentos, anexos e versões imutáveis (ORC10, BR10, BR20).
+//!
+//! - toda leitura e mutação revalida sessão, empresa ativa, vínculo e o direito exato
+//!   na obra, contrato ou orçamento (consultar para ler, anexar documentos para enviar);
+//! - o arquivo entra em quarentena; só vira versão depois da inspeção de estrutura,
+//!   da verificação de segurança e da revalidação do direito do autor;
+//! - envio recusado ou em quarentena nunca tem versão, logo nenhum endereço o entrega;
+//! - download por endereço temporário assinado, preso à sessão, à empresa e à versão,
+//!   com direito conferido de novo e hash do arquivo conferido antes de enviar bytes.
+use super::*;
+use crate::files::{DocumentFiles, Received, Receiving, ScanOutcome, StoreError};
+use crate::jobs::backoff_seconds;
+use canteiro_contracts::documents::*;
+use canteiro_domain::{
+    access::AccessAction,
+    documents::{
+        self as rules, DocumentCategory, DocumentName, MediaFormat, Rejection, SignatureKind,
+        UploadStatus,
+    },
+};
+use canteiro_persistence::documents::{
+    DocumentJobs, NewDocument, NewSignature, NewUpload, NewVersion, ReceivedContent,
+    StoredDocument, StoredSignature, StoredUpload, StoredVersion,
+};
+use chrono::Datelike;
+use sha2::{Digest, Sha256};
+
+/// Prazo para transferir o arquivo de um envio aberto.
+pub const UPLOAD_SECONDS: i32 = 30 * 60;
+/// Reserva de uma transferência em andamento.
+pub const RECEIVE_SECONDS: i32 = 10 * 60;
+/// Validade de um endereço de download.
+pub const LINK_SECONDS: i64 = 120;
+/// Envios em andamento por pessoa e empresa.
+pub const MAX_OPEN_UPLOADS: i64 = 20;
+/// Tentativas de verificação antes de recusar por verificador indisponível.
+pub const SCAN_ATTEMPTS: i32 = 20;
+const DOCUMENT: &str = "document";
+const UPLOAD: &str = "document_upload";
+const SIGNATURE: &str = "document_signature";
+const LINK_DOMAIN: &str = "document-link-v1";
+
+fn storage_unavailable() -> AuthError {
+    AuthError::new(
+        AuthErrorKind::Unavailable,
+        "document_storage_unavailable",
+        "O armazenamento de arquivos não está disponível agora. Nada foi registrado; tente novamente mais tarde.",
+    )
+}
+fn attach_denied() -> AuthError {
+    AuthError::new(
+        AuthErrorKind::Forbidden,
+        "document_attach_denied",
+        "Seu acesso nesta obra, contrato ou orçamento não permite anexar documentos. Peça ao administrador da empresa o ato Anexar documentos.",
+    )
+}
+/// Mesma resposta para inexistente, de outra empresa ou sem direito de consulta.
+fn unavailable_document() -> AuthError {
+    AuthError::new(
+        AuthErrorKind::Forbidden,
+        "document_unavailable",
+        "Este documento ou arquivo não está disponível para seu acesso. Atualize a lista de documentos.",
+    )
+}
+fn link_expired() -> AuthError {
+    AuthError::new(
+        AuthErrorKind::Forbidden,
+        "document_link_expired",
+        "O endereço de download venceu. Volte à lista de documentos e peça o download novamente.",
+    )
+}
+fn not_waiting() -> AuthError {
+    AuthError::new(
+        AuthErrorKind::Conflict,
+        "upload_not_waiting",
+        "Este envio não aguarda mais arquivo. Confira a situação na lista de envios e, se precisar, inicie um novo envio.",
+    )
+}
+fn interrupted() -> AuthError {
+    AuthError::new(
+        AuthErrorKind::Conflict,
+        "document_interrupted",
+        "A transferência foi interrompida antes do fim. Nada foi registrado; envie o arquivo novamente pelo mesmo envio.",
+    )
+}
+fn withdrawn() -> AuthError {
+    AuthError::new(
+        AuthErrorKind::Conflict,
+        "document_withdrawn",
+        "Este documento foi retirado. Ele continua disponível para consulta, mas não recebe novas versões nem assinaturas.",
+    )
+}
+fn integrity_failed() -> AuthError {
+    AuthError::new(
+        AuthErrorKind::Unavailable,
+        "document_integrity",
+        "O arquivo armazenado não confere com o registro. O download foi bloqueado e o fato ficou no histórico; avise o administrador da empresa.",
+    )
+}
+fn rejection_error(rejection: Rejection) -> AuthError {
+    AuthError::new(
+        AuthErrorKind::InvalidInput,
+        "document_rejected",
+        rejection.message(),
+    )
+}
+
+fn text(value: &str, min: usize, max: usize, message: &'static str) -> Result<String, AuthError> {
+    let value = value.trim();
+    let count = value.chars().count();
+    if !(min..=max).contains(&count) || value.chars().any(char::is_control) {
+        return Err(invalid(message));
+    }
+    Ok(value.to_owned())
+}
+
+fn brasilia(value: DateTime<Utc>) -> String {
+    value
+        .with_timezone(&chrono_tz::America::Sao_Paulo)
+        .format("%d/%m/%Y %H:%M")
+        .to_string()
+}
+
+fn media_label(mime: &str) -> &'static str {
+    MediaFormat::from_mime(mime).map_or("Arquivo", MediaFormat::label)
+}
+
+fn category_label(value: &str) -> &'static str {
+    DocumentCategory::parse(value).map_or("Outro", DocumentCategory::label)
+}
+
+fn size_label(bytes: i64) -> String {
+    rules::format_size(u64::try_from(bytes).unwrap_or_default())
+}
+
+fn upload_url(id: Uuid) -> String {
+    format!("/api/documentos/envios/{id}/conteudo")
+}
+
+/// Envio exibido à própria pessoa, com explicação do que fazer.
+fn upload_view(upload: &StoredUpload) -> UploadView {
+    let status = UploadStatus::parse(&upload.status).unwrap_or(UploadStatus::Expired);
+    let rejection = upload.rejection.as_deref().and_then(Rejection::parse);
+    let explanation = match status {
+        UploadStatus::Open => "Aguardando o arquivo. Se a transferência foi interrompida, envie o arquivo novamente por este envio.".to_owned(),
+        UploadStatus::Receiving => "Recebendo o arquivo.".to_owned(),
+        UploadStatus::Quarantined => "Arquivo em quarentena aguardando a verificação de segurança. Ele não pode ser aberto nem baixado até ser aprovado; uma nova verificação é feita automaticamente.".to_owned(),
+        UploadStatus::Accepted => format!(
+            "Arquivo aprovado e registrado como versão {}.",
+            upload.version_number.unwrap_or(1)
+        ),
+        UploadStatus::Rejected => rejection
+            .map_or("Arquivo não aceito.", Rejection::message)
+            .to_owned(),
+        UploadStatus::Conflict => "Outra versão foi registrada depois que você começou este envio. Compare com a versão atual e escolha registrar o seu arquivo como nova versão ou descartar o envio.".to_owned(),
+        UploadStatus::Expired => "O prazo para enviar o arquivo terminou sem transferência completa. Inicie um novo envio.".to_owned(),
+        UploadStatus::Abandoned => "Envio descartado. Nada foi registrado.".to_owned(),
+    };
+    UploadView {
+        id: upload.id.to_string(),
+        title: upload
+            .title
+            .clone()
+            .unwrap_or_else(|| "Nova versão de documento".into()),
+        file_name: upload.original_name.clone(),
+        size_label: size_label(upload.declared_size),
+        status: status.as_str().into(),
+        status_label: status.label().into(),
+        explanation,
+        rejection: rejection.map(|r| r.as_str().to_owned()),
+        document_id: upload.document_id.map(|d| d.to_string()),
+        version_number: upload.version_number,
+        created_at: brasilia(upload.created_at),
+        conflict: status == UploadStatus::Conflict,
+        awaiting_file: status == UploadStatus::Open && !upload.past_deadline,
+    }
+}
+
+fn document_summary(doc: &StoredDocument) -> DocumentSummary {
+    let active = doc.status == "active";
+    DocumentSummary {
+        id: doc.id.to_string(),
+        title: doc.title.clone(),
+        category_label: category_label(&doc.category).into(),
+        active,
+        status_label: if active { "Vigente" } else { "Retirado" }.into(),
+        current_number: doc.current_number,
+        current_version_id: doc.current_version_id.to_string(),
+        media_label: media_label(&doc.current_media_type).into(),
+        size_label: size_label(doc.current_size),
+        updated_at: brasilia(doc.updated_at),
+        version: doc.version,
+    }
+}
+
+fn version_view(version: &StoredVersion) -> VersionView {
+    VersionView {
+        id: version.id.to_string(),
+        number: version.number,
+        sha256: rules::hex(&version.sha256),
+        size_label: size_label(version.size_bytes),
+        media_label: media_label(&version.media_type).into(),
+        original_name: version.original_name.clone(),
+        description: version.description.clone(),
+        author: version
+            .author_email
+            .clone()
+            .unwrap_or_else(|| "Pessoa sem acesso atual".into()),
+        received_at: brasilia(version.received_at),
+        accepted_at: brasilia(version.accepted_at),
+        active: version.id == version.current_version_id,
+        previewable: MediaFormat::from_mime(&version.media_type)
+            .is_some_and(MediaFormat::previewable),
+    }
+}
+
+fn signature_view(signature: &StoredSignature, active: Uuid) -> SignatureView {
+    SignatureView {
+        id: signature.id.to_string(),
+        version_number: signature.version_number,
+        version_id: signature.version_id.to_string(),
+        sha256: rules::hex(&signature.version_sha256),
+        kind_label: SignatureKind::parse(&signature.kind)
+            .map_or("Assinatura externa", SignatureKind::label)
+            .into(),
+        signer_name: signature.signer_name.clone(),
+        signer_role: signature.signer_role.clone(),
+        signed_at: signature
+            .signed_at
+            .with_timezone(&chrono_tz::America::Sao_Paulo)
+            .format("%d/%m/%Y")
+            .to_string(),
+        recorded_by: signature
+            .recorder_email
+            .clone()
+            .unwrap_or_else(|| "Pessoa sem acesso atual".into()),
+        recorded_at: brasilia(signature.recorded_at),
+        applies_to_active: rules::signature_applies(signature.version_id, active),
+        verification_label: "Não verificada pelo sistema: registro informado por quem anexou."
+            .into(),
+    }
+}
+
+/// Confere a empresa ativa da sessão e o vínculo atual.
+async fn checked_context(
+    tx: &mut AuthTransaction,
+    actor: &Actor,
+    context: &DocumentsContext,
+) -> Result<(StoredOrganization, StoredMember), AuthError> {
+    let tenant = id(&context.organization_id)?;
+    let selection = tx.org_selection(actor.session).await?;
+    if selection.tenant_id != Some(tenant) || selection.generation != context.context_version {
+        return Err(context_changed());
+    }
+    authorize(tx, actor, tenant).await
+}
+
+async fn require(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    actor: Uuid,
+    scope: Uuid,
+    action: AccessAction,
+) -> Result<(), AuthError> {
+    let now = tx.now().await?;
+    if access::permitted(tx, tenant, actor, scope, action, now).await? {
+        Ok(())
+    } else if action == AccessAction::View {
+        Err(unavailable_document())
+    } else if access::permitted(tx, tenant, actor, scope, AccessAction::View, now).await? {
+        Err(attach_denied())
+    } else {
+        Err(unavailable_document())
+    }
+}
+
+/// Documento da empresa visível à pessoa (direito de consulta na referência).
+async fn visible_document(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    actor: Uuid,
+    document: Uuid,
+    lock: bool,
+) -> Result<StoredDocument, AuthError> {
+    let doc = tx
+        .document(tenant, document, lock)
+        .await?
+        .ok_or_else(unavailable_document)?;
+    require(tx, tenant, actor, doc.scope_id, AccessAction::View).await?;
+    Ok(doc)
+}
+
+async fn documents_state(
+    tx: &mut AuthTransaction,
+    actor: &Actor,
+    scope: Option<Uuid>,
+    document: Option<Uuid>,
+    storage_ready: bool,
+) -> Result<DocumentsState, AuthError> {
+    let selection = tx.org_selection(actor.session).await?;
+    let mut state = DocumentsState {
+        current_user_email: actor.email.clone(),
+        organization: None,
+        context_version: selection.generation,
+        scopes: vec![],
+        selected_scope: None,
+        documents: vec![],
+        detail: None,
+        uploads: vec![],
+        categories: DocumentCategory::ALL
+            .iter()
+            .map(|c| Choice {
+                value: c.as_str().into(),
+                label: c.label().into(),
+            })
+            .collect(),
+        signature_kinds: SignatureKind::ALL
+            .iter()
+            .map(|k| Choice {
+                value: k.as_str().into(),
+                label: k.label().into(),
+            })
+            .collect(),
+        max_bytes: rules::MAX_DOCUMENT_BYTES,
+        limits_text: format!(
+            "PDF, PNG ou JPEG com até {}. O tipo é conferido pelo conteúdo, não pelo nome.",
+            rules::format_size(rules::MAX_DOCUMENT_BYTES)
+        ),
+        storage_ready,
+    };
+    let Some(tenant) = selection.tenant_id else {
+        return Ok(state);
+    };
+    tx.org_set_tenant(tenant).await?;
+    let Some(own) = tx
+        .org_member(tenant, actor.id)
+        .await?
+        .filter(|m| m.effective)
+    else {
+        return Ok(state);
+    };
+    let Some(org) = tx.org_get(tenant, false).await? else {
+        return Ok(state);
+    };
+    state.organization = Some(summary(&org, &own)?);
+    let now = tx.now().await?;
+    let scopes = access::document_scopes(tx, tenant, actor.id, now).await?;
+    let readable: Vec<Uuid> = scopes.iter().map(|s| s.0).collect();
+    state.scopes = scopes
+        .into_iter()
+        .map(|(id, label, can_attach)| ScopeOption {
+            id: id.to_string(),
+            label,
+            can_attach,
+        })
+        .collect();
+    let detail = match document {
+        Some(document) => match tx.document(tenant, document, false).await? {
+            Some(doc) if readable.contains(&doc.scope_id) => Some(doc),
+            _ => None,
+        },
+        None => None,
+    };
+    let selected = detail
+        .as_ref()
+        .map(|d| d.scope_id)
+        .or(scope.filter(|s| readable.contains(s)))
+        .or_else(|| readable.first().copied());
+    if let Some(selected) = selected {
+        state.selected_scope = Some(selected.to_string());
+        state.documents = tx
+            .documents_in_scope(tenant, selected, 200)
+            .await?
+            .iter()
+            .map(document_summary)
+            .collect();
+    }
+    if let Some(doc) = detail {
+        let versions = tx.document_versions(tenant, doc.id).await?;
+        let signatures = tx.document_signatures(tenant, doc.id).await?;
+        state.detail = Some(DocumentDetail {
+            summary: document_summary(&doc),
+            withdrawn_reason: doc.withdrawn_reason.clone(),
+            versions: versions.iter().map(version_view).collect(),
+            signatures: signatures
+                .iter()
+                .map(|s| signature_view(s, doc.current_version_id))
+                .collect(),
+        });
+    }
+    state.uploads = tx
+        .document_uploads_by(tenant, actor.id, None, 20)
+        .await?
+        .iter()
+        .filter(|u| readable.contains(&u.scope_id))
+        .map(upload_view)
+        .collect();
+    Ok(state)
+}
+
+/// Quem decidiu: a própria pessoa (tela) ou o processo automático de verificação.
+#[derive(Clone, Copy)]
+enum Decider {
+    Person(Uuid),
+    Job,
+}
+
+/// Resultado da decisão sobre um arquivo recebido.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Settled {
+    Accepted { number: i32 },
+    Rejected(Rejection),
+    Quarantined,
+    Conflict,
+}
+
+async fn audit(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    decider: Decider,
+    draft: AuditDraft,
+) -> Result<i64, AuthError> {
+    match decider {
+        Decider::Person(actor) => protection::record(tx, tenant, actor, draft).await,
+        Decider::Job => protection::record_job(tx, tenant, draft).await,
+    }
+}
+
+/// Decide o envio dentro da transação: recusa, quarentena, conflito ou nova versão.
+/// O conteúdo aprovado sai da quarentena antes do commit; o recusado é descartado
+/// pelo chamador depois do commit.
+#[allow(clippy::too_many_arguments)]
+async fn settle(
+    tx: &mut AuthTransaction,
+    files: &DocumentFiles,
+    upload: &StoredUpload,
+    tenant: Uuid,
+    received: &Received,
+    inspected: Result<MediaFormat, Rejection>,
+    scan: ScanOutcome,
+    decider: Decider,
+) -> Result<Settled, AuthError> {
+    let media = inspected.ok().map(MediaFormat::mime);
+    let content = ReceivedContent {
+        size: i64::try_from(received.size).map_err(|_| AuthError::unavailable())?,
+        sha256: &received.sha256,
+        media_type: media,
+    };
+    let mut verdict = inspected.map(|_| ());
+    let mut scanner = None;
+    if verdict.is_ok() {
+        match scan {
+            ScanOutcome::Infected => verdict = Err(Rejection::Malware),
+            ScanOutcome::Clean { scanner: name } => scanner = Some(name),
+            ScanOutcome::Unavailable => {
+                let attempts = upload.scan_attempts.saturating_add(1);
+                if attempts >= SCAN_ATTEMPTS {
+                    verdict = Err(Rejection::ScanUnavailable);
+                } else {
+                    if !tx
+                        .document_upload_quarantine(
+                            tenant,
+                            upload.id,
+                            content,
+                            backoff_seconds(attempts),
+                            attempts,
+                        )
+                        .await?
+                    {
+                        return Err(not_waiting());
+                    }
+                    audit(
+                        tx,
+                        tenant,
+                        decider,
+                        AuditDraft::new("document_quarantined", UPLOAD, Some(upload.id))
+                            .scope(Some(upload.scope_id))
+                            .after("arquivo", upload.original_name.clone())
+                            .after("hash", rules::hex(&received.sha256))
+                            .after("tentativas", attempts),
+                    )
+                    .await?;
+                    return Ok(Settled::Quarantined);
+                }
+            }
+        }
+    }
+    // Direito do autor conferido de novo no momento da decisão.
+    if verdict.is_ok() {
+        let now = tx.now().await?;
+        if !access::permitted(
+            tx,
+            tenant,
+            upload.created_by,
+            upload.scope_id,
+            AccessAction::AttachDocument,
+            now,
+        )
+        .await?
+        {
+            verdict = Err(Rejection::AccessRevoked);
+        }
+    }
+    let target = match upload.document_id {
+        Some(document) if verdict.is_ok() => Some(
+            tx.document(tenant, document, true)
+                .await?
+                .ok_or_else(AuthError::unavailable)?,
+        ),
+        _ => None,
+    };
+    if let (Ok(()), Some(doc)) = (verdict, target.as_ref()) {
+        let expected = upload.expected_document_version.unwrap_or_default();
+        match rules::ensure_replacement(
+            expected,
+            doc.version,
+            &doc.current_sha256,
+            &received.sha256,
+        ) {
+            Err(rules::ReplacementError::Identical) => verdict = Err(Rejection::Identical),
+            Err(rules::ReplacementError::Stale) => {
+                if !tx
+                    .document_upload_conflict(
+                        tenant,
+                        upload.id,
+                        content,
+                        scanner.unwrap_or("structural-1"),
+                    )
+                    .await?
+                {
+                    return Err(not_waiting());
+                }
+                audit(
+                    tx,
+                    tenant,
+                    decider,
+                    AuditDraft::new("document_upload_conflict", UPLOAD, Some(upload.id))
+                        .scope(Some(upload.scope_id))
+                        .after("documento", doc.title.clone())
+                        .after("versao_esperada", expected)
+                        .after("versao_atual", doc.version),
+                )
+                .await?;
+                return Ok(Settled::Conflict);
+            }
+            Ok(()) if doc.status != "active" => {
+                // Retirado depois do início do envio: a pessoa só pode descartar.
+                tx.document_upload_conflict(
+                    tenant,
+                    upload.id,
+                    content,
+                    scanner.unwrap_or("structural-1"),
+                )
+                .await?;
+                return Ok(Settled::Conflict);
+            }
+            Ok(()) => {}
+        }
+    }
+    if let Err(rejection) = verdict {
+        if !tx
+            .document_upload_reject(
+                tenant,
+                upload.id,
+                rejection.as_str(),
+                Some(content),
+                scanner,
+            )
+            .await?
+        {
+            return Err(not_waiting());
+        }
+        let sequence = audit(
+            tx,
+            tenant,
+            decider,
+            AuditDraft::new("document_upload_rejected", UPLOAD, Some(upload.id))
+                .scope(Some(upload.scope_id))
+                .after("arquivo", upload.original_name.clone())
+                .after("hash", rules::hex(&received.sha256))
+                .after("motivo", rejection.message()),
+        )
+        .await?;
+        if matches!(decider, Decider::Job) {
+            protection::notify(tx, tenant, upload.created_by, "document_rejected", sequence)
+                .await?;
+        }
+        return Ok(Settled::Rejected(rejection));
+    }
+    let scanner = scanner.ok_or_else(AuthError::unavailable)?;
+    let media = media.ok_or_else(AuthError::unavailable)?;
+    if !tx
+        .document_upload_content(tenant, upload.id, content, scanner)
+        .await?
+    {
+        return Err(not_waiting());
+    }
+    let key = files
+        .store
+        .promote(tenant, upload.id, &received.sha256)
+        .await
+        .map_err(|_| storage_unavailable())?;
+    let version_id = Uuid::new_v4();
+    let (document_id, number, previous, title) = match target {
+        Some(doc) => {
+            let number = doc.current_number + 1;
+            (doc.id, number, Some(doc.version), doc.title)
+        }
+        None => {
+            let document_id = Uuid::new_v4();
+            let title = upload.title.clone().ok_or_else(AuthError::unavailable)?;
+            tx.document_insert(&NewDocument {
+                tenant,
+                id: document_id,
+                scope_id: upload.scope_id,
+                title: &title,
+                category: upload.category.as_deref().unwrap_or("outro"),
+                version_id,
+                created_by: upload.created_by,
+            })
+            .await?;
+            (document_id, 1, None, title)
+        }
+    };
+    tx.document_version_insert(&NewVersion {
+        tenant,
+        id: version_id,
+        document_id,
+        number,
+        upload_id: upload.id,
+        sha256: &received.sha256,
+        size_bytes: content.size,
+        media_type: media,
+        original_name: &upload.original_name,
+        description: &upload.description,
+        storage_key: &key,
+        scanner,
+        created_by: upload.created_by,
+        received_at: upload.created_at,
+    })
+    .await?;
+    if let Some(previous) = previous
+        && !tx
+            .document_advance(tenant, document_id, previous, version_id, number)
+            .await?
+    {
+        return Err(stale());
+    }
+    if !tx
+        .document_upload_accept(tenant, upload.id, version_id)
+        .await?
+    {
+        return Err(not_waiting());
+    }
+    let sequence = audit(
+        tx,
+        tenant,
+        decider,
+        AuditDraft::new("document_version_accepted", DOCUMENT, Some(document_id))
+            .versions(previous, previous.map_or(1, |v| v + 1))
+            .scope(Some(upload.scope_id))
+            .after("titulo", title)
+            .after("numero_versao", number)
+            .after("arquivo", upload.original_name.clone())
+            .after("hash", rules::hex(&received.sha256))
+            .after("verificador", scanner),
+    )
+    .await?;
+    if matches!(decider, Decider::Job) {
+        protection::notify(tx, tenant, upload.created_by, "document_accepted", sequence).await?;
+    }
+    Ok(Settled::Accepted { number })
+}
+
+fn inspect_blocking(
+    name: String,
+    bytes: Vec<u8>,
+    scanner: crate::files::Scanner,
+) -> (Result<MediaFormat, Rejection>, ScanOutcome) {
+    let inspected = DocumentName::parse(&name)
+        .map_err(|_| Rejection::UnsupportedFormat)
+        .and_then(|n| rules::inspect(&n, &bytes))
+        .map(|i| i.format);
+    // Arquivo estruturalmente recusado não precisa ser verificado.
+    let scan = if inspected.is_ok() {
+        scanner.scan(&bytes)
+    } else {
+        ScanOutcome::Unavailable
+    };
+    (inspected, scan)
+}
+
+/// Transferência em andamento de um envio reservado para a própria pessoa.
+pub struct ReceiveTicket {
+    tenant: Uuid,
+    actor: Uuid,
+    upload: Uuid,
+    lease: Uuid,
+    declared: u64,
+    receiving: Receiving,
+}
+impl ReceiveTicket {
+    pub async fn write(&mut self, chunk: &[u8]) -> Result<(), StoreError> {
+        self.receiving.write(chunk).await
+    }
+}
+
+/// Envio que já não aguarda arquivo: uma repetição com o mesmo conteúdo recebe a
+/// situação atual; conteúdo diferente é recusado.
+pub struct SettledUpload {
+    pub sha256: Option<[u8; 32]>,
+    pub receipt: UploadReceipt,
+    digest: Sha256,
+    size: u64,
+}
+impl SettledUpload {
+    pub fn write(&mut self, chunk: &[u8]) {
+        self.size = self.size.saturating_add(chunk.len() as u64);
+        if self.size <= rules::MAX_DOCUMENT_BYTES {
+            self.digest.update(chunk);
+        }
+    }
+    /// Mesmo conteúdo já recebido por este envio.
+    pub fn same_content(self) -> Result<UploadReceipt, AuthError> {
+        let digest: [u8; 32] = self.digest.finalize().into();
+        match self.sha256 {
+            Some(stored) if stored == digest => Ok(self.receipt),
+            _ => Err(not_waiting()),
+        }
+    }
+}
+
+pub enum ReceiveStart {
+    Fresh(Box<ReceiveTicket>),
+    Settled(Box<SettledUpload>),
+}
+
+/// HTTP da transferência: resultado e situação do envio.
+pub struct ReceiveOutcome {
+    pub settled: Settled,
+    pub receipt: UploadReceipt,
+}
+
+/// Arquivo pronto para entrega, com tipo definido pelo servidor.
+pub struct DownloadFile {
+    pub bytes: Vec<u8>,
+    pub media_type: &'static str,
+    pub file_name: String,
+    pub inline: bool,
+}
+
+fn link_token(
+    key: &[u8],
+    version: Uuid,
+    tenant: Uuid,
+    session: Uuid,
+    preview: bool,
+    expires: i64,
+) -> String {
+    let mode = if preview { "p" } else { "d" };
+    let mac = crypto::mac(
+        key,
+        LINK_DOMAIN,
+        &format!("{version}|{tenant}|{session}|{mode}|{expires}"),
+    );
+    format!("{version}.{mode}.{expires}.{mac}")
+}
+
+impl AuthService {
+    pub async fn documents_context(
+        &self,
+        token: &str,
+        scope: Option<&str>,
+        document: Option<&str>,
+        files: Option<&DocumentFiles>,
+    ) -> Result<DocumentsResponse, AuthError> {
+        self.limit("documents-context", token, 120, 60).await?;
+        let scope = scope.map(id).transpose()?;
+        let document = document.map(id).transpose()?;
+        let (mut tx, actor) = self.organization_transaction(token).await?;
+        let state = documents_state(&mut tx, &actor, scope, document, files.is_some()).await?;
+        tx.commit().await?;
+        Ok(DocumentsResponse {
+            state,
+            csrf: self.csrf(token),
+            message: String::new(),
+            replayed: false,
+            upload: None,
+            link: None,
+        })
+    }
+
+    pub async fn documents_execute(
+        &self,
+        token: &str,
+        command: DocumentCommand,
+        operation_key: Option<Uuid>,
+        files: Option<&DocumentFiles>,
+    ) -> Result<DocumentsResponse, AuthError> {
+        self.limit("documents-command", token, 120, 60).await?;
+        let (mut tx, actor) = self.organization_transaction(token).await?;
+        let (org, _) = checked_context(&mut tx, &actor, command.context()).await?;
+        let tenant = org.tenant_id;
+        let mut replayed = false;
+        let mut ticket = None;
+        let mut link = None;
+        let mut discard = None;
+        let view_scope: Option<Uuid>;
+        let mut view_document = None;
+        let message: String = match &command {
+            DocumentCommand::StartUpload {
+                scope_id,
+                document_id,
+                expected_version,
+                title,
+                category,
+                description,
+                file_name,
+                size,
+                ..
+            } => {
+                files.ok_or_else(storage_unavailable)?;
+                let scope = id(scope_id)?;
+                require(
+                    &mut tx,
+                    tenant,
+                    actor.id,
+                    scope,
+                    AccessAction::AttachDocument,
+                )
+                .await?;
+                view_scope = Some(scope);
+                let name = DocumentName::parse(file_name).map_err(|_| {
+                    invalid("Informe o nome do arquivo com até 180 caracteres, sem caracteres de controle.")
+                })?;
+                if !name
+                    .extension()
+                    .is_some_and(|e| MediaFormat::ALL.iter().any(|f| f.extensions().contains(&e)))
+                {
+                    return Err(rejection_error(Rejection::UnsupportedFormat));
+                }
+                rules::ensure_declared_size(*size).map_err(rejection_error)?;
+                let description = text(
+                    description,
+                    2,
+                    500,
+                    "Descreva o arquivo com 2 a 500 caracteres, sem quebras de linha. A descrição fica registrada na versão.",
+                )?;
+                let target = match document_id {
+                    Some(document) => {
+                        let doc = visible_document(&mut tx, tenant, actor.id, id(document)?, false)
+                            .await?;
+                        if doc.scope_id != scope {
+                            return Err(unavailable_document());
+                        }
+                        view_document = Some(doc.id);
+                        Some(doc)
+                    }
+                    None => None,
+                };
+                let (title, category) = match &target {
+                    Some(_) => (None, None),
+                    None => (
+                        Some(text(
+                            title.as_deref().unwrap_or_default(),
+                            2,
+                            160,
+                            "Informe o título do documento com 2 a 160 caracteres, sem quebras de linha.",
+                        )?),
+                        Some(
+                            category
+                                .as_deref()
+                                .and_then(DocumentCategory::parse)
+                                .ok_or_else(|| invalid("Selecione a categoria do documento."))?,
+                        ),
+                    ),
+                };
+                let hash =
+                    protection::request_hash("documents.start_upload", tenant, actor.id, &command)?;
+                let operation = protection::begin_operation(
+                    &mut tx,
+                    tenant,
+                    "documents.start_upload",
+                    operation_key,
+                    actor.id,
+                    &hash,
+                )
+                .await?;
+                if let protection::Operation::Replay(result) = &operation {
+                    replayed = true;
+                    if let Some(upload) = result.subject.as_deref().map(id).transpose()?
+                        && let Some(stored) = tx.document_upload(tenant, upload, false).await?
+                        && stored.status == "open"
+                        && !stored.past_deadline
+                    {
+                        ticket = Some(UploadTicket {
+                            upload_id: upload.to_string(),
+                            url: upload_url(upload),
+                            size: *size,
+                        });
+                    }
+                    result.replay_text()
+                } else {
+                    if let Some(doc) = &target {
+                        if doc.status != "active" {
+                            return Err(withdrawn());
+                        }
+                        if Some(doc.version) != *expected_version {
+                            return Err(stale());
+                        }
+                    }
+                    if tx.document_uploads_pending(tenant, actor.id).await? >= MAX_OPEN_UPLOADS {
+                        return Err(AuthError::new(
+                            AuthErrorKind::Conflict,
+                            "too_many_uploads",
+                            "Você tem 20 envios em andamento nesta empresa. Conclua, descarte ou aguarde a verificação dos atuais antes de iniciar outro.",
+                        ));
+                    }
+                    let upload = Uuid::new_v4();
+                    tx.document_upload_insert(&NewUpload {
+                        tenant,
+                        id: upload,
+                        scope_id: scope,
+                        document_id: target.as_ref().map(|d| d.id),
+                        expected_document_version: target.as_ref().map(|d| d.version),
+                        title: title.as_deref(),
+                        category: category.map(DocumentCategory::as_str),
+                        description: &description,
+                        original_name: name.as_str(),
+                        declared_size: i64::try_from(*size)
+                            .map_err(|_| AuthError::unavailable())?,
+                        created_by: actor.id,
+                        valid_seconds: UPLOAD_SECONDS,
+                    })
+                    .await?;
+                    protection::record(
+                        &mut tx,
+                        tenant,
+                        actor.id,
+                        AuditDraft::new("document_upload_started", UPLOAD, Some(upload))
+                            .scope(Some(scope))
+                            .after("arquivo", name.as_str())
+                            .after(
+                                "tamanho",
+                                size_label(i64::try_from(*size).unwrap_or_default()),
+                            )
+                            .after(
+                                "titulo",
+                                title
+                                    .clone()
+                                    .or_else(|| target.as_ref().map(|d| d.title.clone()))
+                                    .unwrap_or_default(),
+                            ),
+                    )
+                    .await?;
+                    let message = "Envio aberto. O arquivo fica em quarentena até a inspeção e a verificação de segurança; só depois pode ser aberto.".to_owned();
+                    protection::finish_operation(
+                        &mut tx,
+                        tenant,
+                        &operation,
+                        &protection::OperationResult {
+                            message: message.clone(),
+                            subject: Some(upload.to_string()),
+                            replay_message: None,
+                            scope_id: Some(scope),
+                        },
+                        Some(scope),
+                        Some(UPLOAD),
+                        Some(upload),
+                    )
+                    .await?;
+                    ticket = Some(UploadTicket {
+                        upload_id: upload.to_string(),
+                        url: upload_url(upload),
+                        size: *size,
+                    });
+                    message
+                }
+            }
+            DocumentCommand::ResolveConflict {
+                upload_id,
+                decision,
+                expected_version,
+                ..
+            } => {
+                let upload_id = id(upload_id)?;
+                let upload = tx
+                    .document_upload(tenant, upload_id, true)
+                    .await?
+                    .filter(|u| u.created_by == actor.id)
+                    .ok_or_else(unavailable_document)?;
+                require(
+                    &mut tx,
+                    tenant,
+                    actor.id,
+                    upload.scope_id,
+                    AccessAction::AttachDocument,
+                )
+                .await?;
+                view_scope = Some(upload.scope_id);
+                view_document = upload.document_id;
+                let hash = protection::request_hash(
+                    "documents.resolve_conflict",
+                    tenant,
+                    actor.id,
+                    &command,
+                )?;
+                let operation = protection::begin_operation(
+                    &mut tx,
+                    tenant,
+                    "documents.resolve_conflict",
+                    operation_key,
+                    actor.id,
+                    &hash,
+                )
+                .await?;
+                if let protection::Operation::Replay(result) = &operation {
+                    replayed = true;
+                    result.replay_text()
+                } else {
+                    if upload.status != "conflict" {
+                        return Err(not_waiting());
+                    }
+                    let message = match decision {
+                        ConflictDecision::Abandon => {
+                            tx.document_upload_abandon(tenant, upload.id).await?;
+                            protection::record(
+                                &mut tx,
+                                tenant,
+                                actor.id,
+                                AuditDraft::new(
+                                    "document_upload_abandoned",
+                                    UPLOAD,
+                                    Some(upload.id),
+                                )
+                                .scope(Some(upload.scope_id))
+                                .after("arquivo", upload.original_name.clone()),
+                            )
+                            .await?;
+                            discard = Some(upload.id);
+                            "Envio descartado. A versão atual do documento foi mantida.".to_owned()
+                        }
+                        ConflictDecision::Register => {
+                            let files = files.ok_or_else(storage_unavailable)?;
+                            let document = upload.document_id.ok_or_else(not_waiting)?;
+                            let doc = tx
+                                .document(tenant, document, true)
+                                .await?
+                                .ok_or_else(unavailable_document)?;
+                            if doc.status != "active" {
+                                return Err(withdrawn());
+                            }
+                            if doc.version != *expected_version {
+                                return Err(stale());
+                            }
+                            let sha: [u8; 32] = upload
+                                .sha256
+                                .clone()
+                                .and_then(|s| s.try_into().ok())
+                                .ok_or_else(AuthError::unavailable)?;
+                            files
+                                .store
+                                .quarantined(tenant, upload.id, &sha)
+                                .await
+                                .map_err(|_| storage_unavailable())?;
+                            if !tx
+                                .document_upload_rebase(tenant, upload.id, doc.version)
+                                .await?
+                            {
+                                return Err(not_waiting());
+                            }
+                            let rebased = tx
+                                .document_upload(tenant, upload.id, true)
+                                .await?
+                                .ok_or_else(AuthError::unavailable)?;
+                            let received = Received {
+                                size: u64::try_from(rebased.received_size.unwrap_or_default())
+                                    .unwrap_or_default(),
+                                sha256: sha,
+                            };
+                            let media = rebased
+                                .media_type
+                                .as_deref()
+                                .and_then(MediaFormat::from_mime)
+                                .ok_or_else(AuthError::unavailable)?;
+                            let scanner = match rebased.scanner.as_deref() {
+                                Some("structural-1") => "structural-1",
+                                _ => return Err(AuthError::unavailable()),
+                            };
+                            match settle(
+                                &mut tx,
+                                files,
+                                &rebased,
+                                tenant,
+                                &received,
+                                Ok(media),
+                                ScanOutcome::Clean { scanner },
+                                Decider::Person(actor.id),
+                            )
+                            .await?
+                            {
+                                Settled::Accepted { number } => format!(
+                                    "Arquivo registrado como versão {number}. As versões anteriores continuam vinculadas ao documento."
+                                ),
+                                Settled::Rejected(rejection) => {
+                                    discard = Some(upload.id);
+                                    rejection.message().to_owned()
+                                }
+                                Settled::Conflict | Settled::Quarantined => {
+                                    return Err(stale());
+                                }
+                            }
+                        }
+                    };
+                    protection::finish_operation(
+                        &mut tx,
+                        tenant,
+                        &operation,
+                        &protection::OperationResult {
+                            message: message.clone(),
+                            subject: Some(upload.id.to_string()),
+                            replay_message: None,
+                            scope_id: Some(upload.scope_id),
+                        },
+                        Some(upload.scope_id),
+                        Some(UPLOAD),
+                        Some(upload.id),
+                    )
+                    .await?;
+                    message
+                }
+            }
+            DocumentCommand::RegisterSignature {
+                document_id,
+                version_id,
+                sha256,
+                kind,
+                signer_name,
+                signer_role,
+                signed_on,
+                ..
+            } => {
+                let doc =
+                    visible_document(&mut tx, tenant, actor.id, id(document_id)?, true).await?;
+                require(
+                    &mut tx,
+                    tenant,
+                    actor.id,
+                    doc.scope_id,
+                    AccessAction::AttachDocument,
+                )
+                .await?;
+                view_scope = Some(doc.scope_id);
+                view_document = Some(doc.id);
+                let version = tx
+                    .document_version(tenant, id(version_id)?)
+                    .await?
+                    .filter(|v| v.document_id == doc.id)
+                    .ok_or_else(unavailable_document)?;
+                let informed = rules::parse_sha256(sha256).ok_or_else(|| {
+                    invalid("Informe o hash SHA-256 da versão assinada, com 64 caracteres hexadecimais.")
+                })?;
+                if informed.as_slice() != version.sha256.as_slice() {
+                    return Err(invalid(
+                        "O hash informado não corresponde a esta versão. Confira se a assinatura se refere exatamente a este arquivo.",
+                    ));
+                }
+                let kind = SignatureKind::parse(kind)
+                    .ok_or_else(|| invalid("Selecione o tipo de assinatura."))?;
+                let signer_name = text(
+                    signer_name,
+                    2,
+                    160,
+                    "Informe o nome de quem assinou, com 2 a 160 caracteres.",
+                )?;
+                let signer_role = text(
+                    signer_role,
+                    2,
+                    120,
+                    "Informe a função de quem assinou, com 2 a 120 caracteres.",
+                )?;
+                let date = chrono::NaiveDate::parse_from_str(signed_on.trim(), "%Y-%m-%d")
+                    .map_err(|_| invalid("Informe a data da assinatura."))?;
+                let signed_at = date
+                    .and_hms_opt(12, 0, 0)
+                    .and_then(|d| d.and_local_timezone(chrono_tz::America::Sao_Paulo).single())
+                    .map(|d| d.with_timezone(&Utc))
+                    .ok_or_else(|| invalid("Informe a data da assinatura."))?;
+                let now = tx.now().await?;
+                let today = now
+                    .with_timezone(&chrono_tz::America::Sao_Paulo)
+                    .date_naive();
+                if date > today || date.year() < 1990 {
+                    return Err(invalid(
+                        "A data da assinatura não pode ser futura. Confira a data no documento assinado.",
+                    ));
+                }
+                let signed_at = signed_at.min(now);
+                let hash = protection::request_hash(
+                    "documents.register_signature",
+                    tenant,
+                    actor.id,
+                    &command,
+                )?;
+                let operation = protection::begin_operation(
+                    &mut tx,
+                    tenant,
+                    "documents.register_signature",
+                    operation_key,
+                    actor.id,
+                    &hash,
+                )
+                .await?;
+                if let protection::Operation::Replay(result) = &operation {
+                    replayed = true;
+                    result.replay_text()
+                } else {
+                    if doc.status != "active" {
+                        return Err(withdrawn());
+                    }
+                    let signature = Uuid::new_v4();
+                    tx.document_signature_insert(&NewSignature {
+                        tenant,
+                        id: signature,
+                        document_id: doc.id,
+                        version_id: version.id,
+                        version_sha256: &version.sha256,
+                        kind: kind.as_str(),
+                        signer_name: &signer_name,
+                        signer_role: &signer_role,
+                        signed_at,
+                        recorded_by: actor.id,
+                    })
+                    .await?;
+                    protection::record(
+                        &mut tx,
+                        tenant,
+                        actor.id,
+                        AuditDraft::new("document_signature_recorded", SIGNATURE, Some(signature))
+                            .scope(Some(doc.scope_id))
+                            .after("documento", doc.title.clone())
+                            .after("numero_versao", version.number)
+                            .after("hash", rules::hex(&version.sha256))
+                            .after("assinante", signer_name.clone())
+                            .after("tipo_assinatura", kind.label()),
+                    )
+                    .await?;
+                    let message = format!(
+                        "Assinatura registrada para a versão {}. Ela vale somente para esse arquivo e não é aprovação interna.",
+                        version.number
+                    );
+                    protection::finish_operation(
+                        &mut tx,
+                        tenant,
+                        &operation,
+                        &protection::OperationResult {
+                            message: message.clone(),
+                            subject: Some(signature.to_string()),
+                            replay_message: None,
+                            scope_id: Some(doc.scope_id),
+                        },
+                        Some(doc.scope_id),
+                        Some(SIGNATURE),
+                        Some(signature),
+                    )
+                    .await?;
+                    message
+                }
+            }
+            DocumentCommand::Withdraw {
+                document_id,
+                expected_version,
+                reason,
+                ..
+            } => {
+                let doc =
+                    visible_document(&mut tx, tenant, actor.id, id(document_id)?, true).await?;
+                require(
+                    &mut tx,
+                    tenant,
+                    actor.id,
+                    doc.scope_id,
+                    AccessAction::AttachDocument,
+                )
+                .await?;
+                view_scope = Some(doc.scope_id);
+                view_document = Some(doc.id);
+                let reason = text(
+                    reason,
+                    3,
+                    500,
+                    "Informe o motivo da retirada, com 3 a 500 caracteres. Ele fica registrado no histórico.",
+                )?;
+                let hash =
+                    protection::request_hash("documents.withdraw", tenant, actor.id, &command)?;
+                let operation = protection::begin_operation(
+                    &mut tx,
+                    tenant,
+                    "documents.withdraw",
+                    operation_key,
+                    actor.id,
+                    &hash,
+                )
+                .await?;
+                if let protection::Operation::Replay(result) = &operation {
+                    replayed = true;
+                    result.replay_text()
+                } else {
+                    if doc.status != "active" {
+                        return Err(withdrawn());
+                    }
+                    if doc.version != *expected_version
+                        || !tx
+                            .document_withdraw(tenant, doc.id, doc.version, &reason)
+                            .await?
+                    {
+                        return Err(stale());
+                    }
+                    protection::record(
+                        &mut tx,
+                        tenant,
+                        actor.id,
+                        AuditDraft::new("document_withdrawn", DOCUMENT, Some(doc.id))
+                            .versions(Some(doc.version), doc.version + 1)
+                            .scope(Some(doc.scope_id))
+                            .reason(&reason)
+                            .before("situacao", "Vigente")
+                            .after("situacao", "Retirado"),
+                    )
+                    .await?;
+                    let message = "Documento retirado. As versões e assinaturas continuam guardadas e disponíveis para consulta; ele não recebe novas versões.".to_owned();
+                    protection::finish_operation(
+                        &mut tx,
+                        tenant,
+                        &operation,
+                        &protection::OperationResult {
+                            message: message.clone(),
+                            subject: Some(doc.id.to_string()),
+                            replay_message: None,
+                            scope_id: Some(doc.scope_id),
+                        },
+                        Some(doc.scope_id),
+                        Some(DOCUMENT),
+                        Some(doc.id),
+                    )
+                    .await?;
+                    message
+                }
+            }
+            DocumentCommand::IssueLink {
+                version_id,
+                preview,
+                ..
+            } => {
+                files.ok_or_else(storage_unavailable)?;
+                let version = tx
+                    .document_version(tenant, id(version_id)?)
+                    .await?
+                    .ok_or_else(unavailable_document)?;
+                require(
+                    &mut tx,
+                    tenant,
+                    actor.id,
+                    version.scope_id,
+                    AccessAction::View,
+                )
+                .await?;
+                view_scope = Some(version.scope_id);
+                view_document = Some(version.document_id);
+                if *preview
+                    && !MediaFormat::from_mime(&version.media_type)
+                        .is_some_and(MediaFormat::previewable)
+                {
+                    return Err(invalid(
+                        "Somente imagens têm prévia. Baixe o arquivo para abrir em um programa próprio.",
+                    ));
+                }
+                let now = tx.now().await?;
+                let expires = now.timestamp() + LINK_SECONDS;
+                let token = link_token(
+                    self.key.as_ref().as_ref(),
+                    version.id,
+                    tenant,
+                    actor.session,
+                    *preview,
+                    expires,
+                );
+                link = Some(DownloadLink {
+                    url: format!("/api/documentos/arquivo/{token}"),
+                    expires_at: brasilia(now + Duration::seconds(LINK_SECONDS)),
+                    preview: *preview,
+                });
+                String::new()
+            }
+        };
+        let state =
+            documents_state(&mut tx, &actor, view_scope, view_document, files.is_some()).await?;
+        tx.commit().await?;
+        if let (Some(upload), Some(files)) = (discard, files) {
+            files.store.discard(tenant, upload).await;
+        }
+        Ok(DocumentsResponse {
+            state,
+            csrf: self.csrf(token),
+            message,
+            replayed,
+            upload: ticket,
+            link,
+        })
+    }
+
+    /// Reserva o envio para receber o arquivo. Só o autor, com o direito atual de
+    /// anexar na referência, na empresa ativa da sessão.
+    pub async fn document_receive_begin(
+        &self,
+        token: &str,
+        upload: &str,
+        length: Option<u64>,
+        files: Option<&DocumentFiles>,
+    ) -> Result<ReceiveStart, AuthError> {
+        self.limit("documents-upload", token, 60, 60).await?;
+        let files = files.ok_or_else(storage_unavailable)?;
+        let upload_id = id(upload)?;
+        let (mut tx, actor) = self.organization_transaction(token).await?;
+        let selection = tx.org_selection(actor.session).await?;
+        let tenant = selection.tenant_id.ok_or_else(unavailable_document)?;
+        authorize(&mut tx, &actor, tenant).await?;
+        let upload = tx
+            .document_upload(tenant, upload_id, true)
+            .await?
+            .filter(|u| u.created_by == actor.id)
+            .ok_or_else(unavailable_document)?;
+        require(
+            &mut tx,
+            tenant,
+            actor.id,
+            upload.scope_id,
+            AccessAction::AttachDocument,
+        )
+        .await?;
+        let declared = u64::try_from(upload.declared_size).map_err(|_| AuthError::unavailable())?;
+        let waiting =
+            upload.status == "open" || (upload.status == "receiving" && !upload.receive_live);
+        if !waiting || upload.past_deadline {
+            tx.commit().await?;
+            return Ok(ReceiveStart::Settled(Box::new(SettledUpload {
+                sha256: upload.sha256.clone().and_then(|s| s.try_into().ok()),
+                receipt: UploadReceipt {
+                    message: upload_view(&upload).explanation,
+                    upload: upload_view(&upload),
+                },
+                digest: Sha256::new(),
+                size: 0,
+            })));
+        }
+        if length != Some(declared) {
+            return Err(invalid(
+                "O tamanho do arquivo enviado é diferente do informado ao abrir o envio. Selecione o arquivo de novo e inicie outro envio.",
+            ));
+        }
+        let lease = Uuid::new_v4();
+        if !tx
+            .document_upload_begin_receive(tenant, upload.id, lease, RECEIVE_SECONDS)
+            .await?
+        {
+            return Err(not_waiting());
+        }
+        tx.commit().await?;
+        let receiving = match files.store.receive(tenant, upload.id, declared).await {
+            Ok(r) => r,
+            Err(_) => {
+                self.release_receive(tenant, actor.id, upload.id, lease)
+                    .await;
+                return Err(storage_unavailable());
+            }
+        };
+        Ok(ReceiveStart::Fresh(Box::new(ReceiveTicket {
+            tenant,
+            actor: actor.id,
+            upload: upload.id,
+            lease,
+            declared,
+            receiving,
+        })))
+    }
+
+    async fn release_receive(&self, tenant: Uuid, actor: Uuid, upload: Uuid, lease: Uuid) {
+        let release = async {
+            let mut tx = self.store.begin().await?;
+            tx.org_set_actor(actor).await?;
+            tx.org_set_tenant(tenant).await?;
+            tx.document_upload_reopen(tenant, upload, lease).await?;
+            tx.commit().await
+        };
+        let _ = release.await;
+    }
+
+    /// Transferência interrompida: nada fica guardado e o envio volta a aguardar.
+    pub async fn document_receive_abort(&self, ticket: ReceiveTicket) -> AuthError {
+        let ReceiveTicket {
+            tenant,
+            actor,
+            upload,
+            lease,
+            receiving,
+            ..
+        } = ticket;
+        drop(receiving);
+        self.release_receive(tenant, actor, upload, lease).await;
+        interrupted()
+    }
+
+    /// Arquivo completo: inspeção, verificação e decisão na mesma transação.
+    pub async fn document_receive_finish(
+        &self,
+        ticket: ReceiveTicket,
+        files: &DocumentFiles,
+    ) -> Result<ReceiveOutcome, AuthError> {
+        let ReceiveTicket {
+            tenant,
+            actor,
+            upload: upload_id,
+            lease,
+            declared,
+            receiving,
+        } = ticket;
+        let received = match receiving.finish().await {
+            Ok(r) => r,
+            Err(_) => {
+                self.release_receive(tenant, actor, upload_id, lease).await;
+                return Err(storage_unavailable());
+            }
+        };
+        let mut tx = self.store.begin().await?;
+        tx.org_set_actor(actor).await?;
+        tx.org_set_tenant(tenant).await?;
+        let upload = tx
+            .document_upload(tenant, upload_id, true)
+            .await?
+            .ok_or_else(AuthError::unavailable)?;
+        if upload.status != "receiving" || upload.receive_lease != Some(lease) {
+            drop(tx);
+            files.store.discard(tenant, upload_id).await;
+            return Err(not_waiting());
+        }
+        let (inspected, scan) = match rules::ensure_size(declared, received.size) {
+            Err(rejection) => (Err(rejection), ScanOutcome::Unavailable),
+            Ok(()) => {
+                let bytes = files
+                    .store
+                    .quarantined(tenant, upload_id, &received.sha256)
+                    .await
+                    .map_err(|_| storage_unavailable())?;
+                let name = upload.original_name.clone();
+                let scanner = files.scanner;
+                tokio::task::spawn_blocking(move || inspect_blocking(name, bytes, scanner))
+                    .await
+                    .map_err(|_| AuthError::unavailable())?
+            }
+        };
+        let settled = settle(
+            &mut tx,
+            files,
+            &upload,
+            tenant,
+            &received,
+            inspected,
+            scan,
+            Decider::Person(actor),
+        )
+        .await?;
+        let current = tx
+            .document_upload(tenant, upload_id, false)
+            .await?
+            .ok_or_else(AuthError::unavailable)?;
+        tx.commit().await?;
+        if matches!(settled, Settled::Rejected(_)) {
+            files.store.discard(tenant, upload_id).await;
+        }
+        let view = upload_view(&current);
+        Ok(ReceiveOutcome {
+            settled,
+            receipt: UploadReceipt {
+                message: view.explanation.clone(),
+                upload: view,
+            },
+        })
+    }
+
+    /// Entrega uma versão pelo endereço temporário. Qualquer falha de vínculo, empresa,
+    /// sessão, direito ou identificador tem a mesma resposta.
+    pub async fn document_download(
+        &self,
+        token: &str,
+        link: &str,
+        files: Option<&DocumentFiles>,
+    ) -> Result<DownloadFile, AuthError> {
+        self.limit("documents-download", token, 120, 60).await?;
+        let files = files.ok_or_else(unavailable_document)?;
+        let mut parts = link.split('.');
+        let (Some(version), Some(mode), Some(expires), Some(mac), None) = (
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+        ) else {
+            return Err(unavailable_document());
+        };
+        let version = Uuid::parse_str(version).map_err(|_| unavailable_document())?;
+        let preview = match mode {
+            "p" => true,
+            "d" => false,
+            _ => return Err(unavailable_document()),
+        };
+        let expires: i64 = expires.parse().map_err(|_| unavailable_document())?;
+        let (mut tx, actor) = self.organization_transaction(token).await?;
+        let selection = tx.org_selection(actor.session).await?;
+        let tenant = selection.tenant_id.ok_or_else(unavailable_document)?;
+        let expected = link_token(
+            self.key.as_ref().as_ref(),
+            version,
+            tenant,
+            actor.session,
+            preview,
+            expires,
+        );
+        if !crypto::equal(&expected, link) || !link.ends_with(mac) {
+            return Err(unavailable_document());
+        }
+        let now = tx.now().await?;
+        if now.timestamp() > expires {
+            return Err(link_expired());
+        }
+        authorize(&mut tx, &actor, tenant)
+            .await
+            .map_err(|_| unavailable_document())?;
+        let stored = tx
+            .document_version(tenant, version)
+            .await?
+            .ok_or_else(unavailable_document)?;
+        require(
+            &mut tx,
+            tenant,
+            actor.id,
+            stored.scope_id,
+            AccessAction::View,
+        )
+        .await?;
+        let format = MediaFormat::from_mime(&stored.media_type).ok_or_else(unavailable_document)?;
+        if preview && !format.previewable() {
+            return Err(unavailable_document());
+        }
+        let bytes = match files.store.read(&stored.storage_key, &stored.sha256).await {
+            Ok(bytes) => bytes,
+            Err(StoreError::Integrity | StoreError::Missing) => {
+                protection::record(
+                    &mut tx,
+                    tenant,
+                    actor.id,
+                    AuditDraft::new(
+                        "document_integrity_failed",
+                        DOCUMENT,
+                        Some(stored.document_id),
+                    )
+                    .scope(Some(stored.scope_id))
+                    .after("numero_versao", stored.number)
+                    .after("hash", rules::hex(&stored.sha256)),
+                )
+                .await?;
+                tx.commit().await?;
+                return Err(integrity_failed());
+            }
+            Err(_) => return Err(storage_unavailable()),
+        };
+        protection::record(
+            &mut tx,
+            tenant,
+            actor.id,
+            AuditDraft::new(
+                if preview {
+                    "document_previewed"
+                } else {
+                    "document_downloaded"
+                },
+                DOCUMENT,
+                Some(stored.document_id),
+            )
+            .scope(Some(stored.scope_id))
+            .after("numero_versao", stored.number)
+            .after("hash", rules::hex(&stored.sha256)),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(DownloadFile {
+            bytes,
+            media_type: format.mime(),
+            file_name: stored.original_name,
+            inline: preview,
+        })
+    }
+}
+
+/// Resumo de uma rodada do verificador, sem conteúdo.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScanSummary {
+    pub accepted: u32,
+    pub rejected: u32,
+    pub quarantined: u32,
+    pub conflicts: u32,
+    pub skipped: u32,
+    pub expired: i64,
+}
+
+/// Processo automático: nova verificação dos arquivos em quarentena e encerramento
+/// dos envios sem arquivo após o prazo.
+#[derive(Clone)]
+pub struct DocumentWorker {
+    jobs: DocumentJobs,
+    files: DocumentFiles,
+}
+
+impl DocumentWorker {
+    pub fn new(jobs: DocumentJobs, files: DocumentFiles) -> Self {
+        Self { jobs, files }
+    }
+
+    pub async fn run_once(&self, batch: i32) -> Result<ScanSummary, AuthError> {
+        let mut summary = ScanSummary {
+            expired: self.jobs.expire(1000).await?,
+            ..ScanSummary::default()
+        };
+        for (tenant, upload) in self.jobs.ready(batch).await? {
+            let lease = Uuid::new_v4();
+            if !self.jobs.claim(tenant, upload, lease, 120).await? {
+                summary.skipped += 1;
+                continue;
+            }
+            match self.process(tenant, upload, lease).await? {
+                Some(Settled::Accepted { .. }) => summary.accepted += 1,
+                Some(Settled::Rejected(_)) => summary.rejected += 1,
+                Some(Settled::Quarantined) => summary.quarantined += 1,
+                Some(Settled::Conflict) => summary.conflicts += 1,
+                None => summary.skipped += 1,
+            }
+        }
+        Ok(summary)
+    }
+
+    async fn process(
+        &self,
+        tenant: Uuid,
+        upload_id: Uuid,
+        lease: Uuid,
+    ) -> Result<Option<Settled>, AuthError> {
+        let mut tx = self.jobs.begin(tenant).await?;
+        let Some(upload) = tx.document_upload(tenant, upload_id, true).await? else {
+            return Ok(None);
+        };
+        if upload.status != "quarantined" || upload.scan_lease != Some(lease) {
+            return Ok(None);
+        }
+        let (Some(sha), Some(size)) = (upload.sha256.clone(), upload.received_size) else {
+            return Ok(None);
+        };
+        let sha: [u8; 32] = sha.try_into().map_err(|_| AuthError::unavailable())?;
+        let received = Received {
+            size: u64::try_from(size).unwrap_or_default(),
+            sha256: sha,
+        };
+        let (inspected, scan) = match self.files.store.quarantined(tenant, upload_id, &sha).await {
+            Ok(bytes) => {
+                let name = upload.original_name.clone();
+                let scanner = self.files.scanner;
+                tokio::task::spawn_blocking(move || inspect_blocking(name, bytes, scanner))
+                    .await
+                    .map_err(|_| AuthError::unavailable())?
+            }
+            // Conteúdo ausente ou alterado na quarentena nunca é liberado.
+            Err(StoreError::Missing | StoreError::Integrity) => {
+                (Err(Rejection::Uninspectable), ScanOutcome::Unavailable)
+            }
+            Err(_) => (
+                Ok(
+                    MediaFormat::from_mime(upload.media_type.as_deref().unwrap_or_default())
+                        .unwrap_or(MediaFormat::Pdf),
+                ),
+                ScanOutcome::Unavailable,
+            ),
+        };
+        let settled = settle(
+            &mut tx,
+            &self.files,
+            &upload,
+            tenant,
+            &received,
+            inspected,
+            scan,
+            Decider::Job,
+        )
+        .await?;
+        tx.commit().await?;
+        if matches!(settled, Settled::Rejected(_)) {
+            self.files.store.discard(tenant, upload_id).await;
+        }
+        Ok(Some(settled))
+    }
+}
+
+#[cfg(test)]
+mod unit {
+    use super::*;
+
+    #[test]
+    fn link_is_bound_to_version_company_session_mode_and_deadline() {
+        let key = [7_u8; 32];
+        let (v, t, s) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let base = link_token(&key, v, t, s, false, 100);
+        assert!(base.starts_with(&format!("{v}.d.100.")));
+        for other in [
+            link_token(&key, Uuid::from_u128(9), t, s, false, 100),
+            link_token(&key, v, Uuid::from_u128(9), s, false, 100),
+            link_token(&key, v, t, Uuid::from_u128(9), false, 100),
+            link_token(&key, v, t, s, true, 100),
+            link_token(&key, v, t, s, false, 101),
+            link_token(&[8; 32], v, t, s, false, 100),
+        ] {
+            assert_ne!(
+                other.rsplit('.').next(),
+                base.rsplit('.').next(),
+                "cada elemento muda a assinatura"
+            );
+        }
+        // A sessão e a empresa não aparecem no endereço.
+        assert!(!base.contains(&t.to_string()) && !base.contains(&s.to_string()));
+    }
+
+    #[test]
+    fn every_upload_status_explains_what_to_do() {
+        for status in UploadStatus::ALL {
+            let upload = StoredUpload {
+                id: Uuid::nil(),
+                scope_id: Uuid::nil(),
+                document_id: None,
+                expected_document_version: None,
+                title: Some("Memorial".into()),
+                category: Some("memorial".into()),
+                description: "Descrição".into(),
+                original_name: "a.pdf".into(),
+                declared_size: 10,
+                status: status.as_str().into(),
+                receive_lease: None,
+                receive_attempts: 0,
+                received_size: None,
+                sha256: None,
+                media_type: None,
+                rejection: (status == UploadStatus::Rejected).then(|| "malware".into()),
+                scanner: None,
+                scan_attempts: 0,
+                scan_lease: None,
+                version_id: None,
+                version_number: Some(2),
+                created_by: Uuid::nil(),
+                created_at: Utc::now(),
+                expires_at: Utc::now(),
+                finished_at: None,
+                receive_live: false,
+                past_deadline: false,
+            };
+            let view = upload_view(&upload);
+            assert!(view.explanation.ends_with('.'), "{status:?}");
+            assert!(!view.explanation.contains('\u{2014}'));
+        }
+    }
+}
