@@ -695,9 +695,13 @@ fn modern_pdf_with_object_and_cross_reference_streams_is_accepted() {
         inspect(&named("x.pdf"), &bytes).map(|i| i.format),
         Ok(MediaFormat::Pdf)
     );
-    // O mesmo arquivo com JavaScript no catálogo comprimido é recusado.
-    let hidden = String::from_utf8_lossy(&bytes).contains("JavaScript");
-    assert!(!hidden);
+    assert!(!String::from_utf8_lossy(&bytes).contains("JavaScript"));
+    // Revisão 010-fix2 (m2): catálogo com ação JavaScript dentro de fluxo de objetos
+    // compactado é recusado pela verificação.
+    assert_eq!(
+        inspect(&named("x.pdf"), &samples::pdf_compressed_javascript()).map(|i| i.format),
+        Err(Rejection::ActiveContent)
+    );
 }
 
 /// Dados decodificados de fluxo que não é de objetos não podem conter palavras de

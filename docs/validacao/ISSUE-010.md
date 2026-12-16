@@ -136,7 +136,7 @@ As capturas de documentos (360 e 1280 px, inclusive envio recusado e lista de ve
 
 Objeto testado: árvore do commit `fix: endurecer inspeção de PDF (revisão da correção da issue 10)`, imediatamente posterior a `42d0924` (issues 1 a 11) no ramo `claude/charming-curie-n1nhbt`. Sem migração nova. As evidências das rodadas anteriores foram preservadas; as novas estão em [pos-revisao-2](issue-010/local/pos-revisao-2/). Decisão de produto em [0005, seção "Inspeção estrutural do PDF (rodada 2)"](../decisoes/0005-correcoes-revisao-issue-010.md#inspeção-estrutural-do-pdf-rodada-2).
 
-A rodada anterior afirmou que B1 estava fechado. Não estava. Em vez de acrescentar padrões a uma lista, a inspeção passou a exigir que a estrutura lida seja a única possível (comprimento direto e exato, palavras de estrutura só onde foram reconhecidas, tabelas de referências apontando para objetos reconhecidos).
+A rodada anterior afirmou que B1 estava fechado. Não estava. Em vez de acrescentar padrões a uma lista, a inspeção passou a exigir uma estrutura sem as ambiguidades conhecidas (comprimento direto e exato, palavras de estrutura só onde foram reconhecidas, tabelas de referências apontando para objetos reconhecidos). *Correção da rodada 3 (m3): a redação original dizia que a estrutura lida precisava ser "a única possível"; a inspeção não prova isso, e a revisão seguinte mostrou leitores que reconstroem a tabela por outra leitura.*
 
 | Achado | Confirmação no código anterior | Correção | Teste |
 |---|---|---|---|
@@ -175,4 +175,58 @@ Objeto testado: commit `51ae32e347a375fc25f6c5d718e953172a0dfbfc` (base `42d0924
 - A inspeção recusa por cautela PDFs legítimos com `/Length` indireto (alguns geradores baseados em Ghostscript), tabela de referências deslocada, espaço extra antes de `endstream` e as palavras `trailer`, `xref`, `endobj` ou `N G obj` em texto. O impacto em PDFs reais não foi medido: as construções testadas são montadas em memória, com dados fictícios, e não foram abertas em Acrobat ou pdf.js nesta etapa. Pendência registrada na decisão 0005.
 - O verificador estrutural continua sem substituir antivírus (issue 72).
 - O WASM está a 11 KiB do orçamento; esta rodada mudou na interface só o texto de uma mensagem de recusa.
+- Execução em CI (PostgreSQL 17.7) não foi feita nesta etapa.
+
+## Correções pós-revisão, rodada 3
+
+Objeto testado: commit `c13f5e61d78bd4757c201175f116b66fa8c62a80` (`fix: regravar PDF de forma canônica por lista de permissão (issue 10)`), sobre `4870455` (issues 1 a 11 e correções) no ramo `claude/charming-curie-n1nhbt`. Migração nova 0012. As evidências das rodadas anteriores foram preservadas; as novas estão em [pos-revisao-3](issue-010/local/pos-revisao-3/). Decisão de produto em [0007](../decisoes/0007-copia-segura-pdf.md) (D9), **pendente de confirmação do responsável pelo produto**.
+
+A revisão da rodada 2 (010-fix2) mostrou que B1 continuava aberto por outro caminho: leitores que reconstroem a tabela de referências procurando objetos por expressão regular enxergam cabeçalhos escondidos em comentários e cadeias, que a verificação estrutural, corretamente, não lê como objetos. Três rodadas de "detectar e recusar" foram contornadas. A garantia deixou de ser a verificação do original: o arquivo entregue passa a ser uma cópia regravada do zero, só com o que a árvore de páginas usa, por lista de permissão. A verificação estrutural continua, aplicada à cópia, como segunda barreira.
+
+| Achado | Confirmação no código anterior | Correção | Teste |
+|---|---|---|---|
+| B1. Catálogo com `/OpenAction` JavaScript escondido para a reconstrução da tabela (cabeçalho em comentário, em cadeia, `.endobj.` em cadeia e `%startxref` falso) | Confirmado: a verificação do original **aceita** as quatro variantes (`Ok`) | Cópia segura: leitura completa pelo `lopdf` 0.48.0 (Rust puro, versão fixada, `cargo deny` sem novo achado), percurso só de `/Root` -> `/Pages`, cópia só da lista de permissão, saída canônica (sem comentários, tabela única, `/Length` direto, cadeias em hexadecimal); a cópia passa pela verificação; só a cópia é entregue | `hostile_constructions_are_refused_or_become_clean_copies`, `reconstruction_construction_loses_every_active_object_in_the_copy`, `the_copy_alone_has_no_active_content_before_any_verification`, `verifier_alone_accepts_reconstruction_constructions`; HTTP e banco: `review_round3_pdfs_are_served_only_as_safe_copies` |
+| I1. Tempo quadrático sem prazo (apontadores contra tabelas, chave repetida no `trailer`) | Confirmado pela leitura do código (`contains` em lista; `any` nas chaves) | Conjuntos (`HashSet`) nos dois laços; no máximo 256 tabelas e 512 apontadores; orçamento de 30 milhões de itens na verificação e 40 milhões de passos na cópia; cancelamento cooperativo; prazo de 30 s por inspeção (`INSPECTION_SECONDS`), com recusa e pedido de cancelamento ao vencer; 1 a 4 inspeções simultâneas, com a permissão devolvida só quando o trabalho termina | `hostile_structures_are_checked_in_linear_time_and_within_the_step_budget`, `hostile_files_finish_quickly_with_refusal` (7,9 MB com muitas tabelas recusado em 0,6 s; `trailer` com 300 mil chaves concluído em 2,0 s), `cancellation_and_step_budget_stop_the_work`, `inspection_deadline_refuses_and_copy_is_produced_in_time` |
+| I2. PDFs comuns recusados (`/Length` indireto de Apple Quartz, LibreOffice, cairo, Ghostscript) | Confirmado com imitações fictícias de cada estilo: Quartz, cairo e Ghostscript recusados por estrutura, LibreOffice por `/OpenAction` de navegação | O original não precisa mais ter a forma estrita; a cópia tem. Os quatro estilos (com `/Length` indireto, fluxo de objetos, tabela em fluxo, XMP e `/OpenAction /XYZ`) são aceitos e regravados | `common_generator_styles_are_accepted_and_rewritten`, `rewriting_the_copy_gives_the_same_copy` (idempotência byte a byte), `files_without_cross_reference_table_are_copied_with_a_single_table`, `page_tree_is_flattened_with_inherited_attributes` |
+| m1. Chaves curtas procuradas em dados binários decodificados | Confirmado | Dados decodificados de fluxo que não é de objetos são tratados como binários (nomes longos continuam procurados) | `short_keys_in_binary_stream_data_do_not_refuse_the_file` |
+| m2. Teste dizia conferir recusa de JavaScript e não conferia | Confirmado | O teste passou a conferir `Err(ActiveContent)` para JavaScript em fluxo de objetos compactado (alteração só de teste, no commit de registro desta seção) | `modern_pdf_with_object_and_cross_reference_streams_is_accepted` |
+| m3. Validação e decisão 0005 afirmavam "a única estrutura possível" | Confirmado | Redação corrigida na rodada 2 desta página e na decisão 0005, com nota; a verificação não prova equivalência com todos os leitores, e esta rodada não depende dessa equivalência | Não se aplica |
+
+Entrega e interface: o original de PDF fica guardado com hash, sem rota de entrega; o download entrega a cópia e confere o hash dela (PDF continua sem prévia na página; a prévia segue só para imagens). A versão guarda hash, tamanho e chave da cópia (migração 0012, com restrições de coerência; as versões novas em PDF precisam ter cópia). PDF registrado antes desta rodada aparece sem botão Baixar e o servidor recusa o endereço com orientação para novo envio. A mensagem de aceite, o texto do formulário e cada versão dizem, em português simples, que o PDF virou cópia segura e que assinaturas digitais embutidas não valem na cópia; a versão mostra os dois hashes. O parser roda só no servidor: `cargo tree` do alvo WASM não contém `lopdf` nem `canteiro-application`.
+
+Consequências registradas na decisão 0007: assinaturas digitais embutidas, anotações (inclusive aparência de campos preenchidos e carimbos), ligações, marcadores e conteúdo opcional não existem na cópia; PDF com conteúdo ativo deixa de ser recusado e passa a ser aceito sem esse conteúdo.
+
+Prova: as construções B1 e os estilos de gerador foram montados como amostras antes da cópia, e a verificação aplicada ao original registra o estado anterior (B1 aceito, geradores recusados). Cinco mutações foram aplicadas uma por vez: catálogo copiado sem filtro, página com `/Annots` e `/AA`, cópia sem orçamento de passos, cópia sem verificação estrutural e verificação sem orçamento. Cada uma fez ao menos um teste falhar. A primeira versão de duas delas não introduzia conteúdo ativo. A análise mostrou que faltava um teste da cópia antes da verificação, e ele foi acrescentado. Saídas reais em [mutacoes.log](issue-010/local/pos-revisao-3/mutacoes.log).
+
+### Resultados locais
+
+Objeto testado: commit `c13f5e61d78bd4757c201175f116b66fa8c62a80` (base `4870455`). As verificações rodaram sobre a árvore desse commit. O commit seguinte registra esta seção, o manifesto e a alteração de teste de m2; depois dela rodaram de novo os testes e o clippy do domínio (aprovados). Registros em `issue-010/local/pos-revisao-3/`, com hashes em `manifest.json`. Ambiente local com PostgreSQL 16.15; a CI usa 17.7. Navegador Chrome for Testing 156.0.8078.80.
+
+| Verificação | Resultado |
+|---|---|
+| `cargo fmt --all --check` | aprovado |
+| `cargo xtask check` | aprovado (72 issues, 192 regras; política em 789 arquivos) |
+| clippy SSR, todos os alvos, `-D warnings` | aprovado |
+| clippy WASM (hydrate), `-D warnings` | aprovado |
+| Suíte nativa | 239 aprovados, 0 falhas, 129 ignorados (dependem de banco ou navegador) |
+| Domínio, testes de documentos | 23 aprovados, 0 falhas |
+| Cópia segura (`pdf_copy`) | 12 aprovados, 0 falhas |
+| Persistência | 49 aprovados, 0 falhas |
+| Aplicação | 54 aprovados, 0 falhas |
+| Migração da base de desenvolvimento | aprovada (`canteiro-db migrate`: migrações verificadas e usuário de execução conferido) |
+| HTTP | 12 aprovados, 0 falhas |
+| `cargo xtask build` e orçamento | aprovado: WASM 1039428 de 1048576 B, JS 9177 de 81920 B, CSS 12781 de 61440 B |
+| e2e documentos | 1 aprovado; capturas 360 e 1280 px conferidas visualmente (recusa por senha; aviso de cópia segura no aceite, no formulário e em cada versão; hashes do original e da cópia) |
+| e2e cadastros, histórico, empresas e acesso | 1 aprovado em cada |
+| `cargo deny check` | `bans`, `licenses` e `sources` aprovados; `advisories` falha com os mesmos achados no commit base (chrono e chrono-tz sem manutenção, avisos em serde_json e url), nenhum ligado ao `lopdf` |
+
+A primeira execução de HTTP e e2e deste registro falhou por falta da variável `CANTEIRO_PARTY_DATA_KEY` no roteiro local (exigida desde a issue 11); com ela, todos passaram. O registro da falha não foi incluído porque não envolve o código testado.
+
+### Limites que permanecem
+
+- Os arquivos de gerador são imitações fictícias montadas em memória no estilo de cada programa, não arquivos produzidos por eles. Nenhuma cópia foi aberta em Acrobat, pdf.js ou PDFium nesta etapa; a fidelidade visual e a taxa de recusa com PDFs reais (inclusive linearizados e digitalizados) precisam ser medidas no piloto, como registra a decisão 0007.
+- A leitura do original pelo `lopdf` não é interrompível no meio; o prazo libera a pessoa e o limite de inspeções simultâneas impede acúmulo, mas uma leitura lenta ocupa um processador até terminar.
+- A cópia ainda contém programas de fonte e imagens, que o leitor interpreta; não é antivírus (issue 72).
+- A lista de documentos mostra o tamanho do original enviado; a lista de versões mostra o tamanho da cópia entregue. A diferença é pequena e está nos dois hashes exibidos, mas pode confundir; ajuste de texto fica para revisão de interface.
+- O WASM está a 9 KiB do orçamento; esta rodada acrescentou cerca de 2 KiB de texto e marcação.
 - Execução em CI (PostgreSQL 17.7) não foi feita nesta etapa.

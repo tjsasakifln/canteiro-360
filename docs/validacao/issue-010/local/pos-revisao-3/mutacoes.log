@@ -1,0 +1,116 @@
+# Issue 10, rodada 3: cópia segura de PDF (decisão 0007)
+# Objeto: commit c13f5e61d78bd4757c201175f116b66fa8c62a80. Saídas reais, dados fictícios montados em memória.
+# Estado anterior: a verificação estrutural (regras sem mudança de comportamento para estas construções) é aplicada
+# diretamente ao original, como era a única barreira antes desta rodada; os testes registram que ela ACEITA as
+# construções B1 da rodada 3 e RECUSA os estilos de gerador comuns (I2).
+
+## 1. cargo test --locked -p canteiro-application --lib pdf_copy -- --nocapture --test-threads=1
+
+running 12 tests
+.Quartz: verificação do original sozinha: Err(Uninspectable); agora: cópia aceita
+LibreOffice: verificação do original sozinha: Err(ActiveContent); agora: cópia aceita
+Cairo: verificação do original sozinha: Err(Uninspectable); agora: cópia aceita
+Ghostscript: verificação do original sozinha: Err(Uninspectable); agora: cópia aceita
+..verificação estrutural do original (Comment): aceito (estado anterior)
+verificação estrutural do original (String): aceito (estado anterior)
+verificação estrutural do original (EndobjInString): aceito (estado anterior)
+verificação estrutural do original (FalseStartxref): aceito (estado anterior)
+B1 rodada 3: cabeçalho de objeto em comentário, sem tabela: recusado (uninspectable)
+B1 rodada 3: cabeçalho de objeto em cadeia, sem tabela: recusado (uninspectable)
+B1 rodada 3: .endobj. e cabeçalho em cadeia, sem tabela: recusado (uninspectable)
+B1 rodada 3: tabela válida e %startxref falso: aceito como cópia limpa (329 bytes)
+B1 rodada 2 (B1a): fluxo de objetos dentro de dados de imagem: aceito como cópia limpa (625 bytes)
+B1 rodada 2 (B1a): fluxo de objetos dentro de dados de fluxo comum: aceito como cópia limpa (625 bytes)
+rodada 1: JavaScript em fluxo de objetos compactado: aceito como cópia limpa (625 bytes)
+rodada 1: ação com nome disfarçado por #xx: aceito como cópia limpa (625 bytes)
+rodada 1: /AA em filtros encadeados: aceito como cópia limpa (625 bytes)
+rodada 1: fluxo de objetos com preditor PNG: aceito como cópia limpa (625 bytes)
+rodada 1: fluxo de objetos sem /Type: aceito como cópia limpa (625 bytes)
+B1 rodada 2 (B1b): /Length indireto escondendo o resto do fluxo: aceito como cópia limpa (625 bytes)
+B1 rodada 2 (B1b): /Length indireto escondendo o resto do fluxo: recusado (uninspectable)
+B1 rodada 2 (B1b): /Length indireto escondendo o resto do fluxo: recusado (uninspectable)
+rodada 2: arquivo incorporado e anexo em anotação: aceito como cópia limpa (625 bytes)
+rodada 2: formulário XFA e envio de formulário: aceito como cópia limpa (625 bytes)
+rodada 2: ação JavaScript na abertura e esquema de tópicos: aceito como cópia limpa (625 bytes)
+.muitas tabelas (7900015 bytes): 583.60861ms
+trailer com 300 mil chaves (3600632 bytes): verificação Ok(()), cópia limpa, 1.984392777s
+........
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 90 filtered out; finished in 4.52s
+
+
+## 2. cargo test --locked -p canteiro-domain --lib documents -- --test-threads=1
+test documents::tests::accepts_clean_pdf_png_and_jpeg_by_content ... ok
+test documents::tests::active_pdf_content_is_rejected_in_clear_text_and_inside_compressed_streams ... ok
+test documents::tests::ambiguous_stream_structure_is_refused_and_legitimate_variants_pass ... ok
+test documents::tests::codes_round_trip_and_messages_are_complete ... ok
+test documents::tests::cross_reference_must_point_to_recognized_objects ... ok
+test documents::tests::decompression_bomb_stops_at_the_expansion_limit ... ok
+test documents::tests::embedded_files_media_3d_and_file_actions_are_refused ... ok
+test documents::tests::hostile_structures_are_checked_in_linear_time_and_within_the_step_budget ... ok
+test documents::tests::images_are_checked_structurally ... ok
+test documents::tests::indirect_length_hiding_the_rest_of_a_stream_is_refused ... ok
+test documents::tests::modern_pdf_with_object_and_cross_reference_streams_is_accepted ... ok
+test documents::tests::names_drop_paths_and_refuse_disguises ... ok
+test documents::tests::object_stream_hidden_inside_raw_stream_data_is_refused ... ok
+test documents::tests::pdf_that_cannot_be_inspected_safely_is_never_released ... ok
+test documents::tests::preparation_serves_the_copy_and_verifies_it ... ok
+test documents::tests::real_limit_rejects_a_stream_larger_than_the_expansion_budget ... ok
+test documents::tests::replacement_requires_current_version_and_new_content ... ok
+test documents::tests::short_keys_in_binary_stream_data_do_not_refuse_the_file ... ok
+test documents::tests::sizes_and_hashes_are_exact ... ok
+test documents::tests::stream_dictionary_is_found_by_syntax_not_by_loose_words ... ok
+test documents::tests::structure_words_inside_decoded_streams_are_refused ... ok
+test documents::tests::type_comes_from_content_never_from_the_name ... ok
+test documents::tests::verifier_alone_accepts_reconstruction_constructions ... ok
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 3.47s
+
+## 3. Mutações aplicadas uma por vez e desfeitas (script em memória; código restaurado após cada uma)
+# Primeira tentativa de M1 e M2: as chaves extras eram copiadas pelo papel Plain da própria cópia. Os testes
+# passaram (registro abaixo). Na análise: Plain descarta dicionários, então a mutação não punha conteúdo ativo
+# na cópia. A análise também mostrou que nenhum teste examinava a cópia antes da verificação estrutural; foi
+# acrescentado the_copy_alone_has_no_active_content_before_any_verification (12 testes). Com ele, a versão Plain
+# continuou passando pelo mesmo motivo. M1 e M2 foram então refeitas copiando os valores sem filtro.
+== M1: catálogo copiado inteiro (OpenAction, Names, AcroForm, Outlines...)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 90 filtered out; finished in 2.77s
+saída do cargo: 0
+
+== M2: página com anotações e ações (/Annots, /AA)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 90 filtered out; finished in 2.68s
+saída do cargo: 0
+
+# Resultado final:
+
+== M1: catálogo copiado inteiro sem filtrar (OpenAction, Names, AcroForm, Outlines...)
+pdf_copy::tests::common_generator_styles_are_accepted_and_rewritten --- FAILED
+pdf_copy::tests::the_copy_alone_has_no_active_content_before_any_verification --- FAILED
+thread 'pdf_copy::tests::common_generator_styles_are_accepted_and_rewritten' (16967) panicked at crates/application/src/pdf_copy_tests.rs:293:63:
+thread 'pdf_copy::tests::the_copy_alone_has_no_active_content_before_any_verification' (16975) panicked at crates/application/src/pdf_copy_tests.rs:74:9:
+test result: FAILED. 10 passed; 2 failed; 0 ignored; 0 measured; 90 filtered out; finished in 2.70s
+saída do cargo: 101
+
+== M2: página com anotações e ações sem filtrar (/Annots, /AA)
+pdf_copy::tests::hostile_constructions_are_refused_or_become_clean_copies --- FAILED
+pdf_copy::tests::the_copy_alone_has_no_active_content_before_any_verification --- FAILED
+thread 'pdf_copy::tests::hostile_constructions_are_refused_or_become_clean_copies' (17261) panicked at crates/application/src/pdf_copy_tests.rs:74:9:
+thread 'pdf_copy::tests::the_copy_alone_has_no_active_content_before_any_verification' (17267) panicked at crates/application/src/pdf_copy_tests.rs:74:9:
+test result: FAILED. 10 passed; 2 failed; 0 ignored; 0 measured; 90 filtered out; finished in 2.86s
+saída do cargo: 101
+
+== M3: cópia sem orçamento de passos
+pdf_copy::tests::cancellation_and_step_budget_stop_the_work --- FAILED
+thread 'pdf_copy::tests::cancellation_and_step_budget_stop_the_work' (17549) panicked at crates/application/src/pdf_copy_tests.rs:502:5:
+test result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 90 filtered out; finished in 2.80s
+saída do cargo: 101
+
+== M4: cópia não passa pela verificação estrutural
+documents::tests::preparation_serves_the_copy_and_verifies_it --- FAILED
+thread 'documents::tests::preparation_serves_the_copy_and_verifies_it' (17787) panicked at crates/domain/src/documents/tests.rs:829:5:
+test result: FAILED. 22 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 1.96s
+saída do cargo: 101
+
+== M5: verificação sem orçamento de passos
+documents::tests::hostile_structures_are_checked_in_linear_time_and_within_the_step_budget --- FAILED
+thread 'documents::tests::hostile_structures_are_checked_in_linear_time_and_within_the_step_budget' (18015) panicked at crates/domain/src/documents/tests.rs:787:5:
+test result: FAILED. 22 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 1.95s
+saída do cargo: 101
+

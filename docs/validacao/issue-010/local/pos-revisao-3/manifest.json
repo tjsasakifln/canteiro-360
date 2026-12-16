@@ -1,0 +1,25 @@
+{
+  "objeto": "correções da revisão da issue 10, rodada 3 (cópia segura de PDF, decisão 0007)",
+  "base": "4870455",
+  "commit_testado": "c13f5e61d78bd4757c201175f116b66fa8c62a80",
+  "data": "2026-12-16",
+  "ambiente": {
+    "postgresql": "16.15 local (CI usa 17.7)",
+    "navegador": "Chrome for Testing 156.0.8078.80 completo"
+  },
+  "arquivos": {
+    "application.log": "5659f9342a297e0db6ef41746dd97462d8d5f5e7c1470ac7728d02a980cd0440",
+    "budget.log": "8dc9a365985ec09e6cdd81641ec1d5f50912832bc96b92565331963f748f0f81",
+    "build.json": "c1e3e7aa238ac1265738fa49f4eab7233ad6ea575522b3ed92fa0baf11bf80cd",
+    "documents-interface.json": "6b0e97e19b9df33d852d4d37b1ae6d263306b38671d6ae1b00c659f5f87a21b0",
+    "documents-preview-1280.png": "b9112a5ad7861e134601214340bcf8476efd033b34eb955211ecc850aed00b81",
+    "documents-preview-360.png": "60f8698ee6f2045edea9d92228f6bf5519306f0568f4bef407583328761cf82b",
+    "documents-refused-360.png": "ae7622b4e277a7a65da060c833e43d0272a14d65b65f7f7511229f0fac78f41b",
+    "documents-versions-1280.png": "cd2720f6261dd992fc6183e9d3fca1906b58cba58fb1dc7e3c3ee7bf47b558b8",
+    "e2e-documents.log": "480ca8f95c21e63531b5ef35150b24ad223c3ecd9461e98e459ff6a768bcc676",
+    "http.log": "e7c2289c0bff8f89157257e30827d13d6bb788f513e1d50959e2dfe21c1ea9a1",
+    "mutacoes.log": "8007603c4917434d73a4ef56e4a6838e76fed94040cb567c64a114c6a3671669",
+    "native.log": "fd3eae9bcbdf6ea58adee5e909d409d30ee25764806e4517ae6d433343f2732b",
+    "persistence.log": "9c3362bd21b902f17386ffb5a81b5af21a8a075442e6e9c29fb76e994faebc44"
+  }
+}

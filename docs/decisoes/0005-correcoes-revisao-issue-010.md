@@ -60,7 +60,7 @@ A falha ao decidir um envio não interrompe os demais da rodada. O envio que fal
 
 Data: 16/12/2026. Origem: [revisão da correção](../validacao/ISSUE-010.md#correções-pós-revisão-rodada-2), achados B1a, B1b e nomes de D2.
 
-Em vez de acrescentar casos a uma lista de padrões proibidos, a inspeção passa a exigir que a estrutura que ela leu seja a única que um leitor pode usar. O PDF é recusado como impossível de conferir quando:
+Em vez de acrescentar casos a uma lista de padrões proibidos, a inspeção passa a exigir uma estrutura sem as ambiguidades conhecidas. (Correção da rodada 3: a redação anterior dizia "a única que um leitor pode usar"; a inspeção não prova isso. Ver a decisão [0007](0007-copia-segura-pdf.md).) O PDF é recusado como impossível de conferir quando:
 
 - `/Length` não é inteiro direto, ou os dados não terminam exatamente nele seguidos só de fim de linha e `endstream`;
 - um objeto `N G obj` não está no nível superior, ou um fluxo não pertence a um objeto;
