@@ -65,6 +65,11 @@ fn sha(seed: u8) -> Vec<u8> {
     (0..32).map(|i| seed.wrapping_add(i)).collect()
 }
 
+/// Hash fictício da cópia segura correspondente a um original.
+fn copy_hash(original: &[u8]) -> Vec<u8> {
+    original.iter().map(|b| b ^ 0x5a).collect()
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -130,6 +135,8 @@ async fn accept_first(store: &AuthStore, company: &Company, seed: u8) -> Accepte
     .await
     .unwrap();
     let key = format!("objects/{}/{}", company.tenant, hex(&hash));
+    let served = copy_hash(&hash);
+    let served_key = format!("objects/{}/{}", company.tenant, hex(&served));
     tx.document_version_insert(&NewVersion {
         tenant: company.tenant,
         id: version,
@@ -142,6 +149,7 @@ async fn accept_first(store: &AuthStore, company: &Company, seed: u8) -> Accepte
         original_name: "memorial.pdf",
         description: "Arquivo fictício de teste",
         storage_key: &key,
+        served: Some((&served, 120, &served_key)),
         scanner: "structural-1",
         created_by: company.owner,
         received_at: chrono::Utc::now(),
@@ -362,6 +370,7 @@ async fn versions_must_match_the_verified_upload_and_follow_the_sequence() {
     let owner = a.owner;
     let document = first.document;
     let good_key = format!("objects/{tenant}/{}", hex(&hash));
+    let served = hex(&copy_hash(&hash));
     let attempts = [
         // Hash diferente do conteúdo recebido.
         (3, hex(&sha(41)), good_key.clone(), 2),
@@ -379,12 +388,30 @@ async fn versions_must_match_the_verified_upload_and_follow_the_sequence() {
         denied(
             &mut tx,
             format!(
-                "INSERT INTO canteiro.document_versions(tenant_id,id,document_id,number,upload_id,sha256,size_bytes,media_type,original_name,description,storage_key,scanner,created_by,received_at) VALUES('{tenant}','{}','{document}',{number},'{upload}','\\x{digest}',100,'application/pdf','memorial.pdf','Arquivo fictício de teste','{key}','structural-1','{owner}',clock_timestamp())",
+                "INSERT INTO canteiro.document_versions(tenant_id,id,document_id,number,upload_id,sha256,size_bytes,media_type,original_name,description,storage_key,scanner,created_by,received_at,served_sha256,served_size,served_storage_key) VALUES('{tenant}','{}','{document}',{number},'{upload}','\\x{digest}',100,'application/pdf','memorial.pdf','Arquivo fictício de teste','{key}','structural-1','{owner}',clock_timestamp(),'\\x{served}',120,'objects/{tenant}/{served}')",
                 Uuid::new_v4()
             ),
             "23514",
         )
         .await;
+    }
+    // Revisão 3 (decisão 0007): PDF sem cópia segura, cópia com caminho de outro hash,
+    // cópia incompleta e cópia grande demais são recusados pelo banco.
+    let insert = |media: &str, served_columns: &str| {
+        format!(
+            "INSERT INTO canteiro.document_versions(tenant_id,id,document_id,number,upload_id,sha256,size_bytes,media_type,original_name,description,storage_key,scanner,created_by,received_at,served_sha256,served_size,served_storage_key) VALUES('{tenant}','{}','{document}',2,'{upload}','\\x{}',100,'{media}','memorial.pdf','Arquivo fictício de teste','{good_key}','structural-1','{owner}',clock_timestamp(),{served_columns})",
+            Uuid::new_v4(),
+            hex(&hash)
+        )
+    };
+    for columns in [
+        "NULL,NULL,NULL".to_owned(),
+        format!("'\\x{served}',120,'objects/{tenant}/{}'", hex(&sha(43))),
+        format!("'\\x{served}',NULL,'objects/{tenant}/{served}'"),
+        format!("NULL,120,'objects/{tenant}/{served}'"),
+        format!("'\\x{served}',52428801,'objects/{tenant}/{served}'"),
+    ] {
+        denied(&mut tx, insert("application/pdf", &columns), "23514").await;
     }
     // Versão ativa só avança para a versão registrada com o número seguinte.
     denied(
@@ -461,6 +488,8 @@ async fn concurrent_replacements_lock_the_document_and_the_late_one_sees_a_stale
         }
         let version = Uuid::new_v4();
         let key = format!("objects/{tenant}/{}", hex(&hash));
+        let served = copy_hash(&hash);
+        let served_key = format!("objects/{tenant}/{}", hex(&served));
         tx.document_version_insert(&NewVersion {
             tenant,
             id: version,
@@ -473,6 +502,7 @@ async fn concurrent_replacements_lock_the_document_and_the_late_one_sees_a_stale
             original_name: "memorial.pdf",
             description: "Arquivo fictício de teste",
             storage_key: &key,
+            served: Some((&served, 120, &served_key)),
             scanner: "structural-1",
             created_by: owner,
             received_at: chrono::Utc::now(),

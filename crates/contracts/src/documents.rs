@@ -120,7 +120,13 @@ pub struct DocumentSummary {
 pub struct VersionView {
     pub id: String,
     pub number: i32,
+    /// Hash do arquivo enviado (original guardado, sem entrega).
     pub sha256: String,
+    /// Hash da cópia segura entregue no lugar do PDF original; ausente em imagens.
+    pub served_sha256: Option<String>,
+    /// Falso para PDF registrado antes da cópia segura, que não pode ser baixado.
+    pub downloadable: bool,
+    /// Tamanho do arquivo entregue.
     pub size_label: String,
     pub media_label: String,
     pub original_name: String,

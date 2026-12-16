@@ -140,11 +140,11 @@ fn active_pdf_content_is_rejected_in_clear_text_and_inside_compressed_streams() 
             Err(Rejection::ActiveContent),
             "{name}"
         );
-        // Também dentro de fluxo compactado comum.
+        // Também dentro de fluxo de objetos compactado (lido como objetos).
         let mut objects = objects[..2].to_vec();
         objects.push(samples::stream_object(
-            "/Filter /FlateDecode",
-            &miniz_oxide::deflate::compress_to_vec_zlib(format!("<< {name} >>").as_bytes(), 6),
+            "/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode",
+            &miniz_oxide::deflate::compress_to_vec_zlib(format!("3 0 << {name} >>").as_bytes(), 6),
         ));
         let bytes = samples::pdf_from(&objects, "");
         assert_eq!(
@@ -623,8 +623,8 @@ fn embedded_files_media_3d_and_file_actions_are_refused() {
         refused(name, &samples::pdf_from(&objects, ""), &mut wrong);
         let mut objects = objects[..2].to_vec();
         objects.push(samples::stream_object(
-            "/Filter /FlateDecode",
-            &miniz_oxide::deflate::compress_to_vec_zlib(format!("<< {name} >>").as_bytes(), 6),
+            "/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode",
+            &miniz_oxide::deflate::compress_to_vec_zlib(format!("3 0 << {name} >>").as_bytes(), 6),
         ));
         refused(
             &format!("{name} compactado"),
@@ -731,5 +731,146 @@ fn structure_words_inside_decoded_streams_are_refused() {
     assert_eq!(
         inspect(&named("x.pdf"), &with(b"BT (stream de obra 3 2) Tj ET")).map(|i| i.format),
         Ok(MediaFormat::Pdf)
+    );
+}
+
+/// Revisão 010-fix2 (m1): chaves curtas (`/JS`, `/AA`, `/EF`, `/3D`) só valem em texto de
+/// objetos e em fluxos de objetos. Em dados decodificados de outros fluxos (fontes,
+/// perfis de cor, conteúdo), coincidências por acaso não recusam o arquivo; nomes longos
+/// continuam recusados em qualquer fluxo.
+#[test]
+fn short_keys_in_binary_stream_data_do_not_refuse_the_file() {
+    let with = |data: &[u8]| {
+        let mut objects = samples::page_objects_for_tests();
+        objects.push(samples::stream_object(
+            "/Length1 40 /Filter /FlateDecode",
+            &miniz_oxide::deflate::compress_to_vec_zlib(data, 6),
+        ));
+        samples::pdf_from(&objects, "")
+    };
+    assert_eq!(
+        inspect(
+            &named("x.pdf"),
+            &with(b"\x00\x01/JS \x02/AA\x00/EF /3D\xff")
+        )
+        .map(|i| i.format),
+        Ok(MediaFormat::Pdf)
+    );
+    assert_eq!(
+        inspect(&named("x.pdf"), &with(b"\x00/JavaScript \x01")),
+        Err(Rejection::ActiveContent)
+    );
+}
+
+/// Revisão 010-fix2 (I1): conferências que eram quadráticas terminam rápido, e o
+/// orçamento de passos corta a verificação.
+#[test]
+fn hostile_structures_are_checked_in_linear_time_and_within_the_step_budget() {
+    let started = std::time::Instant::now();
+    assert_eq!(
+        pdf::inspect_limited(
+            &samples::pdf_many_tables(200_000, 250_000),
+            MAX_EXPANDED_BYTES
+        ),
+        Err(Rejection::Uninspectable)
+    );
+    assert_eq!(
+        pdf::inspect_limited(&samples::pdf_huge_trailer(300_000), MAX_EXPANDED_BYTES),
+        Ok(())
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    let bytes = samples::pdf("x");
+    assert_eq!(
+        pdf::verify_with(&bytes, MAX_EXPANDED_BYTES, pdf::MAX_STEPS, None),
+        Ok(())
+    );
+    assert_eq!(
+        pdf::verify_with(&bytes, MAX_EXPANDED_BYTES, 10, None),
+        Err(Rejection::Uninspectable)
+    );
+    let cancel = std::sync::atomic::AtomicBool::new(true);
+    assert_eq!(pdf::verify(&bytes, &cancel), Err(Rejection::Uninspectable));
+}
+
+/// Revisão 010-fix2 (B1): a verificação estrutural sozinha aceita as construções que só
+/// a reconstrução da tabela por expressão regular (pdf.js) enxerga. Por isso ela deixou
+/// de ser a garantia: o arquivo entregue é sempre a cópia regravada (decisão 0007), e os
+/// testes da cópia ficam em `canteiro-application` (`pdf_copy`).
+#[test]
+fn verifier_alone_accepts_reconstruction_constructions() {
+    for hidden in [
+        samples::Hidden::Comment,
+        samples::Hidden::String,
+        samples::Hidden::EndobjInString,
+        samples::Hidden::FalseStartxref,
+    ] {
+        assert_eq!(
+            pdf::inspect(&samples::pdf_reconstruction(hidden)),
+            Ok(()),
+            "{hidden:?}"
+        );
+    }
+}
+
+/// A preparação de PDF entrega a cópia, e a cópia passa pela verificação estrutural.
+#[test]
+fn preparation_serves_the_copy_and_verifies_it() {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let clean = samples::pdf("x");
+    let prepared = prepare(
+        &named("x.pdf"),
+        &samples::pdf_generator_style(samples::Generator::Quartz, "x"),
+        |_| Ok(clean.clone()),
+        &cancel,
+    )
+    .unwrap();
+    assert_eq!(prepared.served.as_deref(), Some(clean.as_slice()));
+    // Cópia recusada pela verificação: arquivo recusado.
+    assert_eq!(
+        prepare(
+            &named("x.pdf"),
+            &clean,
+            |_| Ok(samples::pdf_compressed_javascript()),
+            &cancel
+        ),
+        Err(Rejection::ActiveContent)
+    );
+    // Falha da cópia: arquivo recusado com o motivo dela.
+    assert_eq!(
+        prepare(
+            &named("x.pdf"),
+            &clean,
+            |_| Err(Rejection::Encrypted),
+            &cancel
+        ),
+        Err(Rejection::Encrypted)
+    );
+    // Formato e extensão continuam conferidos antes da cópia.
+    assert_eq!(
+        prepare(&named("x.png"), &clean, |_| unreachable!(), &cancel),
+        Err(Rejection::FormatMismatch)
+    );
+    let mut trailing = clean.clone();
+    trailing.extend_from_slice(b"MZ");
+    assert_eq!(
+        prepare(&named("x.pdf"), &trailing, |_| unreachable!(), &cancel),
+        Err(Rejection::TrailingData)
+    );
+    // Imagens são entregues como enviadas.
+    let png = prepare(
+        &named("a.png"),
+        &samples::png(4, 3),
+        |_| unreachable!(),
+        &cancel,
+    )
+    .unwrap();
+    assert_eq!(
+        (png.format, png.dimensions, png.served),
+        (MediaFormat::Png, Some((4, 3)), None)
+    );
+    let big = vec![b'%'; (MAX_SERVED_BYTES + 1) as usize];
+    assert_eq!(
+        prepare(&named("x.pdf"), &clean, |_| Ok(big), &cancel),
+        Err(Rejection::Uninspectable)
     );
 }

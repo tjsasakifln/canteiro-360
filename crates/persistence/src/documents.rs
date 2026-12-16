@@ -97,6 +97,11 @@ pub struct StoredVersion {
     pub original_name: String,
     pub description: String,
     pub storage_key: String,
+    /// Cópia segura entregue no lugar do original (PDF). Ausente em imagens e em PDF
+    /// registrado antes da cópia segura, que não pode ser entregue.
+    pub served_sha256: Option<Vec<u8>>,
+    pub served_size: Option<i64>,
+    pub served_storage_key: Option<String>,
     pub scanner: String,
     pub created_by: Uuid,
     pub author_email: Option<String>,
@@ -147,6 +152,8 @@ pub struct NewVersion<'a> {
     pub original_name: &'a str,
     pub description: &'a str,
     pub storage_key: &'a str,
+    /// Cópia segura do PDF: hash, tamanho e caminho.
+    pub served: Option<(&'a [u8], i64, &'a str)>,
     pub scanner: &'a str,
     pub created_by: Uuid,
     pub received_at: DateTime<Utc>,
@@ -167,7 +174,7 @@ pub struct NewSignature<'a> {
 
 const UPLOAD_SELECT: &str = "SELECT u.id,u.scope_id,u.document_id,u.expected_document_version,u.title,u.category,u.description,u.original_name,u.declared_size,u.status,u.receive_lease,u.receive_attempts,u.received_size,u.sha256,u.media_type,u.rejection,u.scanner,u.scan_attempts,u.scan_lease,u.content_lease,u.version_id,v.number AS version_number,u.created_by,u.created_at,u.expires_at,u.finished_at,(u.receive_until IS NOT NULL AND u.receive_until>clock_timestamp()) AS receive_live,(u.expires_at<=clock_timestamp()) AS past_deadline FROM canteiro.document_uploads u LEFT JOIN canteiro.document_versions v ON v.tenant_id=u.tenant_id AND v.id=u.version_id";
 const DOCUMENT_SELECT: &str = "SELECT d.id,d.scope_id,d.title,d.category,d.current_version_id,d.current_number,d.status,d.withdrawn_reason,d.version,d.created_by,a.email AS author_email,d.created_at,d.updated_at,v.sha256 AS current_sha256,v.media_type AS current_media_type,v.size_bytes AS current_size FROM canteiro.documents d JOIN canteiro.document_versions v ON v.tenant_id=d.tenant_id AND v.id=d.current_version_id LEFT JOIN canteiro_auth.users a ON a.id=d.created_by";
-const VERSION_SELECT: &str = "SELECT v.id,v.document_id,v.number,v.sha256,v.size_bytes,v.media_type,v.original_name,v.description,v.storage_key,v.scanner,v.created_by,a.email AS author_email,v.received_at,v.accepted_at,d.scope_id,d.status AS document_status,d.current_version_id FROM canteiro.document_versions v JOIN canteiro.documents d ON d.tenant_id=v.tenant_id AND d.id=v.document_id LEFT JOIN canteiro_auth.users a ON a.id=v.created_by";
+const VERSION_SELECT: &str = "SELECT v.id,v.document_id,v.number,v.sha256,v.size_bytes,v.media_type,v.original_name,v.description,v.storage_key,v.served_sha256,v.served_size,v.served_storage_key,v.scanner,v.created_by,a.email AS author_email,v.received_at,v.accepted_at,d.scope_id,d.status AS document_status,d.current_version_id FROM canteiro.document_versions v JOIN canteiro.documents d ON d.tenant_id=v.tenant_id AND d.id=v.document_id LEFT JOIN canteiro_auth.users a ON a.id=v.created_by";
 
 impl AuthTransaction {
     pub async fn document_upload_insert(
@@ -412,12 +419,15 @@ impl AuthTransaction {
         &mut self,
         version: &NewVersion<'_>,
     ) -> Result<(), AuthStoreError> {
-        sqlx::query("INSERT INTO canteiro.document_versions(tenant_id,id,document_id,number,upload_id,sha256,size_bytes,media_type,original_name,description,storage_key,scanner,created_by,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)")
+        sqlx::query("INSERT INTO canteiro.document_versions(tenant_id,id,document_id,number,upload_id,sha256,size_bytes,media_type,original_name,description,storage_key,scanner,created_by,received_at,served_sha256,served_size,served_storage_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)")
             .bind(version.tenant).bind(version.id).bind(version.document_id).bind(version.number)
             .bind(version.upload_id).bind(version.sha256.to_vec()).bind(version.size_bytes)
             .bind(version.media_type).bind(version.original_name).bind(version.description)
             .bind(version.storage_key).bind(version.scanner).bind(version.created_by)
             .bind(version.received_at)
+            .bind(version.served.map(|(sha, _, _)| sha.to_vec()))
+            .bind(version.served.map(|(_, size, _)| size))
+            .bind(version.served.map(|(_, _, key)| key))
             .execute(&mut *self.tx).await?;
         Ok(())
     }

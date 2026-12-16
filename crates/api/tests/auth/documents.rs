@@ -271,6 +271,11 @@ async fn document_http_serves_files_without_execution_and_never_exposes_rejected
     assert_eq!(status, StatusCode::OK, "{body}");
     let receipt: UploadReceipt = serde_json::from_value(body).unwrap();
     assert_eq!(receipt.upload.status, "accepted");
+    assert!(
+        receipt.message.contains("cópia segura"),
+        "{}",
+        receipt.message
+    );
     // Repetir a mesma transferência devolve a situação, sem nova versão.
     let (status, body) = put(&f, &session, &url, pdf.clone(), true, true).await;
     assert_eq!(
@@ -299,7 +304,12 @@ async fn document_http_serves_files_without_execution_and_never_exposes_rejected
     let address = body["link"]["url"].as_str().unwrap().to_owned();
     let (status, headers, bytes) = call(&f, Some(&session), get(address.clone())).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(bytes, pdf);
+    // Decisão 0007: o arquivo entregue é a cópia segura, nunca o original.
+    let copy =
+        canteiro_application::pdf_copy::rewrite(&pdf, &std::sync::atomic::AtomicBool::new(false))
+            .unwrap();
+    assert_eq!(bytes, copy);
+    assert_ne!(bytes, pdf);
     assert_eq!(headers[header::CONTENT_TYPE], "application/pdf");
     assert!(
         headers[header::CONTENT_DISPOSITION]
@@ -372,14 +382,10 @@ async fn document_http_serves_files_without_execution_and_never_exposes_rejected
         "sandbox; default-src 'none'"
     );
 
-    // Página disfarçada de PDF e PDF com JavaScript compactado: recusados, sem endereço.
+    // Página disfarçada de PDF e PDF protegido por senha: recusados, sem endereço.
     for (name, bytes, code) in [
         ("disfarce.pdf", samples::html(), "forbidden_content"),
-        (
-            "acao.pdf",
-            samples::pdf_compressed_javascript(),
-            "active_content",
-        ),
+        ("senha.pdf", samples::pdf_encrypted(), "encrypted"),
     ] {
         let url = start(&f, &session, &scope, name, bytes.len()).await;
         let (status, body) = put(&f, &session, &url, bytes, true, true).await;

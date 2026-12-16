@@ -336,11 +336,7 @@ async fn documents_upload_versions_preview_and_safe_delivery_work_in_the_browser
         "projeto-executivo-r2.pdf",
         &samples::pdf("Projeto executivo ficticio, revisao 2"),
     )?;
-    let active_pdf = sample(
-        &files,
-        "medicao-suspeita.pdf",
-        &samples::pdf_compressed_javascript(),
-    )?;
+    let protected_pdf = sample(&files, "medicao-protegida.pdf", &samples::pdf_encrypted())?;
     let photo = sample(&files, "fundacao.png", &samples::png(320, 200))?;
 
     // A página pública não revela dados antes da sessão.
@@ -382,6 +378,10 @@ async fn documents_upload_versions_preview_and_safe_delivery_work_in_the_browser
     choose_file(&browser, &project_v1).await?;
     let progress = send(&browser).await?;
     let accepted = feedback(&browser).await?;
+    assert!(
+        accepted.contains("cópia segura") && accepted.contains("Assinaturas digitais"),
+        "PDF acceptance must explain the safe copy: {accepted}"
+    );
     browser
         .wait(
             "return document.querySelectorAll('#documents-list > li').length===1;",
@@ -400,7 +400,8 @@ async fn documents_upload_versions_preview_and_safe_delivery_work_in_the_browser
         "progress never reached 100: {observed:?}"
     );
 
-    // 2. PDF com conteúdo ativo comprimido: recusado, campos preservados, nada liberado.
+    // 2. PDF protegido por senha: recusado, campos preservados, nada liberado. (PDF com
+    // conteúdo ativo agora é aceito como cópia segura sem esse conteúdo; decisão 0007.)
     browser
         .fill("#documents-title", "Medição fictícia de março")
         .await?;
@@ -410,7 +411,7 @@ async fn documents_upload_versions_preview_and_safe_delivery_work_in_the_browser
             "Planilha de medição convertida em PDF",
         )
         .await?;
-    choose_file(&browser, &active_pdf).await?;
+    choose_file(&browser, &protected_pdf).await?;
     send(&browser).await?;
     let refused = feedback(&browser).await?;
     assert!(
@@ -441,8 +442,9 @@ async fn documents_upload_versions_preview_and_safe_delivery_work_in_the_browser
             .await?,
         1
     );
-    // Somente o PDF aceito existe como objeto; nada da recusa ficou guardado.
-    assert_eq!(count_files(&h.object_root.join("objects")), 1);
+    // Somente o PDF aceito existe como objeto (original guardado e cópia segura); nada
+    // da recusa ficou guardado.
+    assert_eq!(count_files(&h.object_root.join("objects")), 2);
     assert_eq!(count_files(&h.object_root.join("quarantine")), 0);
     assert_eq!(count_files(&h.object_root.join("tmp")), 0);
     layout(&browser, &h, "refused", 360).await?;
@@ -510,6 +512,19 @@ async fn documents_upload_versions_preview_and_safe_delivery_work_in_the_browser
         "{first_hash} {versions}"
     );
     assert_eq!(list.iter().filter(|v| v["active"] == "true").count(), 1);
+    // Cada versão em PDF mostra o hash do original, o da cópia segura e o aviso.
+    assert_eq!(
+        browser
+            .execute("return document.querySelectorAll('#documents-versions .documents-copy-note').length;")
+            .await?,
+        2
+    );
+    assert_eq!(
+        browser
+            .execute("return document.querySelectorAll('#documents-versions .documents-served-hash').length;")
+            .await?,
+        2
+    );
     assert!(
         list.iter().all(|v| v["preview"] == false),
         "PDF must not offer preview"
@@ -553,10 +568,13 @@ async fn documents_upload_versions_preview_and_safe_delivery_work_in_the_browser
         header("content-security-policy"),
         "sandbox; default-src 'none'"
     );
-    assert_eq!(
-        download.bytes().await?.as_ref(),
-        samples::pdf("Projeto executivo ficticio, revisao 2").as_slice()
-    );
+    // O arquivo baixado é a cópia segura do PDF enviado, nunca o original.
+    let copy = canteiro_application::pdf_copy::rewrite(
+        &samples::pdf("Projeto executivo ficticio, revisao 2"),
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(download.bytes().await?.as_ref(), copy.as_slice());
     // Sem a sessão que pediu o endereço, ele não serve para nada.
     let anonymous = h.http.get(format!("{}{url}", h.app_url)).send().await?;
     assert!(anonymous.status().is_client_error());

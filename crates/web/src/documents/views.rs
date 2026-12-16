@@ -186,9 +186,22 @@ fn VersionItem(version: VersionView, title: String) -> impl IntoView {
             <p>{version.original_name.clone()}" · "{version.media_label.clone()}" · "{version.size_label.clone()}</p>
             <p>{version.description.clone()}</p>
             <p class="history-meta">{format!("Enviada por {} em {} · aprovada em {}", version.author, version.received_at, version.accepted_at)}</p>
-            <p class="history-hash">"SHA-256 "<span class="documents-hash">{version.sha256.clone()}</span></p>
+            {match version.served_sha256.clone() {
+                Some(served) => view! {
+                    <p class="history-hash">"SHA-256 do original enviado "<span class="documents-hash">{version.sha256.clone()}</span></p>
+                    <p class="history-hash">"SHA-256 da cópia segura (arquivo baixado) "<span class="documents-served-hash">{served}</span></p>
+                    <p class="history-note documents-copy-note">"Esta versão é entregue como cópia segura do PDF, só com as páginas. Assinaturas digitais embutidas no PDF não valem na cópia; o original fica guardado no sistema, sem download."</p>
+                }.into_any(),
+                None => view! {
+                    <p class="history-hash">"SHA-256 "<span class="documents-hash">{version.sha256.clone()}</span></p>
+                }.into_any(),
+            }}
+            {(!version.downloadable).then(|| view! {
+                <p class="history-note">"Versão em PDF registrada antes da conversão para cópia segura: não pode ser baixada. Envie o arquivo de novo como nova versão."</p>
+            })}
             <div class="form-actions">
                 <button type="button" class="secondary-button documents-download" aria-label=download_label disabled=move || d.busy.get()
+                    hidden=!version.downloadable
                     on:click=move |_| d.link(id.clone(), false, String::new())>"Baixar"</button>
                 {version.previewable.then(|| view! {
                     <button type="button" class="secondary-button documents-preview" aria-label=preview_label disabled=move || d.busy.get()
@@ -323,7 +336,7 @@ pub(super) fn DetailPanel() -> impl IntoView {
                             <input id="documents-sig-hash" type="text" maxlength="64" spellcheck="false" disabled=move || d.busy.get()
                                 aria-describedby="documents-sig-hash-hint"
                                 prop:value=move || d.sig_hash.get() on:input=move |e| d.sig_hash.set(event_target_value(&e))/>
-                            <p id="documents-sig-hash-hint" class="field-hint">"Preenchido com o hash da versão escolhida. Confira com o arquivo assinado: se forem diferentes, a assinatura não se refere a esta versão e será recusada."</p>
+                            <p id="documents-sig-hash-hint" class="field-hint">"Preenchido com o hash do arquivo enviado nesta versão (em PDF, o original, não a cópia segura). Confira com o arquivo assinado: se forem diferentes, a assinatura não se refere a esta versão e será recusada."</p>
                         </div>
                         <div class="form-actions"><button id="documents-sign" type="submit" class="primary-button" disabled=move || d.busy.get()>"Registrar assinatura"</button></div>
                     </form>

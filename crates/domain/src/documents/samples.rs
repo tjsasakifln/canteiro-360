@@ -553,3 +553,254 @@ pub fn pdf_indirect_length_tail(tail: HiddenTail) -> Vec<u8> {
         &[(3, 6, 0)],
     )
 }
+
+/// Forma de esconder cabeçalhos de objeto em [`pdf_reconstruction`] (revisão 010-fix2,
+/// B1): só a reconstrução da tabela de referências por expressão regular os enxerga.
+#[derive(Clone, Copy, Debug)]
+pub enum Hidden {
+    /// `%.3 0 obj ...` em comentário dentro do dicionário de imagem; arquivo sem tabela.
+    Comment,
+    /// `/Nota (.3 0 obj ... %)` em cadeia; arquivo sem tabela.
+    String,
+    /// `/Nota (.endobj.3 0 obj ... %)` em cadeia; arquivo sem tabela.
+    EndobjInString,
+    /// Comentário, com tabela de referências válida e `%startxref 1` antes de `%%EOF`,
+    /// que desvia a busca de `startxref` de trás para frente para uma tabela inexistente.
+    FalseStartxref,
+}
+
+/// Construção B1 da revisão 010-fix2 (dados fictícios): fluxo de objetos com catálogo,
+/// `/OpenAction` e JavaScript escondido nos dados de uma imagem, e tabela em fluxo
+/// escondida nos dados de outra imagem.
+pub fn pdf_reconstruction(hidden: Hidden) -> Vec<u8> {
+    let catalog = b"<< /Type /Catalog /Pages 6 0 R /OpenAction 5 0 R >>";
+    let action = b"<< /S /JavaScript /JS (app.alert\\(1\\)) >>";
+    let (body, first) = object_stream_body(&[(4, catalog), (5, action)]);
+    let packed = compress_to_vec_zlib(&body, 9);
+    let mut rows = Vec::new();
+    for number in 0..9_u32 {
+        match number {
+            4 => rows.extend_from_slice(&[2, 0, 0, 0, 3, 0]),
+            5 => rows.extend_from_slice(&[2, 0, 0, 0, 3, 1]),
+            _ => rows.extend_from_slice(&[0, 0, 0, 0, 0, 0]),
+        }
+    }
+    let hide = |header: String| -> String {
+        match hidden {
+            Hidden::Comment | Hidden::FalseStartxref => format!("\n%.{header}\n"),
+            Hidden::String => format!(" /Nota (.{header} %)\n"),
+            Hidden::EndobjInString => format!(" /Nota (.endobj.{header} %)\n"),
+        }
+    };
+    let image = |number: u32, width: usize, filter: &str, header: String, data: &[u8]| {
+        let mut out = format!(
+            "{number} 0 obj\n<< /Type /XObject /Subtype /Image /Width {width} /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 {filter}/Length {}{}>>\nstream\n",
+            data.len(),
+            hide(header)
+        )
+        .into_bytes();
+        out.extend_from_slice(data);
+        out.extend_from_slice(b"\nendstream\nendobj\n");
+        out
+    };
+    let mut out = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
+    let mut offsets = Vec::new();
+    offsets.push((1, out.len()));
+    out.extend_from_slice(&image(
+        1,
+        packed.len(),
+        "/Filter /FlateDecode ",
+        format!(
+            "3 0 obj << /Type /ObjStm /N 2 /First {first} /Filter /FlateDecode /Length {}",
+            packed.len()
+        ),
+        &packed,
+    ));
+    offsets.push((2, out.len()));
+    out.extend_from_slice(&image(
+        2,
+        rows.len(),
+        "",
+        format!(
+            "8 0 obj << /Type /XRef /Size 9 /W [1 4 1] /Root 4 0 R /Length {}",
+            rows.len()
+        ),
+        &rows,
+    ));
+    offsets.push((6, out.len()));
+    out.extend_from_slice(b"6 0 obj << /Type /Pages /Kids [7 0 R] /Count 1 >> endobj\n");
+    offsets.push((7, out.len()));
+    out.extend_from_slice(
+        b"7 0 obj << /Type /Page /Parent 6 0 R /MediaBox [0 0 200 200] >> endobj\n",
+    );
+    if let Hidden::FalseStartxref = hidden {
+        offsets.push((9, out.len()));
+        out.extend_from_slice(b"9 0 obj << /Type /Catalog /Pages 6 0 R >> endobj\n");
+        let xref = out.len();
+        out.extend_from_slice(b"xref\n0 10\n0000000000 65535 f \n");
+        for number in 1..10 {
+            match offsets.iter().find(|(n, _)| *n == number) {
+                Some((_, at)) => out.extend_from_slice(format!("{at:010} 00000 n \n").as_bytes()),
+                None => out.extend_from_slice(b"0000000000 00000 f \n"),
+            }
+        }
+        out.extend_from_slice(
+            format!("trailer\n<< /Size 10 /Root 9 0 R >>\nstartxref\n{xref}\n%startxref 1\n")
+                .as_bytes(),
+        );
+    }
+    out.extend_from_slice(b"%%EOF\n");
+    out
+}
+
+/// PDF de uma página sem tabela de referências nem `startxref`: todo leitor precisa
+/// reconstruir a tabela.
+pub fn pdf_without_xref(text: &str) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
+    for (index, body) in page_objects(text).iter().enumerate() {
+        out.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    out.extend_from_slice(b"trailer\n<< /Root 1 0 R >>\n%%EOF\n");
+    out
+}
+
+/// Gerador cujo estilo é imitado em [`pdf_generator_style`] (arquivos fictícios montados
+/// em memória com a forma conhecida da saída de cada programa; não são arquivos reais).
+#[derive(Clone, Copy, Debug)]
+pub enum Generator {
+    /// Apple Quartz (macOS, iOS): `/Length` indireto definido depois do fluxo, `/Info`
+    /// com produtor e `/ID`.
+    Quartz,
+    /// LibreOffice: `/Length` indireto, `/OpenAction` de navegação (`/XYZ`), `/Lang` e
+    /// `/ViewerPreferences`.
+    LibreOffice,
+    /// cairo 1.18: `/Length` indireto, catálogo e páginas num fluxo de objetos e tabela
+    /// de referências em fluxo.
+    Cairo,
+    /// Ghostscript: `/Length` indireto e metadados XMP no catálogo.
+    Ghostscript,
+}
+
+/// PDF fictício de uma página no estilo do gerador.
+pub fn pdf_generator_style(generator: Generator, text: &str) -> Vec<u8> {
+    let content = format!("BT /F1 18 Tf 72 760 Td ({}) Tj ET", escape(text));
+    let data = compress_to_vec_zlib(content.as_bytes(), 6);
+    let mut stream = b"<< /Length 5 0 R /Filter /FlateDecode >>\nstream\n".to_vec();
+    stream.extend_from_slice(&data);
+    stream.extend_from_slice(b"\nendstream");
+    let page = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents 4 0 R /Resources << /Font << /F1 6 0 R >> /ProcSet [/PDF /Text] >> >>".to_vec();
+    let font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+        .to_vec();
+    let length = data.len().to_string().into_bytes();
+    let pages = b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec();
+    match generator {
+        Generator::Quartz => pdf_from(
+            &[
+                b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+                pages,
+                page,
+                stream,
+                length,
+                font,
+                b"<< /Producer (macOS Versao 15 \\(Quartz PDFContext\\)) /CreationDate (D:20260101120000Z00'00') >>".to_vec(),
+            ],
+            "/Info 7 0 R /ID [<0011223344556677> <0011223344556677>]",
+        ),
+        Generator::LibreOffice => pdf_from(
+            &[
+                b"<< /Type /Catalog /Pages 2 0 R /OpenAction [3 0 R /XYZ null null 0] /Lang (pt-BR) /ViewerPreferences << /DisplayDocTitle true >> >>".to_vec(),
+                pages,
+                page,
+                stream,
+                length,
+                font,
+                b"<< /Creator (Writer) /Producer (LibreOffice 25.2) >>".to_vec(),
+            ],
+            "/Info 7 0 R",
+        ),
+        Generator::Ghostscript => {
+            let xmp = b"<?xpacket begin='' id='W5M0MpCehiHzreSzNTczkc9d'?><x:xmpmeta xmlns:x='adobe:ns:meta/'></x:xmpmeta><?xpacket end='w'?>";
+            pdf_from(
+                &[
+                    b"<< /Type /Catalog /Pages 2 0 R /Metadata 7 0 R >>".to_vec(),
+                    pages,
+                    page,
+                    stream,
+                    length,
+                    font,
+                    stream_object("/Type /Metadata /Subtype /XML", xmp),
+                ],
+                "",
+            )
+        }
+        Generator::Cairo => {
+            let catalog = b"<< /Type /Catalog /Pages 2 0 R >>".to_vec();
+            let (body, first) = object_stream_body(&[(1, &catalog), (2, &pages), (3, &page)]);
+            let packed = compress_to_vec_zlib(&body, 6);
+            let mut objects = b"<< /Type /ObjStm /N 3 /First ".to_vec();
+            objects.extend_from_slice(
+                format!("{first} /Filter /FlateDecode /Length 8 0 R >>\nstream\n").as_bytes(),
+            );
+            objects.extend_from_slice(&packed);
+            objects.extend_from_slice(b"\nendstream");
+            pdf_xref_stream(
+                &[
+                    (4, stream),
+                    (5, length),
+                    (6, font),
+                    (7, objects),
+                    (8, packed.len().to_string().into_bytes()),
+                ],
+                &[(1, 7, 0), (2, 7, 1), (3, 7, 2)],
+            )
+        }
+    }
+}
+
+/// Construção hostil da revisão 010-fix2 (I1): muitas tabelas vazias e muitos
+/// `startxref` apontando para a última, sem custo para montar e caras para conferir.
+pub fn pdf_many_tables(tables: usize, pointers: usize) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut last = 0;
+    for _ in 0..tables {
+        last = out.len();
+        out.extend_from_slice(b"xref trailer<<>>\n");
+    }
+    for _ in 0..pointers {
+        out.extend_from_slice(format!("startxref {last}\n").as_bytes());
+    }
+    out.extend_from_slice(b"%%EOF\n");
+    out
+}
+
+/// Construção hostil da revisão 010-fix2 (I1): `trailer` com muitas chaves distintas.
+pub fn pdf_huge_trailer(keys: usize) -> Vec<u8> {
+    let mut objects = page_objects("Documento ficticio");
+    objects.truncate(5);
+    let mut extra = String::with_capacity(keys * 12);
+    for key in 0..keys {
+        extra.push_str(&format!("/k{key:07} 0 "));
+    }
+    pdf_from(&objects, &extra)
+}
+
+/// Árvore de páginas com a quantidade informada de páginas (todas iguais).
+pub fn pdf_pages(count: usize) -> Vec<u8> {
+    let page = page_objects("Documento ficticio");
+    let kids: String = (0..count).map(|i| format!("{} 0 R ", i + 5)).collect();
+    let mut objects = vec![
+        page[0].clone(),
+        format!("<< /Type /Pages /Kids [{kids}] /Count {count} >>").into_bytes(),
+        page[3].clone(),
+        page[4].clone(),
+    ];
+    for _ in 0..count {
+        objects.push(
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 3 0 R /Resources << /Font << /F1 4 0 R >> >> >>"
+                .to_vec(),
+        );
+    }
+    pdf_from(&objects, "")
+}

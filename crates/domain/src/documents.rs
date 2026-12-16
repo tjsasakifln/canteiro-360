@@ -407,6 +407,72 @@ pub fn inspect(name: &DocumentName, bytes: &[u8]) -> Result<Inspected, Rejection
     Ok(Inspected { format, dimensions })
 }
 
+/// Aviso mostrado a quem envia e a quem baixa um PDF (decisão 0007).
+pub const PDF_COPY_NOTICE: &str = "O PDF foi convertido para uma cópia segura: ficam as páginas, sem scripts, anexos, formulários, ligações, comentários e marcadores. Assinaturas digitais embutidas no PDF não valem na cópia, que é o arquivo baixado; guarde o original assinado com você se precisar dele.";
+
+/// Tamanho máximo da cópia segura de um PDF. A cópia pode passar do original quando
+/// dados com outra compactação são gravados de novo.
+pub const MAX_SERVED_BYTES: u64 = 2 * MAX_DOCUMENT_BYTES;
+
+/// Resultado da preparação de um envio: formato conferido e, para PDF, a cópia segura
+/// que passa a ser o arquivo entregue (decisão 0007). Imagens são entregues como foram
+/// enviadas.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Prepared {
+    pub format: MediaFormat,
+    pub dimensions: Option<(u32, u32)>,
+    pub served: Option<Vec<u8>>,
+}
+
+/// Confere formato e extensão e, para PDF, produz a cópia segura com `copy` (regravação
+/// canônica por lista de permissão, feita no servidor) e passa a cópia pela verificação
+/// estrutural ([`pdf::verify`]). Se a cópia for recusada, o arquivo é recusado. O
+/// original não é verificado estruturalmente: nunca é entregue.
+pub fn prepare(
+    name: &DocumentName,
+    bytes: &[u8],
+    copy: impl FnOnce(&[u8]) -> Result<Vec<u8>, Rejection>,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Prepared, Rejection> {
+    if bytes.is_empty() {
+        return Err(Rejection::Empty);
+    }
+    if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+        return Err(Rejection::TooLarge);
+    }
+    let format = detect(bytes)?;
+    match name.extension().map(MediaFormat::for_extension) {
+        Some(Some(declared)) if declared == format => {}
+        Some(Some(_)) => return Err(Rejection::FormatMismatch),
+        _ => return Err(Rejection::UnsupportedFormat),
+    }
+    match format {
+        MediaFormat::Pdf => {
+            pdf::ending(bytes)?;
+            let served = copy(bytes)?;
+            if served.len() as u64 > MAX_SERVED_BYTES {
+                return Err(Rejection::Uninspectable);
+            }
+            pdf::verify(&served, cancel)?;
+            Ok(Prepared {
+                format,
+                dimensions: None,
+                served: Some(served),
+            })
+        }
+        MediaFormat::Png => Ok(Prepared {
+            format,
+            dimensions: Some(png(bytes)?),
+            served: None,
+        }),
+        MediaFormat::Jpeg => Ok(Prepared {
+            format,
+            dimensions: Some(jpeg(bytes)?),
+            served: None,
+        }),
+    }
+}
+
 /// Identifica o formato pelos primeiros bytes. Executáveis e marcações são proibidos.
 fn detect(bytes: &[u8]) -> Result<MediaFormat, Rejection> {
     const EXECUTABLES: [&[u8]; 8] = [
@@ -612,7 +678,8 @@ fn jpeg(bytes: &[u8]) -> Result<(u32, u32), Rejection> {
 /// texto do arquivo e dentro dos fluxos compactados, com limite de bytes expandidos.
 pub mod pdf {
     use super::{MAX_EXPANDED_BYTES, MAX_PDF_STREAMS, Rejection};
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     /// Nomes longos o bastante para procurar em qualquer posição, inclusive dados
     /// binários. Cada um corresponde a um item da decisão D2:
@@ -666,6 +733,15 @@ pub mod pdf {
     /// Máximo de objetos e de entradas de tabela de referências guardados para
     /// conferência; limita a memória usada por arquivos com tabelas enormes.
     const MAX_OBJECTS: usize = 1_000_000;
+    /// Itens léxicos lidos no máximo numa verificação (orçamento de passos). Um arquivo
+    /// de 25 MiB tem bem menos itens que isso; o limite só corta construções feitas para
+    /// prender a verificação.
+    pub const MAX_STEPS: u64 = 30_000_000;
+    /// Intervalo, em passos, entre consultas ao pedido de cancelamento.
+    const CANCEL_EVERY: u64 = 4_096;
+    /// Tabelas de referências e apontadores (`startxref`, `/Prev`, `/XRefStm`) no máximo.
+    /// Arquivos com muitas atualizações incrementais têm dezenas.
+    const MAX_TABLES: usize = 256;
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Scope {
@@ -820,12 +896,21 @@ pub mod pdf {
     struct Lexer<'a> {
         bytes: &'a [u8],
         at: usize,
+        /// Passos restantes e pedido de cancelamento consultado periodicamente.
+        steps: u64,
+        cancel: Option<&'a AtomicBool>,
     }
 
     impl<'a> Lexer<'a> {
         /// Próximo item e sua posição inicial. Sintaxe que não fecha (cadeia sem fim,
         /// `)` ou `>` soltos, caractere inválido em cadeia hexadecimal) é recusada.
         fn next(&mut self) -> Result<Option<(usize, Token<'a>)>, Rejection> {
+            self.steps = self.steps.checked_sub(1).ok_or(Rejection::Uninspectable)?;
+            if self.steps.is_multiple_of(CANCEL_EVERY)
+                && self.cancel.is_some_and(|c| c.load(Ordering::Relaxed))
+            {
+                return Err(Rejection::Uninspectable);
+            }
             loop {
                 let Some(&b) = self.bytes.get(self.at) else {
                     return Ok(None);
@@ -1001,16 +1086,18 @@ pub mod pdf {
         })
     }
 
-    /// Entradas até o `>>` correspondente. Chave repetida é ambígua e é recusada.
+    /// Entradas até o `>>` correspondente. Chave repetida é ambígua e é recusada. As
+    /// chaves já vistas ficam num conjunto: dicionário enorme não custa tempo quadrático.
     fn dictionary_body(lexer: &mut Lexer, depth: usize) -> Result<Dictionary, Rejection> {
         let mut entries: Vec<(Vec<u8>, Value)> = Vec::new();
+        let mut seen: HashSet<Vec<u8>> = HashSet::new();
         loop {
             match lexer.next()?.ok_or(Rejection::Uninspectable)? {
                 (_, Token::DictClose) => return Ok(Dictionary(entries)),
                 (_, Token::Name(key)) => {
                     let (_, token) = lexer.next()?.ok_or(Rejection::Uninspectable)?;
                     let item = value(lexer, token, depth)?;
-                    if entries.iter().any(|(k, _)| *k == key) {
+                    if !seen.insert(key.clone()) {
                         return Err(Rejection::Uninspectable);
                     }
                     entries.push((key, item));
@@ -1022,7 +1109,12 @@ pub mod pdf {
 
     /// Lê o dicionário que ocupa exatamente o trecho informado (de `<<` a `>>`).
     fn parse_dictionary(span: &[u8]) -> Result<Dictionary, Rejection> {
-        let mut lexer = Lexer { bytes: span, at: 0 };
+        let mut lexer = Lexer {
+            bytes: span,
+            at: 0,
+            steps: MAX_STEPS,
+            cancel: None,
+        };
         let Some((_, Token::DictOpen)) = lexer.next()? else {
             return Err(Rejection::Uninspectable);
         };
@@ -1035,6 +1127,12 @@ pub mod pdf {
 
     pub(super) fn inspect(bytes: &[u8]) -> Result<(), Rejection> {
         inspect_limited(bytes, MAX_EXPANDED_BYTES)
+    }
+
+    /// Verificação estrutural com orçamento de passos e cancelamento cooperativo:
+    /// `cancel` é consultado periodicamente e interrompe com recusa.
+    pub fn verify(bytes: &[u8], cancel: &AtomicBool) -> Result<(), Rejection> {
+        verify_with(bytes, MAX_EXPANDED_BYTES, MAX_STEPS, Some(cancel))
     }
 
     /// Entrada de tabela de referências (clássica ou em fluxo) que aponta um objeto.
@@ -1107,6 +1205,23 @@ pub mod pdf {
         at == 0 || whitespace(bytes[at - 1]) || delimiter(bytes[at - 1])
     }
 
+    /// Conferências baratas do arquivo inteiro: versão do cabeçalho, `%%EOF` nos 1024
+    /// bytes finais e nada além de espaços depois dele (dados escondidos no fim).
+    pub(super) fn ending(bytes: &[u8]) -> Result<(), Rejection> {
+        let version = bytes.get(5..8).ok_or(Rejection::Truncated)?;
+        if !(version[0] == b'1' && version[1] == b'.' && (b'0'..=b'7').contains(&version[2])
+            || version == b"2.0")
+        {
+            return Err(Rejection::Uninspectable);
+        }
+        let tail_start = bytes.len().saturating_sub(1024);
+        let end = rfind(&bytes[tail_start..], b"%%EOF").ok_or(Rejection::Truncated)? + tail_start;
+        if bytes[end + 5..].iter().any(|b| !whitespace(*b)) {
+            return Err(Rejection::TrailingData);
+        }
+        Ok(())
+    }
+
     /// Mesma inspeção com limite de expansão informado (testes usam limites menores).
     ///
     /// O arquivo é percorrido pela sintaxe do PDF: comentários, cadeias e nomes não são
@@ -1123,17 +1238,20 @@ pub mod pdf {
     /// - todo `startxref`, `/Prev` e `/XRefStm` precisa apontar para uma tabela
     ///   reconhecida.
     pub(super) fn inspect_limited(bytes: &[u8], limit: usize) -> Result<(), Rejection> {
-        let version = bytes.get(5..8).ok_or(Rejection::Truncated)?;
-        if !(version[0] == b'1' && version[1] == b'.' && (b'0'..=b'7').contains(&version[2])
-            || version == b"2.0")
-        {
+        verify_with(bytes, limit, MAX_STEPS, None)
+    }
+
+    /// Verificação com limites informados (testes usam orçamentos menores).
+    pub(super) fn verify_with(
+        bytes: &[u8],
+        limit: usize,
+        steps: u64,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<(), Rejection> {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
             return Err(Rejection::Uninspectable);
         }
-        let tail_start = bytes.len().saturating_sub(1024);
-        let end = rfind(&bytes[tail_start..], b"%%EOF").ok_or(Rejection::Truncated)? + tail_start;
-        if bytes[end + 5..].iter().any(|b| !whitespace(*b)) {
-            return Err(Rejection::TrailingData);
-        }
+        ending(bytes)?;
         // Proteção por senha impede conferir o conteúdo; nomes longos são procurados em
         // qualquer posição, inclusive dentro de dados binários e fluxos não decodificados.
         check_names(bytes, Scope::Binary)?;
@@ -1142,7 +1260,12 @@ pub mod pdf {
             streams: 0,
             limit: limit.min(MAX_EXPANDED_BYTES),
         };
-        let mut lexer = Lexer { bytes, at: 0 };
+        let mut lexer = Lexer {
+            bytes,
+            at: 0,
+            steps,
+            cancel,
+        };
         let mut open: Vec<usize> = Vec::new();
         let mut arrays = 0_usize;
         let mut last_dictionary: Option<(usize, usize)> = None;
@@ -1316,6 +1439,13 @@ pub mod pdf {
                 return Err(Rejection::Uninspectable);
             }
         }
+        // Muitas tabelas ou apontadores só servem para prender a verificação; a
+        // conferência usa conjuntos, sem custo quadrático.
+        if tables.len() > MAX_TABLES || pointers.len() > MAX_TABLES * 2 {
+            return Err(Rejection::Uninspectable);
+        }
+        let tables: HashSet<usize> = tables.into_iter().collect();
+        let xref_streams: HashSet<usize> = xref_streams.into_iter().collect();
         for (pointer, stream_only) in pointers {
             let target = usize::try_from(pointer).map_err(|_| Rejection::Uninspectable)?;
             let list = if stream_only { &xref_streams } else { &tables };
@@ -1642,7 +1772,17 @@ pub mod pdf {
             }
             current = decoded;
         }
-        check_names(&current, Scope::Objects)?;
+        // Só dados de fluxo de objetos são lidos como objetos: neles valem todos os nomes.
+        // Nos demais (conteúdo, fontes, perfis de cor), chaves curtas coincidiriam por
+        // acaso em dados binários; os nomes longos continuam valendo.
+        check_names(
+            &current,
+            if object_stream {
+                Scope::Objects
+            } else {
+                Scope::Binary
+            },
+        )?;
         if object_stream {
             return match dictionary.get(b"N") {
                 Some(Value::Integer(count)) => Ok(Kind::Objects(Some(*count))),

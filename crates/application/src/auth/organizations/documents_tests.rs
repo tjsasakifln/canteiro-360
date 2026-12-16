@@ -61,6 +61,11 @@ fn dcontext(r: &DocumentsResponse) -> DocumentsContext {
     }
 }
 
+/// Cópia segura que o servidor entrega no lugar do PDF enviado (determinística).
+fn served(bytes: &[u8]) -> Vec<u8> {
+    crate::pdf_copy::rewrite(bytes, &std::sync::atomic::AtomicBool::new(false)).unwrap()
+}
+
 fn sha_hex(bytes: &[u8]) -> String {
     canteiro_domain::documents::hex(&Sha256::digest(bytes))
 }
@@ -262,7 +267,13 @@ async fn documents_versions_keep_history_hash_and_exact_scope_access() {
         )
         .await
         .unwrap();
-    assert_eq!(outcome.settled, Settled::Accepted { number: 1 });
+    assert_eq!(
+        outcome.settled,
+        Settled::Accepted {
+            number: 1,
+            copied: true
+        }
+    );
     assert_eq!(outcome.receipt.upload.status, "accepted");
     let state = f.docs(&viewer, Some(&aurora), None).await.state;
     assert_eq!(state.documents.len(), 1);
@@ -275,6 +286,13 @@ async fn documents_versions_keep_history_hash_and_exact_scope_access() {
         .detail
         .unwrap();
     assert_eq!(detail.versions[0].sha256, sha_hex(&first));
+    // Decisão 0007: o hash do original e o da cópia segura ficam na versão; a cópia é o
+    // arquivo entregue.
+    assert_eq!(
+        detail.versions[0].served_sha256.as_deref(),
+        Some(sha_hex(&served(&first)).as_str())
+    );
+    assert!(detail.versions[0].downloadable);
     assert_eq!(storage.files_in("quarantine"), 0, "quarentena esvaziada");
 
     // Leitor baixa; tipo vem do servidor; prévia de PDF não existe.
@@ -283,7 +301,8 @@ async fn documents_versions_keep_history_hash_and_exact_scope_access() {
         .await
         .unwrap();
     let file = f.download(&viewer, files, &token).await.unwrap();
-    assert_eq!(file.bytes, first);
+    assert_eq!(file.bytes, served(&first));
+    assert_ne!(file.bytes, first, "o original nunca é entregue");
     assert_eq!((file.media_type, file.inline), ("application/pdf", false));
     refused_doc(
         f.link(&viewer, files, &detail.versions[0].id, true).await,
@@ -349,7 +368,13 @@ async fn documents_versions_keep_history_hash_and_exact_scope_access() {
         )
         .await
         .unwrap();
-    assert_eq!(outcome.settled, Settled::Accepted { number: 2 });
+    assert_eq!(
+        outcome.settled,
+        Settled::Accepted {
+            number: 2,
+            copied: true
+        }
+    );
     let detail = f
         .docs(&owner, None, Some(&document.id))
         .await
@@ -363,7 +388,10 @@ async fn documents_versions_keep_history_hash_and_exact_scope_access() {
         .link(&owner, files, &detail.versions[1].id, false)
         .await
         .unwrap();
-    assert_eq!(f.download(&owner, files, &old).await.unwrap().bytes, first);
+    assert_eq!(
+        f.download(&owner, files, &old).await.unwrap().bytes,
+        served(&first)
+    );
 
     // Versão antiga consultada: nada é aberto.
     refused_doc(
@@ -422,8 +450,32 @@ async fn documents_versions_keep_history_hash_and_exact_scope_access() {
         "assinou a versão 1, ativa é a 2"
     );
 
-    // Alteração de bytes no armazenamento: download bloqueado e auditado.
-    let key = format!("objects/{}/{}", company, detail.versions[1].sha256);
+    // O original fica guardado com o hash registrado, mas não é lido para entrega:
+    // alterá-lo não muda o arquivo baixado.
+    let original = format!("objects/{}/{}", company, detail.versions[1].sha256);
+    assert_eq!(
+        std::fs::read(files.store.object_file(&original).unwrap()).unwrap(),
+        first
+    );
+    std::fs::write(
+        files.store.object_file(&original).unwrap(),
+        b"%PDF-1.7 trocado",
+    )
+    .unwrap();
+    let old = f
+        .link(&owner, files, &detail.versions[1].id, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        f.download(&owner, files, &old).await.unwrap().bytes,
+        served(&first)
+    );
+    // Alteração de bytes da cópia entregue: download bloqueado e auditado.
+    let key = format!(
+        "objects/{}/{}",
+        company,
+        detail.versions[1].served_sha256.clone().unwrap()
+    );
     std::fs::write(files.store.object_file(&key).unwrap(), b"%PDF-1.7 trocado").unwrap();
     let old = f
         .link(&owner, files, &detail.versions[1].id, false)
@@ -480,7 +532,7 @@ async fn documents_versions_keep_history_hash_and_exact_scope_access() {
         .unwrap();
     assert_eq!(
         f.download(&viewer, files, &token).await.unwrap().bytes,
-        second
+        served(&second)
     );
     let actions: Vec<String> = sqlx::query_scalar(
         "SELECT action FROM canteiro.audit_events WHERE action LIKE 'document%' ORDER BY sequence",
@@ -512,14 +564,10 @@ async fn rejected_and_quarantined_files_are_never_reachable_by_any_url() {
     let (_, aurora, _) = f.document_company(&owner, "Construtora Quarentena").await;
 
     for (name, bytes, expected) in [
+        ("senha.pdf", samples::pdf_encrypted(), Rejection::Encrypted),
         (
-            "ativo.pdf",
-            samples::pdf_compressed_javascript(),
-            Rejection::ActiveContent,
-        ),
-        (
-            "bomba.pdf",
-            samples::pdf_malformed_flate(),
+            "reconstrucao.pdf",
+            samples::pdf_reconstruction(samples::Hidden::Comment),
             Rejection::Uninspectable,
         ),
         ("virus.pdf", samples::pdf_with_eicar(), Rejection::Malware),
@@ -694,7 +742,13 @@ async fn concurrent_replacements_conflict_repeat_and_revoked_author_are_safe() {
     outcomes.sort_by_key(|s| matches!(s, Settled::Conflict));
     assert_eq!(
         outcomes,
-        [Settled::Accepted { number: 2 }, Settled::Conflict]
+        [
+            Settled::Accepted {
+                number: 2,
+                copied: true
+            },
+            Settled::Conflict
+        ]
     );
     let loser = if f
         .docs(&owner, None, None)
@@ -851,7 +905,13 @@ async fn concurrent_replacements_conflict_repeat_and_revoked_author_are_safe() {
     }
     assert_eq!(storage.files_in("tmp"), 0);
     let outcome = f.transfer(&owner, files, &upload, &bytes).await.unwrap();
-    assert_eq!(outcome.settled, Settled::Accepted { number: 4 });
+    assert_eq!(
+        outcome.settled,
+        Settled::Accepted {
+            number: 4,
+            copied: true
+        }
+    );
     // Repetição da mesma transferência após a conclusão devolve a situação, sem efeito.
     let repeat = || async {
         match f
@@ -1007,8 +1067,8 @@ async fn review_worker_failure_after_promotion_retries_without_false_refusal() {
     assert_eq!((summary.accepted, summary.rejected), (1, 0), "{summary:?}");
     assert_eq!(f.active_hashes(&owner, &storage.files).await, {
         let mut expected = vec![
-            sha_hex(&samples::pdf("Primeiro")),
-            sha_hex(&samples::pdf("Segundo")),
+            sha_hex(&served(&samples::pdf("Primeiro"))),
+            sha_hex(&served(&samples::pdf("Segundo"))),
         ];
         expected.sort();
         expected
@@ -1041,7 +1101,7 @@ async fn review_failure_in_conflict_resolution_and_transfer_recovers() {
     );
     assert_eq!(
         f.active_hashes(&owner, files).await,
-        vec![sha_hex(&late_bytes)]
+        vec![sha_hex(&served(&late_bytes))]
     );
 
     // Transferência: falha depois da promoção e falha antes dela.
@@ -1076,8 +1136,18 @@ async fn review_failure_in_conflict_resolution_and_transfer_recovers() {
         assert_eq!(storage.files_in("tmp"), 0, "{point}: nada temporário");
         // O mesmo envio aceita nova transferência imediatamente.
         let outcome = f.transfer(&owner, files, &upload, &bytes).await.unwrap();
-        assert_eq!(outcome.settled, Settled::Accepted { number }, "{point}");
-        assert_eq!(f.active_hashes(&owner, files).await, vec![sha_hex(&bytes)]);
+        assert_eq!(
+            outcome.settled,
+            Settled::Accepted {
+                number,
+                copied: true
+            },
+            "{point}"
+        );
+        assert_eq!(
+            f.active_hashes(&owner, files).await,
+            vec![sha_hex(&served(&bytes))]
+        );
     }
     f.close().await;
 }
@@ -1144,11 +1214,17 @@ async fn review_overlapping_transfers_never_swap_bytes() {
         result
     };
     let (b_result, a_result) = tokio::join!(finish_b, finish_a);
-    assert_eq!(b_result.unwrap().settled, Settled::Accepted { number: 1 });
+    assert_eq!(
+        b_result.unwrap().settled,
+        Settled::Accepted {
+            number: 1,
+            copied: true
+        }
+    );
     refused_doc(a_result, "upload_not_waiting");
     assert_eq!(
         f.active_hashes(&owner, files).await,
-        vec![sha_hex(&bytes_b)]
+        vec![sha_hex(&served(&bytes_b))]
     );
     assert_eq!(storage.files_in("quarantine"), 0);
     assert_eq!(storage.files_in("tmp"), 0);
@@ -1164,7 +1240,13 @@ async fn review_overlapping_transfers_never_swap_bytes() {
         )
         .await
         .unwrap();
-    assert_eq!(outcome.settled, Settled::Accepted { number: 1 });
+    assert_eq!(
+        outcome.settled,
+        Settled::Accepted {
+            number: 1,
+            copied: true
+        }
+    );
     f.close().await;
 }
 
@@ -1195,5 +1277,120 @@ async fn review_conflict_resolution_rechecks_with_the_configured_scanner() {
         "{}",
         registered.message
     );
+    f.close().await;
+}
+
+/// Revisão 3 (decisão 0007): PDFs de geradores comuns com `/Length` indireto, fluxo de
+/// objetos e tabela em fluxo são aceitos; construções hostis são recusadas ou viram
+/// cópia sem conteúdo ativo. O arquivo baixado é sempre a cópia; o original fica
+/// guardado sem rota de entrega.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn review_round3_pdfs_are_served_only_as_safe_copies() {
+    let f = Fixture::new(4).await;
+    let storage = Storage::new(Scanner::Structural);
+    let files = &storage.files;
+    let owner = f.person("dono", true).await;
+    let (company, aurora, _) = f.document_company(&owner, "Construtora Copia").await;
+    let cases = [
+        (
+            "mac.pdf",
+            samples::pdf_generator_style(samples::Generator::Quartz, "Memorial Mac"),
+        ),
+        (
+            "writer.pdf",
+            samples::pdf_generator_style(samples::Generator::LibreOffice, "Memorial Writer"),
+        ),
+        (
+            "cairo.pdf",
+            samples::pdf_generator_style(samples::Generator::Cairo, "Memorial cairo"),
+        ),
+        (
+            "startxref.pdf",
+            samples::pdf_reconstruction(samples::Hidden::FalseStartxref),
+        ),
+        ("javascript.pdf", samples::pdf_compressed_javascript()),
+    ];
+    for (name, bytes) in cases {
+        let (_, outcome) = f
+            .send(
+                &owner,
+                files,
+                Send {
+                    name,
+                    bytes: bytes.clone(),
+                    ..pdf_send(&aurora, "")
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            outcome.settled,
+            Settled::Accepted {
+                number: 1,
+                copied: true
+            },
+            "{name}"
+        );
+        assert!(outcome.receipt.message.contains("cópia segura"), "{name}");
+        assert!(
+            outcome.receipt.message.contains("Assinaturas digitais"),
+            "{name}"
+        );
+    }
+    let state = f.docs(&owner, Some(&aurora), None).await.state;
+    assert_eq!(state.documents.len(), 5);
+    for doc in state.documents {
+        let detail = f
+            .docs(&owner, None, Some(&doc.id))
+            .await
+            .state
+            .detail
+            .unwrap();
+        let version = &detail.versions[0];
+        let token = f.link(&owner, files, &version.id, false).await.unwrap();
+        let file = f.download(&owner, files, &token).await.unwrap();
+        assert_eq!(
+            Some(sha_hex(&file.bytes)),
+            version.served_sha256,
+            "hash da cópia"
+        );
+        assert_ne!(
+            sha_hex(&file.bytes),
+            version.sha256,
+            "o original nunca é entregue"
+        );
+        assert!(file.bytes.starts_with(b"%PDF-1.7\n1 0 obj\n"));
+        for word in [
+            &b"JavaScript"[..],
+            b"OpenAction",
+            b"/JS",
+            b"/AA",
+            b"ObjStm",
+            b"/Info",
+        ] {
+            assert!(!file.bytes.windows(word.len()).any(|w| w == word));
+        }
+        // O original está guardado, conferível pelo hash, sem endereço de entrega.
+        let original = format!("objects/{}/{}", company, version.sha256);
+        let stored = std::fs::read(files.store.object_file(&original).unwrap()).unwrap();
+        assert_eq!(sha_hex(&stored), version.sha256);
+    }
+    let audited: Vec<String> = sqlx::query_scalar(
+        "SELECT after::text FROM canteiro.audit_events WHERE action='document_version_accepted' ORDER BY sequence",
+    )
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(audited.len(), 5);
+    for after in audited {
+        let after: serde_json::Value = serde_json::from_str(&after).unwrap();
+        assert!(
+            after
+                .get("hash_copia_segura")
+                .is_some_and(|h| h.is_string()),
+            "{after}"
+        );
+    }
     f.close().await;
 }

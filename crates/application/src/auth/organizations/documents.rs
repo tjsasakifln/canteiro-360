@@ -6,7 +6,10 @@
 //!   da verificação de segurança e da revalidação do direito do autor;
 //! - envio recusado ou em quarentena nunca tem versão, logo nenhum endereço o entrega;
 //! - download por endereço temporário assinado, preso à sessão, à empresa e à versão,
-//!   com direito conferido de novo e hash do arquivo conferido antes de enviar bytes.
+//!   com direito conferido de novo e hash do arquivo conferido antes de enviar bytes;
+//! - PDF é entregue sempre como cópia segura regravada no servidor por lista de
+//!   permissão ([`crate::pdf_copy`], decisão 0007); o original fica guardado, com hash
+//!   registrado, sem nenhuma rota de entrega.
 use super::*;
 use crate::files::{DocumentFiles, Received, Receiving, ScanOutcome, StoreError};
 use crate::jobs::backoff_seconds;
@@ -24,6 +27,11 @@ use canteiro_persistence::documents::{
 };
 use chrono::Datelike;
 use sha2::{Digest, Sha256};
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::Duration as StdDuration;
 
 /// Prazo para transferir o arquivo de um envio aberto.
 pub const UPLOAD_SECONDS: i32 = 30 * 60;
@@ -39,6 +47,10 @@ const DOCUMENT: &str = "document";
 const UPLOAD: &str = "document_upload";
 const SIGNATURE: &str = "document_signature";
 const LINK_DOMAIN: &str = "document-link-v1";
+/// Prazo de uma inspeção (cópia segura, verificação da cópia e verificação de
+/// segurança). Passado o prazo, o envio é recusado e o trabalho recebe pedido de
+/// cancelamento cooperativo.
+pub const INSPECTION_SECONDS: u64 = 30;
 
 fn storage_unavailable() -> AuthError {
     AuthError::new(
@@ -97,6 +109,14 @@ fn integrity_failed() -> AuthError {
         "O arquivo armazenado não confere com o registro. O download foi bloqueado e o fato ficou no histórico; avise o administrador da empresa.",
     )
 }
+fn legacy_pdf() -> AuthError {
+    AuthError::new(
+        AuthErrorKind::Conflict,
+        "document_copy_missing",
+        "Esta versão em PDF foi registrada antes da conversão para cópia segura e não pode ser baixada. Envie o arquivo de novo como nova versão; ele será convertido automaticamente.",
+    )
+}
+
 fn rejection_error(rejection: Rejection) -> AuthError {
     AuthError::new(
         AuthErrorKind::InvalidInput,
@@ -145,10 +165,17 @@ fn upload_view(upload: &StoredUpload) -> UploadView {
         UploadStatus::Open => "Aguardando o arquivo. Se a transferência foi interrompida, envie o arquivo novamente por este envio.".to_owned(),
         UploadStatus::Receiving => "Recebendo o arquivo.".to_owned(),
         UploadStatus::Quarantined => "Arquivo em quarentena aguardando a verificação de segurança. Ele não pode ser aberto nem baixado até ser aprovado; uma nova verificação é feita automaticamente.".to_owned(),
-        UploadStatus::Accepted => format!(
-            "Arquivo aprovado e registrado como versão {}.",
-            upload.version_number.unwrap_or(1)
-        ),
+        UploadStatus::Accepted => {
+            let mut text = format!(
+                "Arquivo aprovado e registrado como versão {}.",
+                upload.version_number.unwrap_or(1)
+            );
+            if upload.media_type.as_deref() == Some(MediaFormat::Pdf.mime()) {
+                text.push(' ');
+                text.push_str(rules::PDF_COPY_NOTICE);
+            }
+            text
+        }
         UploadStatus::Rejected => rejection
             .map_or("Arquivo não aceito.", Rejection::message)
             .to_owned(),
@@ -198,7 +225,9 @@ fn version_view(version: &StoredVersion) -> VersionView {
         id: version.id.to_string(),
         number: version.number,
         sha256: rules::hex(&version.sha256),
-        size_label: size_label(version.size_bytes),
+        served_sha256: version.served_sha256.as_deref().map(rules::hex),
+        downloadable: deliverable(version).is_some(),
+        size_label: size_label(version.served_size.unwrap_or(version.size_bytes)),
         media_label: media_label(&version.media_type).into(),
         original_name: version.original_name.clone(),
         description: version.description.clone(),
@@ -211,6 +240,19 @@ fn version_view(version: &StoredVersion) -> VersionView {
         active: version.id == version.current_version_id,
         previewable: MediaFormat::from_mime(&version.media_type)
             .is_some_and(MediaFormat::previewable),
+    }
+}
+
+/// Arquivo entregue de uma versão: a cópia segura do PDF ou a própria imagem. PDF
+/// registrado antes da cópia segura não tem entrega.
+fn deliverable(version: &StoredVersion) -> Option<(&str, &[u8])> {
+    match (
+        version.served_storage_key.as_deref(),
+        version.served_sha256.as_deref(),
+    ) {
+        (Some(key), Some(sha)) => Some((key, sha)),
+        _ if version.media_type == MediaFormat::Pdf.mime() => None,
+        _ => Some((&version.storage_key, &version.sha256)),
     }
 }
 
@@ -323,7 +365,7 @@ async fn documents_state(
             .collect(),
         max_bytes: rules::MAX_DOCUMENT_BYTES,
         limits_text: format!(
-            "PDF, PNG ou JPEG com até {}. O tipo é conferido pelo conteúdo, não pelo nome.",
+            "PDF, PNG ou JPEG com até {}. O tipo é conferido pelo conteúdo, não pelo nome. PDF é guardado como cópia segura, só com as páginas: scripts, anexos, formulários, ligações e comentários são retirados, e assinaturas digitais embutidas não valem na cópia.",
             rules::format_size(rules::MAX_DOCUMENT_BYTES)
         ),
         storage_ready,
@@ -408,7 +450,11 @@ enum Decider {
 /// Resultado da decisão sobre um arquivo recebido.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Settled {
-    Accepted { number: i32 },
+    /// `copied`: PDF entregue como cópia segura.
+    Accepted {
+        number: i32,
+        copied: bool,
+    },
     Rejected(Rejection),
     Quarantined,
     Conflict,
@@ -481,6 +527,7 @@ async fn settle(
     tenant: Uuid,
     received: &Received,
     bytes: Option<&[u8]>,
+    served: Option<&[u8]>,
     inspected: Result<MediaFormat, Rejection>,
     scan: ScanOutcome,
     decider: Decider,
@@ -659,6 +706,22 @@ async fn settle(
         )
         .await
         .map_err(|_| storage_unavailable())?;
+    // Cópia segura do PDF: gravada ao lado do original, endereçada pelo próprio hash.
+    // O original não tem rota de entrega; a cópia é o arquivo baixado.
+    let served = match (media == MediaFormat::Pdf.mime(), served) {
+        (true, Some(copy)) => {
+            let sha: [u8; 32] = Sha256::digest(copy).into();
+            let key = files
+                .store
+                .promote(tenant, &sha, copy)
+                .await
+                .map_err(|_| storage_unavailable())?;
+            let size = i64::try_from(copy.len()).map_err(|_| AuthError::unavailable())?;
+            Some((sha, size, key))
+        }
+        (false, None) => None,
+        _ => return Err(AuthError::unavailable()),
+    };
     #[cfg(test)]
     if faults::fails(upload.id, "after_promote") {
         return Err(AuthError::unavailable());
@@ -697,6 +760,9 @@ async fn settle(
         original_name: &upload.original_name,
         description: &upload.description,
         storage_key: &key,
+        served: served
+            .as_ref()
+            .map(|(sha, size, key)| (sha.as_slice(), *size, key.as_str())),
         scanner,
         created_by: upload.created_by,
         received_at: upload.created_at,
@@ -726,31 +792,81 @@ async fn settle(
             .after("numero_versao", number)
             .after("arquivo", upload.original_name.clone())
             .after("hash", rules::hex(&received.sha256))
+            .after(
+                "hash_copia_segura",
+                served.as_ref().map(|(sha, _, _)| rules::hex(sha)),
+            )
             .after("verificador", scanner),
     )
     .await?;
     if matches!(decider, Decider::Job) {
         protection::notify(tx, tenant, upload.created_by, "document_accepted", sequence).await?;
     }
-    Ok(Settled::Accepted { number })
+    Ok(Settled::Accepted {
+        number,
+        copied: served.is_some(),
+    })
 }
 
-/// Inspeção estrutural e verificação de segurança fora do executor assíncrono. Devolve
-/// os próprios bytes, que são os gravados no armazenamento definitivo se aprovados.
-type Inspection = (Vec<u8>, Result<MediaFormat, Rejection>, ScanOutcome);
+/// Inspeção, cópia segura e verificação de segurança fora do executor assíncrono.
+/// Devolve os bytes recebidos (o original, gravado sem rota de entrega se aprovado), o
+/// formato ou o motivo da recusa, a verificação de segurança e, para PDF, a cópia segura
+/// que passa a ser o arquivo entregue.
+struct Inspection {
+    bytes: Arc<Vec<u8>>,
+    inspected: Result<MediaFormat, Rejection>,
+    scan: ScanOutcome,
+    served: Option<Vec<u8>>,
+}
 
-fn inspect_blocking(name: String, bytes: Vec<u8>, scanner: crate::files::Scanner) -> Inspection {
-    let inspected = DocumentName::parse(&name)
+fn inspect_blocking(
+    name: &str,
+    bytes: &[u8],
+    scanner: crate::files::Scanner,
+    cancel: &AtomicBool,
+) -> (Result<MediaFormat, Rejection>, ScanOutcome, Option<Vec<u8>>) {
+    let prepared = DocumentName::parse(name)
         .map_err(|_| Rejection::UnsupportedFormat)
-        .and_then(|n| rules::inspect(&n, &bytes))
-        .map(|i| i.format);
-    // Arquivo estruturalmente recusado não precisa ser verificado.
+        .and_then(|n| {
+            rules::prepare(
+                &n,
+                bytes,
+                |original| crate::pdf_copy::rewrite(original, cancel),
+                cancel,
+            )
+        });
+    let (inspected, served) = match prepared {
+        Ok(prepared) => (Ok(prepared.format), prepared.served),
+        Err(rejection) => (Err(rejection), None),
+    };
+    // Arquivo estruturalmente recusado não precisa ser verificado. O original e a cópia
+    // passam pelo verificador: conteúdo malicioso descartado na cópia ainda recusa o envio.
     let scan = if inspected.is_ok() {
-        scanner.scan(&bytes)
+        match scanner.scan(bytes) {
+            ScanOutcome::Clean { .. } if served.is_some() => {
+                scanner.scan(served.as_deref().unwrap_or_default())
+            }
+            outcome => outcome,
+        }
     } else {
         ScanOutcome::Unavailable
     };
-    (bytes, inspected, scan)
+    (inspected, scan, served)
+}
+
+/// Inspeções que correm ao mesmo tempo no processo. A permissão só é devolvida quando o
+/// trabalho termina de fato, inclusive depois do prazo: leituras presas nunca se acumulam
+/// além deste número.
+fn inspection_permits() -> Arc<tokio::sync::Semaphore> {
+    static PERMITS: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
+    PERMITS
+        .get_or_init(|| {
+            let count = std::thread::available_parallelism()
+                .map(|n| n.get().clamp(1, 4))
+                .unwrap_or(2);
+            Arc::new(tokio::sync::Semaphore::new(count))
+        })
+        .clone()
 }
 
 async fn inspect_async(
@@ -758,9 +874,54 @@ async fn inspect_async(
     bytes: Vec<u8>,
     scanner: crate::files::Scanner,
 ) -> Result<Inspection, AuthError> {
-    tokio::task::spawn_blocking(move || inspect_blocking(name, bytes, scanner))
+    inspect_within(
+        name,
+        bytes,
+        scanner,
+        StdDuration::from_secs(INSPECTION_SECONDS),
+    )
+    .await
+}
+
+/// Inspeção com prazo. Passado o prazo, o envio é recusado como impossível de verificar
+/// com segurança e o trabalho recebe pedido de cancelamento.
+async fn inspect_within(
+    name: String,
+    bytes: Vec<u8>,
+    scanner: crate::files::Scanner,
+    deadline: StdDuration,
+) -> Result<Inspection, AuthError> {
+    let bytes = Arc::new(bytes);
+    let permit = inspection_permits()
+        .acquire_owned()
         .await
-        .map_err(|_| AuthError::unavailable())
+        .map_err(|_| AuthError::unavailable())?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let task = {
+        let (bytes, cancel) = (bytes.clone(), cancel.clone());
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            inspect_blocking(&name, &bytes, scanner, &cancel)
+        })
+    };
+    match tokio::time::timeout(deadline, task).await {
+        Ok(Ok((inspected, scan, served))) => Ok(Inspection {
+            bytes,
+            inspected,
+            scan,
+            served,
+        }),
+        Ok(Err(_)) => Err(AuthError::unavailable()),
+        Err(_) => {
+            cancel.store(true, Ordering::Relaxed);
+            Ok(Inspection {
+                bytes,
+                inspected: Err(Rejection::Uninspectable),
+                scan: ScanOutcome::Unavailable,
+                served: None,
+            })
+        }
+    }
 }
 
 fn scan_pending() -> AuthError {
@@ -1158,9 +1319,13 @@ impl AuthService {
                                 .map_err(|_| storage_unavailable())?;
                             // Nova inspeção e nova verificação com o verificador configurado
                             // agora; a decisão anterior não é reaproveitada.
-                            let (bytes, inspected, scan) =
-                                inspect_async(upload.original_name.clone(), bytes, files.scanner)
-                                    .await?;
+                            let Inspection {
+                                bytes,
+                                inspected,
+                                scan,
+                                served,
+                            } = inspect_async(upload.original_name.clone(), bytes, files.scanner)
+                                .await?;
                             if inspected.is_ok() && scan == ScanOutcome::Unavailable {
                                 return Err(scan_pending());
                             }
@@ -1186,17 +1351,23 @@ impl AuthService {
                                 tenant,
                                 &received,
                                 Some(&bytes),
+                                served.as_deref(),
                                 inspected,
                                 scan,
                                 Decider::Person(actor.id),
                             )
                             .await?
                             {
-                                Settled::Accepted { number } => {
+                                Settled::Accepted { number, copied } => {
                                     discard = Some((upload.id, upload.content_lease));
-                                    format!(
+                                    let mut text = format!(
                                         "Arquivo registrado como versão {number}. As versões anteriores continuam vinculadas ao documento."
-                                    )
+                                    );
+                                    if copied {
+                                        text.push(' ');
+                                        text.push_str(rules::PDF_COPY_NOTICE);
+                                    }
+                                    text
                                 }
                                 Settled::Rejected(rejection) => {
                                     discard = Some((upload.id, upload.content_lease));
@@ -1471,6 +1642,9 @@ impl AuthService {
                         "Somente imagens têm prévia. Baixe o arquivo para abrir em um programa próprio.",
                     ));
                 }
+                if deliverable(&version).is_none() {
+                    return Err(legacy_pdf());
+                }
                 let now = tx.now().await?;
                 let expires = now.timestamp() + LINK_SECONDS;
                 let token = link_token(
@@ -1659,17 +1833,18 @@ impl AuthService {
             }
         };
         let decided = async {
-            let (bytes, inspected, scan) = match rules::ensure_size(declared, received.size) {
-                Err(rejection) => (None, Err(rejection), ScanOutcome::Unavailable),
+            let (bytes, inspected, scan, served) = match rules::ensure_size(declared, received.size)
+            {
+                Err(rejection) => (None, Err(rejection), ScanOutcome::Unavailable, None),
                 Ok(()) => {
                     let bytes = files
                         .store
                         .quarantined(tenant, upload_id, Some(lease), &received.sha256)
                         .await
                         .map_err(|_| storage_unavailable())?;
-                    let (bytes, inspected, scan) =
+                    let found =
                         inspect_async(upload.original_name.clone(), bytes, files.scanner).await?;
-                    (Some(bytes), inspected, scan)
+                    (Some(found.bytes), found.inspected, found.scan, found.served)
                 }
             };
             let settled = settle(
@@ -1678,7 +1853,8 @@ impl AuthService {
                 &upload,
                 tenant,
                 &received,
-                bytes.as_deref(),
+                bytes.as_deref().map(Vec::as_slice),
+                served.as_deref(),
                 inspected,
                 scan,
                 Decider::Person(actor),
@@ -1809,7 +1985,12 @@ impl AuthService {
         if preview && !format.previewable() {
             return Err(unavailable_document());
         }
-        let bytes = match files.store.read(&stored.storage_key, &stored.sha256).await {
+        // Só a cópia segura (PDF) ou a própria imagem é entregue; o original de um PDF
+        // nunca sai do armazenamento.
+        let Some((key, sha)) = deliverable(&stored).map(|(k, s)| (k.to_owned(), s.to_vec())) else {
+            return Err(legacy_pdf());
+        };
+        let bytes = match files.store.read(&key, &sha).await {
             Ok(bytes) => bytes,
             Err(StoreError::Integrity | StoreError::Missing) => {
                 protection::record(
@@ -1823,7 +2004,7 @@ impl AuthService {
                     )
                     .scope(Some(stored.scope_id))
                     .after("numero_versao", stored.number)
-                    .after("hash", rules::hex(&stored.sha256)),
+                    .after("hash", rules::hex(&sha)),
                 )
                 .await?;
                 tx.commit().await?;
@@ -1846,7 +2027,8 @@ impl AuthService {
             )
             .scope(Some(stored.scope_id))
             .after("numero_versao", stored.number)
-            .after("hash", rules::hex(&stored.sha256)),
+            .after("hash", rules::hex(&sha))
+            .after("hash_original", rules::hex(&stored.sha256)),
         )
         .await?;
         tx.commit().await?;
@@ -1932,16 +2114,16 @@ impl DocumentWorker {
             sha256: sha,
         };
         let content_lease = upload.content_lease;
-        let (bytes, inspected, scan) = match self
+        let (bytes, inspected, scan, served) = match self
             .files
             .store
             .quarantined(tenant, upload_id, content_lease, &sha)
             .await
         {
             Ok(bytes) => {
-                let (bytes, inspected, scan) =
+                let found =
                     inspect_async(upload.original_name.clone(), bytes, self.files.scanner).await?;
-                (Some(bytes), inspected, scan)
+                (Some(found.bytes), found.inspected, found.scan, found.served)
             }
             // Arquivo ilegível agora (ausente, alterado ou armazenamento fora do ar): nunca
             // é liberado e conta como verificação não concluída. Depois do limite de
@@ -1954,6 +2136,7 @@ impl DocumentWorker {
                         .unwrap_or(MediaFormat::Pdf),
                 ),
                 ScanOutcome::Unavailable,
+                None,
             ),
         };
         let settled = settle(
@@ -1962,7 +2145,8 @@ impl DocumentWorker {
             &upload,
             tenant,
             &received,
-            bytes.as_deref(),
+            bytes.as_deref().map(Vec::as_slice),
+            served.as_deref(),
             inspected,
             scan,
             Decider::Job,
@@ -2044,5 +2228,94 @@ mod unit {
             assert!(view.explanation.ends_with('.'), "{status:?}");
             assert!(!view.explanation.contains('\u{2014}'));
         }
+    }
+
+    fn stored_version(media: &str, served: bool) -> StoredVersion {
+        StoredVersion {
+            id: Uuid::nil(),
+            document_id: Uuid::nil(),
+            number: 1,
+            sha256: vec![1; 32],
+            size_bytes: 10,
+            media_type: media.into(),
+            original_name: "a.pdf".into(),
+            description: "Descrição".into(),
+            storage_key: "objects/original".into(),
+            served_sha256: served.then(|| vec![2; 32]),
+            served_size: served.then_some(12),
+            served_storage_key: served.then(|| "objects/copia".into()),
+            scanner: "structural-1".into(),
+            created_by: Uuid::nil(),
+            author_email: None,
+            received_at: Utc::now(),
+            accepted_at: Utc::now(),
+            scope_id: Uuid::nil(),
+            document_status: "active".into(),
+            current_version_id: Uuid::nil(),
+        }
+    }
+
+    /// Decisão 0007: de um PDF só a cópia segura é entregue; PDF registrado antes da
+    /// cópia não tem entrega; imagem é entregue como enviada.
+    #[test]
+    fn only_the_safe_copy_of_a_pdf_is_ever_delivered() {
+        let pdf = stored_version("application/pdf", true);
+        assert_eq!(
+            deliverable(&pdf),
+            Some(("objects/copia", [2_u8; 32].as_slice()))
+        );
+        let view = version_view(&pdf);
+        assert!(view.downloadable);
+        assert_eq!(view.served_sha256, Some(rules::hex(&[2; 32])));
+        let legacy = stored_version("application/pdf", false);
+        assert_eq!(deliverable(&legacy), None);
+        assert!(!version_view(&legacy).downloadable);
+        assert!(legacy_pdf().message.contains("Envie o arquivo de novo"));
+        let image = stored_version("image/png", false);
+        assert_eq!(
+            deliverable(&image),
+            Some(("objects/original", [1_u8; 32].as_slice()))
+        );
+    }
+
+    /// Prazo da inspeção: passado o prazo, o envio é recusado e o trabalho recebe pedido
+    /// de cancelamento; dentro do prazo, o PDF sai com a cópia segura.
+    #[tokio::test]
+    async fn inspection_deadline_refuses_and_copy_is_produced_in_time() {
+        use canteiro_domain::documents::samples;
+        // Arquivo que leva segundos para ser lido (trailer com 300 mil chaves).
+        let late = inspect_within(
+            "a.pdf".into(),
+            samples::pdf_huge_trailer(300_000),
+            crate::files::Scanner::Structural,
+            StdDuration::from_millis(1),
+        )
+        .await
+        .unwrap();
+        assert_eq!(late.inspected, Err(Rejection::Uninspectable));
+        assert_eq!(late.served, None);
+        let found = inspect_async(
+            "a.pdf".into(),
+            samples::pdf_generator_style(samples::Generator::Quartz, "x"),
+            crate::files::Scanner::Structural,
+        )
+        .await
+        .unwrap();
+        assert_eq!(found.inspected, Ok(MediaFormat::Pdf));
+        assert!(matches!(found.scan, ScanOutcome::Clean { .. }));
+        assert!(
+            found
+                .served
+                .is_some_and(|copy| copy.starts_with(b"%PDF-1.7\n1 0 obj"))
+        );
+        // Conteúdo malicioso no original recusa o envio mesmo que a cópia o descarte.
+        let infected = inspect_async(
+            "a.pdf".into(),
+            samples::pdf_with_eicar(),
+            crate::files::Scanner::Structural,
+        )
+        .await
+        .unwrap();
+        assert_eq!(infected.scan, ScanOutcome::Infected);
     }
 }

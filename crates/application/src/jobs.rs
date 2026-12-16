@@ -136,7 +136,7 @@ fn body(topic: &str, organization: &str) -> Option<String> {
             "Em {organization}, um acesso seu foi encerrado. Se precisar dele, fale com o administrador da empresa."
         ),
         "document_accepted" => format!(
-            "Em {organization}, um arquivo que você enviou passou pela verificação de segurança e foi registrado. Confira em Documentos."
+            "Em {organization}, um arquivo que você enviou passou pela verificação de segurança e foi registrado. PDF é guardado como cópia segura, sem scripts, anexos nem assinaturas digitais embutidas. Confira em Documentos."
         ),
         "document_rejected" => format!(
             "Em {organization}, um arquivo que você enviou não foi aceito na verificação de segurança. Confira o motivo em Documentos e envie outro arquivo."

@@ -76,3 +76,7 @@ Consequência: além dos casos já listados, PDFs legítimos com `/Length` indir
 Pendência para o responsável pelo produto: medir no piloto quantos PDFs reais são recusados por `/Length` indireto. Se o impacto for relevante, a alternativa é resolver o comprimento indireto (exigir uma única definição `N G obj <inteiro> endobj` no nível superior) e aplicar a mesma regra de término exato; isso exige nova decisão e testes com as construções B1b.
 
 Alternativas descartadas: (a) recusar só a palavra `stream` precedida de `>>` dentro de dados, que deixaria outras formas de esconder objetos; (b) aceitar `/Length` indireto cortando os dados no primeiro `endstream`, que é o comportamento que permitiu B1b.
+
+## Revisão da rodada 3
+
+A revisão da rodada 2 mostrou que a verificação estrutural ainda podia ser contornada (reconstrução da tabela de referências por leitores que procuram objetos em comentários e cadeias) e que ela recusava PDFs comuns com `/Length` indireto. A garantia contra conteúdo ativo passou a ser a cópia segura regravada por lista de permissão, na decisão [0007](0007-copia-segura-pdf.md). As regras desta decisão continuam valendo, agora aplicadas à cópia; do original só cabeçalho e final são conferidos pela verificação estrutural.
