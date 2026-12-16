@@ -1,0 +1,25 @@
+{
+  "objeto": "correções da revisão da correção da issue 10 (rodada 2, inspeção de PDF)",
+  "base": "42d0924",
+  "commit_testado": "51ae32e347a375fc25f6c5d718e953172a0dfbfc",
+  "data": "2026-12-16",
+  "ambiente": {
+    "postgresql": "16.15 local (CI usa 17.7)",
+    "navegador": "Chrome for Testing 156.0.8078.80 completo"
+  },
+  "arquivos": {
+    "application.log": "8ef7c77b433f8e625a2449bd5d137ca57be595891d84cdc1d91b750bd84a6978",
+    "budget.log": "967b69c81db84e770b7652178ab9b8528a6aabf7d71575e30f63c3626126636c",
+    "build.json": "d38c00e7f4b5a3399db7e4b127be3dfe0c4144de477a3abfa93cefb2673a20ca",
+    "documents-interface.json": "85b26bbaeb58133201267c5ef1bce8f2d255dc0c51f1955ddfedb9722577ffc2",
+    "documents-preview-1280.png": "716bc3dda7ac890c365d94ce376d0db3e812328f5ba1ae4224c0266fc35bfe77",
+    "documents-preview-360.png": "d6f45ad33ac83fddb7317338c5b56ee808a3457a0631c590573025c6fce69fda",
+    "documents-refused-360.png": "18f834085b93d110135ec79498cf1548bdda134e55f108bf7f5927110f7d209c",
+    "documents-versions-1280.png": "7b1635710ffd8d1f8605acc20eca7875d83d75d8176f2062809066472164135b",
+    "e2e-documents.log": "61a5d927963e8ab462ed848f2fb492bc86ac2a3ca6852d10a051e4b964c8f820",
+    "http.log": "2c89fedf0e435537517534894205a0163bb104a5e7ae9f8e85eba184b0ede1a3",
+    "mutacoes.log": "904bd30b3618f5c3363f58f3da10ecac0bb34bd73e79051840fbde09ed2db03f",
+    "native.log": "a2f85d987709d8552fd9b6ab620ee778b84d7c99aca17bc28910f1711d48f5d8",
+    "persistence.log": "c79667476d09666fb7479cd442c0aba1d8414018c5210814df87cfae83dea1a0"
+  }
+}

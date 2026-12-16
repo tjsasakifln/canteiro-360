@@ -154,7 +154,7 @@ Prova: os testes de B1a, B1b, tabelas e nomes foram escritos e executados **ante
 
 ### Resultados locais
 
-Objeto testado: commit COMMIT_PENDENTE (base `42d0924`). Ambiente local com PostgreSQL 16.15; a CI usa 17.7. Navegador Chrome for Testing 156.0.8078.80.
+Objeto testado: commit `51ae32e347a375fc25f6c5d718e953172a0dfbfc` (base `42d0924`). As verificações rodaram sobre a árvore de trabalho com o código idêntico ao desse commit; o commit seguinte só registra esta referência e o manifesto. Registros em `issue-010/local/pos-revisao-2/`, com hashes em `manifest.json`. Ambiente local com PostgreSQL 16.15; a CI usa 17.7. Navegador Chrome for Testing 156.0.8078.80.
 
 | Verificação | Resultado |
 |---|---|
