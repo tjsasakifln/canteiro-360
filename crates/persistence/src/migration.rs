@@ -70,6 +70,14 @@ pub async fn migrate(
         GRANT UPDATE (current_version_id, current_number, status, withdrawn_reason, version, updated_at) ON canteiro.documents TO {role}; \
         REVOKE UPDATE (title, category) ON canteiro.documents FROM {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.document_scans_ready(integer), canteiro.document_uploads_expire(integer) TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.organization_capabilities, canteiro.parties, canteiro.party_contacts, canteiro.party_bank_accounts, canteiro.party_bank_account_revisions, canteiro.professionals, canteiro.professional_designations TO {role}; \
+        GRANT UPDATE (reason, granted_by, granted_at, revoked_at, revoked_by, version) ON canteiro.organization_capabilities TO {role}; \
+        GRANT UPDATE (name, trade_name, search_key, is_client, is_supplier, email, phone, street, number, complement, district, city, uf, cep, status, status_reason, version, updated_by, updated_at) ON canteiro.parties TO {role}; \
+        GRANT UPDATE (active, version) ON canteiro.party_contacts TO {role}; \
+        GRANT UPDATE (current_revision, version) ON canteiro.party_bank_accounts TO {role}; \
+        GRANT UPDATE (name, search_key, cpf, council, registration, registration_uf, profession, email, phone, status, status_reason, version, updated_by, updated_at) ON canteiro.professionals TO {role}; \
+        GRANT UPDATE (status, ends_on, version) ON canteiro.professional_designations TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.actor_has(text) TO {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \
         REVOKE UPDATE, DELETE ON canteiro_auth.audit FROM {role}; \

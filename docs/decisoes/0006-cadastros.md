@@ -1,0 +1,47 @@
+# Decisão 0006: clientes, fornecedores e profissionais
+
+Data: 16/12/2026. Escopo: issue 11 (OP01, BR01 e BR02). Situação: padrão conservador adotado na implementação, **aguardando confirmação do responsável pelo produto**. Qualquer mudança gera nova decisão e atualização dos testes, sem edição silenciosa.
+
+Estas decisões são do produto. OP01 vem da [fonte SICOP](https://www.sicop.sc.gov.br/download/sicop/Pacote_de_alteracao_Sicop_2019_04_Cadastro_De_Novos_Contratados_e_Profissionais.pdf) (SIC-036, pp.1-3) apenas quanto a consultar o identificador antes de cadastrar contratado ou profissional; a deduplicação por empresa e o sigilo entre empresas são adaptação do Canteiro 360. BR01 segue o formato do CNPJ alfanumérico publicado pela Receita Federal (IN RFB 2.229/2024).
+
+## D1. Permissões de cadastro por pessoa na empresa
+
+Cadastro pertence à empresa, não a uma obra. Cinco permissões concedidas por pessoa, com motivo, por administrador com verificação em duas etapas: **Consultar cadastros**, **Cadastrar e alterar**, **Ver CPF completo**, **Consultar contas bancárias** e **Alterar contas bancárias** (esta inclui consultar).
+
+- Administrador consulta os cadastros; com verificação em duas etapas também cadastra e altera.
+- **Ver CPF completo e as duas permissões bancárias nunca são implícitas, nem para administrador.** O administrador pode concedê-las a si mesmo; a concessão fica no histórico.
+- Alterar conta bancária exige também a permissão de consultar cadastros e verificação em duas etapas na sessão.
+- Membro sem permissão não lista cadastros. Fornecedor e cliente com acesso a uma obra não veem o cadastro da empresa.
+
+## D2. Documento obrigatório e permanente
+
+CPF para pessoa física e CNPJ para empresa. Estrangeiro sem documento brasileiro fica fora desta etapa. Documento e tipo não mudam depois de gravados: digitação errada se corrige inativando e cadastrando de novo.
+
+## D3. Sequências e colisões
+
+Recusar CNPJ com 14 zeros e CPF com 11 dígitos iguais. Nenhuma letra além de A a Z é restringida. O dígito verificador é módulo 11; com letras, uma troca cuja diferença de valor é múltipla de 11 (por exemplo B por 7) passa na conferência. É propriedade do algoritmo oficial, documentada em teste; a conferência humana do documento continua necessária.
+
+## D4. Contas bancárias
+
+- Titular é sempre a própria parte, com o mesmo documento (conferido também no banco). Conta de terceiro não é aceita nesta etapa.
+- Cada alteração cria revisão permanente com motivo; a revisão vigente avança uma por vez e conflita se outra pessoa alterou antes. Comprovantes futuros referenciam (conta, revisão) e não mudam.
+- O número da conta é cifrado com a chave da aplicação e um contexto próprio por empresa, conta e revisão. A auditoria geral e o resultado guardado da operação levam só a máscara (`****1234`); o hash da operação usa um código protegido do número, nunca o número.
+- Antes e depois completos ficam nas revisões, legíveis só por quem tem a permissão bancária. O banco recusa leitura e gravação de contas sem a permissão vigente, mesmo que a aplicação erre.
+- Administradores e quem altera contas recebem aviso a cada alteração. A separação entre quem altera conta e quem autoriza pagamento fica para a etapa de pagamentos.
+- Chave PIX não entra nesta etapa.
+
+## D5. Dados pessoais
+
+CPF aparece mascarado (`***.982.247-**`) na lista, no detalhe, na exportação e na auditoria geral, salvo para quem tem Ver CPF completo. Nome, e-mail e telefone de contatos são visíveis a quem consulta cadastros, por uso operacional. Alterações de contato e endereço aparecem na auditoria geral só como "alterado", sem o conteúdo.
+
+## D6. Importação simples
+
+Texto colado com até 500 linhas e 256 KiB, prévia obrigatória sem efeito e confirmação com a mesma chave de conferência do texto. A importação só cria cadastros novos: linha de documento existente e linha que passou a existir entre a prévia e a confirmação são relatadas e não alteram nada. Não importa contas bancárias nem contatos.
+
+## D7. Inativação
+
+Cadastro, contato, conta, profissional e designação não são excluídos (o banco recusa). Inativar exige motivo; o inativo some da lista padrão, aparece com o filtro e não recebe contato nem conta nova; reativar exige motivo.
+
+## D8. Profissionais e designação
+
+Profissional não é usuário: não tem vínculo com conta de acesso. Exige CPF ou conselho, registro e UF, para deduplicar na empresa. A designação vale para obra ou contrato (referências de acesso da issue 8), com função e período; responsável técnico exige registro. Designar não cria vínculo, concessão nem acesso. Designa quem cadastra e consulta a obra, ou administrador com verificação em duas etapas. ART/RRT e alertas ficam para a issue 14.

@@ -23,3 +23,4 @@ pub mod auth;
 pub mod documents;
 pub mod history;
 pub mod organizations;
+pub mod parties;

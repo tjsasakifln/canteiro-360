@@ -1,0 +1,31 @@
+{
+  "objeto": "issue 11: clientes, fornecedores e profissionais",
+  "base": "426a3b1e27d08e6e8feb5614f55d3d998261b612",
+  "ambiente": {
+    "postgresql": "16.15 local (CI usa 17.7)",
+    "navegador": "Chrome for Testing 156.0.8078.80 completo"
+  },
+  "arquivos": {
+    "application.log": "bf11bf731e5e8f91de9826edd90767dc0ff5d350fb95b83a69211722188eee0f",
+    "budget.json": "35febf0fab28683cf2f5616f20f569bb66f23583ee5a559fef7f89911822cf70",
+    "build.json": "164dec5c5414c744a0074566804280abc4496beb2019dc643d4c7865939eeaac",
+    "e2e-access.log": "061001eec2971ba834b8ce7544d7ccc18db003122d694dbde755fc26a8b00cd5",
+    "e2e-documents.log": "2504330bc750286d8ac8fcd407a65f2c0df70ed9036d1c976c38c5b2bf5e8c13",
+    "e2e-history.log": "f352db81f0769bbc37ab8c9ed438cee5040f9ee6d6ae64b14cbb5023ce9a23f3",
+    "e2e-organizations.log": "cbb0c97cf3031b25627429d2177a8a3a11f8251861012dae6f7698668f0b7447",
+    "e2e-parties.log": "212c98981c1b722694e1797802ac03d54b321d315ca0f908fdcab28054ddec65",
+    "gates.txt": "ad2025a3a37ae62babfcc589768730e1c2faabf5c2cb787ee836cf8e5cf2310a",
+    "http.log": "389c61342be599e5f2025df39bf81b748a6a82346bfd2e84fe2890cb5c05b5bd",
+    "native.log": "d502af2c72e8bb15cd3a16272845cb3cd130e9a98f61076889fa7c1171a3d025",
+    "parties-bank-1280.png": "fa4bb5a392b181a6441dcc94605159f0136fcf6f6c30b269433bacd87eaf4a41",
+    "parties-bank-360.png": "fa7d27fdab31063facd968f4e33f9c9c5aa81971d85b8580b653ff148e37e447",
+    "parties-empty-360.png": "66474611df98986329bdd146d4f4758b5b4bbe335cbb9c1011ffaf51659ee48a",
+    "parties-existing-1280.png": "ee3fcc17006b7faaf36121412ac4367abf1ab1a089f1c955f6bf98c2556ebfa8",
+    "parties-import-360.png": "5824376b61560dd9fcf7d00a6d2fa93d204ea57baff2f438f1f3fd0af28c069f",
+    "parties-interface.json": "f360c1c5387fb97aa5d16d2a25320b81f6b77e7b583122057f5a28badc40f09a",
+    "parties-list-1280.png": "824df5bb6b31fc5679cb569af43a4e41461dc35199c778d4ba024e101e2b87af",
+    "parties-professionals-1280.png": "31b83258322f4ec5d28a32c4dffb6d5792285678f09b15c9494678de6cd75731",
+    "parties-professionals-360.png": "f609d904d245bd91549dd435d47449a6c1ad51428619653705e73fe0aca8a3f2",
+    "persistence.log": "cbeea3fa90debf0bb506d539e88c2d8301260ac93e747c8b7fdd00616004e239"
+  }
+}

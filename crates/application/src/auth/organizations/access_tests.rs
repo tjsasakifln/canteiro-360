@@ -12,6 +12,9 @@ mod history_tests;
 #[path = "documents_tests.rs"]
 mod documents_tests;
 
+#[path = "parties_tests.rs"]
+mod parties_tests;
+
 const DELEGATION_REASON: &str = "Ausência temporária do titular";
 
 fn money(value: &str) -> Money {

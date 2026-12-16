@@ -7,6 +7,7 @@ mod error;
 pub mod history;
 mod migration;
 pub mod organizations;
+pub mod parties;
 mod pool;
 mod settings;
 mod unit_of_work;

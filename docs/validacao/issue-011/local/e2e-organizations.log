@@ -1,0 +1,4 @@
+     Running tests/organizations.rs (target/debug/deps/organizations-512166769fad838e)
+running 1 test
+test organization_membership_context_and_invitations_work_through_the_browser ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 40.36s

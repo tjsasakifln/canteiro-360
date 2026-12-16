@@ -1,0 +1,15 @@
+fmt rc=0 0s
+clippy rc=0 1s
+clippywasm rc=0 0s
+native rc=0 78s
+persistence rc=0 16s
+application rc=0 313s
+migrate rc=0 1s
+http rc=0 158s
+build rc=0 164s
+e2e-parties rc=0 21s
+e2e-documents rc=0 17s
+e2e-history rc=0 64s
+e2e-organizations rc=0 41s
+e2e-access rc=0 51s
+FIM

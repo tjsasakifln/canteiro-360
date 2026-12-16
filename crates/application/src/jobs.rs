@@ -113,6 +113,7 @@ pub fn topic_title(topic: &str) -> &'static str {
         "access_revoked" => "Um acesso seu foi encerrado",
         "document_accepted" => "Seu documento foi registrado",
         "document_rejected" => "Seu documento não foi aceito",
+        "bank_account_changed" => "Conta bancária de cadastro alterada",
         _ => "Aviso da empresa",
     }
 }
@@ -139,6 +140,9 @@ fn body(topic: &str, organization: &str) -> Option<String> {
         ),
         "document_rejected" => format!(
             "Em {organization}, um arquivo que você enviou não foi aceito na verificação de segurança. Confira o motivo em Documentos e envie outro arquivo."
+        ),
+        "bank_account_changed" => format!(
+            "Em {organization}, a conta bancária de um cliente ou fornecedor foi alterada. Confira em Cadastros quem alterou, o motivo e a revisão; se não reconhecer a alteração, avise o administrador antes de qualquer pagamento."
         ),
         _ => return None,
     };

@@ -8,6 +8,7 @@ pub mod error;
 mod forms;
 mod history;
 mod organizations;
+mod parties;
 
 use axum::{
     Json, Router,
@@ -36,6 +37,7 @@ pub fn router(config: &Config) -> Router {
         .merge(access::routes())
         .merge(history::routes())
         .merge(documents::routes())
+        .merge(parties::routes())
         .route(
             "/api/prototipo/calculos/rateio",
             axum::routing::post(calculations::allocation)

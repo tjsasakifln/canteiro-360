@@ -7,6 +7,8 @@ mod documents;
 mod history;
 #[path = "auth/organizations.rs"]
 mod organizations;
+#[path = "auth/parties.rs"]
+mod parties;
 
 use axum::{
     Extension, Router,

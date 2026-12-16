@@ -143,3 +143,9 @@ A migração `0009_document_integrity.sql`, da revisão adversarial, acrescenta:
 
 Leituras com bloqueio de documento ou envio travam primeiro a linha sem junção e leem os dados em seguida. Com `FOR UPDATE` sobre consulta com junção, o PostgreSQL em `READ COMMITTED` reavalia a linha travada contra a linha antiga da junção e pode devolver nada quando outra transação acabou de trocar a versão ativa; a revisão da issue 10 encontrou esse caso no teste de substituições concorrentes. Detalhes do fluxo no [guia de documentos](documentos.md).
 
+
+## Cadastros (issue 11)
+
+A migração `0010_parties_professionals.sql` cria `organization_capabilities`, `parties`, `party_contacts`, `party_bank_accounts`, `party_bank_account_revisions`, `professionals` e `professional_designations`, com `tenant_id`, chaves compostas e RLS forçada. O documento da parte é texto com formato conferido por `CHECK` e único por `(tenant_id, tax_id)`; não há índice global. A inclusão usa `ON CONFLICT DO NOTHING`, de modo que duas inclusões simultâneas do mesmo documento gravam uma vez e a segunda recebe a orientação de reutilizar.
+
+As tabelas bancárias têm, além do isolamento por empresa, políticas restritivas que chamam `canteiro.actor_has` (capacidade vigente da pessoa da transação): sem a permissão, a leitura devolve nada e a gravação é recusada. Revisões são imutáveis (gatilho e ausência de privilégio), sequenciais e com titular igual ao documento da parte. Exclusões são recusadas por gatilho em todas as tabelas novas; tipo e documento da parte, parte da conta, referência e profissional da designação são permanentes (gatilho e privilégio por coluna, conferidos na inicialização). A leitura das capacidades trava as concessões em modo compartilhado, para que uma revogação simultânea espere o ato em andamento. Guia em [cadastros](cadastros.md).

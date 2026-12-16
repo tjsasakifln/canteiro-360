@@ -156,6 +156,21 @@ async fn validate_runtime(
          AND NOT has_column_privilege(current_user, 'canteiro.document_uploads', 'description', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.document_uploads', 'original_name', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.document_uploads', 'tenant_id', 'UPDATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.party_bank_account_revisions', 'UPDATE,DELETE,TRUNCATE') \
+         AND NOT has_any_column_privilege(current_user, 'canteiro.party_bank_account_revisions', 'UPDATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.parties', 'DELETE,TRUNCATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.parties', 'tax_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.parties', 'kind', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.parties', 'tenant_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.parties', 'created_by', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.party_bank_accounts', 'party_id', 'UPDATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.party_bank_accounts', 'DELETE,TRUNCATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.party_contacts', 'DELETE,TRUNCATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.professionals', 'DELETE,TRUNCATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.professional_designations', 'DELETE,TRUNCATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.professional_designations', 'scope_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.professional_designations', 'professional_id', 'UPDATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.organization_capabilities', 'DELETE,TRUNCATE') \
          AND NOT EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'canteiro_auth'::regnamespace \
              AND relkind = 'r' AND has_table_privilege(current_user, oid, 'TRUNCATE')) \
          AND NOT EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'canteiro'::regnamespace \
