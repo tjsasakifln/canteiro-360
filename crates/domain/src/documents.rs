@@ -192,7 +192,7 @@ impl Rejection {
                 "O PDF não foi aceito: está protegido por senha e não pode ser verificado. Envie uma cópia sem proteção."
             }
             Self::Uninspectable => {
-                "O PDF não foi aceito: parte do conteúdo usa compactação desconhecida, danificada ou grande demais para ser verificada com segurança. Gere o documento de novo, por exemplo imprimindo em PDF."
+                "O PDF não foi aceito: a estrutura ou a compactação do arquivo está fora do padrão, danificada ou grande demais para ser verificada com segurança. Gere o documento de novo pela opção de salvar como PDF do editor ou do navegador."
             }
             Self::Truncated => {
                 "O arquivo não foi aceito: está incompleto ou danificado. Confira o arquivo no seu computador e envie de novo."
@@ -612,25 +612,60 @@ fn jpeg(bytes: &[u8]) -> Result<(u32, u32), Rejection> {
 /// texto do arquivo e dentro dos fluxos compactados, com limite de bytes expandidos.
 pub mod pdf {
     use super::{MAX_EXPANDED_BYTES, MAX_PDF_STREAMS, Rejection};
+    use std::collections::HashMap;
 
-    /// Nomes longos o bastante para procurar em qualquer posição, inclusive dados binários.
-    const ACTIVE: [&[u8]; 10] = [
+    /// Nomes longos o bastante para procurar em qualquer posição, inclusive dados
+    /// binários. Cada um corresponde a um item da decisão D2:
+    ///
+    /// - Código executável: `JavaScript` (ação e árvore de nomes).
+    /// - Ações automáticas e que abrem programas: `OpenAction`, `Launch`.
+    /// - Arquivos incorporados: `EmbeddedFile` (tipo do fluxo), `EmbeddedFiles` (árvore
+    ///   de nomes), `FileAttachment` (anotação de anexo, que não precisa de nenhum dos
+    ///   dois anteriores).
+    /// - Salto para arquivo incorporado: `GoToE`.
+    /// - Mídia e 3D incorporados: `RichMedia`, `RichMediaExecute`, `Screen` (anotação
+    ///   que reproduz mídia), `Rendition` (ação de reprodução), `MediaClip`, `Movie`,
+    ///   `Sound`, `OnInstantiate` (JavaScript de modelo 3D, sem nome de ação),
+    ///   `GoTo3DView`.
+    /// - Formulário XFA e envio ou importação de formulário: `XFA`, `SubmitForm`,
+    ///   `ImportData`.
+    ///
+    /// Não entram: `Hide` (só mostra ou esconde anotações), `Named` (comando do leitor
+    /// disparado por clique, nunca automático: `/OpenAction` e `/AA` já são recusados),
+    /// `URI` e `GoToR` (ligações que o leitor confirma com a pessoa) e assinatura
+    /// (`Sig`), que não executa nada.
+    const ACTIVE: [&[u8]; 19] = [
         b"JavaScript",
         b"OpenAction",
         b"Launch",
         b"EmbeddedFile",
         b"EmbeddedFiles",
+        b"FileAttachment",
+        b"GoToE",
         b"RichMedia",
+        b"RichMediaExecute",
+        b"Screen",
+        b"Rendition",
+        b"MediaClip",
+        b"Movie",
+        b"Sound",
+        b"OnInstantiate",
+        b"GoTo3DView",
         b"XFA",
         b"SubmitForm",
         b"ImportData",
-        b"GoToE",
     ];
-    /// Chaves curtas: procuradas somente em texto de objetos, não em dados binários.
-    const ACTIVE_KEYS: [&[u8]; 2] = [b"JS", b"AA"];
+    /// Chaves curtas: procuradas somente em texto de objetos e dados decodificados, não
+    /// em dados binários, onde coincidiriam por acaso. `JS` (código da ação), `AA`
+    /// (ações automáticas), `EF` (arquivo incorporado numa especificação de arquivo),
+    /// `3D`, `3DD`, `U3D` e `PRC` (anotação e modelo 3D, que podem levar JavaScript).
+    const ACTIVE_KEYS: [&[u8]; 7] = [b"JS", b"AA", b"EF", b"3D", b"3DD", b"U3D", b"PRC"];
     /// Tamanho máximo do dicionário de um fluxo; maior que isso é recusado.
     const MAX_STREAM_DICTIONARY: usize = 65_536;
     const NAME_LIMIT: usize = 128;
+    /// Máximo de objetos e de entradas de tabela de referências guardados para
+    /// conferência; limita a memória usada por arquivos com tabelas enormes.
+    const MAX_OBJECTS: usize = 1_000_000;
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Scope {
@@ -1002,13 +1037,91 @@ pub mod pdf {
         inspect_limited(bytes, MAX_EXPANDED_BYTES)
     }
 
+    /// Entrada de tabela de referências (clássica ou em fluxo) que aponta um objeto.
+    enum Entry {
+        /// Objeto no nível superior do arquivo, no deslocamento informado.
+        At {
+            number: i64,
+            generation: i64,
+            offset: i64,
+        },
+        /// Objeto comprimido dentro de um fluxo de objetos.
+        In { stream: i64, index: i64 },
+    }
+
+    /// O que a inspeção de um fluxo descobriu sobre ele.
+    enum Kind {
+        /// Fluxo de objetos, com `/N` quando direto.
+        Objects(Option<i64>),
+        /// Tabela de referências em fluxo: entradas e `/Prev`.
+        Xref(Vec<Entry>, Option<i64>),
+        Other,
+    }
+
+    /// Palavras de estrutura do PDF: `N G obj`, `endobj`, `stream`, `endstream`, `xref`
+    /// e `trailer`, como palavras isoladas. Com `stream_needs_eol`, `stream` só conta
+    /// seguido de fim de linha (forma como um leitor reconhece o início de dados).
+    fn structure_words(
+        bytes: &[u8],
+        stream_needs_eol: bool,
+        mut visit: impl FnMut(usize) -> Result<(), Rejection>,
+    ) -> Result<(), Rejection> {
+        for at in 0..bytes.len() {
+            let found = match bytes[at] {
+                b's' => {
+                    keyword(bytes, at, b"stream")
+                        && (!stream_needs_eol || matches!(bytes.get(at + 6), Some(b'\r' | b'\n')))
+                }
+                b'e' => keyword(bytes, at, b"endstream") || keyword(bytes, at, b"endobj"),
+                b'x' => keyword(bytes, at, b"xref"),
+                b't' => keyword(bytes, at, b"trailer"),
+                b'o' => keyword(bytes, at, b"obj") && object_header_before(bytes, at),
+                _ => false,
+            };
+            if found {
+                visit(at)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `inteiro espaço inteiro espaço` imediatamente antes de `obj`.
+    fn object_header_before(bytes: &[u8], obj: usize) -> bool {
+        let mut at = obj;
+        for _ in 0..2 {
+            let spaces = at;
+            while at > 0 && whitespace(bytes[at - 1]) {
+                at -= 1;
+            }
+            if at == spaces {
+                return false;
+            }
+            let digits = at;
+            while at > 0 && bytes[at - 1].is_ascii_digit() {
+                at -= 1;
+            }
+            if at == digits {
+                return false;
+            }
+        }
+        at == 0 || whitespace(bytes[at - 1]) || delimiter(bytes[at - 1])
+    }
+
     /// Mesma inspeção com limite de expansão informado (testes usam limites menores).
     ///
     /// O arquivo é percorrido pela sintaxe do PDF: comentários, cadeias e nomes não são
-    /// confundidos com estrutura. Cada `stream` precisa vir logo depois do `>>` que fecha
-    /// um dicionário de primeiro nível; esse dicionário, delimitado pelo `<<`
-    /// correspondente, decide como os dados são decodificados. Qualquer palavra
-    /// `stream` fora dos dados que essa leitura não reconheça torna o arquivo ambíguo.
+    /// confundidos com estrutura. Cada objeto `N G obj` precisa estar no nível superior;
+    /// cada `stream` precisa vir logo depois do `>>` que fecha o dicionário do objeto,
+    /// com `/Length` direto que termina exatamente antes do `endstream`. Depois:
+    ///
+    /// - toda palavra de estrutura do arquivo (ver [`structure_words`]) precisa ser uma
+    ///   das reconhecidas nessa leitura; dentro de dados de fluxo, cadeia ou comentário,
+    ///   ela tornaria o arquivo legível de outro jeito por algum leitor;
+    /// - toda entrada das tabelas de referências precisa apontar exatamente para o início
+    ///   de um objeto reconhecido, com o mesmo número, e todo objeto comprimido precisa
+    ///   estar num fluxo de objetos inspecionado;
+    /// - todo `startxref`, `/Prev` e `/XRefStm` precisa apontar para uma tabela
+    ///   reconhecida.
     pub(super) fn inspect_limited(bytes: &[u8], limit: usize) -> Result<(), Rejection> {
         let version = bytes.get(5..8).ok_or(Rejection::Truncated)?;
         if !(version[0] == b'1' && version[1] == b'.' && (b'0'..=b'7').contains(&version[2])
@@ -1033,11 +1146,29 @@ pub mod pdf {
         let mut open: Vec<usize> = Vec::new();
         let mut arrays = 0_usize;
         let mut last_dictionary: Option<(usize, usize)> = None;
-        // Posições das palavras `stream` reconhecidas e trechos de dados (até `endstream`).
+        // Dois últimos inteiros seguidos no nível superior (posição e valor).
+        let mut recent: [Option<(usize, i64)>; 2] = [None, None];
+        // Objeto aberto: número e deslocamento.
+        let mut current: Option<(i64, usize)> = None;
+        // Posições das palavras de estrutura reconhecidas, em ordem crescente.
         let mut recognized: Vec<usize> = Vec::new();
-        let mut regions: Vec<(usize, usize)> = Vec::new();
+        // Início de cada objeto do nível superior: deslocamento -> (número, geração).
+        let mut objects: HashMap<usize, (i64, i64)> = HashMap::new();
+        // Fluxos de objetos inspecionados: número -> `/N`.
+        let mut object_streams: HashMap<i64, Option<i64>> = HashMap::new();
+        let mut entries: Vec<Entry> = Vec::new();
+        // Tabelas reconhecidas: posição de `xref` ou início do objeto do fluxo XRef.
+        let mut tables: Vec<usize> = Vec::new();
+        let mut xref_streams: Vec<usize> = Vec::new();
+        // Apontadores para tabelas (`startxref`, `/Prev`) e para fluxos XRef (`/XRefStm`).
+        let mut pointers: Vec<(i64, bool)> = Vec::new();
         let mut objects_from = 0;
         while let Some((start, token)) = lexer.next()? {
+            let top = open.is_empty() && arrays == 0;
+            let integer_word = match &token {
+                Token::Word(word) if top => integer(word),
+                _ => None,
+            };
             let closed = match token {
                 Token::DictOpen => {
                     open.push(start);
@@ -1055,8 +1186,32 @@ pub mod pdf {
                     arrays = arrays.checked_sub(1).ok_or(Rejection::Uninspectable)?;
                     None
                 }
+                Token::Word(b"obj") => {
+                    let (Some((offset, number)), Some((_, generation))) = (recent[0], recent[1])
+                    else {
+                        return Err(Rejection::Uninspectable);
+                    };
+                    if !top || current.is_some() || number < 0 || generation < 0 {
+                        return Err(Rejection::Uninspectable);
+                    }
+                    objects.insert(offset, (number, generation));
+                    if objects.len() > MAX_OBJECTS {
+                        return Err(Rejection::Uninspectable);
+                    }
+                    current = Some((number, offset));
+                    recognized.push(start);
+                    None
+                }
+                Token::Word(b"endobj") => {
+                    if !top || current.take().is_none() {
+                        return Err(Rejection::Uninspectable);
+                    }
+                    recognized.push(start);
+                    None
+                }
                 Token::Word(b"stream") => {
                     let (from, to) = last_dictionary.ok_or(Rejection::Uninspectable)?;
+                    let (number, offset) = current.ok_or(Rejection::Uninspectable)?;
                     if to - from > MAX_STREAM_DICTIONARY {
                         return Err(Rejection::Uninspectable);
                     }
@@ -1069,69 +1224,202 @@ pub mod pdf {
                     if bytes.get(data_start) == Some(&b'\n') {
                         data_start += 1;
                     }
-                    let data_end =
-                        find(bytes, b"endstream", data_start).ok_or(Rejection::Truncated)?;
                     let dictionary = parse_dictionary(&bytes[from..to])?;
-                    ensure_length(&dictionary, bytes, data_start, data_end)?;
-                    stream(&dictionary, &bytes[data_start..data_end], &mut budget)?;
+                    let (data_end, keyword_at) = stream_end(&dictionary, bytes, data_start)?;
+                    match stream(&dictionary, &bytes[data_start..data_end], &mut budget)? {
+                        Kind::Objects(count) => {
+                            object_streams.insert(number, count);
+                        }
+                        Kind::Xref(found, prev) => {
+                            entries.extend(found);
+                            if entries.len() > MAX_OBJECTS {
+                                return Err(Rejection::Uninspectable);
+                            }
+                            pointers.extend(prev.map(|p| (p, false)));
+                            tables.push(offset);
+                            xref_streams.push(offset);
+                        }
+                        Kind::Other => {}
+                    }
                     recognized.push(start);
-                    regions.push((data_start, data_end + 9));
-                    lexer.at = data_end + 9;
+                    recognized.push(keyword_at);
+                    lexer.at = keyword_at + 9;
                     objects_from = lexer.at;
                     None
                 }
-                Token::Word(b"endstream") => return Err(Rejection::Uninspectable),
-                Token::Word(b"endobj") if !open.is_empty() || arrays > 0 => {
-                    return Err(Rejection::Uninspectable);
+                Token::Word(b"xref") => {
+                    if !top || current.is_some() {
+                        return Err(Rejection::Uninspectable);
+                    }
+                    recognized.push(start);
+                    tables.push(start);
+                    let trailer = xref_table(&mut lexer, &mut entries)?;
+                    recognized.push(trailer.0);
+                    pointers.extend(trailer.1.map(|p| (p, false)));
+                    pointers.extend(trailer.2.map(|p| (p, true)));
+                    None
                 }
+                Token::Word(b"startxref") => {
+                    if !top || current.is_some() {
+                        return Err(Rejection::Uninspectable);
+                    }
+                    match lexer.next()? {
+                        Some((_, Token::Word(word))) => {
+                            let value = integer(word).ok_or(Rejection::Uninspectable)?;
+                            pointers.push((value, false));
+                        }
+                        _ => return Err(Rejection::Uninspectable),
+                    }
+                    None
+                }
+                Token::Word(b"endstream" | b"trailer") => return Err(Rejection::Uninspectable),
                 _ => None,
+            };
+            recent = match integer_word {
+                Some(value) => [recent[1], Some((start, value))],
+                None => [None, None],
             };
             last_dictionary = closed;
         }
-        if !open.is_empty() || arrays > 0 {
+        if !open.is_empty() || arrays > 0 || current.is_some() {
             return Err(Rejection::Uninspectable);
         }
         check_names(&bytes[objects_from.min(bytes.len())..], Scope::Objects)?;
-        // Toda palavra `stream` fora dos dados precisa ter sido reconhecida acima; uma que
-        // ficou dentro de cadeia ou comentário pode ser lida como fluxo por outro leitor.
-        let mut at = 0;
-        while let Some(found) = find(bytes, b"stream", at) {
-            at = found + 6;
-            if !keyword(bytes, found, b"stream") {
-                continue;
+        // Palavra de estrutura que a leitura acima não reconheceu (dentro de dados de
+        // fluxo, cadeia ou comentário) pode ser lida como estrutura por outro leitor.
+        structure_words(bytes, false, |at| {
+            if recognized.binary_search(&at).is_ok() {
+                Ok(())
+            } else {
+                Err(Rejection::Uninspectable)
             }
-            let region = regions.partition_point(|(s, _)| *s <= found);
-            let inside = region > 0 && found < regions[region - 1].1;
-            if !inside && recognized.binary_search(&found).is_err() {
+        })?;
+        for entry in &entries {
+            let valid = match *entry {
+                Entry::At {
+                    number,
+                    generation,
+                    offset,
+                } => {
+                    usize::try_from(offset)
+                        .ok()
+                        .and_then(|offset| objects.get(&offset))
+                        == Some(&(number, generation))
+                }
+                Entry::In { stream, index } => match object_streams.get(&stream) {
+                    Some(Some(count)) => (0..*count).contains(&index),
+                    Some(None) => index >= 0,
+                    None => false,
+                },
+            };
+            if !valid {
+                return Err(Rejection::Uninspectable);
+            }
+        }
+        for (pointer, stream_only) in pointers {
+            let target = usize::try_from(pointer).map_err(|_| Rejection::Uninspectable)?;
+            let list = if stream_only { &xref_streams } else { &tables };
+            if !list.contains(&target) {
                 return Err(Rejection::Uninspectable);
             }
         }
         Ok(())
     }
 
-    /// Com `/Length` direto, o fim declarado precisa coincidir com o primeiro
-    /// `endstream`; diferença indica dados que cada leitor delimitaria de um jeito.
-    fn ensure_length(
+    /// Tabela de referências clássica, depois de `xref`: subseções `início quantidade`
+    /// com entradas `deslocamento geração n|f`, até `trailer` e seu dicionário. Devolve a
+    /// posição de `trailer`, `/Prev` e `/XRefStm`.
+    fn xref_table(
+        lexer: &mut Lexer,
+        entries: &mut Vec<Entry>,
+    ) -> Result<(usize, Option<i64>, Option<i64>), Rejection> {
+        let number = |lexer: &mut Lexer| match lexer.next()? {
+            Some((_, Token::Word(word))) => integer(word).ok_or(Rejection::Uninspectable),
+            _ => Err(Rejection::Uninspectable),
+        };
+        loop {
+            let saved = lexer.at;
+            match lexer.next()?.ok_or(Rejection::Truncated)? {
+                (at, Token::Word(b"trailer")) => {
+                    let Some((_, Token::DictOpen)) = lexer.next()? else {
+                        return Err(Rejection::Uninspectable);
+                    };
+                    let trailer = dictionary_body(lexer, 0)?;
+                    let pointer = |key: &[u8]| match trailer.get(key) {
+                        None => Ok(None),
+                        Some(Value::Integer(value)) => Ok(Some(*value)),
+                        _ => Err(Rejection::Uninspectable),
+                    };
+                    return Ok((at, pointer(b"Prev")?, pointer(b"XRefStm")?));
+                }
+                (_, Token::Word(_)) => {
+                    lexer.at = saved;
+                    let first = number(lexer)?;
+                    let count = number(lexer)?;
+                    if first < 0 || count < 0 {
+                        return Err(Rejection::Uninspectable);
+                    }
+                    for index in 0..count {
+                        if entries.len() >= MAX_OBJECTS {
+                            return Err(Rejection::Uninspectable);
+                        }
+                        let offset = number(lexer)?;
+                        let generation = number(lexer)?;
+                        match lexer.next()? {
+                            Some((_, Token::Word(b"n"))) => entries.push(Entry::At {
+                                number: first.checked_add(index).ok_or(Rejection::Uninspectable)?,
+                                generation,
+                                offset,
+                            }),
+                            Some((_, Token::Word(b"f"))) => {}
+                            _ => return Err(Rejection::Uninspectable),
+                        }
+                    }
+                }
+                _ => return Err(Rejection::Uninspectable),
+            }
+        }
+    }
+
+    /// `/Length` precisa ser inteiro direto. Os dados terminam exatamente nele, e depois
+    /// só pode vir um fim de linha e `endstream`. Comprimento indireto é recusado: ele
+    /// pode cobrir mais que o trecho até o primeiro `endstream`, e o restante ficaria
+    /// escondido da inspeção. Devolve o fim dos dados e a posição de `endstream`.
+    fn stream_end(
         dictionary: &Dictionary,
         bytes: &[u8],
         data_start: usize,
-        data_end: usize,
-    ) -> Result<(), Rejection> {
-        match dictionary.get(b"Length") {
-            Some(Value::Reference) => Ok(()),
-            Some(Value::Integer(length)) => {
-                let declared = usize::try_from(*length)
-                    .ok()
-                    .and_then(|l| data_start.checked_add(l))
-                    .filter(|end| *end <= data_end)
-                    .ok_or(Rejection::Uninspectable)?;
-                if bytes[declared..data_end].iter().all(|b| whitespace(*b)) {
-                    Ok(())
-                } else {
-                    Err(Rejection::Uninspectable)
-                }
+    ) -> Result<(usize, usize), Rejection> {
+        let Some(Value::Integer(length)) = dictionary.get(b"Length") else {
+            return Err(Rejection::Uninspectable);
+        };
+        let wrong = || {
+            if find(bytes, b"endstream", data_start).is_none() {
+                Rejection::Truncated
+            } else {
+                Rejection::Uninspectable
             }
-            _ => Err(Rejection::Uninspectable),
+        };
+        let data_end = usize::try_from(*length)
+            .ok()
+            .and_then(|l| data_start.checked_add(l))
+            .filter(|end| *end <= bytes.len())
+            .ok_or_else(wrong)?;
+        let mut at = data_end;
+        if bytes.get(at) == Some(&b'\r') {
+            at += 1;
+        }
+        if bytes.get(at) == Some(&b'\n') {
+            at += 1;
+        }
+        let closes = bytes.get(at..at + 9) == Some(b"endstream")
+            && bytes
+                .get(at + 9)
+                .is_none_or(|b| whitespace(*b) || delimiter(*b));
+        if closes {
+            Ok((data_end, at))
+        } else {
+            Err(wrong())
         }
     }
 
@@ -1296,8 +1584,14 @@ pub mod pdf {
     /// Decodifica o fluxo e procura nomes ativos. Dados externos (`/F`) não podem ser
     /// conferidos. Só imagem declarada pula a decodificação: fluxo com `/Type /ObjStm`,
     /// `/N` ou `/First` é tratado como fluxo de objetos, que todo leitor precisa
-    /// decodificar por inteiro, e nunca como imagem.
-    fn stream(dictionary: &Dictionary, data: &[u8], budget: &mut Budget) -> Result<(), Rejection> {
+    /// decodificar por inteiro, e nunca como imagem. Os dados decodificados de fluxo que
+    /// não é de objetos não podem conter palavras de estrutura; os da tabela de
+    /// referências em fluxo são lidos para conferir as entradas.
+    fn stream(
+        dictionary: &Dictionary,
+        data: &[u8],
+        budget: &mut Budget,
+    ) -> Result<Kind, Rejection> {
         budget.streams += 1;
         if budget.streams > MAX_PDF_STREAMS {
             return Err(Rejection::Uninspectable);
@@ -1316,8 +1610,9 @@ pub mod pdf {
             && dictionary.name(b"Subtype") == Some(b"Image")
             && (dictionary.get(b"Type").is_none() || dictionary.name(b"Type") == Some(b"XObject"));
         if image {
-            // Dados de pixel não contêm objetos; os nomes longos já foram procurados nos bytes.
-            return Ok(());
+            // Dados de pixel não contêm objetos; os nomes longos e as palavras de
+            // estrutura são procurados nos bytes do arquivo inteiro.
+            return Ok(Kind::Other);
         }
         if chain.contains(&Filter::Image) {
             // Codificação de imagem em fluxo que não é imagem declarada: não há como conferir.
@@ -1347,7 +1642,100 @@ pub mod pdf {
             }
             current = decoded;
         }
-        check_names(&current, Scope::Objects)
+        check_names(&current, Scope::Objects)?;
+        if object_stream {
+            return match dictionary.get(b"N") {
+                Some(Value::Integer(count)) => Ok(Kind::Objects(Some(*count))),
+                _ => Ok(Kind::Objects(None)),
+            };
+        }
+        structure_words(&current, true, |_| Err(Rejection::Uninspectable))?;
+        if dictionary.name(b"Type") == Some(b"XRef") {
+            return xref_stream(dictionary, &current);
+        }
+        Ok(Kind::Other)
+    }
+
+    /// Entradas da tabela de referências em fluxo (`/W`, `/Size`, `/Index`) e `/Prev`.
+    /// Tamanho dos dados diferente do declarado ou tipo de entrada desconhecido são
+    /// recusados.
+    fn xref_stream(dictionary: &Dictionary, data: &[u8]) -> Result<Kind, Rejection> {
+        let ints = |value: Option<&Value>| -> Result<Vec<i64>, Rejection> {
+            match value {
+                Some(Value::Array(items)) => items
+                    .iter()
+                    .map(|item| match item {
+                        Value::Integer(v) => Ok(*v),
+                        _ => Err(Rejection::Uninspectable),
+                    })
+                    .collect(),
+                _ => Err(Rejection::Uninspectable),
+            }
+        };
+        let widths = ints(dictionary.get(b"W"))?;
+        if widths.len() != 3 || widths.iter().any(|w| !(0..=8).contains(w)) || widths[1] == 0 {
+            return Err(Rejection::Uninspectable);
+        }
+        let widths: Vec<usize> = widths.iter().map(|w| *w as usize).collect();
+        let row = widths.iter().sum::<usize>();
+        let Some(Value::Integer(size)) = dictionary.get(b"Size") else {
+            return Err(Rejection::Uninspectable);
+        };
+        let index = match dictionary.get(b"Index") {
+            None => vec![0, *size],
+            value => ints(value)?,
+        };
+        if !index.len().is_multiple_of(2) || index.iter().any(|v| *v < 0) {
+            return Err(Rejection::Uninspectable);
+        }
+        let total = index
+            .chunks(2)
+            .try_fold(0_usize, |acc, pair| {
+                acc.checked_add(usize::try_from(pair[1]).ok()?)
+            })
+            .ok_or(Rejection::Uninspectable)?;
+        if total.checked_mul(row) != Some(data.len()) {
+            return Err(Rejection::Uninspectable);
+        }
+        let field = |bytes: &[u8]| {
+            bytes
+                .iter()
+                .fold(0_i64, |acc, b| (acc << 8) | i64::from(*b))
+        };
+        let mut rows = data.chunks(row);
+        let mut entries = Vec::new();
+        for pair in index.chunks(2) {
+            let last = pair[0]
+                .checked_add(pair[1])
+                .ok_or(Rejection::Uninspectable)?;
+            for number in pair[0]..last {
+                let row = rows.next().ok_or(Rejection::Uninspectable)?;
+                let (kind, rest) = row.split_at(widths[0]);
+                let (second, third) = rest.split_at(widths[1]);
+                let kind = if widths[0] == 0 { 1 } else { field(kind) };
+                let (second, third) = (field(second), field(third));
+                match kind {
+                    0 => {}
+                    _ if entries.len() >= MAX_OBJECTS => return Err(Rejection::Uninspectable),
+                    1 => entries.push(Entry::At {
+                        number,
+                        generation: third,
+                        offset: second,
+                    }),
+                    2 => entries.push(Entry::In {
+                        stream: second,
+                        index: third,
+                    }),
+                    _ => return Err(Rejection::Uninspectable),
+                }
+            }
+        }
+        let prev = match dictionary.get(b"Prev") {
+            None => None,
+            Some(Value::Integer(value)) => Some(*value),
+            _ => return Err(Rejection::Uninspectable),
+        };
+        Ok(Kind::Xref(entries, prev))
     }
 
     fn ascii_hex(data: &[u8], limit: usize) -> Result<Vec<u8>, Rejection> {

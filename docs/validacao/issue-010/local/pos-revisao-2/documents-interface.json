@@ -1,0 +1,172 @@
+{
+  "acceptedMessage": "Arquivo aprovado e registrado como versão 1.",
+  "browser": {
+    "browser": "156.0.8078.80",
+    "driver": "156.0.8078.80 (fb096c0011f9d50f0a264a9376420cdea9c421e3-refs/branch-heads/8078@{#1705})",
+    "platform": "linux"
+  },
+  "browserNetworkRefusals": 1,
+  "downloadHeaders": {
+    "cacheControl": "no-store",
+    "contentDisposition": "attachment; filename=\"projeto-executivo-r2.pdf\"; filename*=UTF-8''projeto-executivo-r2.pdf",
+    "contentType": "application/pdf",
+    "csp": "sandbox; default-src 'none'",
+    "nosniff": "nosniff"
+  },
+  "environment": {
+    "apiBinaryBytes": 100180768,
+    "architecture": "x86_64",
+    "availableParallelism": 4,
+    "browserCommandVersion": "Google Chrome for Testing 156.0.8078.80",
+    "cpu": "model name\t: Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "driverCommandVersion": "ChromeDriver 156.0.8078.80 (fb096c0011f9d50f0a264a9376420cdea9c421e3-refs/branch-heads/8078@{#1705})",
+    "executorNote": "Shared execution environment; this record does not assert exclusive CPU allocation or physical mobile testing.",
+    "memory": "MemTotal:       16473152 kB",
+    "os": "linux",
+    "startedAtUnixMs": 1797390656168,
+    "wasmBinaryBytes": 5934026
+  },
+  "layout": {
+    "1280": {
+      "fields": [
+        {
+          "id": "documents-scope",
+          "label": true
+        },
+        {
+          "id": "documents-title",
+          "label": true
+        },
+        {
+          "id": "documents-category",
+          "label": true
+        },
+        {
+          "id": "documents-description",
+          "label": true
+        },
+        {
+          "id": "documents-file",
+          "label": true
+        },
+        {
+          "id": "documents-sig-version",
+          "label": true
+        },
+        {
+          "id": "documents-sig-kind",
+          "label": true
+        },
+        {
+          "id": "documents-sig-name",
+          "label": true
+        },
+        {
+          "id": "documents-sig-role",
+          "label": true
+        },
+        {
+          "id": "documents-sig-date",
+          "label": true
+        },
+        {
+          "id": "documents-sig-hash",
+          "label": true
+        },
+        {
+          "id": "documents-withdraw-reason",
+          "label": true
+        }
+      ],
+      "ids": [],
+      "scroll": 1265,
+      "width": 1280
+    },
+    "360": {
+      "fields": [
+        {
+          "id": "documents-scope",
+          "label": true
+        },
+        {
+          "id": "documents-title",
+          "label": true
+        },
+        {
+          "id": "documents-category",
+          "label": true
+        },
+        {
+          "id": "documents-description",
+          "label": true
+        },
+        {
+          "id": "documents-file",
+          "label": true
+        },
+        {
+          "id": "documents-sig-version",
+          "label": true
+        },
+        {
+          "id": "documents-sig-kind",
+          "label": true
+        },
+        {
+          "id": "documents-sig-name",
+          "label": true
+        },
+        {
+          "id": "documents-sig-role",
+          "label": true
+        },
+        {
+          "id": "documents-sig-date",
+          "label": true
+        },
+        {
+          "id": "documents-sig-hash",
+          "label": true
+        },
+        {
+          "id": "documents-withdraw-reason",
+          "label": true
+        }
+      ],
+      "ids": [],
+      "scroll": 360,
+      "width": 360
+    }
+  },
+  "objectsStored": 3,
+  "previewHeaders": {
+    "contentDisposition": "inline; filename=\"fundacao.png\"; filename*=UTF-8''fundacao.png",
+    "contentType": "image/png"
+  },
+  "progressObserved": [
+    100,
+    0
+  ],
+  "quarantineFiles": 0,
+  "refusalMessage": "O PDF não foi aceito: contém scripts, ações automáticas, formulário ativo ou arquivos incorporados. Gere o documento de novo sem esses elementos, por exemplo imprimindo em PDF. Os campos foram mantidos; escolha outro arquivo e envie de novo.",
+  "rejectedExplanation": "O PDF não foi aceito: contém scripts, ações automáticas, formulário ativo ou arquivos incorporados. Gere o documento de novo sem esses elementos, por exemplo imprimindo em PDF.",
+  "screenshots": [
+    "documents-refused-360.png",
+    "documents-versions-1280.png",
+    "documents-preview-360.png",
+    "documents-preview-1280.png"
+  ],
+  "status": "passed",
+  "versions": [
+    {
+      "active": "true",
+      "hash": "d43574d158f4f3dccaecbfdd820f0d947964e8387284117583cf63155db3c67d",
+      "preview": false
+    },
+    {
+      "active": "false",
+      "hash": "72e31992b5cdf3e0e80785591454f951ef081f90db3d5549d811e2f2132bbc9a",
+      "preview": false
+    }
+  ]
+}

@@ -21,6 +21,8 @@ Consequência: alguns PDFs legítimos com a palavra `stream` em texto visível d
 
 Alternativa descartada: corrigir apenas a procura por `obj`. Continuaria dependente de palavras soltas e da janela de 64 KiB.
 
+**Correção desta seção (rodada 2, 16/12/2026):** a leitura acima não fechou o ataque B1. A revisão da correção mostrou duas construções que continuavam aceitas com JavaScript em fluxo de objetos comprimido: o fluxo de objetos inteiro dentro dos dados brutos de outro fluxo (sem filtro ou imagem declarada), alcançado por deslocamento da tabela de referências; e `/Length` indireto cobrindo dados além do primeiro `endstream`, com o restante escondido em comentário ou cadeia. A justificativa sobre imagem declarada valia para o fluxo, não para bytes dentro dele alcançados por deslocamento. A regra que vale agora está em "Inspeção estrutural do PDF (rodada 2)" abaixo.
+
 ## Arquivo da quarentena preso à transferência e promovido a partir dos bytes verificados
 
 Cada transferência grava em arquivo próprio, identificado pela reserva de recebimento. O arquivo só entra na quarentena depois de conferido, com o envio travado, que a reserva ainda é dessa transferência; uma transferência vencida apaga apenas o próprio temporário. O banco registra qual transferência é dona do conteúdo (migração 0009), e esse registro não muda depois de gravado.
@@ -53,3 +55,24 @@ Repetir a transferência de um envio já decidido exige `Content-Length` igual a
 ## Rodada do verificador
 
 A falha ao decidir um envio não interrompe os demais da rodada. O envio que falhou fica em quarentena e volta à fila quando vence a reserva do verificador (2 minutos). O resumo da rodada informa a quantidade de falhas.
+
+## Inspeção estrutural do PDF (rodada 2)
+
+Data: 16/12/2026. Origem: [revisão da correção](../validacao/ISSUE-010.md#correções-pós-revisão-rodada-2), achados B1a, B1b e nomes de D2.
+
+Em vez de acrescentar casos a uma lista de padrões proibidos, a inspeção passa a exigir que a estrutura que ela leu seja a única que um leitor pode usar. O PDF é recusado como impossível de conferir quando:
+
+- `/Length` não é inteiro direto, ou os dados não terminam exatamente nele seguidos só de fim de linha e `endstream`;
+- um objeto `N G obj` não está no nível superior, ou um fluxo não pertence a um objeto;
+- aparece `N G obj`, `endobj`, `stream`, `endstream`, `xref` ou `trailer` onde a leitura não reconheceu essa estrutura: dentro de dados brutos de qualquer fluxo (inclusive imagem), de cadeia ou de comentário, ou dentro dos dados decodificados de fluxo que não seja de objetos (nesse caso `stream` só conta seguida de fim de linha);
+- uma entrada da tabela de referências clássica ou em fluxo não aponta exatamente para o início de um objeto reconhecido, com o mesmo número e geração; um objeto comprimido aponta para fluxo que não é fluxo de objetos inspecionado, ou índice fora de `/N`; `startxref`, `/Prev` ou `/XRefStm` não aponta para tabela reconhecida; a tabela em fluxo tem tamanho diferente do declarado em `/W`, `/Size` e `/Index` ou tipo de entrada desconhecido.
+
+As regras se sobrepõem de propósito: o fluxo de objetos escondido em dados de outro fluxo é recusado tanto pela palavra `obj` dentro dos dados quanto pelo deslocamento que não aponta para objeto reconhecido; o comprimento indireto é recusado pela própria regra e, se ela falhar, pelo `endstream` dentro do comentário.
+
+Os nomes proibidos foram ampliados conforme D2 (arquivos e mídia incorporados, 3D e ações): `FileAttachment`, `EF`, `RichMediaExecute`, `Screen`, `Rendition`, `MediaClip`, `Movie`, `Sound`, `3D`, `3DD`, `U3D`, `PRC`, `OnInstantiate` e `GoTo3DView`, além dos já existentes. A lista completa com o motivo de cada nome está em [documentos.md](../documentos.md#7-inspeção-de-pdf). Não entram `Hide` (só mostra ou esconde anotações), `Named` (comando do leitor disparado por clique; as ações automáticas já são recusadas), `URI` e `GoToR` (ligações confirmadas pelo leitor) e assinatura.
+
+Consequência: além dos casos já listados, PDFs legítimos com `/Length` indireto, tabela de referências deslocada, espaço extra antes de `endstream` ou as palavras `trailer`, `xref`, `endobj` e `N G obj` em texto passam a ser recusados. `/Length` indireto é usado por alguns geradores que gravam o comprimento depois dos dados (por exemplo, os baseados em Ghostscript). A mensagem passou a falar em estrutura ou compactação fora do padrão e orienta salvar como PDF pelo editor ou pelo navegador.
+
+Pendência para o responsável pelo produto: medir no piloto quantos PDFs reais são recusados por `/Length` indireto. Se o impacto for relevante, a alternativa é resolver o comprimento indireto (exigir uma única definição `N G obj <inteiro> endobj` no nível superior) e aplicar a mesma regra de término exato; isso exige nova decisão e testes com as construções B1b.
+
+Alternativas descartadas: (a) recusar só a palavra `stream` precedida de `>>` dentro de dados, que deixaria outras formas de esconder objetos; (b) aceitar `/Length` indireto cortando os dados no primeiro `endstream`, que é o comportamento que permitiu B1b.

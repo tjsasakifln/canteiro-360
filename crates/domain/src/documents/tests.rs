@@ -465,6 +465,21 @@ fn ambiguous_stream_structure_is_refused_and_legitimate_variants_pass() {
                 &flate(b"x"),
             )),
         ),
+        (
+            "comprimento indireto",
+            with(
+                b"<< /Length 9 0 R /Filter /FlateDecode >>\nstream\n"
+                    .iter()
+                    .copied()
+                    .chain(flate(b"BT ET"))
+                    .chain(b"\nendstream".iter().copied())
+                    .collect(),
+            ),
+        ),
+        (
+            "espaço além do fim de linha antes do endstream",
+            with(b"<< /Length 3 >>\nstream\nabc \nendstream".to_vec()),
+        ),
         ("cadeia sem fim", with(b"<< /Title (sem fim >>".to_vec())),
         ("dicionário sem fim", with(b"<< /Title (x)".to_vec())),
         ("fechamento solto", with(b"<< /A 1 >> >>".to_vec())),
@@ -492,26 +507,25 @@ fn ambiguous_stream_structure_is_refused_and_legitimate_variants_pass() {
             )),
         ),
         (
-            "tabela de referências compactada com preditor",
-            with(samples::stream_object(
-                "/Type /XRef /Size 7 /W [1 2 1] /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 4 >>",
-                &flate(&[2, 1, 0, 16, 0, 2, 0, 1, 0, 0]),
-            )),
+            "tabelas de referências e objetos em fluxos compactados com preditor",
+            samples::pdf_modern("Documento ficticio"),
         ),
         (
-            "comprimento indireto e comentário no dicionário",
+            "comentário no dicionário",
             with(
-                b"<< /Length 9 0 R % tamanho em outro objeto\n /Filter /FlateDecode >>\nstream\n"
-                    .iter()
-                    .copied()
-                    .chain(flate(b"BT ET"))
-                    .chain(b"\nendstream".iter().copied())
-                    .collect(),
+                format!(
+                    "<< /Length {} % tamanho dos dados\n /Filter /FlateDecode >>\nstream\n",
+                    flate(b"BT ET").len()
+                )
+                .bytes()
+                .chain(flate(b"BT ET"))
+                .chain(b"\nendstream".iter().copied())
+                .collect(),
             ),
         ),
         (
             "texto com parênteses, escapes e nomes semelhantes",
-            with(b"<< /Title (obra \\(fase 2\\) obj endobj) /Xobj (a) /Note <4f626a> >>".to_vec()),
+            with(b"<< /Title (obra \\(fase 2\\) obj objeto) /Xobj (a) /Note <4f626a> >>".to_vec()),
         ),
     ];
     for (label, bytes) in legitimate {
@@ -521,4 +535,201 @@ fn ambiguous_stream_structure_is_refused_and_legitimate_variants_pass() {
             "{label}"
         );
     }
+}
+
+fn refused(label: &str, bytes: &[u8], wrong: &mut Vec<String>) {
+    let result = inspect(&named("x.pdf"), bytes).map(|i| i.format);
+    println!("{label}: {result:?}");
+    if !matches!(
+        result,
+        Err(Rejection::Uninspectable | Rejection::ActiveContent)
+    ) {
+        wrong.push(format!("{label}: {result:?}"));
+    }
+}
+
+/// Revisão da correção da issue 10 (B1a): fluxo de objetos inteiro escondido nos dados
+/// brutos de outro fluxo e alcançado pela tabela de referências em fluxo.
+#[test]
+fn object_stream_hidden_inside_raw_stream_data_is_refused() {
+    let mut wrong = Vec::new();
+    for (label, carrier) in [
+        ("dentro de fluxo sem filtro", ""),
+        (
+            "dentro de imagem declarada",
+            "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode",
+        ),
+    ] {
+        let bytes = samples::pdf_object_inside_stream_data(carrier);
+        // Nenhum nome ativo aparece em texto claro.
+        for word in [&b"JavaScript"[..], b"OpenAction"] {
+            assert!(!bytes.windows(word.len()).any(|w| w == word), "{label}");
+        }
+        refused(label, &bytes, &mut wrong);
+    }
+    assert!(wrong.is_empty(), "aceitos: {wrong:#?}");
+}
+
+/// Revisão da correção da issue 10 (B1b): `/Length` indireto estende o fluxo além do
+/// primeiro `endstream`, e o restante fica num comentário ou numa cadeia.
+#[test]
+fn indirect_length_hiding_the_rest_of_a_stream_is_refused() {
+    let mut wrong = Vec::new();
+    for tail in [
+        samples::HiddenTail::Ascii85InComment,
+        samples::HiddenTail::AsciiHexInComment,
+        samples::HiddenTail::AsciiHexInString,
+    ] {
+        let bytes = samples::pdf_indirect_length_tail(tail);
+        for word in [&b"JavaScript"[..], b"/AA"] {
+            assert!(!bytes.windows(word.len()).any(|w| w == word), "{tail:?}");
+        }
+        refused(&format!("{tail:?}"), &bytes, &mut wrong);
+    }
+    assert!(wrong.is_empty(), "aceitos: {wrong:#?}");
+}
+
+/// Decisão D2: arquivos e mídia incorporados, 3D e ações que enviam, importam ou
+/// abrem arquivos são recusados, em texto claro e dentro de fluxo compactado.
+#[test]
+fn embedded_files_media_3d_and_file_actions_are_refused() {
+    let mut wrong = Vec::new();
+    for name in [
+        "/Subtype /FileAttachment /FS << /Type /Filespec /F (planilha.bin) >>",
+        "/Type /Filespec /F (planilha.bin) /EF << /F 9 0 R >>",
+        "/Names << /EmbeddedFiles 9 0 R >>",
+        "/Type /EmbeddedFile",
+        "/Subtype /3D /3DD 9 0 R",
+        "/3DD 9 0 R",
+        "/Type /3D /Subtype /U3D",
+        "/Subtype /PRC",
+        "/OnInstantiate 10 0 R",
+        "/Subtype /Screen",
+        "/S /Rendition /R 9 0 R",
+        "/Type /MediaClip",
+        "/Subtype /Movie",
+        "/Subtype /Sound",
+        "/S /GoToE /T << /R /C >>",
+        "/S /ImportData /F (dados.fdf)",
+        "/S /SubmitForm /F (https://exemplo.invalid)",
+        "/Subtype /RichMedia",
+        "/S /Launch",
+    ] {
+        let mut objects = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [] /Count 0 >>".to_vec(),
+        ];
+        objects.push(format!("<< {name} >>").into_bytes());
+        refused(name, &samples::pdf_from(&objects, ""), &mut wrong);
+        let mut objects = objects[..2].to_vec();
+        objects.push(samples::stream_object(
+            "/Filter /FlateDecode",
+            &miniz_oxide::deflate::compress_to_vec_zlib(format!("<< {name} >>").as_bytes(), 6),
+        ));
+        refused(
+            &format!("{name} compactado"),
+            &samples::pdf_from(&objects, ""),
+            &mut wrong,
+        );
+    }
+    assert!(wrong.is_empty(), "aceitos: {wrong:#?}");
+}
+
+/// A tabela de referências precisa apontar para objetos reconhecidos no nível superior,
+/// e objeto comprimido precisa estar num fluxo de objetos inspecionado.
+#[test]
+fn cross_reference_must_point_to_recognized_objects() {
+    let mut wrong = Vec::new();
+    // Tabela clássica com um deslocamento deslocado em um byte.
+    let mut shifted = samples::pdf("x");
+    let table = shifted.windows(6).position(|w| w == b"\nxref\n").unwrap() + 1;
+    let entry = table + "xref\n0 6\n0000000000 65535 f \n".len();
+    let original = std::str::from_utf8(&shifted[entry..entry + 10])
+        .unwrap()
+        .parse::<usize>()
+        .unwrap();
+    shifted[entry..entry + 10].copy_from_slice(format!("{:010}", original + 1).as_bytes());
+    refused("deslocamento clássico errado", &shifted, &mut wrong);
+    // Objeto comprimido apontado para fluxo que não é fluxo de objetos.
+    let page = samples::page_objects_for_tests();
+    let bytes = samples::pdf_xref_stream(
+        &[
+            (1, page[0].clone()),
+            (2, page[1].clone()),
+            (4, page[3].clone()),
+            (5, page[4].clone()),
+        ],
+        &[(3, 4, 0)],
+    );
+    refused("objeto comprimido em fluxo comum", &bytes, &mut wrong);
+    // Objeto comprimido apontado para fluxo de objetos inexistente.
+    let bytes = samples::pdf_xref_stream(
+        &[
+            (1, page[0].clone()),
+            (2, page[1].clone()),
+            (4, page[3].clone()),
+            (5, page[4].clone()),
+        ],
+        &[(3, 9, 0)],
+    );
+    refused("objeto comprimido em fluxo inexistente", &bytes, &mut wrong);
+    // Palavras de estrutura dentro de cadeia ou comentário.
+    for (label, extra) in [
+        ("endobj em cadeia", &b"<< /Title (fim endobj) >>"[..]),
+        ("objeto em comentário", b"<< /A 1 >> % 9 0 obj\n"),
+        ("trailer em cadeia", b"<< /Title (trailer) >>"),
+        ("xref em comentário", b"<< /A 1 >> % xref\n"),
+    ] {
+        let mut objects = samples::page_objects_for_tests();
+        objects.push(extra.to_vec());
+        refused(label, &samples::pdf_from(&objects, ""), &mut wrong);
+    }
+    assert!(wrong.is_empty(), "aceitos: {wrong:#?}");
+}
+
+/// PDF moderno (fluxo de objetos e tabela de referências em fluxo) continua aceito.
+#[test]
+fn modern_pdf_with_object_and_cross_reference_streams_is_accepted() {
+    let bytes = samples::pdf_modern("Documento ficticio moderno");
+    assert_eq!(
+        inspect(&named("x.pdf"), &bytes).map(|i| i.format),
+        Ok(MediaFormat::Pdf)
+    );
+    // O mesmo arquivo com JavaScript no catálogo comprimido é recusado.
+    let hidden = String::from_utf8_lossy(&bytes).contains("JavaScript");
+    assert!(!hidden);
+}
+
+/// Dados decodificados de fluxo que não é de objetos não podem conter palavras de
+/// estrutura; texto comum com a palavra `stream` sem fim de linha continua aceito.
+#[test]
+fn structure_words_inside_decoded_streams_are_refused() {
+    let with = |content: &[u8]| {
+        let mut objects = samples::page_objects_for_tests();
+        objects.push(samples::stream_object(
+            "/Filter /FlateDecode",
+            &miniz_oxide::deflate::compress_to_vec_zlib(content, 6),
+        ));
+        samples::pdf_from(&objects, "")
+    };
+    let mut wrong = Vec::new();
+    for content in [
+        &b"BT (a) Tj ET\n9 0 obj\n<< /A 1 >>"[..],
+        b"BT ET endobj",
+        b"<< /Length 3 >> stream\nabc",
+        b"BT ET\nendstream",
+        b"BT ET xref",
+        b"BT ET trailer << >>",
+    ] {
+        refused(
+            &format!("{:?}", String::from_utf8_lossy(content)),
+            &with(content),
+            &mut wrong,
+        );
+    }
+    assert!(wrong.is_empty(), "aceitos: {wrong:#?}");
+    assert_eq!(
+        inspect(&named("x.pdf"), &with(b"BT (stream de obra 3 2) Tj ET")).map(|i| i.format),
+        Ok(MediaFormat::Pdf)
+    );
 }

@@ -1,0 +1,4 @@
+Plano aprovado: 72 issues, 192 regras, dependências, fontes e documentos coerentes.
+Política aprovada: 753 arquivos, sem lógica JS/TS própria ou credenciais embutidas detectadas.
+Orçamento inicial (.br servido + inline bruto): WASM 1037363/1048576 B, JS 9179/81920 B, CSS 12781/61440 B.
+Compilação e orçamento aprovados. Evidências: target/evidence/build.json

@@ -308,3 +308,248 @@ pub fn pdf_predicted_object_stream() -> Vec<u8> {
 pub fn page_objects_for_tests() -> Vec<Vec<u8>> {
     page_objects("Documento ficticio")
 }
+
+/// Entrada de uma tabela de referências em fluxo (`/Type /XRef`).
+#[derive(Clone, Copy)]
+pub enum XrefEntry {
+    Free,
+    /// Objeto no nível superior, no deslocamento informado.
+    At(usize),
+    /// Objeto comprimido: número do fluxo de objetos e índice dentro dele.
+    In(u32, u32),
+}
+
+/// Acrescenta a tabela de referências em fluxo (objeto número `entries.len()`), o
+/// `startxref` e o fim do arquivo. `entries[n]` descreve o objeto `n`.
+pub fn finish_with_xref_stream(out: &mut Vec<u8>, mut entries: Vec<XrefEntry>) {
+    let number = entries.len();
+    let offset = out.len();
+    entries.push(XrefEntry::At(offset));
+    let mut data = Vec::with_capacity(entries.len() * 7);
+    for entry in &entries {
+        let (kind, second, third) = match *entry {
+            XrefEntry::Free => (0_u8, 0_u32, 0_u16),
+            XrefEntry::At(at) => (1, at as u32, 0),
+            XrefEntry::In(stream, index) => (2, stream, index as u16),
+        };
+        data.push(kind);
+        data.extend_from_slice(&second.to_be_bytes());
+        data.extend_from_slice(&third.to_be_bytes());
+    }
+    // Preditor PNG "Up" por linha de 7 bytes, como fazem os geradores comuns.
+    let mut predicted = Vec::with_capacity(data.len() + entries.len());
+    let mut prior = [0_u8; 7];
+    for row in data.chunks(7) {
+        predicted.push(2);
+        for (byte, up) in row.iter().zip(prior.iter_mut()) {
+            predicted.push(byte.wrapping_sub(*up));
+            *up = *byte;
+        }
+    }
+    let data = compress_to_vec_zlib(&predicted, 6);
+    out.extend_from_slice(
+        format!(
+            "{number} 0 obj\n<< /Type /XRef /Size {} /W [1 4 2] /Root 1 0 R /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 7 >> /Length {} >>\nstream\n",
+            entries.len(),
+            data.len()
+        )
+        .as_bytes(),
+    );
+    out.extend_from_slice(&data);
+    out.extend_from_slice(format!("\nendstream\nendobj\nstartxref\n{offset}\n%%EOF\n").as_bytes());
+}
+
+/// PDF com tabela de referências em fluxo. `top` são objetos do nível superior
+/// (número e corpo); `packed` são objetos comprimidos (número, fluxo, índice).
+pub fn pdf_xref_stream(top: &[(u32, Vec<u8>)], packed: &[(u32, u32, u32)]) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
+    let count = top
+        .iter()
+        .map(|(n, _)| *n)
+        .chain(packed.iter().map(|(n, _, _)| *n))
+        .max()
+        .unwrap_or(0) as usize
+        + 1;
+    let mut entries = vec![XrefEntry::Free; count];
+    for (number, body) in top {
+        entries[*number as usize] = XrefEntry::At(out.len());
+        out.extend_from_slice(format!("{number} 0 obj\n").as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    for (number, stream, index) in packed {
+        entries[*number as usize] = XrefEntry::In(*stream, *index);
+    }
+    finish_with_xref_stream(&mut out, entries);
+    out
+}
+
+/// Corpo de fluxo de objetos: cabeçalho com números e deslocamentos e os objetos.
+/// Devolve o corpo e o valor de `/First`.
+pub fn object_stream_body(objects: &[(u32, &[u8])]) -> (Vec<u8>, usize) {
+    let mut header = String::new();
+    let mut offset = 0;
+    for (number, body) in objects {
+        header.push_str(&format!("{number} {offset} "));
+        offset += body.len() + 1;
+    }
+    let mut out = header.clone().into_bytes();
+    for (_, body) in objects {
+        out.extend_from_slice(body);
+        out.push(b' ');
+    }
+    (out, header.len())
+}
+
+/// PDF legítimo moderno: catálogo e páginas comprimidos num fluxo de objetos,
+/// referidos por tabela de referências em fluxo.
+pub fn pdf_modern(text: &str) -> Vec<u8> {
+    let page = page_objects(text);
+    let (body, first) = object_stream_body(&[(1, &page[0]), (2, &page[1]), (3, &page[2])]);
+    let data = compress_to_vec_zlib(&body, 6);
+    pdf_xref_stream(
+        &[
+            (4, page[3].clone()),
+            (5, page[4].clone()),
+            (
+                6,
+                stream_object(
+                    &format!("/Type /ObjStm /N 3 /First {first} /Filter /FlateDecode"),
+                    &data,
+                ),
+            ),
+        ],
+        &[(1, 6, 0), (2, 6, 1), (3, 6, 2)],
+    )
+}
+
+/// Revisão da correção da issue 10 (B1a): um fluxo de objetos compactado com
+/// JavaScript fica inteiro dentro dos dados brutos de outro fluxo (`carrier` completa
+/// o dicionário desse fluxo, por exemplo imagem declarada). A tabela de referências
+/// aponta o objeto 8 para dentro desses dados e os objetos 1 e 9 para o objeto 8.
+pub fn pdf_object_inside_stream_data(carrier: &str) -> Vec<u8> {
+    let catalog = b"<< /Type /Catalog /Pages 2 0 R /OpenAction 9 0 R >>";
+    let action = b"<< /S /JavaScript /JS (app.alert\\(1\\)) >>";
+    let (body, first) = object_stream_body(&[(1, catalog), (9, action)]);
+    let packed = compress_to_vec_zlib(&body, 6);
+    let mut out = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
+    let mut entries = vec![XrefEntry::Free; 10];
+    let page = page_objects("Documento ficticio");
+    for (index, body) in page.iter().enumerate().skip(1) {
+        entries[index + 1] = XrefEntry::At(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let mut inner = format!(
+        "8 0 obj\n<< /Type /ObjStm /N 2 /First {first} /Filter /FlateDecode /Length {} >>\nstream\n",
+        packed.len()
+    )
+    .into_bytes();
+    inner.extend_from_slice(&packed);
+    entries[6] = XrefEntry::At(out.len());
+    out.extend_from_slice(
+        format!("6 0 obj\n<< /Length {} {carrier} >>\nstream\n", inner.len()).as_bytes(),
+    );
+    entries[8] = XrefEntry::At(out.len());
+    out.extend_from_slice(&inner);
+    // O `endstream` termina os dois fluxos ao mesmo tempo.
+    out.extend_from_slice(b"\nendstream\nendobj\n");
+    entries[1] = XrefEntry::In(8, 0);
+    entries[9] = XrefEntry::In(8, 1);
+    finish_with_xref_stream(&mut out, entries);
+    out
+}
+
+fn ascii85_encode(bytes: &[u8]) -> Vec<u8> {
+    assert!(bytes.len().is_multiple_of(4), "grupos completos");
+    let mut out = Vec::new();
+    for group in bytes.chunks(4) {
+        let mut value = u32::from_be_bytes([group[0], group[1], group[2], group[3]]);
+        let mut digits = [0_u8; 5];
+        for digit in digits.iter_mut().rev() {
+            *digit = (value % 85) as u8 + b'!';
+            value /= 85;
+        }
+        out.extend_from_slice(&digits);
+    }
+    out
+}
+
+/// Forma de esconder o restante do fluxo em [`pdf_indirect_length_tail`].
+#[derive(Clone, Copy, Debug)]
+pub enum HiddenTail {
+    Ascii85InComment,
+    AsciiHexInComment,
+    AsciiHexInString,
+}
+
+/// Revisão da correção da issue 10 (B1b): `/Length` indireto cobre dados além do
+/// primeiro `endstream`. Até ali, o fluxo de objetos tem só um prefixo inofensivo;
+/// o restante (ação de página com JavaScript) fica depois, num comentário ou numa
+/// cadeia que termina no `endstream` verdadeiro. Um leitor que usa o comprimento lê
+/// tudo como um só fluxo.
+pub fn pdf_indirect_length_tail(tail: HiddenTail) -> Vec<u8> {
+    let page = page_objects("Documento ficticio");
+    // Página com ação JavaScript ao abrir, dividida numa cadeia `/T (...)`.
+    let mut prefix = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> /T (".to_vec();
+    let rest = b") /AA << /O << /S /JavaScript /JS (app.alert\\(1\\)) >> >> >>";
+    // O leitor decodifica também `endstream` e o separador (8 bytes em ASCII85, 2 em
+    // hexadecimal), que ficam dentro da cadeia `/T`.
+    // Cabeçalho do fluxo de objetos com um único objeto (3) no deslocamento 0.
+    let mut header = b"3 0 ".to_vec();
+    let first = header.len();
+    while !(header.len() + prefix.len()).is_multiple_of(4) {
+        prefix.insert(prefix.len() - 1, b' ');
+    }
+    header.extend_from_slice(&prefix);
+    let visible = header;
+    let (head, hidden) = match tail {
+        HiddenTail::Ascii85InComment => {
+            let mut rest = rest.to_vec();
+            while !rest.len().is_multiple_of(4) {
+                rest.push(b' ');
+            }
+            let mut hidden = b"\nendstream\n%".to_vec();
+            hidden.extend_from_slice(&ascii85_encode(&rest));
+            hidden.extend_from_slice(b"~> ");
+            (ascii85_encode(&visible), hidden)
+        }
+        HiddenTail::AsciiHexInComment | HiddenTail::AsciiHexInString => {
+            let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02x}")).collect::<String>();
+            let open = match tail {
+                HiddenTail::AsciiHexInString => "(",
+                _ => "%",
+            };
+            let hidden = format!("\nendstream\n{open}{}> ", hex(rest)).into_bytes();
+            (hex(&visible).into_bytes(), hidden)
+        }
+    };
+    let filter = match tail {
+        HiddenTail::Ascii85InComment => "/ASCII85Decode",
+        _ => "/ASCIIHexDecode",
+    };
+    let close: &[u8] = match tail {
+        HiddenTail::AsciiHexInString => b"endstream)\nendobj\n",
+        _ => b"endstream\nendobj\n",
+    };
+    let mut data = head.clone();
+    data.extend_from_slice(&hidden);
+    let mut object =
+        format!("<< /Type /ObjStm /N 1 /First {first} /Filter {filter} /Length 7 0 R >>\nstream\n")
+            .into_bytes();
+    object.extend_from_slice(&data);
+    // O corpo termina no `endstream` verdadeiro; `pdf_xref_stream` acrescenta `endobj`.
+    object.extend_from_slice(&close[..close.len() - "\nendobj\n".len()]);
+    pdf_xref_stream(
+        &[
+            (1, page[0].clone()),
+            (2, page[1].clone()),
+            (4, page[3].clone()),
+            (5, page[4].clone()),
+            (6, object),
+            (7, data.len().to_string().into_bytes()),
+        ],
+        &[(3, 6, 0)],
+    )
+}

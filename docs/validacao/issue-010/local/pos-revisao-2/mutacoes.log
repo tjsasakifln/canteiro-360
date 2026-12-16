@@ -1,0 +1,299 @@
+# Revisão da correção da issue 10, rodada 2: testes escritos ANTES da correção
+# Base: 42d0924 (inspeção de PDF sem alteração; só amostras e testes novos acrescentados)
+# Comando: cargo test --locked -p canteiro-domain --lib documents::tests -- --test-threads=1
+# Saída real completa abaixo. Os 4 testes novos falham porque as construções são ACEITAS (Ok(Pdf)).
+
+
+running 18 tests
+test documents::tests::accepts_clean_pdf_png_and_jpeg_by_content ... ok
+test documents::tests::active_pdf_content_is_rejected_in_clear_text_and_inside_compressed_streams ... ok
+test documents::tests::ambiguous_stream_structure_is_refused_and_legitimate_variants_pass ... ok
+test documents::tests::codes_round_trip_and_messages_are_complete ... ok
+test documents::tests::cross_reference_must_point_to_recognized_objects ... FAILED
+test documents::tests::decompression_bomb_stops_at_the_expansion_limit ... ok
+test documents::tests::embedded_files_media_3d_and_file_actions_are_refused ... FAILED
+test documents::tests::images_are_checked_structurally ... ok
+test documents::tests::indirect_length_hiding_the_rest_of_a_stream_is_refused ... FAILED
+test documents::tests::modern_pdf_with_object_and_cross_reference_streams_is_accepted ... ok
+test documents::tests::names_drop_paths_and_refuse_disguises ... ok
+test documents::tests::object_stream_hidden_inside_raw_stream_data_is_refused ... FAILED
+test documents::tests::pdf_that_cannot_be_inspected_safely_is_never_released ... ok
+test documents::tests::real_limit_rejects_a_stream_larger_than_the_expansion_budget ... ok
+test documents::tests::replacement_requires_current_version_and_new_content ... ok
+test documents::tests::sizes_and_hashes_are_exact ... ok
+test documents::tests::stream_dictionary_is_found_by_syntax_not_by_loose_words ... ok
+test documents::tests::type_comes_from_content_never_from_the_name ... ok
+
+failures:
+
+---- documents::tests::cross_reference_must_point_to_recognized_objects stdout ----
+deslocamento clássico errado: Ok(Pdf)
+objeto comprimido em fluxo comum: Ok(Pdf)
+objeto comprimido em fluxo inexistente: Ok(Pdf)
+endobj em cadeia: Ok(Pdf)
+objeto em comentário: Ok(Pdf)
+trailer em cadeia: Ok(Pdf)
+xref em comentário: Ok(Pdf)
+
+thread 'documents::tests::cross_reference_must_point_to_recognized_objects' (1157) panicked at crates/domain/src/documents/tests.rs:673:5:
+aceitos: [
+    "deslocamento clássico errado: Ok(Pdf)",
+    "objeto comprimido em fluxo comum: Ok(Pdf)",
+    "objeto comprimido em fluxo inexistente: Ok(Pdf)",
+    "endobj em cadeia: Ok(Pdf)",
+    "objeto em comentário: Ok(Pdf)",
+    "trailer em cadeia: Ok(Pdf)",
+    "xref em comentário: Ok(Pdf)",
+]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- documents::tests::embedded_files_media_3d_and_file_actions_are_refused stdout ----
+/Subtype /FileAttachment /FS << /Type /Filespec /F (planilha.bin) >>: Ok(Pdf)
+/Subtype /FileAttachment /FS << /Type /Filespec /F (planilha.bin) >> compactado: Ok(Pdf)
+/Type /Filespec /F (planilha.bin) /EF << /F 9 0 R >>: Ok(Pdf)
+/Type /Filespec /F (planilha.bin) /EF << /F 9 0 R >> compactado: Ok(Pdf)
+/Names << /EmbeddedFiles 9 0 R >>: Err(ActiveContent)
+/Names << /EmbeddedFiles 9 0 R >> compactado: Err(ActiveContent)
+/Type /EmbeddedFile: Err(ActiveContent)
+/Type /EmbeddedFile compactado: Err(ActiveContent)
+/Subtype /3D /3DD 9 0 R: Ok(Pdf)
+/Subtype /3D /3DD 9 0 R compactado: Ok(Pdf)
+/3DD 9 0 R: Ok(Pdf)
+/3DD 9 0 R compactado: Ok(Pdf)
+/Type /3D /Subtype /U3D: Ok(Pdf)
+/Type /3D /Subtype /U3D compactado: Ok(Pdf)
+/Subtype /PRC: Ok(Pdf)
+/Subtype /PRC compactado: Ok(Pdf)
+/OnInstantiate 10 0 R: Ok(Pdf)
+/OnInstantiate 10 0 R compactado: Ok(Pdf)
+/Subtype /Screen: Ok(Pdf)
+/Subtype /Screen compactado: Ok(Pdf)
+/S /Rendition /R 9 0 R: Ok(Pdf)
+/S /Rendition /R 9 0 R compactado: Ok(Pdf)
+/Type /MediaClip: Ok(Pdf)
+/Type /MediaClip compactado: Ok(Pdf)
+/Subtype /Movie: Ok(Pdf)
+/Subtype /Movie compactado: Ok(Pdf)
+/Subtype /Sound: Ok(Pdf)
+/Subtype /Sound compactado: Ok(Pdf)
+/S /GoToE /T << /R /C >>: Err(ActiveContent)
+/S /GoToE /T << /R /C >> compactado: Err(ActiveContent)
+/S /ImportData /F (dados.fdf): Err(ActiveContent)
+/S /ImportData /F (dados.fdf) compactado: Err(ActiveContent)
+/S /SubmitForm /F (https://exemplo.invalid): Err(ActiveContent)
+/S /SubmitForm /F (https://exemplo.invalid) compactado: Err(ActiveContent)
+/Subtype /RichMedia: Err(ActiveContent)
+/Subtype /RichMedia compactado: Err(ActiveContent)
+/S /Launch: Err(ActiveContent)
+/S /Launch compactado: Err(ActiveContent)
+
+thread 'documents::tests::embedded_files_media_3d_and_file_actions_are_refused' (1159) panicked at crates/domain/src/documents/tests.rs:621:5:
+aceitos: [
+    "/Subtype /FileAttachment /FS << /Type /Filespec /F (planilha.bin) >>: Ok(Pdf)",
+    "/Subtype /FileAttachment /FS << /Type /Filespec /F (planilha.bin) >> compactado: Ok(Pdf)",
+    "/Type /Filespec /F (planilha.bin) /EF << /F 9 0 R >>: Ok(Pdf)",
+    "/Type /Filespec /F (planilha.bin) /EF << /F 9 0 R >> compactado: Ok(Pdf)",
+    "/Subtype /3D /3DD 9 0 R: Ok(Pdf)",
+    "/Subtype /3D /3DD 9 0 R compactado: Ok(Pdf)",
+    "/3DD 9 0 R: Ok(Pdf)",
+    "/3DD 9 0 R compactado: Ok(Pdf)",
+    "/Type /3D /Subtype /U3D: Ok(Pdf)",
+    "/Type /3D /Subtype /U3D compactado: Ok(Pdf)",
+    "/Subtype /PRC: Ok(Pdf)",
+    "/Subtype /PRC compactado: Ok(Pdf)",
+    "/OnInstantiate 10 0 R: Ok(Pdf)",
+    "/OnInstantiate 10 0 R compactado: Ok(Pdf)",
+    "/Subtype /Screen: Ok(Pdf)",
+    "/Subtype /Screen compactado: Ok(Pdf)",
+    "/S /Rendition /R 9 0 R: Ok(Pdf)",
+    "/S /Rendition /R 9 0 R compactado: Ok(Pdf)",
+    "/Type /MediaClip: Ok(Pdf)",
+    "/Type /MediaClip compactado: Ok(Pdf)",
+    "/Subtype /Movie: Ok(Pdf)",
+    "/Subtype /Movie compactado: Ok(Pdf)",
+    "/Subtype /Sound: Ok(Pdf)",
+    "/Subtype /Sound compactado: Ok(Pdf)",
+]
+
+---- documents::tests::indirect_length_hiding_the_rest_of_a_stream_is_refused stdout ----
+Ascii85InComment: Ok(Pdf)
+AsciiHexInComment: Ok(Pdf)
+AsciiHexInString: Ok(Pdf)
+
+thread 'documents::tests::indirect_length_hiding_the_rest_of_a_stream_is_refused' (1161) panicked at crates/domain/src/documents/tests.rs:575:5:
+aceitos: [
+    "Ascii85InComment: Ok(Pdf)",
+    "AsciiHexInComment: Ok(Pdf)",
+    "AsciiHexInString: Ok(Pdf)",
+]
+
+---- documents::tests::object_stream_hidden_inside_raw_stream_data_is_refused stdout ----
+dentro de fluxo sem filtro: Ok(Pdf)
+dentro de imagem declarada: Ok(Pdf)
+
+thread 'documents::tests::object_stream_hidden_inside_raw_stream_data_is_refused' (1164) panicked at crates/domain/src/documents/tests.rs:556:5:
+aceitos: [
+    "dentro de fluxo sem filtro: Ok(Pdf)",
+    "dentro de imagem declarada: Ok(Pdf)",
+]
+
+
+failures:
+    documents::tests::cross_reference_must_point_to_recognized_objects
+    documents::tests::embedded_files_media_3d_and_file_actions_are_refused
+    documents::tests::indirect_length_hiding_the_rest_of_a_stream_is_refused
+    documents::tests::object_stream_hidden_inside_raw_stream_data_is_refused
+
+test result: FAILED. 14 passed; 4 failed; 0 ignored; 0 measured; 14 filtered out; finished in 2.45s
+
+error: test failed, to rerun pass `-p canteiro-domain --lib`
+
+# ============================================================
+# DEPOIS da correção (árvore de trabalho do commit registrado em ISSUE-010.md, rodada 2)
+# Comando: cargo test --locked -p canteiro-domain --lib documents::tests -- --test-threads=1 --nocapture
+# Saída real completa (inclui as linhas de cada construção com o resultado da inspeção).
+
+
+running 19 tests
+test documents::tests::accepts_clean_pdf_png_and_jpeg_by_content ... ok
+test documents::tests::active_pdf_content_is_rejected_in_clear_text_and_inside_compressed_streams ... ok
+test documents::tests::ambiguous_stream_structure_is_refused_and_legitimate_variants_pass ... ok
+test documents::tests::codes_round_trip_and_messages_are_complete ... ok
+test documents::tests::cross_reference_must_point_to_recognized_objects ... deslocamento clássico errado: Err(Uninspectable)
+objeto comprimido em fluxo comum: Err(Uninspectable)
+objeto comprimido em fluxo inexistente: Err(Uninspectable)
+endobj em cadeia: Err(Uninspectable)
+objeto em comentário: Err(Uninspectable)
+trailer em cadeia: Err(Uninspectable)
+xref em comentário: Err(Uninspectable)
+ok
+test documents::tests::decompression_bomb_stops_at_the_expansion_limit ... ok
+test documents::tests::embedded_files_media_3d_and_file_actions_are_refused ... /Subtype /FileAttachment /FS << /Type /Filespec /F (planilha.bin) >>: Err(ActiveContent)
+/Subtype /FileAttachment /FS << /Type /Filespec /F (planilha.bin) >> compactado: Err(ActiveContent)
+/Type /Filespec /F (planilha.bin) /EF << /F 9 0 R >>: Err(ActiveContent)
+/Type /Filespec /F (planilha.bin) /EF << /F 9 0 R >> compactado: Err(ActiveContent)
+/Names << /EmbeddedFiles 9 0 R >>: Err(ActiveContent)
+/Names << /EmbeddedFiles 9 0 R >> compactado: Err(ActiveContent)
+/Type /EmbeddedFile: Err(ActiveContent)
+/Type /EmbeddedFile compactado: Err(ActiveContent)
+/Subtype /3D /3DD 9 0 R: Err(ActiveContent)
+/Subtype /3D /3DD 9 0 R compactado: Err(ActiveContent)
+/3DD 9 0 R: Err(ActiveContent)
+/3DD 9 0 R compactado: Err(ActiveContent)
+/Type /3D /Subtype /U3D: Err(ActiveContent)
+/Type /3D /Subtype /U3D compactado: Err(ActiveContent)
+/Subtype /PRC: Err(ActiveContent)
+/Subtype /PRC compactado: Err(ActiveContent)
+/OnInstantiate 10 0 R: Err(ActiveContent)
+/OnInstantiate 10 0 R compactado: Err(ActiveContent)
+/Subtype /Screen: Err(ActiveContent)
+/Subtype /Screen compactado: Err(ActiveContent)
+/S /Rendition /R 9 0 R: Err(ActiveContent)
+/S /Rendition /R 9 0 R compactado: Err(ActiveContent)
+/Type /MediaClip: Err(ActiveContent)
+/Type /MediaClip compactado: Err(ActiveContent)
+/Subtype /Movie: Err(ActiveContent)
+/Subtype /Movie compactado: Err(ActiveContent)
+/Subtype /Sound: Err(ActiveContent)
+/Subtype /Sound compactado: Err(ActiveContent)
+/S /GoToE /T << /R /C >>: Err(ActiveContent)
+/S /GoToE /T << /R /C >> compactado: Err(ActiveContent)
+/S /ImportData /F (dados.fdf): Err(ActiveContent)
+/S /ImportData /F (dados.fdf) compactado: Err(ActiveContent)
+/S /SubmitForm /F (https://exemplo.invalid): Err(ActiveContent)
+/S /SubmitForm /F (https://exemplo.invalid) compactado: Err(ActiveContent)
+/Subtype /RichMedia: Err(ActiveContent)
+/Subtype /RichMedia compactado: Err(ActiveContent)
+/S /Launch: Err(ActiveContent)
+/S /Launch compactado: Err(ActiveContent)
+ok
+test documents::tests::images_are_checked_structurally ... ok
+test documents::tests::indirect_length_hiding_the_rest_of_a_stream_is_refused ... Ascii85InComment: Err(Uninspectable)
+AsciiHexInComment: Err(Uninspectable)
+AsciiHexInString: Err(Uninspectable)
+ok
+test documents::tests::modern_pdf_with_object_and_cross_reference_streams_is_accepted ... ok
+test documents::tests::names_drop_paths_and_refuse_disguises ... ok
+test documents::tests::object_stream_hidden_inside_raw_stream_data_is_refused ... dentro de fluxo sem filtro: Err(Uninspectable)
+dentro de imagem declarada: Err(Uninspectable)
+ok
+test documents::tests::pdf_that_cannot_be_inspected_safely_is_never_released ... ok
+test documents::tests::real_limit_rejects_a_stream_larger_than_the_expansion_budget ... ok
+test documents::tests::replacement_requires_current_version_and_new_content ... ok
+test documents::tests::sizes_and_hashes_are_exact ... ok
+test documents::tests::stream_dictionary_is_found_by_syntax_not_by_loose_words ... texto (obj) no dicionário: Err(ActiveContent)
+nome /Xobj no dicionário: Err(ActiveContent)
+comentário com obj no dicionário: Err(ActiveContent)
+dicionário maior que a janela de inspeção: Err(Uninspectable)
+fluxo de objetos sem /Type com nome /Image: Err(ActiveContent)
+fluxo de objetos sem /Type nem nome: Err(ActiveContent)
+fluxo de objetos sem /Type com preditor PNG: Err(ActiveContent)
+ok
+test documents::tests::structure_words_inside_decoded_streams_are_refused ... "BT (a) Tj ET\n9 0 obj\n<< /A 1 >>": Err(Uninspectable)
+"BT ET endobj": Err(Uninspectable)
+"<< /Length 3 >> stream\nabc": Err(Uninspectable)
+"BT ET\nendstream": Err(Uninspectable)
+"BT ET xref": Err(Uninspectable)
+"BT ET trailer << >>": Err(Uninspectable)
+ok
+test documents::tests::type_comes_from_content_never_from_the_name ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 2.38s
+
+
+# ============================================================
+# Mutações aplicadas DEPOIS da correção, uma por vez, desfeitas em seguida
+# (cópia de documents.rs restaurada; saída filtrada para testes que falharam, linhas Ok(Pdf) e resumo)
+# Rodadas sobre o código antes de dois ajustes posteriores (limite de 1.000.000 objetos e entradas; texto da
+# mensagem de recusa), que não mudam as regras exercitadas.
+# Mostram que cada camada tem teste próprio e que B1a e B1b continuam recusados com uma camada desligada.
+== M1: palavras de estrutura fora da leitura aceitas
+test documents::tests::ambiguous_stream_structure_is_refused_and_legitimate_variants_pass ... FAILED
+test documents::tests::cross_reference_must_point_to_recognized_objects ... FAILED
+endobj em cadeia: Ok(Pdf)
+objeto em comentário: Ok(Pdf)
+trailer em cadeia: Ok(Pdf)
+xref em comentário: Ok(Pdf)
+test result: FAILED. 16 passed; 2 failed; 0 ignored; 0 measured; 14 filtered out; finished in 2.32s
+== M2: entradas das tabelas de referências sem conferência
+test documents::tests::cross_reference_must_point_to_recognized_objects ... FAILED
+deslocamento clássico errado: Ok(Pdf)
+objeto comprimido em fluxo comum: Ok(Pdf)
+objeto comprimido em fluxo inexistente: Ok(Pdf)
+test result: FAILED. 17 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 2.39s
+== M3: dados decodificados sem procura de palavras de estrutura
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 2.46s
+== M4: chaves curtas novas (EF, 3D, 3DD, U3D, PRC) retiradas
+test documents::tests::embedded_files_media_3d_and_file_actions_are_refused ... FAILED
+/Type /Filespec /F (planilha.bin) /EF << /F 9 0 R >>: Ok(Pdf)
+/Type /Filespec /F (planilha.bin) /EF << /F 9 0 R >> compactado: Ok(Pdf)
+/Subtype /3D /3DD 9 0 R: Ok(Pdf)
+/Subtype /3D /3DD 9 0 R compactado: Ok(Pdf)
+/3DD 9 0 R: Ok(Pdf)
+/3DD 9 0 R compactado: Ok(Pdf)
+/Type /3D /Subtype /U3D: Ok(Pdf)
+/Type /3D /Subtype /U3D compactado: Ok(Pdf)
+/Subtype /PRC: Ok(Pdf)
+/Subtype /PRC compactado: Ok(Pdf)
+test result: FAILED. 17 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 2.35s
+== M3 (repetida com o teste structure_words_inside_decoded_streams_are_refused acrescentado)
+test documents::tests::structure_words_inside_decoded_streams_are_refused ... FAILED
+<< /A 1 >>: Ok(Pdf)
+BT ET endobj: Ok(Pdf)
+abc: Ok(Pdf)
+endstream: Ok(Pdf)
+BT ET xref: Ok(Pdf)
+BT ET trailer << >>: Ok(Pdf)
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 2.57s
+== M5: /Length indireto aceito, com os dados cortados no primeiro endstream (comportamento anterior)
+test documents::tests::ambiguous_stream_structure_is_refused_and_legitimate_variants_pass ... FAILED
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 2.38s
+error: test failed, to rerun pass `-p canteiro-domain --lib`
+
+# ============================================================
+# Registro honesto sobre a rodada anterior (achado m1 da revisão)
+# pos-revisao/mutacoes.log diz 'ver native.log: stream_dictionary_is_found_by_syntax_not_by_loose_words ok;
+# ambiguous_stream_structure_is_refused_and_legitimate_variants_pass ok', mas pos-revisao/native.log só
+# guarda as linhas 'test result:' (sem nomes de testes). A afirmação não era verificável por aquele registro.
+# Aquele arquivo foi preservado sem alteração. A saída com os nomes dos dois testes, agora no código desta
+# rodada (não no commit 95549b2), está acima, na seção DEPOIS da correção.

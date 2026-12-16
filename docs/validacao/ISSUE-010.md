@@ -95,9 +95,11 @@ Objeto testado: árvore do commit `fix: corrigir achados da revisão da issue 10
 | M5. Conflito resolvido reaproveitava verificação antiga | Confirmado: com o verificador fora do ar, o conflito foi registrado como versão | Nova inspeção e verificação dos bytes com o verificador configurado; indisponível mantém o conflito e orienta tentar mais tarde (`document_scan_unavailable`) | `review_conflict_resolution_rechecks_with_the_configured_scanner` |
 | M6. Resultado da marcação de conflito ignorado para documento retirado | Confirmado | Resultado conferido como nos demais ramos | Sem teste negativo próprio: com o envio travado a atualização não pode deixar de ocorrer; o caminho continua coberto pelos testes de conflito |
 
+**Correção na rodada 2:** B1 não ficou fechado por esta rodada. A revisão da correção encontrou duas construções ainda aceitas (B1a e B1b) e a regra foi refeita; ver [Correções pós-revisão, rodada 2](#correções-pós-revisão-rodada-2). Dois dos casos legítimos acima (comprimento indireto e texto com `endobj`) passaram a ser recusados.
+
 Prova de que os testes novos detectam os defeitos: os testes de B1, I3/M1, I1, I2, M4 e M5 foram escritos e executados **antes** da correção e falharam pelos motivos acima. Depois da correção, quatro mutações (M2, M3, M4, M5) foram aplicadas isoladamente e fizeram o teste correspondente falhar; o código foi restaurado em seguida ([registro](issue-010/local/pos-revisao/mutacoes.log)).
 
-A migração do banco de desenvolvimento revelou um defeito adicional da própria correção: com RLS forçada, a conferência das chaves estrangeiras novas sobre dados existentes não enxergava as linhas e acusou falta de versão (e a da versão ativa passaria sem conferir nada). A migração retira a força só durante a criação das chaves, dentro da sua transação, e a restaura; as duas chaves ficaram validadas sobre os 26 envios aceitos existentes.
+A migração 0009 retira a força da RLS só durante a criação das chaves estrangeiras, dentro da sua transação, e a restaura no mesmo arquivo. *Texto corrigido na rodada 2:* a versão anterior deste parágrafo afirmava que, com RLS forçada, a conferência das chaves sobre os dados existentes "acusou falta de versão" e que as chaves foram validadas sobre "26 envios aceitos existentes". Nem o erro nem a contagem foram registrados (`migrate.log` tem uma linha), e a documentação do PostgreSQL diz que conferências de integridade referencial não passam pela segurança por linha; a necessidade do passo não está demonstrada. A revisão confirmou que ele não traz risco: o arquivo roda numa transação com bloqueio exclusivo, qualquer falha desfaz tudo e a inicialização recusa tabela de `canteiro` sem RLS forçada. Migrações aplicadas não são editadas, então o passo permanece.
 
 ### Resultados locais
 
@@ -129,3 +131,48 @@ As capturas de documentos (360 e 1280 px, inclusive envio recusado e lista de ve
 - Objeto definitivo gravado antes de uma falha de banco fica sem referência se o envio for abandonado; arquivo de tentativa cuja limpeza falhe por banco inacessível fica na quarentena sem referência. Nenhum dos dois é alcançável por endereço; a limpeza periódica não faz parte desta etapa.
 - M6 sem teste negativo dedicado, como descrito acima.
 - Execução em CI (PostgreSQL 17.7) não foi feita nesta etapa; a referência remota deve ser conferida pelo commit.
+
+## Correções pós-revisão, rodada 2
+
+Objeto testado: árvore do commit `fix: endurecer inspeção de PDF (revisão da correção da issue 10)`, imediatamente posterior a `42d0924` (issues 1 a 11) no ramo `claude/charming-curie-n1nhbt`. Sem migração nova. As evidências das rodadas anteriores foram preservadas; as novas estão em [pos-revisao-2](issue-010/local/pos-revisao-2/). Decisão de produto em [0005, seção "Inspeção estrutural do PDF (rodada 2)"](../decisoes/0005-correcoes-revisao-issue-010.md#inspeção-estrutural-do-pdf-rodada-2).
+
+A rodada anterior afirmou que B1 estava fechado. Não estava. Em vez de acrescentar padrões a uma lista, a inspeção passou a exigir que a estrutura lida seja a única possível (comprimento direto e exato, palavras de estrutura só onde foram reconhecidas, tabelas de referências apontando para objetos reconhecidos).
+
+| Achado | Confirmação no código anterior | Correção | Teste |
+|---|---|---|---|
+| B1a. Fluxo de objetos com JavaScript inteiro dentro dos dados brutos de outro fluxo (sem filtro ou imagem declarada), apontado pela tabela de referências em fluxo | Confirmado: as duas variantes foram **aceitas** (`Ok(Pdf)`) | Palavras de estrutura (`N G obj`, `endobj`, `stream`, `endstream`, `xref`, `trailer`) recusadas em qualquer lugar onde a leitura não as reconheceu, inclusive dados brutos de imagem; deslocamentos das tabelas conferidos contra os inícios de objeto reconhecidos; objeto comprimido só em fluxo de objetos inspecionado | `object_stream_hidden_inside_raw_stream_data_is_refused` |
+| B1b. `/Length` indireto cobrindo dados além do primeiro `endstream`, restante em comentário ou cadeia | Confirmado: ASCII85 em comentário, ASCIIHex em comentário e ASCIIHex em cadeia foram **aceitos** | `/Length` precisa ser inteiro direto; os dados terminam exatamente nele, seguidos só de fim de linha e `endstream` | `indirect_length_hiding_the_rest_of_a_stream_is_refused` |
+| Tabelas de referências não conferidas | Confirmado: deslocamento clássico errado em um byte, objeto comprimido em fluxo comum ou inexistente e palavras de estrutura em cadeia ou comentário foram **aceitos** | Conferência de toda entrada clássica e em fluxo (`/W`, `/Size`, `/Index`), de `startxref`, `/Prev` e `/XRefStm` | `cross_reference_must_point_to_recognized_objects` |
+| Palavras de estrutura em dados decodificados de fluxo comum | Teste novo escrito depois da correção; a mutação que desliga a regra faz o teste falhar | Recusa nos dados decodificados de fluxo que não é de objetos (`stream` só com fim de linha) | `structure_words_inside_decoded_streams_are_refused` |
+| I-novo. Anexo (`FileAttachment`, `EF`), 3D (`3D`, `3DD`, `U3D`, `PRC`, `OnInstantiate`) e mídia (`Screen`, `Rendition`, `MediaClip`, `Movie`, `Sound`) passavam sem nome procurado | Confirmado: 24 de 38 casos (19 nomes, em texto claro e compactado) foram **aceitos**; os já existentes (`EmbeddedFiles`, `EmbeddedFile`, `GoToE`, `ImportData`, `SubmitForm`, `RichMedia`, `Launch`) já eram recusados | Nomes acrescentados, mais `RichMediaExecute` e `GoTo3DView`; lista e motivo de cada nome em [documentos.md](../documentos.md#7-inspeção-de-pdf) | `embedded_files_media_3d_and_file_actions_are_refused` |
+| m1. Evidência de B1 citada em `native.log` sem nomes de testes | Confirmado | O registro anterior foi preservado; a nota e a saída com nomes estão no novo `mutacoes.log` | Não se aplica |
+| m2. Justificativa da migração 0009 com erro e contagem não registrados | Confirmado | Parágrafo corrigido acima, sem o número e com a ressalva sobre a necessidade do passo | Não se aplica |
+
+Legítimos que continuam aceitos: os PDFs de teste anteriores (`samples::pdf`, imagens declaradas JPEG e com preditor, dicionário com comentário, texto com parênteses e nomes parecidos) e um PDF moderno novo, com catálogo e páginas num fluxo de objetos e tabela de referências em fluxo com preditor PNG (`modern_pdf_with_object_and_cross_reference_streams_is_accepted`). Mudaram de legítimo para recusado, por decisão registrada: comprimento indireto e texto com `endobj`.
+
+Prova: os testes de B1a, B1b, tabelas e nomes foram escritos e executados **antes** da correção e falharam por aceitar as construções; depois, cinco mutações (palavras de estrutura, conferência das tabelas, dados decodificados, chaves curtas novas e `/Length` indireto com o comportamento anterior) foram aplicadas uma por vez e cada uma fez ao menos um teste falhar. Com a de `/Length` indireto, o teste `ambiguous_stream_structure_is_refused_and_legitimate_variants_pass` acusou a mutação e B1b continuou recusado pela camada de palavras de estrutura; com a de palavras de estrutura, B1a continuou recusado pela conferência das tabelas. Saídas reais em [mutacoes.log](issue-010/local/pos-revisao-2/mutacoes.log).
+
+### Resultados locais
+
+Objeto testado: commit COMMIT_PENDENTE (base `42d0924`). Ambiente local com PostgreSQL 16.15; a CI usa 17.7. Navegador Chrome for Testing 156.0.8078.80.
+
+| Verificação | Resultado |
+|---|---|
+| `cargo fmt --all --check` | aprovado |
+| `cargo xtask check` | aprovado (72 issues, 192 regras; política em 765 arquivos) |
+| clippy SSR, todos os alvos, `-D warnings` | aprovado |
+| clippy WASM (hydrate), `-D warnings` | aprovado |
+| Suíte nativa | 217 aprovados, 0 falhas, 120 ignorados (dependem de banco ou navegador) |
+| Domínio, testes de documentos | 19 aprovados, 0 falhas |
+| Persistência | 48 aprovados, 0 falhas |
+| Aplicação | 47 aprovados, 0 falhas |
+| HTTP | 11 aprovados, 0 falhas |
+| `cargo xtask build` e orçamento | aprovado: WASM 1037363 de 1048576 B, JS 9179 de 81920 B, CSS 12781 de 61440 B |
+| e2e documentos | 1 aprovado; capturas 360 e 1280 px conferidas visualmente (a de recusa mostra a mensagem de conteúdo ativo) |
+
+### Limites que permanecem
+
+- A inspeção recusa por cautela PDFs legítimos com `/Length` indireto (alguns geradores baseados em Ghostscript), tabela de referências deslocada, espaço extra antes de `endstream` e as palavras `trailer`, `xref`, `endobj` ou `N G obj` em texto. O impacto em PDFs reais não foi medido: as construções testadas são montadas em memória, com dados fictícios, e não foram abertas em Acrobat ou pdf.js nesta etapa. Pendência registrada na decisão 0005.
+- O verificador estrutural continua sem substituir antivírus (issue 72).
+- O WASM está a 11 KiB do orçamento; esta rodada mudou na interface só o texto de uma mensagem de recusa.
+- Execução em CI (PostgreSQL 17.7) não foi feita nesta etapa.

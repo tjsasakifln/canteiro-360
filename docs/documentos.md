@@ -75,14 +75,41 @@ Eventos gravados na cadeia da issue 9: envio iniciado, quarentena, conflito, rec
 
 ## 7. Inspeção de PDF
 
-O arquivo é lido pela sintaxe do PDF, sem executar nada. Comentários, cadeias e nomes são consumidos inteiros, de modo que palavras dentro deles não são tomadas por estrutura. O dicionário de cada fluxo é o que fecha com `>>` logo antes de `stream`, delimitado pelo `<<` correspondente; o que ele declara decide a decodificação. Os nomes ativos são procurados no texto dos objetos, em cada fluxo decodificado e, os longos, nos bytes do arquivo inteiro.
+O arquivo é lido pela sintaxe do PDF, sem executar nada. Comentários, cadeias e nomes são consumidos inteiros, de modo que palavras dentro deles não são tomadas por estrutura. A inspeção não depende de procurar palavras soltas: ela exige que a estrutura lida seja a única possível, e recusa o arquivo quando outro leitor poderia enxergar objetos que ela não enxergou (decisão [0005](decisoes/0005-correcoes-revisao-issue-010.md), rodada 2).
+
+Estrutura exigida:
+
+- Cada objeto `N G obj ... endobj` fica no nível superior do arquivo, fora de dicionário, matriz ou outro objeto.
+- O dicionário de cada fluxo é o que fecha com `>>` logo antes de `stream`, delimitado pelo `<<` correspondente; o que ele declara decide a decodificação.
+- `/Length` é inteiro direto. Os dados terminam exatamente nele; depois vem só um fim de linha e `endstream`.
+- As palavras de estrutura (`N G obj`, `endobj`, `stream`, `endstream`, `xref` e `trailer`) só podem aparecer onde essa leitura as reconheceu. Dentro de dados brutos de qualquer fluxo, de cadeia ou de comentário, e dentro dos dados decodificados de fluxo que não seja de objetos (`stream` aqui só conta seguida de fim de linha), elas tornam o arquivo ambíguo.
+- Cada entrada da tabela de referências clássica e de tabela em fluxo (`/Type /XRef`) aponta exatamente para o início de um objeto reconhecido, com o mesmo número e geração. Objeto comprimido aponta para um fluxo de objetos que foi inspecionado, com índice menor que `/N`. `startxref`, `/Prev` e `/XRefStm` apontam para uma tabela reconhecida.
+
+Os nomes ativos são procurados no texto dos objetos, em cada fluxo decodificado e, os longos, nos bytes do arquivo inteiro. Lista e motivo (decisão D2):
+
+| Nomes | Motivo |
+|---|---|
+| `JavaScript`, `JS` | Código executável |
+| `OpenAction`, `AA` | Ações automáticas ao abrir o arquivo, a página ou um campo |
+| `Launch` | Abre programa ou arquivo externo |
+| `EmbeddedFile`, `EmbeddedFiles`, `FileAttachment`, `EF` | Arquivo incorporado: tipo do fluxo, árvore de nomes, anotação de anexo (que não precisa dos dois primeiros) e chave da especificação de arquivo |
+| `GoToE` | Salto para documento incorporado |
+| `RichMedia`, `RichMediaExecute`, `Screen`, `Rendition`, `MediaClip`, `Movie`, `Sound` | Mídia incorporada e as ações que a reproduzem |
+| `3D`, `3DD`, `U3D`, `PRC`, `OnInstantiate`, `GoTo3DView` | Modelo 3D, que pode trazer JavaScript próprio (`OnInstantiate`) sem nenhum nome de ação |
+| `XFA`, `SubmitForm`, `ImportData` | Formulário XFA, envio e importação de dados de formulário |
+| `Encrypt` | Proteção por senha (recusa própria) |
+
+Ficam fora: `Hide` (só mostra ou esconde anotações), `Named` (comando do leitor por clique; as ações automáticas já são recusadas), `URI` e `GoToR` (ligações confirmadas pelo leitor) e assinatura. As chaves curtas (`JS`, `AA`, `EF`, `3D`, `3DD`, `U3D`, `PRC`) são procuradas só em texto de objetos e dados decodificados, onde não coincidem por acaso com dados binários.
 
 | Situação | Resultado |
 |---|---|
 | Fluxo de objetos (`/Type /ObjStm`, `/N` ou `/First`), com ou sem `/Type` | Decodificado por inteiro (Flate, ASCIIHex, ASCII85, até 4 filtros), com preditor PNG ou TIFF aplicado |
-| Imagem declarada (`/Subtype /Image`, sem `/N` e `/First`) | Dados de pixel não decodificados; nomes longos procurados nos bytes |
+| Tabela de referências em fluxo | Decodificada; entradas conferidas como acima |
+| Imagem declarada (`/Subtype /Image`, sem `/N` e `/First`) | Dados de pixel não decodificados; nomes longos e palavras de estrutura procurados nos bytes |
 | Codificação de imagem em fluxo que não é imagem declarada | Recusado |
-| Dicionário maior que 64 KiB, chave repetida, valor indireto em filtro ou parâmetros, dados externos (`/F`) | Recusado |
-| `stream` fora de fluxo reconhecido (em cadeia ou comentário), `/Length` direto que não termina no `endstream`, sintaxe que não fecha | Recusado |
+| Dicionário maior que 64 KiB, chave repetida, valor indireto em filtro, parâmetros ou `/Length`, dados externos (`/F`) | Recusado |
+| Palavra de estrutura fora do lugar, `/Length` que não termina antes do `endstream`, entrada de tabela de referências que não aponta para objeto reconhecido, sintaxe que não fecha | Recusado |
 
-Recusado aqui significa motivo "compactação desconhecida, danificada ou grande demais para ser verificada com segurança", com orientação de gerar o documento de novo.
+Recusado aqui significa motivo "estrutura ou compactação fora do padrão, danificada ou grande demais para ser verificada com segurança", com orientação de gerar o documento de novo pela opção de salvar como PDF do editor ou do navegador.
+
+Consequência: PDFs legítimos com tabela de referências deslocada (comum em arquivos reparados ou editados à mão), `/Length` indireto, espaço extra antes de `endstream` ou palavras como `trailer`, `xref` e `endobj` em texto também são recusados. `/Length` indireto é usado por alguns geradores que gravam o comprimento depois dos dados (por exemplo, os baseados em Ghostscript, comuns em impressoras PDF de Linux); para eles, imprimir de novo pelo mesmo programa não resolve, e a orientação é salvar como PDF pelo próprio editor ou pelo navegador. O impacto real precisa ser medido no piloto (pendência registrada na decisão 0005).
