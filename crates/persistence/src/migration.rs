@@ -78,6 +78,7 @@ pub async fn migrate(
         GRANT UPDATE (name, search_key, cpf, council, registration, registration_uf, profession, email, phone, status, status_reason, version, updated_by, updated_at) ON canteiro.professionals TO {role}; \
         GRANT UPDATE (status, ends_on, version) ON canteiro.professional_designations TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.actor_has(text) TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.organization_capability_history TO {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \
         REVOKE UPDATE, DELETE ON canteiro_auth.audit FROM {role}; \

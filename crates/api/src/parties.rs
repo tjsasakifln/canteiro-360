@@ -31,11 +31,14 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/cadastros/exportar.tsv", get(export))
 }
 
+/// Termo de busca: vai em cabeçalho próprio, codificado em percentual, para que um CPF
+/// ou CNPJ digitado não fique no endereço, no histórico do navegador nem em registros
+/// de acesso. O endereço não aceita `busca`.
+const SEARCH_HEADER: &str = "x-canteiro-busca";
+
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct ListQuery {
-    #[serde(default)]
-    busca: String,
     #[serde(default)]
     papel: Option<String>,
     #[serde(default)]
@@ -46,8 +49,34 @@ struct ListQuery {
     inicio: i64,
 }
 
+/// Lê o termo do cabeçalho: um único valor, percentual válido e UTF-8.
+fn search_text(headers: &HeaderMap) -> Option<String> {
+    let mut values = headers.get_all(SEARCH_HEADER).iter();
+    let Some(value) = values.next() else {
+        return Some(String::new());
+    };
+    if values.next().is_some() {
+        return None;
+    }
+    let raw = value.as_bytes();
+    let mut bytes = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'%' {
+            let hex = std::str::from_utf8(raw.get(i + 1..i + 3)?).ok()?;
+            bytes.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            bytes.push(raw[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
 impl ListQuery {
-    fn into_query(self) -> Option<PartiesQuery> {
+    fn into_query(self, text: Option<String>) -> Option<PartiesQuery> {
+        let text = text?;
         let role = match self.papel.as_deref().filter(|v| !v.is_empty()) {
             None => None,
             Some("cliente") => Some("client".to_owned()),
@@ -58,7 +87,7 @@ impl ListQuery {
             return None;
         }
         Some(PartiesQuery {
-            text: self.busca,
+            text,
             role,
             inactive: self.inativos,
             party: self.cadastro.filter(|v| !v.is_empty()),
@@ -102,7 +131,10 @@ async fn context(
         Ok(v) => v,
         Err(r) => return r.into_response(),
     };
-    let Some(query) = query.ok().and_then(|Query(q)| q.into_query()) else {
+    let Some(query) = query
+        .ok()
+        .and_then(|Query(q)| q.into_query(search_text(&headers)))
+    else {
         return invalid_query();
     };
     match auth.service().parties_context(&token, &query).await {
@@ -128,7 +160,10 @@ async fn command(
         Ok(v) => v,
         Err(r) => return r.into_response(),
     };
-    let Some(query) = query.ok().and_then(|Query(q)| q.into_query()) else {
+    let Some(query) = query
+        .ok()
+        .and_then(|Query(q)| q.into_query(search_text(&headers)))
+    else {
         return invalid_query();
     };
     let command = match input {
@@ -192,5 +227,28 @@ async fn export(
             response
         }
         Err(e) => parties_failure(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_comes_only_from_one_percent_encoded_header() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(search_text(&headers).as_deref(), Some(""));
+        headers.insert(SEARCH_HEADER, HeaderValue::from_static("%C3%A1gua%20fria"));
+        assert_eq!(search_text(&headers).as_deref(), Some("água fria"));
+        for bad in ["%C3", "%G1", "%FF%FE", "%4"] {
+            headers.insert(SEARCH_HEADER, HeaderValue::from_static(bad));
+            assert_eq!(search_text(&headers), None, "{bad}");
+        }
+        headers.insert(SEARCH_HEADER, HeaderValue::from_static("a"));
+        headers.append(SEARCH_HEADER, HeaderValue::from_static("b"));
+        assert_eq!(search_text(&headers), None);
+        // O endereço não aceita mais o termo de busca.
+        let uri: axum::http::Uri = "/api/cadastros/contexto?busca=01234567890".parse().unwrap();
+        assert!(Query::<ListQuery>::try_from_uri(&uri).is_err());
     }
 }

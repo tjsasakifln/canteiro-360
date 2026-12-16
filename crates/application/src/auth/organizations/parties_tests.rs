@@ -950,7 +950,15 @@ async fn permissions_versions_inactivation_and_import_preview_are_enforced() {
         .unwrap()
         .import
         .unwrap();
-    assert_eq!(f.party_rows().await, rows, "a prévia não grava");
+    // A prévia não grava cadastros; como o texto tem CPF, a conferência fica registrada
+    // na auditoria (revisão da issue 11, B1).
+    let after = f.party_rows().await;
+    assert_eq!(
+        (after.0, after.1, after.2),
+        (rows.0, rows.1, rows.2),
+        "a prévia não grava"
+    );
+    assert_eq!(after.3, rows.3 + 1, "conferência de CPF na prévia auditada");
     assert_eq!(
         (
             preview.new_count,
@@ -1027,3 +1035,6 @@ async fn permissions_versions_inactivation_and_import_preview_are_enforced() {
     assert_eq!(f.parties(&owner, &search("a1b2")).await.state.total, 1);
     f.close().await;
 }
+
+#[path = "parties_review_tests.rs"]
+mod review;

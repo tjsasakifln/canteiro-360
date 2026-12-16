@@ -10,7 +10,9 @@ use axum::{
     routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use canteiro_application::auth::{AuthError, AuthErrorKind, AuthResult, AuthService};
+use canteiro_application::auth::{
+    AuthError, AuthErrorKind, AuthResult, AuthService, PartyDataKeys,
+};
 use canteiro_contracts::auth::{AuthCommand, AuthFailure, AuthResponse};
 use canteiro_persistence::Database;
 use std::{net::SocketAddr, time::Duration};
@@ -49,9 +51,21 @@ impl AuthHttp {
         let raw_origin = std::env::var("CANTEIRO_PUBLIC_ORIGIN")
             .unwrap_or_else(|_| format!("http://{}", config.bind_addr));
         let origin = validate_origin(&raw_origin, config.environment)?;
+        // Chave própria dos dados de cadastro (contas bancárias), com identificador; as
+        // anteriores só abrem revisões já gravadas. Nunca a chave de autenticação.
+        let party_keys = PartyDataKeys::parse(
+            &std::env::var("CANTEIRO_PARTY_DATA_KEY").map_err(|_| {
+                "Injete a chave dos dados de cadastro (CANTEIRO_PARTY_DATA_KEY) antes de iniciar."
+                    .to_owned()
+            })?,
+            std::env::var("CANTEIRO_PARTY_DATA_PREVIOUS_KEYS")
+                .ok()
+                .as_deref(),
+        )?;
         let service = AuthService::new(database, key)
             .await
-            .map_err(|_| "Não foi possível preparar a autenticação.".to_owned())?;
+            .map_err(|_| "Não foi possível preparar a autenticação.".to_owned())?
+            .with_party_keys(party_keys)?;
         Ok(Self { service, origin })
     }
 

@@ -427,6 +427,34 @@ async fn parties_lookup_reuse_bank_revisions_professionals_and_import_work_in_th
     assert!(listed.contains("***.345.678-**"), "CPF masked: {listed}");
     let desktop = layout(&browser, &h, "list", 1280).await?;
 
+    // 7. Busca (revisão da issue 11): o início do CNPJ encontra a empresa; o início do
+    // CPF não encontra a pessoa sem Ver CPF completo; o termo nunca vai ao endereço.
+    browser.fill("#parties-search", "12abc").await?;
+    press(&browser, "#parties-search-button").await?;
+    browser
+        .wait(
+            "return document.querySelectorAll('#parties-list > li').length===1 && document.querySelector('#parties-list').textContent.includes('12.ABC.345/01DE-35');",
+            WAIT,
+        )
+        .await?;
+    browser.fill("#parties-search", "012.345").await?;
+    press(&browser, "#parties-search-button").await?;
+    browser
+        .wait(
+            "return document.querySelectorAll('#parties-list > li').length===0;",
+            WAIT,
+        )
+        .await?;
+    let address: String = serde_json::from_value(
+        browser
+            .execute("return window.location.href + ' ' + performance.getEntriesByType('resource').map(e => e.name).join(' ');")
+            .await?,
+    )?;
+    assert!(
+        !address.contains("busca") && !address.contains("012.345") && !address.contains("12abc"),
+        "search term left in an address: {address}"
+    );
+
     let logs = browser.logs().await?;
     let severe: Vec<&Value> = logs
         .as_array()

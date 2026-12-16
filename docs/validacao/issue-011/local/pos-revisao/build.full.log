@@ -1,0 +1,14 @@
+    Finished `dev` profile [unoptimized] target(s) in 0.09s
+     Running `target/debug/xtask build`
+Plano aprovado: 72 issues, 192 regras, dependências, fontes e documentos coerentes.
+Política aprovada: 776 arquivos, sem lógica JS/TS própria ou credenciais embutidas detectadas.
+Executando cargo build --locked -p canteiro-api -p canteiro-jobs -p canteiro-persistence --release
+   Compiling canteiro-web v0.1.0 (/home/user/canteiro-360/crates/web)
+   Compiling canteiro-api v0.1.0 (/home/user/canteiro-360/crates/api)
+    Finished `release` profile [optimized] target(s) in 4m 39s
+Executando cargo build --locked -p canteiro-web --no-default-features --features hydrate --target wasm32-unknown-unknown --profile wasm-release
+   Compiling canteiro-web v0.1.0 (/home/user/canteiro-360/crates/web)
+    Finished `wasm-release` profile [optimized] target(s) in 1m 35s
+Executando wasm-bindgen --target web --no-typescript --remove-name-section --out-name canteiro-web --out-dir target/site/pkg target/wasm32-unknown-unknown/wasm-release/canteiro_web.wasm
+Orçamento inicial (.br servido + inline bruto): WASM 1037137/1048576 B, JS 9180/81920 B, CSS 12781/61440 B.
+Compilação e orçamento aprovados. Evidências: target/evidence/build.json

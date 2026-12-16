@@ -32,7 +32,7 @@ O papel delimita tarefas possíveis; cada vínculo concede expressamente um subc
 
 "Anexar documentos" (issue 10) permite enviar arquivos e novas versões, registrar assinatura externa e retirar documento na referência; baixar e ver prévia exigem consulta na referência exata. Detalhes no [guia de documentos](documentos.md) e na [decisão 0003](decisoes/0003-documentos.md).
 
-Cadastros da empresa (issue 11) não usam papéis por obra: há permissões por pessoa na empresa (Consultar cadastros, Cadastrar e alterar, Ver CPF completo, Consultar e Alterar contas bancárias). Administrador consulta e, com verificação em duas etapas, cadastra; CPF completo e contas bancárias nunca são implícitos. Designar profissional numa obra não concede acesso. Ver o [guia de cadastros](cadastros.md) e a [decisão 0006](decisoes/0006-cadastros.md).
+Cadastros da empresa (issue 11) não usam papéis por obra: há permissões por pessoa na empresa (Consultar cadastros, Cadastrar e alterar, Ver CPF completo, Consultar e Alterar contas bancárias). Administrador consulta e, com verificação em duas etapas, cadastra; CPF completo e contas bancárias nunca são implícitos. Ao retomar um vínculo encerrado ou vencido, essas permissões sensíveis são retiradas e exigem nova concessão. Designar profissional numa obra não concede acesso. Ver o [guia de cadastros](cadastros.md) e a [decisão 0006](decisoes/0006-cadastros.md).
 
 Administrador configura direitos, mas não recebe função técnica ou aprovação financeira automaticamente. A consulta aos valores dos pedidos exige vínculo no escopo exato da obra, do contrato ou do orçamento. Funções distintas exigem vínculos pertinentes; múltiplos papéis não anulam conflito de interesse.
 

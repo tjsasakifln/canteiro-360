@@ -196,6 +196,34 @@ impl AuthTransaction {
             .fetch_one(&mut *self.tx).await?)
     }
 
+    /// Retira as permissões sensíveis ainda registradas para a pessoa (CPF completo e
+    /// contas bancárias). Usado quando um vínculo encerrado ou vencido é retomado: essas
+    /// permissões exigem nova concessão. Devolve a permissão e a versão gravada.
+    pub async fn party_capability_revoke_sensitive(
+        &mut self,
+        tenant: Uuid,
+        user: Uuid,
+        reason: &str,
+        actor: Uuid,
+    ) -> Result<Vec<(String, i64)>, AuthStoreError> {
+        Ok(sqlx::query_as("UPDATE canteiro.organization_capabilities SET revoked_at=clock_timestamp(),revoked_by=$4,reason=$3,version=version+1 WHERE tenant_id=$1 AND user_id=$2 AND revoked_at IS NULL AND capability IN ('personal_data_view','bank_view','bank_manage') RETURNING capability,version")
+            .bind(tenant).bind(user).bind(reason).bind(actor)
+            .fetch_all(&mut *self.tx).await?)
+    }
+
+    /// Trava a empresa em modo compartilhado. As alterações de vínculo travam a mesma
+    /// linha para alteração: um ato de cadastro e a retirada de um vínculo se ordenam, e
+    /// atos de cadastro diferentes não esperam uns pelos outros.
+    pub async fn org_lock_shared(&mut self, tenant: Uuid) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query_scalar::<_, i32>(
+            "SELECT 1 FROM canteiro.organizations WHERE tenant_id=$1 FOR SHARE",
+        )
+        .bind(tenant)
+        .fetch_optional(&mut *self.tx)
+        .await?
+        .is_some())
+    }
+
     /// Revoga a capacidade vigente. Falso se não havia concessão vigente.
     pub async fn party_capability_revoke(
         &mut self,
@@ -243,21 +271,24 @@ impl AuthTransaction {
             .await?)
     }
 
-    /// Busca por nome (sem acento) ou prefixo do documento, com filtros e total.
+    /// Busca por nome (sem acento) ou prefixo do documento, com filtros e total. Sem
+    /// `people_by_document`, o documento só encontra empresas (CNPJ): o CPF não é
+    /// pesquisável por quem não pode ver o CPF completo.
     #[allow(clippy::too_many_arguments)]
     pub async fn party_search(
         &mut self,
         tenant: Uuid,
         name_key: &str,
         document_prefix: Option<&str>,
+        people_by_document: bool,
         role: Option<&str>,
         include_inactive: bool,
         limit: i64,
         offset: i64,
     ) -> Result<(Vec<StoredParty>, i64), AuthStoreError> {
-        let filter = "tenant_id=$1 AND (($3::text IS NOT NULL AND tax_id LIKE $3 || '%') OR strpos(search_key,$2)>0) AND ($4::text IS NULL OR ($4='client' AND is_client) OR ($4='supplier' AND is_supplier)) AND ($5 OR status='active')";
+        let filter = "tenant_id=$1 AND (($3::text IS NOT NULL AND tax_id LIKE $3 || '%' AND ($6 OR kind='company')) OR strpos(search_key,$2)>0) AND ($4::text IS NULL OR ($4='client' AND is_client) OR ($4='supplier' AND is_supplier)) AND ($5 OR status='active')";
         let rows = format!(
-            "SELECT {PARTY_COLUMNS} FROM canteiro.parties WHERE {filter} ORDER BY status,search_key,id LIMIT $6 OFFSET $7"
+            "SELECT {PARTY_COLUMNS} FROM canteiro.parties WHERE {filter} ORDER BY status,search_key,id LIMIT $7 OFFSET $8"
         );
         let found = sqlx::query_as(sqlx::AssertSqlSafe(rows))
             .bind(tenant)
@@ -265,6 +296,7 @@ impl AuthTransaction {
             .bind(document_prefix)
             .bind(role)
             .bind(include_inactive)
+            .bind(people_by_document)
             .bind(limit.clamp(1, 1000))
             .bind(offset.max(0))
             .fetch_all(&mut *self.tx)
@@ -276,6 +308,7 @@ impl AuthTransaction {
             .bind(document_prefix)
             .bind(role)
             .bind(include_inactive)
+            .bind(people_by_document)
             .fetch_one(&mut *self.tx)
             .await?;
         Ok((found, total))

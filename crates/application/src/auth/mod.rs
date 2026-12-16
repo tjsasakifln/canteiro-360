@@ -2,7 +2,10 @@
 //! qualquer organização ou obra. Esses vínculos são revalidados pelos módulos consumidores.
 mod crypto;
 pub mod organizations;
+pub mod party_keys;
 pub(crate) mod protection;
+
+pub use party_keys::PartyDataKeys;
 
 use canteiro_contracts::auth::{AuthCommand, AuthContext, AuthState, SessionSummary};
 use canteiro_persistence::{
@@ -116,6 +119,9 @@ pub struct AuthService {
     key: Arc<Zeroizing<[u8; 32]>>,
     password_slots: Arc<Semaphore>,
     dummy_hash: Arc<String>,
+    /// Chaves próprias dos dados de cadastro. Sem elas, contas bancárias ficam ilegíveis
+    /// e não podem ser registradas; o restante do cadastro continua disponível.
+    party_keys: Option<Arc<PartyDataKeys>>,
 }
 
 const EMAIL_MESSAGE: &str = "Se o endereço puder receber esta solicitação, enviaremos um código válido por 15 minutos. Confira também a pasta de spam.";
@@ -133,7 +139,18 @@ impl AuthService {
             key: Arc::new(Zeroizing::new(key)),
             password_slots: Arc::new(Semaphore::new(2)),
             dummy_hash: Arc::new(dummy),
+            party_keys: None,
         })
+    }
+    /// Define as chaves dos dados de cadastro. Recusa reaproveitar a chave de autenticação.
+    pub fn with_party_keys(mut self, keys: PartyDataKeys) -> Result<Self, String> {
+        if keys.uses(&self.key) {
+            return Err(
+                "A chave dos dados de cadastro deve ser diferente da chave de autenticação.".into(),
+            );
+        }
+        self.party_keys = Some(Arc::new(keys));
+        Ok(self)
     }
     pub fn csrf(&self, token: &str) -> String {
         crypto::mac(self.key.as_ref().as_ref(), "csrf-v1", token)

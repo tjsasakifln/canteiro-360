@@ -145,7 +145,12 @@ impl Fixture {
         let database = Database::connect(&operational, DatabaseEnvironment::Test, limits)
             .await
             .unwrap();
-        let service = AuthService::new(database.clone(), [73; 32]).await.unwrap();
+        // Chave própria dos dados de cadastro, fictícia e diferente da de autenticação.
+        let service = AuthService::new(database.clone(), [73; 32])
+            .await
+            .unwrap()
+            .with_party_keys(crate::auth::PartyDataKeys::new(1, [91; 32]).unwrap())
+            .unwrap();
         Self {
             bootstrap,
             admin,

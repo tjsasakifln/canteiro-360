@@ -171,6 +171,8 @@ async fn validate_runtime(
          AND NOT has_column_privilege(current_user, 'canteiro.professional_designations', 'scope_id', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.professional_designations', 'professional_id', 'UPDATE') \
          AND NOT has_table_privilege(current_user, 'canteiro.organization_capabilities', 'DELETE,TRUNCATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.organization_capability_history', 'UPDATE,DELETE,TRUNCATE') \
+         AND NOT has_any_column_privilege(current_user, 'canteiro.organization_capability_history', 'UPDATE') \
          AND NOT EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'canteiro_auth'::regnamespace \
              AND relkind = 'r' AND has_table_privilege(current_user, oid, 'TRUNCATE')) \
          AND NOT EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'canteiro'::regnamespace \

@@ -1,0 +1,64 @@
+# Testes da revisão da issue 11 executados ANTES das correções (base abda7f0, código da aplicação sem alteração)
+# Data: 2026-12-16T03:20Z. PostgreSQL 16.15 local. Saída real resumida (cargo test ... 2>&1 | tail).
+
+## M4/M5 persistência: authors_must_be_the_transaction_actor_and_capability_history_is_kept
+test database_tests::parties::authors_must_be_the_transaction_actor_and_capability_history_is_kept ... FAILED
+thread 'database_tests::parties::authors_must_be_the_transaction_actor_and_capability_history_is_kept' (16369) panicked at crates/persistence/src/parties_database_tests.rs:541:9:
+assertion `left == right` failed: INSERT INTO canteiro.parties(tenant_id,id,kind,tax_id,name,search_key,is_client,is_supplier,created_by,updated_by) VALUES('<uuid>','<uuid>','company','11222333000181','Forjada','forjada',false,true,'<uuid>','<uuid>')
+  left: None
+ right: Some("42501")
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 51 filtered out; finished in 0.22s
+
+## aplicação: cpf_is_not_searchable
+test auth::organizations::tests::access_tests::parties_tests::review::cpf_is_not_searchable_without_full_cpf_and_checks_are_restricted_limited_and_audited ... FAILED
+thread 'auth::organizations::tests::access_tests::parties_tests::review::cpf_is_not_searchable_without_full_cpf_and_checks_are_restricted_limited_and_audited' (16395) panicked at crates/application/src/auth/organizations/parties_review_tests.rs:86:9:
+busca 012 revelou CPF: [(Company, "01.234.567/0001-95"), (Person, "***.345.678-**")]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 83 filtered out; finished in 2.71s
+
+## aplicação: deactivation_or_revocation (I1; contexto lido antes de travar)
+test auth::organizations::tests::access_tests::parties_tests::review::deactivation_or_revocation_committed_during_an_act_prevails ... FAILED
+thread 'auth::organizations::tests::access_tests::parties_tests::review::deactivation_or_revocation_committed_during_an_act_prevails' (16923) panicked at crates/application/src/auth/organizations/parties_review_tests.rs:244:36:
+called `Result::unwrap_err()` on an `Ok` value: PartiesResponse { state: PartiesState { current_user_email: "race-clerk-<uuid>@example.test", organization: None, context_version: 2, permissions: PartyPermissions { view: false, manage: false, personal_data: false, bank_view: false, bank_manage: false, administer: false, mfa: true }, query: "", parties: [], total: 0, detail: None, professionals: [], scopes: [], members: [] }, csrf: "<omitido>", message: "Cadastro atualizado. Contratos, comprovantes e registros anteriores não mudam.", replayed: false, lookup: None, import: None, subject: Some("<uuid>") }
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 83 filtered out; finished in 3.32s
+# Interpretação: o ato esperou a trava da empresa e confirmou "Cadastro atualizado" DEPOIS da retirada do vínculo.
+
+## aplicação: sensitive_capabilities_do_not
+test auth::organizations::tests::access_tests::parties_tests::review::sensitive_capabilities_do_not_return_when_membership_is_resumed ... FAILED
+thread 'auth::organizations::tests::access_tests::parties_tests::review::sensitive_capabilities_do_not_return_when_membership_is_resumed' (16437) panicked at crates/application/src/auth/organizations/parties_review_tests.rs:341:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 83 filtered out; finished in 2.65s
+
+## aplicação: bank_reason_required
+test auth::organizations::tests::access_tests::parties_tests::review::bank_reason_required_equivalent_numbers_replay_and_shown_numbers_are_audited ... FAILED
+thread 'auth::organizations::tests::access_tests::parties_tests::review::bank_reason_required_equivalent_numbers_replay_and_shown_numbers_are_audited' (16458) panicked at crates/application/src/auth/organizations/parties_review_tests.rs:426:10:
+called `Result::unwrap()` on an `Err` value: AuthError { kind: Conflict, code: "operation_key_reused", message: "Esta operação já foi registrada com outros dados. Nada foi gravado agora. Confira o formulário, que foi preservado, e envie novamente como uma nova operação." }
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 83 filtered out; finished in 2.62s
+
+## aplicação: export_neutralizes
+test auth::organizations::tests::access_tests::parties_tests::review::export_neutralizes_formulas_and_import_needs_the_server_preview ... FAILED
+thread 'auth::organizations::tests::access_tests::parties_tests::review::export_neutralizes_formulas_and_import_needs_the_server_preview' (16485) panicked at crates/application/src/auth/organizations/parties_review_tests.rs:528:10:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 83 filtered out; finished in 2.59s
+
+## aplicação: unreadable_bank_revision
+test auth::organizations::tests::access_tests::parties_tests::review::unreadable_bank_revision_becomes_a_local_notice ... FAILED
+thread 'auth::organizations::tests::access_tests::parties_tests::review::unreadable_bank_revision_becomes_a_local_notice' (16508) panicked at crates/application/src/auth/organizations/parties_review_tests.rs:614:66:
+called `Result::unwrap()` on an `Err` value: AuthError { kind: Unavailable, code: "unavailable", message: "Não foi possível concluir agora. Seu formulário foi preservado. Tente novamente." }
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 83 filtered out; finished in 4.81s
+
+## HTTP (M6/B1): parties_http_search_stays_out_of_the_address_and_never_matches_cpf
+# Executado numa cópia de abda7f0 com apenas este teste acrescentado (base de desenvolvimento ainda sem a migração 0011).
+thread 'parties::parties_http_search_stays_out_of_the_address_and_never_matches_cpf' (4535) panicked at crates/api/tests/auth/parties.rs:313:5:
+assertion `left == right` failed
+  left: 200
+ right: 400
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 11.19s
+# Interpretação: GET /api/cadastros/contexto?busca=01234567890 respondia 200 (CPF completo aceito no endereço).
+
+## Interpretação das demais falhas
+- B1: a busca "012" de quem só consulta devolvia a pessoa física com a máscara ***.345.678-**.
+- I2: parties_review_tests.rs:341 é a asserção "permissões sensíveis exigem nova concessão": depois de readmitido, o tesoureiro voltou a ter contas bancárias e CPF completo.
+- M3: 12345-6 e 123456 com a mesma chave davam operation_key_reused (linha 426). Antes disso, a parte de motivo ausente ou curto (I4 b) passou: comportamento já correto, faltava o teste.
+- M2: parties_review_tests.rs:528 é a confirmação com o código SHA-256 calculado pelo cliente, aceita antes. A parte de fórmulas na exportação (I4 c) passou antes: comportamento já correto, faltava o teste.
+- I3: outra instância com chave diferente derrubava a tela inteira (AuthError unavailable) em vez de avisar na linha. A versão final do teste usa as chaves próprias de cadastro (troca com chave anterior, chave ausente e nenhuma chave).
+- M4/M5: inserção com autor de outra pessoa era aceita pelo banco; a tabela de histórico de concessões não existia.
+- I4 a (revogação simultânea ao ato bancário): parte (b) do teste de corrida; não chegou a executar antes porque a parte (a) falhou primeiro.
+- M7: sem evento bank_accounts_viewed antes (o teste parou antes, em M3).

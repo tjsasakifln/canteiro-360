@@ -272,3 +272,97 @@ async fn parties_http_validates_documents_hides_other_companies_and_exports_text
     assert_eq!(large.status, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(large.json()["code"], "payload_too_large");
 }
+
+/// Revisão da issue 11 (M6 e B1): o termo de busca não vai no endereço; vai em cabeçalho
+/// próprio, e o início de um CPF não encontra pessoa física sem Ver CPF completo.
+#[tokio::test]
+#[ignore = "requer PostgreSQL de desenvolvimento provisionado"]
+async fn parties_http_search_stays_out_of_the_address_and_never_matches_cpf() {
+    let f = Fixture::new().await;
+    let a = company(&f, "Construtora Fictícia HTTP Busca").await;
+    let current = state(&f, &a).await;
+    let csrf = current["csrf"].as_str().unwrap();
+    for (kind, tax_id, name) in [
+        ("person", "012.345.678-90", "Pessoa Fictícia Busca"),
+        ("company", "01234567000195", "Empresa Fictícia Busca"),
+    ] {
+        let body = json!({"command":"create_party","context":context(&current),"kind":kind,"tax_id":tax_id,
+            "party":{"name":name,"client":false,"supplier":true}});
+        let reply = send(
+            &f,
+            Some(&a),
+            "POST",
+            "/api/cadastros/comando",
+            Some(body.to_string()),
+            Some(csrf),
+            Some(&Uuid::new_v4().to_string()),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    }
+    // Endereço com o termo: recusado, nada é consultado.
+    let in_address = send(
+        &f,
+        Some(&a),
+        "GET",
+        "/api/cadastros/contexto?busca=01234567890",
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(in_address.status, StatusCode::BAD_REQUEST);
+    assert!(!in_address.text.contains("01234567890"));
+    let search = |term: &'static str| {
+        let cookie = a
+            .cookie
+            .as_ref()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+        let app = f.app.clone();
+        async move {
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .method("GET")
+                        .uri("/api/cadastros/contexto")
+                        .header(header::COOKIE, cookie)
+                        .header("x-canteiro-busca", term)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), 4 * 1024 * 1024)
+                .await
+                .unwrap();
+            (
+                status,
+                serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
+            )
+        }
+    };
+    let (status, found) = search("012").await;
+    assert_eq!(status, StatusCode::OK);
+    let kinds: Vec<&str> = found["state"]["parties"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        vec!["company"],
+        "o administrador sem Ver CPF completo não busca CPF"
+    );
+    let (status, found) = search("Pessoa%20Fict%C3%ADcia").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(found["state"]["query"], "Pessoa Fictícia");
+    assert_eq!(found["state"]["parties"][0]["document"], "***.345.678-**");
+    let (status, _) = search("%C3").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

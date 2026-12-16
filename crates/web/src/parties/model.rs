@@ -1,6 +1,7 @@
 //! Estado da tela de cadastros. Campos ficam só na memória desta aba, num único mapa
 //! por identificador de campo, e são mantidos quando o servidor recusa, para a pessoa
 //! corrigir e enviar de novo.
+use crate::prototype::encode_query as encode;
 use canteiro_contracts::parties::*;
 use canteiro_domain::parties::{
     AccountType, Capability, Council, Cpf, DesignationFunction, PartyKind, TaxId,
@@ -236,6 +237,8 @@ impl Parties {
         }
     }
 
+    /// Filtros no endereço da chamada. O termo de busca vai em cabeçalho próprio
+    /// (`search`), para que um documento digitado não fique em endereços nem históricos.
     fn query(self) -> String {
         let mut out = String::new();
         let open = self.open.get_untracked().unwrap_or_default();
@@ -250,7 +253,6 @@ impl Parties {
             ""
         };
         for (key, value) in [
-            ("busca", self.take("parties-search")),
             ("papel", role.to_owned()),
             ("inativos", inactive.to_owned()),
             ("cadastro", open),
@@ -261,23 +263,22 @@ impl Parties {
             out.push(if out.is_empty() { '?' } else { '&' });
             out.push_str(key);
             out.push('=');
-            for b in value.bytes() {
-                if b.is_ascii_alphanumeric() || b == b'-' {
-                    out.push(char::from(b));
-                } else {
-                    out.push_str(&format!("%{b:02X}"));
-                }
-            }
+            out.push_str(&encode(&value));
         }
         out
+    }
+
+    fn search(self) -> String {
+        encode(&self.take("parties-search"))
     }
 
     pub fn load(self, announce: bool) {
         let active = self.active.get_value();
         let path = format!("/api/cadastros/contexto{}", self.query());
+        let search = self.search();
         self.busy.set(true);
         leptos::task::spawn_local(async move {
-            let result = request(&path, None, None, None).await;
+            let result = request(&path, &search, None, None, None).await;
             if !active.load(Ordering::Acquire) {
                 return;
             }
@@ -360,9 +361,10 @@ impl Parties {
         let csrf = self.csrf.get_untracked();
         let active = self.active.get_value();
         let path = format!("/api/cadastros/comando{}", self.query());
+        let search = self.search();
         leptos::task::spawn_local(async move {
             let body = serde_json::to_string(&command).ok();
-            let result = request(&path, body, Some(&csrf), key.as_deref()).await;
+            let result = request(&path, &search, body, Some(&csrf), key.as_deref()).await;
             if !active.load(Ordering::Acquire) {
                 return;
             }
@@ -770,6 +772,7 @@ fn new_key() -> Option<String> {
 
 async fn request(
     path: &str,
+    search: &str,
     body: Option<String>,
     csrf: Option<&str>,
     key: Option<&str>,
@@ -784,7 +787,7 @@ async fn request(
         options.set_credentials(web_sys::RequestCredentials::SameOrigin);
         options.set_signal(Some(&web_sys::AbortSignal::timeout_with_u32(20_000)));
         let headers = web_sys::Headers::new().map_err(|_| unavailable())?;
-        let mut pairs = vec![("Accept", "application/json")];
+        let mut pairs = vec![("Accept", "application/json"), ("X-Canteiro-Busca", search)];
         if body.is_some() {
             pairs.push(("Content-Type", "application/json"));
         }
@@ -819,7 +822,7 @@ async fn request(
     }
     #[cfg(not(feature = "hydrate"))]
     {
-        let _ = (path, body, csrf, key);
+        let _ = (path, search, body, csrf, key);
         Err(unavailable())
     }
 }

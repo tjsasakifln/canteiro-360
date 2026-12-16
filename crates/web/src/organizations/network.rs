@@ -32,17 +32,9 @@ pub fn new_key() -> Option<String> {
     }
 }
 
+/// Mesma codificação percentual das demais telas, num único código.
 pub fn query_component(value: &str) -> String {
-    let mut output = String::new();
-    for byte in value.as_bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            output.push(char::from(*byte));
-        } else {
-            use std::fmt::Write;
-            let _ = write!(output, "%{byte:02X}");
-        }
-    }
-    output
+    crate::prototype::encode_query(value)
 }
 
 pub fn members_url(

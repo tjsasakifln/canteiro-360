@@ -117,12 +117,16 @@ As configurações de banco e migração continuam seguindo [Persistência](pers
 | Variável | Uso |
 |---|---|
 | `CANTEIRO_AUTH_KEY` | Chave aleatória externa de 32 bytes, codificada em base64url sem preenchimento. Obrigatória para iniciar a API; chave nula é recusada. Deve permanecer consistente entre instâncias do mesmo ambiente. |
+| `CANTEIRO_PARTY_DATA_KEY` | Chave própria dos dados de cadastro (número completo das contas bancárias), no formato `identificador:chave`, com identificador de 1 a 255 e 32 bytes aleatórios em base64url sem preenchimento. Obrigatória para iniciar a API; chave nula e chave igual à de autenticação são recusadas. O identificador fica gravado junto de cada texto cifrado. |
+| `CANTEIRO_PARTY_DATA_PREVIOUS_KEYS` | Opcional. Chaves anteriores dos dados de cadastro, no mesmo formato e separadas por vírgula, usadas só para abrir revisões já gravadas. Cada identificador e cada chave aparecem uma única vez. |
 | `CANTEIRO_PUBLIC_ORIGIN` | Origem completa da aplicação, sem caminho, credenciais, parâmetros ou fragmento. Homologação exige HTTPS. Em desenvolvimento, HTTP é aceito apenas em localhost ou loopback. |
 | `CANTEIRO_AUTH_MAIL_CREDENTIAL` | Credencial externa do provedor de e-mail. Em desenvolvimento, sua ausência mantém o consumidor desabilitado. Homologação recusa iniciar sem o transporte configurado. |
 | `CANTEIRO_AUTH_MAIL_FROM` | Remetente autorizado pelo provedor. Obrigatório quando a credencial de envio estiver configurada. |
 | `CANTEIRO_AUTH_MAIL_ENDPOINT` | Endereço do transporte. Padrão: `https://api.resend.com/emails`. HTTP só é aceito para receptor local em desenvolvimento. Endereços com credenciais, parâmetros ou fragmento são recusados. |
 
 A chave de autenticação também é necessária para recuperar segredos cifrados do banco. Guardá-la de modo recuperável junto da política de backup do ambiente, com acesso separado dos dados. Trocar arbitrariamente seu valor impede decifrar os autenticadores e as mensagens existentes. Esta etapa não implementa migração automática entre chaves; rotação exige procedimento de conversão e validação específico.
+
+A chave dos dados de cadastro é separada da de autenticação e tem troca prevista. Procedimento: gerar a nova chave com outro identificador; definir `CANTEIRO_PARTY_DATA_KEY` com a nova e acrescentar a atual a `CANTEIRO_PARTY_DATA_PREVIOUS_KEYS`; reiniciar todas as instâncias juntas. Novas revisões de conta usam a nova chave; as revisões antigas continuam legíveis pela anterior. As revisões são permanentes e não são recifradas: a chave anterior só pode sair da configuração quando não houver revisão que dependa dela, ou quando a conta tiver sido registrada de novo (nova revisão) por quem tem a permissão. Sem a chave de uma revisão, a tela mostra a máscara do número com um aviso na própria linha, e o restante do cadastro continua disponível. Guardar as chaves de cadastro com a mesma política de backup e acesso separado da chave de autenticação.
 
 Para operar uma cópia já provisionada e com as variáveis injetadas:
 

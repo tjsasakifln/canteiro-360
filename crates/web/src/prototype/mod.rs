@@ -1,6 +1,7 @@
 //! Issue 3: accessible presentation prototypes with explicitly fictitious data.
 mod components;
 mod model;
+pub(crate) use model::encode_query;
 mod pages;
 mod worksheet;
 

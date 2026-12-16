@@ -16,7 +16,7 @@ cargo xtask setup
 cargo xtask build
 ```
 
-Para executar o servidor, provisione PostgreSQL e as duas identidades descritas no [guia de persistência](docs/persistencia.md). Injete a configuração de desenvolvimento, a chave externa `CANTEIRO_AUTH_KEY` e a origem pública conforme o [guia de acesso](docs/seguranca-acesso.md). O processo de migração recebe as duas conexões externas; a API recebe apenas a conexão de execução:
+Para executar o servidor, provisione PostgreSQL e as duas identidades descritas no [guia de persistência](docs/persistencia.md). Injete a configuração de desenvolvimento, a chave externa `CANTEIRO_AUTH_KEY`, a chave dos dados de cadastro `CANTEIRO_PARTY_DATA_KEY` e a origem pública conforme o [guia de acesso](docs/seguranca-acesso.md). O processo de migração recebe as duas conexões externas; a API recebe apenas a conexão de execução:
 
 ```sh
 target/release/canteiro-db migrate

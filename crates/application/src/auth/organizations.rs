@@ -546,6 +546,7 @@ impl AuthService {
                 {
                     return Err(invalid_invitation());
                 }
+                let resumed = existing.is_some();
                 if !tx
                     .org_put_member(
                         org.tenant_id,
@@ -558,6 +559,16 @@ impl AuthService {
                     .await?
                 {
                     return Err(stale());
+                }
+                if resumed {
+                    parties::drop_sensitive_on_resume(
+                        &mut tx,
+                        org.tenant_id,
+                        actor.id,
+                        actor.id,
+                        &actor.email,
+                    )
+                    .await?;
                 }
                 tx.org_deny_pending_requests(org.tenant_id, actor.id, actor.id)
                     .await?;
@@ -672,6 +683,7 @@ impl AuthService {
                     if existing.as_ref().is_some_and(|m| m.effective) {
                         return Err(already_member());
                     }
+                    let resumed = existing.is_some();
                     if !tx
                         .org_put_member(
                             org.tenant_id,
@@ -684,6 +696,16 @@ impl AuthService {
                         .await?
                     {
                         return Err(stale());
+                    }
+                    if resumed {
+                        parties::drop_sensitive_on_resume(
+                            &mut tx,
+                            org.tenant_id,
+                            request.user_id,
+                            actor.id,
+                            &request.email,
+                        )
+                        .await?;
                     }
                     tx.org_revoke_pending_invites(org.tenant_id, &request.email)
                         .await?;

@@ -41,12 +41,15 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Gerar chave temporária exclusiva da base de teste
+      - name: Gerar chaves temporárias exclusivas da base de teste
         run: |
           set -euo pipefail
           CANTEIRO_EPHEMERAL_KEY=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
           echo "::add-mask::${CANTEIRO_EPHEMERAL_KEY}"
           echo "CANTEIRO_AUTH_KEY=${CANTEIRO_EPHEMERAL_KEY}" >> "${GITHUB_ENV}"
+          CANTEIRO_EPHEMERAL_PARTY_KEY=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
+          echo "::add-mask::${CANTEIRO_EPHEMERAL_PARTY_KEY}"
+          echo "CANTEIRO_PARTY_DATA_KEY=1:${CANTEIRO_EPHEMERAL_PARTY_KEY}" >> "${GITHUB_ENV}"
       - name: Instalar toolchain fixada
         run: rustup show
       - name: Conferir formatação

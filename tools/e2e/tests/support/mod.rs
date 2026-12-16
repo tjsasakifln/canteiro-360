@@ -93,7 +93,13 @@ impl Harness {
             canteiro_persistence::TransactionLimits::default(),
         )
         .await?;
-        let auth = canteiro_application::auth::AuthService::new(database, auth_key).await?;
+        let party_key = std::env::var("CANTEIRO_PARTY_DATA_KEY")
+            .map_err(|_| "Inject an ephemeral CANTEIRO_PARTY_DATA_KEY (id:base64url) for the fixture database")?;
+        let auth = canteiro_application::auth::AuthService::new(database, auth_key)
+            .await?
+            .with_party_keys(canteiro_application::auth::PartyDataKeys::parse(
+                &party_key, None,
+            )?)?;
         api_command
             .current_dir(&root)
             .env("CANTEIRO_ENV", "development")
@@ -104,6 +110,8 @@ impl Harness {
                 "CANTEIRO_AUTH_KEY",
                 base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(auth_key),
             )
+            .env("CANTEIRO_PARTY_DATA_KEY", &party_key)
+            .env_remove("CANTEIRO_PARTY_DATA_PREVIOUS_KEYS")
             .env(
                 "CANTEIRO_PUBLIC_ORIGIN",
                 format!("http://127.0.0.1:{app_port}"),

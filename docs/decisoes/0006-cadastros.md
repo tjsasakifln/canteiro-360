@@ -12,6 +12,8 @@ Cadastro pertence à empresa, não a uma obra. Cinco permissões concedidas por 
 - **Ver CPF completo e as duas permissões bancárias nunca são implícitas, nem para administrador.** O administrador pode concedê-las a si mesmo; a concessão fica no histórico.
 - Alterar conta bancária exige também a permissão de consultar cadastros e verificação em duas etapas na sessão.
 - Membro sem permissão não lista cadastros. Fornecedor e cliente com acesso a uma obra não veem o cadastro da empresa.
+- (Revisão da issue 11) Vínculo encerrado ou vencido que é retomado não traz de volta Ver CPF completo nem as permissões bancárias: elas são retiradas na retomada, com motivo e auditoria, e voltam só por nova concessão. Consultar cadastros e Cadastrar e alterar continuam registradas, porque não expõem dado sensível além do que o papel já mostra.
+- (Revisão da issue 11) Cada concessão e retirada fica num histórico permanente com motivo e autor; reconceder não apaga a retirada anterior.
 
 ## D2. Documento obrigatório e permanente
 
@@ -25,18 +27,25 @@ Recusar CNPJ com 14 zeros e CPF com 11 dígitos iguais. Nenhuma letra além de A
 
 - Titular é sempre a própria parte, com o mesmo documento (conferido também no banco). Conta de terceiro não é aceita nesta etapa.
 - Cada alteração cria revisão permanente com motivo; a revisão vigente avança uma por vez e conflita se outra pessoa alterou antes. Comprovantes futuros referenciam (conta, revisão) e não mudam.
-- O número da conta é cifrado com a chave da aplicação e um contexto próprio por empresa, conta e revisão. A auditoria geral e o resultado guardado da operação levam só a máscara (`****1234`); o hash da operação usa um código protegido do número, nunca o número.
+- O número da conta é cifrado com uma chave própria dos dados de cadastro, separada da chave de autenticação (revisão da issue 11), e um contexto próprio por empresa, conta, revisão e chave. O identificador da chave fica gravado junto do texto cifrado; a troca usa nova chave para as revisões novas e mantém a anterior configurada para abrir as antigas, que são permanentes e não são recifradas. Revisão que não abre aparece mascarada com aviso na própria linha, sem impedir o restante do cadastro. A auditoria geral e o resultado guardado da operação levam só a máscara (`****1234`); o hash da operação usa um código protegido do número, nunca o número.
 - Antes e depois completos ficam nas revisões, legíveis só por quem tem a permissão bancária. O banco recusa leitura e gravação de contas sem a permissão vigente, mesmo que a aplicação erre.
 - Administradores e quem altera contas recebem aviso a cada alteração. A separação entre quem altera conta e quem autoriza pagamento fica para a etapa de pagamentos.
 - Chave PIX não entra nesta etapa.
 
 ## D5. Dados pessoais
 
-CPF aparece mascarado (`***.982.247-**`) na lista, no detalhe, na exportação e na auditoria geral, salvo para quem tem Ver CPF completo. Nome, e-mail e telefone de contatos são visíveis a quem consulta cadastros, por uso operacional. Alterações de contato e endereço aparecem na auditoria geral só como "alterado", sem o conteúdo.
+CPF aparece mascarado (`***.982.247-**`) na lista, no detalhe, na exportação e na auditoria geral, salvo para quem tem Ver CPF completo.
+
+Revisão da issue 11: a máscara mostra 6 das 11 posições e os 2 dígitos verificadores decorrem das 9 primeiras, então conhecer o início do CPF permite deduzir o restante. Por isso:
+
+- sem Ver CPF completo, a busca por documento encontra só CNPJ; o CPF não é pesquisável, nem pelo início nem completo (o administrador também não, salvo concessão);
+- a conferência de um CPF antes de cadastrar (cliente, fornecedor ou profissional), a inclusão de pessoa física e a prévia de importação com CPF ficam restritas a quem tem Cadastrar e alterar, com cota de 30 conferências por hora por pessoa na empresa, e a conferência fica na auditoria com o CPF mascarado e o resultado. Quem cadastra continua podendo confirmar se um CPF que já conhece existe na empresa, dentro da cota e com registro; esse é o uso operacional aceito;
+- o termo de busca não vai no endereço da página nem da chamada; vai em cabeçalho próprio;
+- abrir os números completos das contas de um cadastro gera registro na auditoria (quem, qual cadastro, quantas revisões), sem os números. Nome, e-mail e telefone de contatos são visíveis a quem consulta cadastros, por uso operacional. Alterações de contato e endereço aparecem na auditoria geral só como "alterado", sem o conteúdo.
 
 ## D6. Importação simples
 
-Texto colado com até 500 linhas e 256 KiB, prévia obrigatória sem efeito e confirmação com a mesma chave de conferência do texto. A importação só cria cadastros novos: linha de documento existente e linha que passou a existir entre a prévia e a confirmação são relatadas e não alteram nada. Não importa contas bancárias nem contatos.
+Texto colado com até 500 linhas e 256 KiB, prévia obrigatória sem efeito sobre os cadastros e confirmação com o código da prévia. O código é emitido pelo servidor, protegido pela chave do servidor e ligado à empresa, à pessoa e ao texto (revisão da issue 11): o navegador não o produz sem pedir a prévia, e a confirmação ainda refaz a análise. Prévia com CPF registra a conferência na auditoria. A importação só cria cadastros novos: linha de documento existente e linha que passou a existir entre a prévia e a confirmação são relatadas e não alteram nada. Não importa contas bancárias nem contatos.
 
 ## D7. Inativação
 

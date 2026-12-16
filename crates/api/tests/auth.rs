@@ -92,7 +92,17 @@ impl Fixture {
             .unwrap()
             .try_into()
             .unwrap();
-        let service = AuthService::new(database.clone(), key).await.unwrap();
+        let party_keys = canteiro_application::auth::PartyDataKeys::parse(
+            &std::env::var("CANTEIRO_PARTY_DATA_KEY")
+                .expect("inject one ephemeral party data key for the entire fixture database"),
+            None,
+        )
+        .unwrap();
+        let service = AuthService::new(database.clone(), key)
+            .await
+            .unwrap()
+            .with_party_keys(party_keys)
+            .unwrap();
         let config = Config {
             environment: Environment::Development,
             bind_addr: "127.0.0.1:3100".parse().unwrap(),

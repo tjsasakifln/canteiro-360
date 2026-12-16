@@ -1,0 +1,6 @@
+    Checking canteiro-web v0.1.0 (/home/user/canteiro-360/crates/web)
+    Checking canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Checking canteiro-api v0.1.0 (/home/user/canteiro-360/crates/api)
+    Finished `dev` profile [unoptimized] target(s) in 4.31s
+    Checking canteiro-web v0.1.0 (/home/user/canteiro-360/crates/web)
+    Finished `dev` profile [unoptimized] target(s) in 1.75s

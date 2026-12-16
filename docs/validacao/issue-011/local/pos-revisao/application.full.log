@@ -1,0 +1,68 @@
+   Compiling canteiro-persistence v0.1.0 (/home/user/canteiro-360/crates/persistence)
+   Compiling canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+    Finished `test` profile [unoptimized] target(s) in 3.81s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_application-ef811240f472e34f)
+
+running 53 tests
+test auth::organizations::tests::access_requests_need_decision_and_rotation_invalidates_shared_code ... ok
+test auth::organizations::tests::access_tests::access_delegation_is_bounded_and_loses_effect_when_its_source_or_membership_ends ... ok
+test auth::organizations::tests::access_tests::access_external_budgeter_only_operates_the_granted_budget_during_current_validity ... ok
+test auth::organizations::tests::access_tests::access_mixed_amount_segregation_concurrent_approvals_and_revisions_preserve_history ... ok
+test auth::organizations::tests::access_tests::access_replay_of_decision_delegation_and_revocation_revalidates_the_original_right ... ok
+test auth::organizations::tests::access_tests::access_replay_requires_the_same_right_as_the_original_act ... ok
+test auth::organizations::tests::access_tests::access_required_responsible_survives_member_changes_and_concurrent_revocations ... ok
+test auth::organizations::tests::access_tests::access_roles_exact_scope_and_organization_do_not_allow_direct_command_escalation ... ok
+test auth::organizations::tests::access_tests::access_stale_context_grant_policy_and_request_versions_leave_no_business_write ... ok
+test auth::organizations::tests::access_tests::documents_tests::concurrent_replacements_conflict_repeat_and_revoked_author_are_safe ... ok
+test auth::organizations::tests::access_tests::documents_tests::documents_versions_keep_history_hash_and_exact_scope_access ... ok
+test auth::organizations::tests::access_tests::documents_tests::rejected_and_quarantined_files_are_never_reachable_by_any_url ... ok
+test auth::organizations::tests::access_tests::documents_tests::review_conflict_resolution_rechecks_with_the_configured_scanner ... ok
+test auth::organizations::tests::access_tests::documents_tests::review_failure_in_conflict_resolution_and_transfer_recovers ... ok
+test auth::organizations::tests::access_tests::documents_tests::review_overlapping_transfers_never_swap_bytes ... ok
+test auth::organizations::tests::access_tests::documents_tests::review_worker_failure_after_promotion_retries_without_false_refusal ... ok
+test auth::organizations::tests::access_tests::history_tests::history_replay_revalidates_access_and_never_crosses_person_or_company ... ok
+test auth::organizations::tests::access_tests::history_tests::history_report_is_chronological_authorized_exported_and_chain_verified ... ok
+test auth::organizations::tests::access_tests::history_tests::history_same_key_returns_the_same_result_once_and_different_input_conflicts ... ok
+test auth::organizations::tests::access_tests::history_tests::history_two_editors_on_version_one_get_a_recoverable_comparison_without_overwrite ... ok
+test auth::organizations::tests::access_tests::history_tests::outbox_failure_between_commit_and_delivery_stays_pending_and_rerun_does_not_duplicate ... ok
+test auth::organizations::tests::access_tests::history_tests::review_create_with_the_same_key_creates_one_company_and_unsupported_keys_are_refused ... ok
+test auth::organizations::tests::access_tests::history_tests::review_member_never_sees_who_saved_and_team_acts_do_not_conflict_with_the_name ... ok
+test auth::organizations::tests::access_tests::history_tests::review_two_tabs_of_the_same_person_get_the_comparison_and_cancel_tells_the_truth ... ok
+test auth::organizations::tests::access_tests::parties_tests::bank_account_change_needs_permission_keeps_old_revision_and_masks_history ... ok
+test auth::organizations::tests::access_tests::parties_tests::parties_lookup_reuses_identity_in_company_and_never_reveals_another ... ok
+test auth::organizations::tests::access_tests::parties_tests::permissions_versions_inactivation_and_import_preview_are_enforced ... ok
+test auth::organizations::tests::access_tests::parties_tests::professional_without_login_is_designated_without_gaining_access ... ok
+test auth::organizations::tests::access_tests::parties_tests::review::bank_reason_required_equivalent_numbers_replay_and_shown_numbers_are_audited ... ok
+test auth::organizations::tests::access_tests::parties_tests::review::cpf_is_not_searchable_without_full_cpf_and_checks_are_restricted_limited_and_audited ... ok
+test auth::organizations::tests::access_tests::parties_tests::review::deactivation_or_revocation_committed_during_an_act_prevails ... ok
+test auth::organizations::tests::access_tests::parties_tests::review::export_neutralizes_formulas_and_import_needs_the_server_preview ... ok
+test auth::organizations::tests::access_tests::parties_tests::review::sensitive_capabilities_do_not_return_when_membership_is_resumed ... ok
+test auth::organizations::tests::access_tests::parties_tests::review::unreadable_bank_revision_becomes_a_local_notice ... ok
+test auth::organizations::tests::concurrent_invitation_acceptance_has_one_effect_and_revoke_is_serialized ... ok
+test auth::organizations::tests::invitations_bind_identity_expiry_revocation_purpose_and_single_use ... ok
+test auth::organizations::tests::last_administrator_survives_concurrent_removal_and_old_versions ... ok
+test auth::organizations::tests::membership_expiry_session_revocation_and_administrator_mfa_are_rechecked ... ok
+test auth::organizations::tests::organization_creation_mfa_single_connection_and_clear_selection ... ok
+test auth::organizations::tests::organizations_ids_search_export_and_private_members_never_cross ... ok
+test auth::organizations::tests::stale_selection_blocks_cross_tab_writes_and_foreign_locks_reveal_nothing ... ok
+test auth::tests::email_owner_chooses_password_after_pre_registration_attack ... ok
+test auth::tests::execution_identity_rejects_privileged_insert_and_column_audit_updates ... ok
+test auth::tests::identity_verification_rotation_and_opaque_storage ... ok
+test auth::tests::idle_expiry_credential_version_and_runtime_privilege_are_enforced ... ok
+test auth::tests::mfa_configuration_is_bound_to_session_and_fresh_authentication ... ok
+test auth::tests::mfa_privilege_recovery_replay_and_reset_preservation ... ok
+test auth::tests::obsolete_mail_is_not_claimed_and_public_requests_have_a_uniform_floor ... ok
+test auth::tests::password_cost_is_measured_with_bounded_parallelism ... ok
+test auth::tests::password_reset_is_single_use_expiring_revokes_and_does_not_authenticate ... ok
+test auth::tests::rate_limits_survive_new_service_and_mail_is_encrypted_and_leased ... ok
+test auth::tests::replacement_factor_requires_recent_mfa_and_invalidates_old_recovery_codes ... ok
+test auth::tests::revocation_is_scoped_and_next_command_checks_live_state ... ok
+
+test result: ok. 53 passed; 0 failed; 0 ignored; 0 measured; 34 filtered out; finished in 304.17s
+
+   Doc-tests canteiro_application
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

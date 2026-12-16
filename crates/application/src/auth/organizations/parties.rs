@@ -7,6 +7,7 @@
 //! - conta bancária: capacidade própria, verificação em duas etapas e motivo; cada
 //!   alteração é nova revisão permanente; auditoria geral só com a conta mascarada;
 //! - profissional não é usuário: designar não cria vínculo, concessão nem acesso.
+use super::super::PartyDataKeys;
 use super::*;
 use canteiro_contracts::parties::*;
 use canteiro_domain::access::AccessAction;
@@ -18,11 +19,16 @@ use canteiro_persistence::parties::{
     NewBankRevision, PartyFields, ProfessionalFields, StoredParty, StoredProfessional,
 };
 use chrono::NaiveDate;
-use sha2::{Digest, Sha256};
 
 /// Cadastros por página da lista.
 pub const PARTIES_PAGE: i64 = 50;
 const EXPORT_LIMIT: i64 = 10_000;
+/// Conferências de CPF por pessoa e empresa a cada hora (consulta prévia, inclusão de
+/// pessoa física, profissional com CPF e prévia de importação com CPF).
+const CPF_CHECKS: i32 = 30;
+const CPF_WINDOW: i32 = 3600;
+const SENSITIVE_RESUMED: &str =
+    "Vínculo retomado. Ver CPF completo e as permissões bancárias exigem nova concessão.";
 
 fn unavailable_party() -> AuthError {
     AuthError::new(
@@ -57,6 +63,20 @@ fn bank_mfa() -> AuthError {
         AuthErrorKind::Forbidden,
         "mfa_required",
         "Para alterar contas bancárias, confirme a verificação em duas etapas na página de acesso. Nada foi gravado.",
+    )
+}
+fn cpf_check_denied() -> AuthError {
+    AuthError::new(
+        AuthErrorKind::Forbidden,
+        "cpf_check_denied",
+        "A conferência de CPF é feita por quem cadastra. Procure pelo nome ou peça ao administrador a permissão Cadastrar e alterar. Nada foi consultado.",
+    )
+}
+fn bank_keys_missing() -> AuthError {
+    AuthError::new(
+        AuthErrorKind::Unavailable,
+        "bank_keys_unavailable",
+        "Contas bancárias estão indisponíveis porque a chave dos dados de cadastro não foi configurada no servidor. Peça ao administrador do sistema para configurá-la. Nada foi gravado.",
     )
 }
 fn key_required() -> AuthError {
@@ -433,22 +453,39 @@ async fn capabilities(
     ))
 }
 
-/// Confere seleção, vínculo e capacidades. `lock` serializa com atos da empresa.
+/// Como o ato se ordena com as alterações de vínculo da empresa.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Consulta sem efeito.
+    Read,
+    /// Ato de cadastro: trava a empresa em modo compartilhado. Uma retirada de vínculo
+    /// (que trava a empresa para alteração) confirmada antes prevalece, e uma iniciada
+    /// depois espera o ato terminar.
+    Act,
+    /// Concessão de permissões: trava a empresa para alteração, como as mudanças de vínculo.
+    Serialize,
+}
+
+/// Confere seleção, vínculo e capacidades, na ordem de travas indicada.
 async fn checked(
     tx: &mut AuthTransaction,
     actor: &Actor,
     context: &PartiesContext,
-    lock: bool,
+    mode: Mode,
 ) -> Result<Access, AuthError> {
     let tenant = id(&context.organization_id)?;
     let selection = tx.org_selection(actor.session).await?;
     if selection.tenant_id != Some(tenant) || selection.generation != context.context_version {
         return Err(context_changed());
     }
-    let own = if lock {
+    let own = if mode == Mode::Serialize {
         authorize(tx, actor, tenant).await?.1
     } else {
         membership_before_lock(tx, actor, tenant).await?;
+        if mode == Mode::Act && !tx.org_lock_shared(tenant).await? {
+            return Err(denied());
+        }
+        // Relido depois da trava: vale o vínculo confirmado por último.
         tx.org_member(tenant, actor.id)
             .await?
             .filter(|m| m.effective)
@@ -472,7 +509,7 @@ async fn parties_state(
     tx: &mut AuthTransaction,
     actor: &Actor,
     query: &PartiesQuery,
-    key: &[u8; 32],
+    keys: Option<&PartyDataKeys>,
 ) -> Result<PartiesState, AuthError> {
     let selection = tx.org_selection(actor.session).await?;
     let mut state = PartiesState {
@@ -540,11 +577,14 @@ async fn parties_state(
         return Ok(state);
     }
     let text = query.text.trim();
+    // Sem Ver CPF completo, o documento só encontra CNPJ: o início de um CPF somado à
+    // máscara permitiria deduzir o CPF inteiro.
     let (rows, total) = tx
         .party_search(
             tenant,
             &rules::search_key(text),
             rules::document_prefix(text).as_deref(),
+            caps.personal_data,
             query.role.as_deref(),
             query.inactive,
             PARTIES_PAGE,
@@ -559,7 +599,20 @@ async fn parties_state(
     if let Some(party) = query.party.as_deref().map(id).transpose()?
         && let Some(p) = tx.party(tenant, party, false).await?
     {
-        state.detail = Some(party_detail(tx, tenant, &p, caps, key).await?);
+        let (detail, opened) = party_detail(tx, tenant, &p, caps, keys).await?;
+        if opened > 0 {
+            // Consulta de números completos de conta fica registrada, sem os números.
+            protection::record(
+                tx,
+                tenant,
+                actor.id,
+                AuditDraft::new("bank_accounts_viewed", "party", Some(p.id))
+                    .after("documento", audit_document(&p))
+                    .after("revisoes_abertas", opened),
+            )
+            .await?;
+        }
+        state.detail = Some(detail);
     }
     let professionals = tx
         .professional_search(tenant, &rules::search_key(text), query.inactive, 200)
@@ -638,13 +691,29 @@ fn bank_aad(tenant: Uuid, account: Uuid, revision: i64) -> String {
     format!("bank:{tenant}:{account}:{revision}:v1")
 }
 
+/// Número da conta da revisão. Revisão que não abre (chave ausente ou trocada sem a
+/// anterior) vira aviso naquela linha, sem impedir o restante do cadastro.
+fn bank_number(
+    keys: Option<&PartyDataKeys>,
+    tenant: Uuid,
+    account: Uuid,
+    r: &canteiro_persistence::parties::StoredBankRevision,
+) -> Option<String> {
+    let opened = keys?
+        .open(&bank_aad(tenant, account, r.revision), &r.account_sealed)
+        .ok()?;
+    String::from_utf8(opened.to_vec()).ok()
+}
+
+/// Detalhe do cadastro e quantidade de números completos de conta abertos.
 async fn party_detail(
     tx: &mut AuthTransaction,
     tenant: Uuid,
     p: &StoredParty,
     caps: Capabilities,
-    key: &[u8; 32],
-) -> Result<PartyDetail, AuthError> {
+    keys: Option<&PartyDataKeys>,
+) -> Result<(PartyDetail, usize), AuthError> {
+    let mut opened = 0;
     let contacts = tx
         .party_contacts(tenant, p.id)
         .await?
@@ -664,13 +733,16 @@ async fn party_detail(
         for account in tx.party_bank_accounts(tenant, p.id).await? {
             let mut revisions = vec![];
             for r in tx.party_bank_revisions(tenant, account.id).await? {
-                let number = crypto::open(
-                    key,
-                    &bank_aad(tenant, account.id, r.revision),
-                    &r.account_sealed,
-                )?;
-                let number =
-                    String::from_utf8(number.to_vec()).map_err(|_| AuthError::unavailable())?;
+                let number = match bank_number(keys, tenant, account.id, &r) {
+                    Some(number) => {
+                        opened += 1;
+                        number
+                    }
+                    None => format!(
+                        "{} (número ilegível nesta revisão; peça ao administrador do sistema para conferir a chave dos dados de cadastro)",
+                        r.account_mask
+                    ),
+                };
                 revisions.push(BankRevisionView {
                     revision: r.revision,
                     bank_code: r.bank_code,
@@ -712,14 +784,51 @@ async fn party_detail(
     } else {
         None
     };
-    Ok(PartyDetail {
-        summary: party_summary(p, caps.personal_data)?,
-        input: party_input(p),
-        status_reason: p.status_reason.clone(),
-        updated_at: brasilia(p.updated_at),
-        contacts,
-        bank_accounts,
-    })
+    Ok((
+        PartyDetail {
+            summary: party_summary(p, caps.personal_data)?,
+            input: party_input(p),
+            status_reason: p.status_reason.clone(),
+            updated_at: brasilia(p.updated_at),
+            contacts,
+            bank_accounts,
+        },
+        opened,
+    ))
+}
+
+/// Retomada de vínculo encerrado ou vencido: as permissões sensíveis ainda registradas
+/// são retiradas na mesma transação, com motivo e auditoria. Voltar a ver CPF completo
+/// ou contas bancárias exige nova concessão.
+pub(super) async fn drop_sensitive_on_resume(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    user: Uuid,
+    actor: Uuid,
+    email: &str,
+) -> Result<(), AuthError> {
+    for (capability, version) in tx
+        .party_capability_revoke_sensitive(tenant, user, SENSITIVE_RESUMED, actor)
+        .await?
+    {
+        let label = Capability::parse(&capability).map_or("Permissão", Capability::label);
+        protection::record(
+            tx,
+            tenant,
+            actor,
+            AuditDraft::new(
+                "party_capability_revoked",
+                "organization_capability",
+                Some(user),
+            )
+            .versions(Some(version - 1), version)
+            .reason(SENSITIVE_RESUMED)
+            .after("pessoa", email)
+            .after("permissao", label),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// Destinatários do aviso de troca de conta: administradores e quem altera contas.
@@ -776,20 +885,69 @@ fn replay_permitted(access: &Access, actor: &Actor, command: &PartyCommand) -> b
     }
 }
 
-fn import_hash(text: &str) -> String {
-    let mut digest = Sha256::new();
-    digest.update(b"canteiro-parties-import-v1\n");
-    digest.update(text.as_bytes());
-    digest
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+/// Código da prévia: protegido pela chave do servidor e ligado à empresa e à pessoa. O
+/// cliente não consegue produzi-lo sem pedir a prévia ao servidor.
+fn import_hash(key: &[u8; 32], tenant: Uuid, actor: Uuid, text: &str) -> String {
+    crypto::mac(
+        key.as_ref(),
+        "parties-import-v1",
+        &format!("{tenant}\n{actor}\n{text}"),
+    )
+}
+
+/// O comando confere ou pode revelar a existência de um CPF na empresa.
+fn carries_cpf(command: &PartyCommand) -> bool {
+    match command {
+        PartyCommand::Lookup { kind, .. } | PartyCommand::CreateParty { kind, .. } => {
+            *kind == PartyKind::Person
+        }
+        PartyCommand::LookupProfessional { professional, .. }
+        | PartyCommand::CreateProfessional { professional, .. }
+        | PartyCommand::UpdateProfessional { professional, .. } => {
+            !professional.cpf.trim().is_empty()
+        }
+        PartyCommand::ImportPreview { text, .. } | PartyCommand::ImportConfirm { text, .. } => {
+            rules::parse_import(text)
+                .is_ok_and(|(rows, _)| rows.iter().any(|r| r.kind == PartyKind::Person))
+        }
+        _ => false,
+    }
+}
+
+/// Registra a conferência de um CPF (mascarado) e o resultado.
+async fn record_cpf_check(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    actor: Uuid,
+    masked: &str,
+    found: bool,
+    target: &str,
+) -> Result<(), AuthError> {
+    protection::record(
+        tx,
+        tenant,
+        actor,
+        AuditDraft::new("party_cpf_checked", "party", None)
+            .after("cpf", masked)
+            .after("cadastro", target)
+            .after(
+                "resultado",
+                if found {
+                    "Já cadastrado"
+                } else {
+                    "Sem cadastro"
+                },
+            ),
+    )
+    .await?;
+    Ok(())
 }
 
 async fn import_preview(
     tx: &mut AuthTransaction,
     tenant: Uuid,
+    actor: Uuid,
+    key: &[u8; 32],
     text: &str,
 ) -> Result<(ImportPreview, Vec<rules::ImportRow>), AuthError> {
     let (rows, problems) = rules::parse_import(text).map_err(input)?;
@@ -831,7 +989,7 @@ async fn import_preview(
             new_count: count("new"),
             existing_count: count("existing"),
             invalid_count: count("invalid"),
-            preview_hash: import_hash(text),
+            preview_hash: import_hash(key, tenant, actor, text),
             lines,
         },
         fresh,
@@ -909,7 +1067,7 @@ impl AuthService {
             return Err(input("Confira o termo de busca: até 120 caracteres."));
         }
         let (mut tx, actor) = self.organization_transaction(token).await?;
-        let state = parties_state(&mut tx, &actor, query, self.key.as_ref()).await?;
+        let state = parties_state(&mut tx, &actor, query, self.party_keys.as_deref()).await?;
         tx.commit().await?;
         Ok(PartiesResponse {
             state,
@@ -941,10 +1099,37 @@ impl AuthService {
             return Err(key_required());
         }
         let (mut tx, actor) = self.organization_transaction(token).await?;
-        let lock = matches!(command, PartyCommand::SetCapability { .. });
-        let access = checked(&mut tx, &actor, command.context(), lock).await?;
+        let mode = match command {
+            PartyCommand::SetCapability { .. } => Mode::Serialize,
+            _ if command.is_query() => Mode::Read,
+            _ => Mode::Act,
+        };
+        let access = checked(&mut tx, &actor, command.context(), mode).await?;
         let tenant = access.tenant;
         let key = self.key.as_ref();
+        // CPF: só quem cadastra confere, com cota por pessoa e empresa. A consulta prévia
+        // e a prévia de importação ficam na auditoria (logo abaixo).
+        if carries_cpf(&command) {
+            if access.manage().is_err() {
+                return Err(
+                    if matches!(
+                        command,
+                        PartyCommand::Lookup { .. } | PartyCommand::LookupProfessional { .. }
+                    ) {
+                        cpf_check_denied()
+                    } else {
+                        manage_denied()
+                    },
+                );
+            }
+            self.limit(
+                "parties-cpf",
+                &format!("{tenant}:{}", actor.id),
+                CPF_CHECKS,
+                CPF_WINDOW,
+            )
+            .await?;
+        }
         let mut subject: Option<Uuid> = None;
         let mut replayed = false;
         let mut detail_party: Option<String> = query.party.clone();
@@ -955,6 +1140,17 @@ impl AuthService {
                 access.view()?;
                 let tax = TaxId::parse_for(*kind, tax_id).map_err(identity_error)?;
                 let existing = tx.party_by_tax_id(tenant, tax.as_str()).await?;
+                if *kind == PartyKind::Person {
+                    record_cpf_check(
+                        &mut tx,
+                        tenant,
+                        actor.id,
+                        &tax.display(false),
+                        existing.is_some(),
+                        "Cliente ou fornecedor",
+                    )
+                    .await?;
+                }
                 let lookup = Some(LookupResult {
                     document: tax.display(true),
                     existing: existing
@@ -987,6 +1183,17 @@ impl AuthService {
                             .map(|((a, b), c)| (a, b, c)),
                     )
                     .await?;
+                if fields.cpf.is_some() {
+                    record_cpf_check(
+                        &mut tx,
+                        tenant,
+                        actor.id,
+                        &cpf_display(fields.cpf.as_deref(), false),
+                        found.is_some(),
+                        "Profissional",
+                    )
+                    .await?;
+                }
                 let message = if found.is_some() {
                     "Profissional já cadastrado nesta empresa. Abra o cadastro para reutilizá-lo."
                 } else {
@@ -1003,7 +1210,18 @@ impl AuthService {
             }
             PartyCommand::ImportPreview { text, .. } => {
                 access.manage()?;
-                let (preview, _) = import_preview(&mut tx, tenant, text).await?;
+                let (preview, _) = import_preview(&mut tx, tenant, actor.id, key, text).await?;
+                if carries_cpf(&command) {
+                    protection::record(
+                        &mut tx,
+                        tenant,
+                        actor.id,
+                        AuditDraft::new("party_cpf_checked", "party", None)
+                            .after("origem", "Prévia de importação")
+                            .after("linhas", preview.lines.len()),
+                    )
+                    .await?;
+                }
                 let message = format!(
                     "Prévia pronta: {} novos, {} já cadastrados e {} com problema. Nada foi gravado ainda.",
                     preview.new_count, preview.existing_count, preview.invalid_count
@@ -1065,7 +1283,13 @@ impl AuthService {
                 bank_code: bank_code.clone(),
                 branch: branch.clone(),
                 account_type: *account_type,
-                account_number: crypto::mac(key.as_ref(), "bank-number-v1", account_number.trim()),
+                // Sobre o número normalizado: grafias equivalentes são a mesma operação.
+                account_number: crypto::mac(
+                    key.as_ref(),
+                    "bank-number-v1",
+                    &rules::account_number(account_number)
+                        .unwrap_or_else(|_| account_number.split_whitespace().collect::<String>()),
+                ),
                 reason: reason.clone(),
             },
             other => other.clone(),
@@ -1333,6 +1557,7 @@ impl AuthService {
                 reason: why,
                 ..
             } => {
+                let keys = self.party_keys.as_deref().ok_or_else(bank_keys_missing)?;
                 let target = tx
                     .party(tenant, id(party_id)?, true)
                     .await?
@@ -1369,24 +1594,21 @@ impl AuthService {
                         (account.id, account.current_revision + 1, previous)
                     }
                 };
-                if let Some(previous) = &previous {
-                    let old = crypto::open(
-                        key,
-                        &bank_aad(tenant, account, previous.revision),
-                        &previous.account_sealed,
-                    )?;
-                    if previous.bank_code == bank
-                        && previous.branch == branch
-                        && previous.account_type == account_type.as_str()
-                        && old.as_slice() == number.as_bytes()
-                    {
-                        return Err(input(
-                            "Os dados informados são iguais aos da conta vigente. Nada foi gravado.",
-                        ));
-                    }
+                // Revisão anterior ilegível não impede registrar a nova, que usa a chave atual.
+                if let Some(previous) = &previous
+                    && let Some(old) = bank_number(Some(keys), tenant, account, previous)
+                    && previous.bank_code == bank
+                    && previous.branch == branch
+                    && previous.account_type == account_type.as_str()
+                    && old == number
+                {
+                    return Err(input(
+                        "Os dados informados são iguais aos da conta vigente. Nada foi gravado.",
+                    ));
                 }
-                let sealed =
-                    crypto::seal(key, &bank_aad(tenant, account, revision), number.as_bytes())?;
+                let sealed = keys
+                    .seal(&bank_aad(tenant, account, revision), number.as_bytes())
+                    .map_err(|_| AuthError::unavailable())?;
                 tx.party_bank_revision_insert(&NewBankRevision {
                     tenant,
                     account_id: account,
@@ -1791,14 +2013,14 @@ impl AuthService {
             PartyCommand::ImportConfirm {
                 text, preview_hash, ..
             } => {
-                if import_hash(text) != *preview_hash {
+                if !crypto::equal(&import_hash(key, tenant, actor.id, text), preview_hash) {
                     return Err(AuthError::new(
                         AuthErrorKind::Conflict,
                         "import_changed",
                         "O texto mudou desde a prévia. Confira a nova prévia antes de importar. Nada foi gravado.",
                     ));
                 }
-                let (_, fresh) = import_preview(&mut tx, tenant, text).await?;
+                let (_, fresh) = import_preview(&mut tx, tenant, actor.id, key, text).await?;
                 let mut created = 0usize;
                 let mut skipped = 0usize;
                 for row in &fresh {
@@ -1897,7 +2119,7 @@ impl AuthService {
         subject: Option<String>,
         replayed: bool,
     ) -> Result<PartiesResponse, AuthError> {
-        let state = parties_state(&mut tx, actor, query, self.key.as_ref()).await?;
+        let state = parties_state(&mut tx, actor, query, self.party_keys.as_deref()).await?;
         tx.commit().await?;
         Ok(PartiesResponse {
             state,
@@ -1928,13 +2150,13 @@ impl AuthService {
                 organization_id: organization_id.into(),
                 context_version,
             },
-            false,
+            Mode::Read,
         )
         .await?;
         access.view()?;
         let tenant = access.tenant;
         let (rows, total) = tx
-            .party_search(tenant, "", None, None, true, EXPORT_LIMIT, 0)
+            .party_search(tenant, "", None, false, None, true, EXPORT_LIMIT, 0)
             .await?;
         if total > EXPORT_LIMIT {
             return Err(input(
@@ -1989,10 +2211,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn import_hash_changes_with_any_character() {
-        assert_eq!(import_hash("a"), import_hash("a"));
-        assert_ne!(import_hash("a"), import_hash("a "));
-        assert_eq!(import_hash("").len(), 64);
+    fn import_hash_changes_with_text_company_person_and_key() {
+        let (tenant, actor) = (Uuid::new_v4(), Uuid::new_v4());
+        let hash = |key: [u8; 32], t: Uuid, a: Uuid, text: &str| import_hash(&key, t, a, text);
+        let base = hash([1; 32], tenant, actor, "a");
+        assert_eq!(base, hash([1; 32], tenant, actor, "a"));
+        assert_ne!(base, hash([1; 32], tenant, actor, "a "));
+        assert_ne!(base, hash([1; 32], Uuid::new_v4(), actor, "a"));
+        assert_ne!(base, hash([1; 32], tenant, Uuid::new_v4(), "a"));
+        assert_ne!(base, hash([2; 32], tenant, actor, "a"));
+    }
+
+    #[test]
+    fn cpf_commands_are_recognized_for_restriction_and_quota() {
+        let context = PartiesContext {
+            organization_id: String::new(),
+            context_version: 0,
+        };
+        let lookup = |kind| PartyCommand::Lookup {
+            context: context.clone(),
+            kind,
+            tax_id: String::new(),
+        };
+        assert!(carries_cpf(&lookup(PartyKind::Person)));
+        assert!(!carries_cpf(&lookup(PartyKind::Company)));
+        let professional = |cpf: &str| PartyCommand::LookupProfessional {
+            context: context.clone(),
+            professional: ProfessionalInput {
+                cpf: cpf.into(),
+                ..ProfessionalInput::default()
+            },
+        };
+        assert!(carries_cpf(&professional("529.982.247-25")));
+        assert!(!carries_cpf(&professional(" ")));
+        let import = |text: &str| PartyCommand::ImportPreview {
+            context: context.clone(),
+            text: text.into(),
+        };
+        assert!(carries_cpf(&import(
+            "tipo;documento;nome;nome_fantasia;papel\nPF;00000001910;Pessoa;;cliente"
+        )));
+        assert!(!carries_cpf(&import(
+            "tipo;documento;nome;nome_fantasia;papel\nPJ;11222333000181;Empresa;;cliente"
+        )));
     }
 
     #[test]

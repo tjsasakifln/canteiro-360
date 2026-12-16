@@ -515,3 +515,134 @@ async fn designation_needs_work_or_contract_and_never_creates_access() {
     database.close().await;
     fixture.cleanup().await;
 }
+
+/// Revisão da issue 11 (M4 e M5): o autor gravado é sempre a pessoa da transação, e o
+/// histórico de concessões guarda cada concessão e retirada, mesmo depois de reconceder.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn authors_must_be_the_transaction_actor_and_capability_history_is_kept() {
+    let fixture = Fixture::ready().await;
+    let a = company(&fixture, "Autoria").await;
+    let other = person(&fixture, "outra").await;
+    sqlx::query(
+        "INSERT INTO canteiro.organization_members(tenant_id,user_id,role) VALUES($1,$2,'member')",
+    )
+    .bind(a.tenant)
+    .bind(other)
+    .execute(&fixture.admin)
+    .await
+    .unwrap();
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let mut tx = scoped(&store, a.tenant, a.owner).await;
+    let party = Uuid::new_v4();
+    // Autoria de outra pessoa: recusada pelo banco em cada tabela de cadastro.
+    let forged = [
+        format!(
+            "INSERT INTO canteiro.parties(tenant_id,id,kind,tax_id,name,search_key,is_client,is_supplier,created_by,updated_by) VALUES('{}','{}','company','11222333000181','Forjada','forjada',false,true,'{other}','{other}')",
+            a.tenant,
+            Uuid::new_v4()
+        ),
+        format!(
+            "INSERT INTO canteiro.parties(tenant_id,id,kind,tax_id,name,search_key,is_client,is_supplier,created_by,updated_by) VALUES('{}','{}','company','11222333000181','Forjada','forjada',false,true,'{}','{other}')",
+            a.tenant,
+            Uuid::new_v4(),
+            a.owner
+        ),
+        format!(
+            "INSERT INTO canteiro.professionals(tenant_id,id,name,search_key,cpf,created_by,updated_by) VALUES('{}','{}','Forjado','forjado','52998224725','{other}','{other}')",
+            a.tenant,
+            Uuid::new_v4()
+        ),
+        format!(
+            "INSERT INTO canteiro.organization_capabilities(tenant_id,user_id,capability,reason,granted_by) VALUES('{}','{other}','bank_manage','Concessão forjada','{other}')",
+            a.tenant
+        ),
+    ];
+    for sql in &forged {
+        assert_eq!(
+            attempt(&mut tx, sql).await.as_deref(),
+            Some("42501"),
+            "{sql}"
+        );
+    }
+    assert!(
+        tx.party_insert(
+            a.tenant,
+            party,
+            "company",
+            "11222333000181",
+            &fields("Própria"),
+            a.owner
+        )
+        .await
+        .unwrap()
+    );
+    let contact = format!(
+        "INSERT INTO canteiro.party_contacts(tenant_id,id,party_id,name,email,created_by) VALUES('{}','{}','{party}','Contato','c@example.invalid','{other}')",
+        a.tenant,
+        Uuid::new_v4()
+    );
+    assert_eq!(attempt(&mut tx, &contact).await.as_deref(), Some("42501"));
+    let update = format!(
+        "UPDATE canteiro.parties SET name='Trocada',updated_by='{other}',version=version+1 WHERE tenant_id='{}' AND id='{party}'",
+        a.tenant
+    );
+    assert_eq!(attempt(&mut tx, &update).await.as_deref(), Some("42501"));
+    // Concede, retira e concede de novo: as três ocorrências ficam no histórico.
+    tx.party_capability_grant(
+        a.tenant,
+        other,
+        "bank_view",
+        "Conferência de pagamentos",
+        a.owner,
+    )
+    .await
+    .unwrap();
+    tx.party_capability_revoke(a.tenant, other, "bank_view", "Saiu do financeiro", a.owner)
+        .await
+        .unwrap();
+    tx.party_capability_grant(
+        a.tenant,
+        other,
+        "bank_view",
+        "Voltou ao financeiro",
+        a.owner,
+    )
+    .await
+    .unwrap();
+    let revoke_forged = format!(
+        "UPDATE canteiro.organization_capabilities SET revoked_at=clock_timestamp(),revoked_by='{other}',version=version+1 WHERE tenant_id='{}' AND user_id='{other}'",
+        a.tenant
+    );
+    assert_eq!(
+        attempt(&mut tx, &revoke_forged).await.as_deref(),
+        Some("42501")
+    );
+    tx.commit().await.unwrap();
+    let history: Vec<(i64, String, String)> = sqlx::query_as(
+        "SELECT version,event,reason FROM canteiro.organization_capability_history WHERE tenant_id=$1 AND user_id=$2 ORDER BY version",
+    )
+    .bind(a.tenant)
+    .bind(other)
+    .fetch_all(&fixture.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        history,
+        vec![
+            (1, "granted".into(), "Conferência de pagamentos".into()),
+            (2, "revoked".into(), "Saiu do financeiro".into()),
+            (3, "granted".into(), "Voltou ao financeiro".into()),
+        ]
+    );
+    let mut tx = scoped(&store, a.tenant, a.owner).await;
+    let rewrite = format!(
+        "UPDATE canteiro.organization_capability_history SET reason='Apagado' WHERE tenant_id='{}'",
+        a.tenant
+    );
+    assert_eq!(attempt(&mut tx, &rewrite).await.as_deref(), Some("42501"));
+    drop(tx);
+    database.close().await;
+    fixture.cleanup().await;
+}

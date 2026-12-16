@@ -31,7 +31,7 @@ cargo clippy --locked -p canteiro-web --no-default-features --features hydrate -
 cargo xtask budget
 ```
 
-Os testes ignorados de persistência e aplicação exigem `CANTEIRO_TEST_DATABASE_URL` previamente injetada e acesso administrativo a uma instância descartável, exclusivamente de teste. Eles criam bases e identidades próprias. A ausência dessa configuração produz falha, sem substituir o PostgreSQL por simulação. A compilação e os testes unitários não exigem banco; os cenários de integração precisam ser executados explicitamente. Depois de provisionar a base de desenvolvimento e injetar uma única `CANTEIRO_AUTH_KEY` temporária para essa base, executar também `cargo test --locked -p canteiro-api --test auth -- --ignored --nocapture --test-threads=1` e a suíte de navegador. A chave da fixture não deve mudar entre execuções que conservam a mesma base.
+Os testes ignorados de persistência e aplicação exigem `CANTEIRO_TEST_DATABASE_URL` previamente injetada e acesso administrativo a uma instância descartável, exclusivamente de teste. Eles criam bases e identidades próprias. A ausência dessa configuração produz falha, sem substituir o PostgreSQL por simulação. A compilação e os testes unitários não exigem banco; os cenários de integração precisam ser executados explicitamente. Depois de provisionar a base de desenvolvimento e injetar uma única `CANTEIRO_AUTH_KEY` temporária e uma única `CANTEIRO_PARTY_DATA_KEY` temporária (`1:` seguido de 32 bytes aleatórios em base64url) para essa base, executar também `cargo test --locked -p canteiro-api --test auth -- --ignored --nocapture --test-threads=1` e a suíte de navegador. As chaves da fixture não devem mudar entre execuções que conservam a mesma base.
 
 `setup` instala `wasm-bindgen-cli 0.2.130` e `cargo-deny 0.20.2`. O comando conserva uma instalação existente somente se a versão coincidir. A versão do gerador de interoperabilidade também precisa coincidir com `wasm-bindgen` no lock.
 
@@ -52,7 +52,7 @@ Os arquivos distribuíveis são `target/release/canteiro-api`, `target/release/c
 
 Provisione o banco e as identidades separadas conforme o [guia de persistência](persistencia.md). Injete `CANTEIRO_ENV`, `CANTEIRO_MIGRATION_DATABASE_URL` e `CANTEIRO_DATABASE_URL` no processo administrativo. As duas conexões precisam apontar ao mesmo banco e a usuários diferentes.
 
-Para iniciar a API, injete também `CANTEIRO_AUTH_KEY` e configure `CANTEIRO_PUBLIC_ORIGIN`. O envio usa `CANTEIRO_AUTH_MAIL_CREDENTIAL` e `CANTEIRO_AUTH_MAIL_FROM` com remetente verificado na Resend. Homologação exige HTTPS e transporte configurado; os detalhes estão no [guia de acesso](seguranca-acesso.md#8-configuração-por-ambiente). O modo `--render-shell` não recebe nem requer esses segredos.
+Para iniciar a API, injete também `CANTEIRO_AUTH_KEY` e `CANTEIRO_PARTY_DATA_KEY` e configure `CANTEIRO_PUBLIC_ORIGIN`. O envio usa `CANTEIRO_AUTH_MAIL_CREDENTIAL` e `CANTEIRO_AUTH_MAIL_FROM` com remetente verificado na Resend. Homologação exige HTTPS e transporte configurado; os detalhes estão no [guia de acesso](seguranca-acesso.md#8-configuração-por-ambiente). O modo `--render-shell` não recebe nem requer esses segredos.
 
 ```sh
 target/release/canteiro-db migrate
