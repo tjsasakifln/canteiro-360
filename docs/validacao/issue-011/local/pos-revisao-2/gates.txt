@@ -1,4 +1,4 @@
-Rodada 2 da correção da issue 11. Base 283f3e3 com as alterações desta rodada (árvore de trabalho). PostgreSQL 16.15 local, reiniciado antes da última execução das suítes com banco.
+Rodada 2 da correção da issue 11. Commit testado 79d7f85 (base 283f3e3). PostgreSQL 16.15 local, reiniciado antes da última execução das suítes com banco.
 cargo fmt --all -- --check: aprovado
 cargo xtask check: plano aprovado (72 issues, 192 regras); política aprovada (811 arquivos)
 clippy SSR (--workspace --all-targets) e WASM (hydrate): exit 0, sem avisos (clippy.full.log)

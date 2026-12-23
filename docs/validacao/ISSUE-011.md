@@ -166,3 +166,5 @@ O PostgreSQL local (16.15; CI usa 17.7) foi reiniciado durante a rodada; todas a
 - Concessões anteriores à 0011 entram no histórico só com a situação em que estavam; versões intermediárias não foram registradas e não são inventadas.
 - Revisões de conta continuam permanentes e não recifradas; a contagem por chave indica quando uma chave anterior pode sair da configuração.
 - A decisão 0006 continua aguardando confirmação do responsável pelo produto.
+
+Commit testado na rodada 2: `79d7f85` (código idêntico ao da árvore em que as suítes acima rodaram; o commit só acrescentou esta validação e as evidências). Na conferência final, `cargo xtask check` contou 821 arquivos na política, por causa das evidências novas.
