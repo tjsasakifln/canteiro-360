@@ -1003,15 +1003,17 @@ fn inspect_blocking(
 /// Inspeções que correm ao mesmo tempo no processo. A permissão só é devolvida quando o
 /// trabalho termina de fato; o leitor isolado de PDF é morto no prazo, então a permissão
 /// volta no prazo.
+/// Inspeções simultâneas no processo: de 1 a 4, conforme os processadores.
+fn inspection_capacity() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get().clamp(1, 4))
+        .unwrap_or(2)
+}
+
 fn inspection_permits() -> Arc<tokio::sync::Semaphore> {
     static PERMITS: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
     PERMITS
-        .get_or_init(|| {
-            let count = std::thread::available_parallelism()
-                .map(|n| n.get().clamp(1, 4))
-                .unwrap_or(2);
-            Arc::new(tokio::sync::Semaphore::new(count))
-        })
+        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(inspection_capacity())))
         .clone()
 }
 
@@ -2694,11 +2696,11 @@ mod unit {
             .await
             .unwrap();
         assert_eq!(failed.postponed, Some(Postponed::Failed));
-        // Todas as vagas ocupadas: espera limitada e adiamento sem contar tentativa.
-        let permits = inspection_permits();
-        let held = permits
-            .clone()
-            .acquire_many_owned(u32::try_from(permits.available_permits()).unwrap())
+        // Todas as vagas ocupadas: espera limitada e adiamento sem contar tentativa. Todas
+        // as vagas, e não só as livres agora: outros testes do processo podem estar com
+        // alguma e devolvê-la durante a espera.
+        let held = inspection_permits()
+            .acquire_many_owned(u32::try_from(inspection_capacity()).unwrap())
             .await
             .unwrap();
         let busy = inspect_within(

@@ -834,7 +834,10 @@ async fn postponed_inspection_keeps_the_upload_quarantined_with_its_attempts() {
             Some("application/pdf".into())
         )
     );
-    assert!(jobs.ready(10).await.unwrap().is_empty(), "só volta no prazo");
+    assert!(
+        jobs.ready(10).await.unwrap().is_empty(),
+        "só volta no prazo"
+    );
     // Nova inspeção adiada a partir da quarentena; contador limitado a 10.
     let mut tx = scoped(&store, a.tenant, a.owner).await;
     assert!(

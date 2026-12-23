@@ -1565,7 +1565,7 @@ async fn review4_failed_inspection_is_retried_then_refused() {
     .unwrap();
     assert_eq!(reasons, vec!["inspeção não terminou no prazo"; 2]);
     let notices: Vec<String> = sqlx::query_scalar(
-        "SELECT payload->>'topic' FROM canteiro.outbox WHERE payload->>'topic' LIKE 'document_%' ORDER BY id",
+        "SELECT payload->>'topic' FROM canteiro.outbox WHERE payload->>'topic' LIKE 'document_%' ORDER BY 1",
     )
     .fetch_all(&f.admin)
     .await

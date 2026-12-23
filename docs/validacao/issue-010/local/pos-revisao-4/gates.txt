@@ -1,0 +1,8 @@
+fmt: código 0, 1 s
+xtask-check: código 0, 1 s
+clippy-ssr: código 0, 15 s
+clippy-wasm: código 0, 0 s
+native: código 0, 108 s
+persistence: código 0, 11 s
+application: código 101, 355 s
+migrate: código 0, 3 s
