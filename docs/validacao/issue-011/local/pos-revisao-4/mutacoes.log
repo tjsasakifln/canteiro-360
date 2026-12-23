@@ -1,0 +1,16 @@
+# Mutação (revisão 011-fix3): parties.rs da aplicação de volta ao 4139c00 (registro por CPF na prévia e na confirmação de quem é isento) e professional_update sem traduzir 23505 em duplicidade. 2026-12-23
+test auth::organizations::tests::access_tests::parties_tests::review::bank_reason_required_equivalent_numbers_replay_and_shown_numbers_are_audited ... ok
+test auth::organizations::tests::access_tests::parties_tests::review::cpf_is_not_searchable_without_full_cpf_and_checks_are_restricted_limited_and_audited ... ok
+test auth::organizations::tests::access_tests::parties_tests::review::cpf_quota_uses_the_act_connection_and_refused_duplicates_are_audited ... ok
+test auth::organizations::tests::access_tests::parties_tests::review::deactivation_or_revocation_committed_during_an_act_prevails ... ok
+test auth::organizations::tests::access_tests::parties_tests::review::export_neutralizes_formulas_and_import_needs_the_server_preview ... ok
+test auth::organizations::tests::access_tests::parties_tests::review::import_preview_never_reveals_cpf_and_confirmation_charges_and_audits_each_cpf ... FAILED
+test auth::organizations::tests::access_tests::parties_tests::review::round3::full_cpf_viewers_pay_no_cpf_quota_and_quota_messages_say_what_remains ... FAILED
+test auth::organizations::tests::access_tests::parties_tests::review::round3::own_cpf_is_kept_and_concurrent_updates_to_the_same_cpf_refuse_the_second ... FAILED
+test auth::organizations::tests::access_tests::parties_tests::review::round3::updating_a_professional_to_another_professionals_cpf_is_a_charged_audited_duplicate ... ok
+test auth::organizations::tests::access_tests::parties_tests::review::sensitive_capabilities_do_not_return_when_membership_is_resumed ... ok
+test auth::organizations::tests::access_tests::parties_tests::review::unreadable_bank_revision_becomes_a_local_notice ... ok
+thread 'auth::organizations::tests::access_tests::parties_tests::review::import_preview_never_reveals_cpf_and_confirmation_charges_and_audits_each_cpf' (21746) panicked at crates/application/src/auth/organizations/parties_review_tests.rs:1010:5:
+thread 'auth::organizations::tests::access_tests::parties_tests::review::round3::full_cpf_viewers_pay_no_cpf_quota_and_quota_messages_say_what_remains' (21763) panicked at crates/application/src/auth/organizations/parties_review3_tests.rs:364:5:
+thread 'auth::organizations::tests::access_tests::parties_tests::review::round3::own_cpf_is_kept_and_concurrent_updates_to_the_same_cpf_refuse_the_second' (21773) panicked at crates/application/src/auth/organizations/parties_review3_tests.rs:285:5:
+test result: FAILED. 8 passed; 3 failed; 0 ignored; 0 measured; 95 filtered out; finished in 38.02s

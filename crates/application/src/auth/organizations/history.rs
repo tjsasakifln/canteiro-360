@@ -250,6 +250,8 @@ fn field_label(key: &str) -> String {
         "recusadas_cpf" => "Linhas recusadas por CPF já cadastrado".into(),
         "resultado" => "Resultado".into(),
         "cadastro" => "Cadastro".into(),
+        "quantidade" => "Quantidade de CPFs".into(),
+        "linhas_ja_cadastradas" => "Linhas com CPF já cadastrado".into(),
         "revisoes_abertas" => "Revisões de conta consultadas".into(),
         "criados" => "Cadastros criados".into(),
         "ja_existentes" => "Já cadastrados".into(),

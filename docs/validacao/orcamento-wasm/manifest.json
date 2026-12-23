@@ -6,7 +6,12 @@
   "wasm_brotli_depois": 607884,
   "limite": 1048576,
   "folga_depois_percentual": 42.0,
-  "ferramentas": {"rustc": "1.99.1", "wasm-bindgen-cli": "0.2.130", "chrome": "156.0.8078.80", "postgresql_local": "16.15"},
+  "ferramentas": {
+    "rustc": "1.99.1",
+    "wasm-bindgen-cli": "0.2.130",
+    "chrome": "156.0.8078.80",
+    "postgresql_local": "16.15"
+  },
   "resultados": {
     "fmt_xtask_check": "aprovados",
     "clippy_ssr_wasm": "sem avisos",
@@ -19,5 +24,13 @@
     "O e2e de cálculos exige o verificador WASM separado (passo próprio da CI), compilado e removido de target/site antes de cargo xtask budget.",
     "wasm-opt medido e não adotado (wasm-opt.log).",
     "Configuração só no navegador quebrou a hidratação (hidratacao-so-navegador.log)."
-  ]
+  ],
+  "revisao_011_fix3": {
+    "data": "23/12/2026",
+    "base": "4139c00",
+    "I-1": "cargo xtask build impõe --cfg erase_components por CARGO_ENCODED_RUSTFLAGS; recusa CARGO_TARGET_*_RUSTFLAGS e CARGO_BUILD_RUSTFLAGS no ambiente; build-fix3.json registra rustflags, rustflags_source e ignored_environment (impressao-artefatos.log).",
+    "M-3": "Percentuais por crate e tamanho da seção de código retirados da decisão 0008 (saída da análise não guardada). hidratacao-so-navegador.log marcado como resumo escrito à mão.",
+    "M-4": "WASM recompilado do zero pelo xtask (cargo clean -p canteiro-web --target wasm32-unknown-unknown --profile wasm-release; wasm_build_ms 39979 em build-fix3.json); budget-fix3.json: WASM 607884 B. parties-import-360.png e parties-list-1280.png recapturadas pelo e2e de cadastros sobre esse artefato (e2e-parties-fix3.log). A captura de importação saiu byte a byte igual à anterior (MD5 9559a93d...), o que confirma que a tela é determinística; a de lista mudou porque traz data e identificadores da execução.",
+    "capturas_anteriores": "As demais capturas da pasta são da execução do commit 60662af e não foram refeitas nesta rodada."
+  }
 }

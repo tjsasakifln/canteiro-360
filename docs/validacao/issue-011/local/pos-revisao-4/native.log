@@ -1,0 +1,309 @@
+test auth::tests::cookie_parser_rejects_shadowing_and_malformed_bearers ... ok
+test auth::tests::origin_configuration_requires_complete_trusted_origin ... ok
+test config::tests::configuration_does_not_read_external_credentials ... ok
+test documents::tests::file_names_never_break_the_header_or_choose_inline ... ok
+test config::tests::environments_are_explicit_and_unknown_values_fail_closed ... ok
+test error::tests::only_a_known_stale_version_marks_the_version_field ... ok
+test parties::tests::search_comes_only_from_one_percent_encoded_header ... ok
+test error::tests::field_error_preserves_the_protocol_without_private_details ... ok
+test error::tests::public_errors_have_stable_status_and_matching_operation_reference ... ok
+test auth::tests::resend_protocol_retries_keep_same_payload_and_id_without_following_redirects ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 12 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test calculation_page_renders_examples_and_labels_without_scripts ... ok
+test server_preserves_money_and_calendar_and_returns_the_policy ... ok
+test server_rejects_float_unknown_policy_scale_overflow_and_invalid_dates ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test preview_validates_every_field_in_the_server_and_never_writes_the_fixture ... ok
+test invalid_queries_and_contexts_are_rejected_without_clamping_or_details ... ok
+test export_is_a_download_of_all_filtered_results_not_only_the_page ... ok
+test worksheet_html_contains_only_its_page_before_hydration ... ok
+test server_pages_and_filters_a_bounded_fictitious_dataset ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
+test liveness_does_not_claim_business_or_database_readiness ... ok
+test initial_document_has_useful_content_before_wasm ... ok
+test html_is_actually_transferred_with_brotli_when_requested ... ok
+test static_asset_serves_the_measured_brotli_without_recompression ... ok
+test unknown_routes_and_private_files_never_receive_a_success_page ... ok
+test prototype_routes_render_only_the_requested_company_and_reject_unknown_contexts ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test auth::crypto::tests::canonical_email_and_invalid_inputs ... ok
+test auth::crypto::tests::passwords_preserve_unicode_and_spaces ... ok
+test auth::crypto::tests::encryption_binds_object_and_rejects_tamper ... ok
+test auth::crypto::tests::rfc6238_vector_and_replay ... ok
+test auth::crypto::tests::tokens_have_full_entropy_and_separate_purposes ... ok
+test auth::organizations::documents::removed_notice_names_what_this_file_lost ... ok
+test auth::organizations::access::expiry_tests::membership_expiry_remains_binding_after_the_database_snapshot ... ok
+test auth::organizations::documents::unit::every_upload_status_explains_what_to_do ... ok
+test auth::organizations::documents::unit::inspection_slots_follow_memory ... ok
+test auth::organizations::documents::unit::link_is_bound_to_version_company_session_mode_and_deadline ... ok
+test auth::organizations::documents::unit::only_the_safe_copy_of_a_pdf_is_ever_delivered ... ok
+test auth::organizations::documents::unit::r5_parent_rechecks_copy_typing ... ok
+test auth::organizations::history::unit::changes_join_before_and_after_with_readable_values ... ok
+test auth::organizations::history::unit::every_known_action_has_a_portuguese_label ... ok
+test auth::organizations::history::unit::spreadsheet_formulas_are_neutralized_and_lines_kept_whole ... ok
+test auth::organizations::parties::tests::cpf_commands_are_recognized_for_restriction_and_quota ... ok
+test auth::organizations::parties::tests::import_hash_changes_with_text_company_person_and_key ... ok
+test auth::organizations::parties::tests::party_changes_never_copy_contact_or_address_content ... ok
+test auth::organizations::tests::names_codes_deadlines_and_spreadsheet_cells_are_bounded ... ok
+test auth::organizations::tests::public_commands_reject_unknown_identity_or_scope_fields ... ok
+test auth::party_keys::tests::configuration_refuses_weak_or_ambiguous_keys ... ok
+test auth::party_keys::tests::current_key_seals_and_previous_keys_still_open ... ok
+test auth::protection::tests::canonical_json_ignores_key_order_and_whitespace ... ok
+test auth::protection::tests::hash_binds_act_company_author_and_every_value ... ok
+test auth::protection::tests::legacy_detail_becomes_structured_fields ... ok
+test files::tests::interrupted_transfer_leaves_nothing_and_limit_is_exact ... ok
+test files::tests::root_open_to_other_users_is_refused ... ok
+test files::tests::structural_scanner_flags_the_test_signature ... ok
+test jobs::tests::backoff_grows_and_is_capped ... ok
+test jobs::tests::every_notice_topic_has_text_and_unknown_topics_are_rejected ... ok
+test organization_resources::tests::cache_separates_tenant_actor_context_query_kind_and_data_version ... ok
+test organization_resources::tests::identical_resource_ids_remain_separate_between_organizations ... ok
+test organization_resources::tests::malformed_identifiers_versions_and_transport_cannot_make_namespaces ... ok
+test organization_resources::tests::queue_rejects_wrong_company_before_reading_payload_and_survives_transport ... ok
+test organization_resources::tests::search_scope_rejects_cross_tenant_and_cross_kind_before_content ... ok
+test organization_resources::tests::stale_context_cannot_reuse_export_namespace_but_object_revision_is_stable ... ok
+test auth::organizations::documents::unit::inspection_deadline_and_busy_queue_postpone_and_copy_is_produced_in_time ... ok
+test auth::crypto::tests::same_password_has_distinct_salts_and_version ... ok
+test auth::crypto::tests::rehash_never_reduces_an_existing_cost ... ok
+test result: ok. 39 passed; 0 failed; 67 ignored; 0 measured; 0 filtered out; finished in 13.32s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test expected_fields_cannot_supply_or_change_the_calculated_answer ... ok
+test original_specification_numeric_and_calendar_examples_still_hold ... ok
+test independent_determinant_and_property_samples_match_the_domain ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test error::tests::public_shape_and_stable_codes_are_explicit ... ok
+test error::tests::every_error_has_a_safe_recovery_without_false_success ... ok
+test forms::decimal::tests::ambiguity_excess_precision_and_malformed_values_fail_without_rounding ... ok
+test forms::decimal::tests::civil_dates_and_units_never_guess_foreign_formats_or_invent_units ... ok
+test calculations::tests::previews_explain_residual_and_reject_unbounded_or_unknown_input ... ok
+test forms::decimal::tests::presentation_preserves_signed_corrections_and_factor_precision ... ok
+test forms::decimal::tests::explicit_brazilian_values_preserve_precision_and_report_the_interpretation ... ok
+test forms::measurement::tests::invalid_fields_do_not_destroy_other_interpretations_or_accept_excess_balance ... ok
+test forms::measurement::tests::period_is_the_difference_of_truncated_accumulated_values ... ok
+test forms::measurement::tests::filters_count_all_results_and_company_prefix_never_falls_back ... ok
+test forms::measurement::tests::a_ten_thousand_row_dataset_returns_only_a_page_and_stable_server_order ... ok
+test forms::measurement::tests::filtered_export_includes_the_complete_result_once_with_safe_cells ... ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.94s
+test documents::tests::codes_round_trip_and_messages_are_complete ... ok
+test documents::tests::cross_reference_must_point_to_recognized_objects ... ok
+test documents::tests::accepts_clean_pdf_png_and_jpeg_by_content ... ok
+test documents::tests::active_pdf_content_is_rejected_in_clear_text_and_inside_compressed_streams ... ok
+test documents::tests::embedded_files_media_3d_and_file_actions_are_refused ... ok
+test documents::tests::ambiguous_stream_structure_is_refused_and_legitimate_variants_pass ... ok
+test documents::tests::images_are_checked_structurally ... ok
+test documents::tests::indirect_length_hiding_the_rest_of_a_stream_is_refused ... ok
+test documents::tests::names_drop_paths_and_refuse_disguises ... ok
+test documents::tests::modern_pdf_with_object_and_cross_reference_streams_is_accepted ... ok
+test documents::tests::object_stream_hidden_inside_raw_stream_data_is_refused ... ok
+test documents::tests::pdf_that_cannot_be_inspected_safely_is_never_released ... ok
+test documents::tests::preparation_serves_the_copy_and_verifies_it ... ok
+test documents::tests::replacement_requires_current_version_and_new_content ... ok
+test documents::tests::short_keys_in_binary_stream_data_do_not_refuse_the_file ... ok
+test documents::tests::sizes_and_hashes_are_exact ... ok
+test documents::tests::stream_dictionary_is_found_by_syntax_not_by_loose_words ... ok
+test documents::tests::structure_words_inside_decoded_streams_are_not_structure ... ok
+test documents::tests::type_comes_from_content_never_from_the_name ... ok
+test documents::tests::verifier_alone_accepts_reconstruction_constructions ... ok
+test parties::tests::address_registration_and_bank_fields_are_normalized ... ok
+test parties::tests::capabilities_never_grant_bank_or_personal_data_implicitly ... ok
+test parties::tests::cpf_keeps_leading_zeros_checks_digits_and_masks ... ok
+test parties::tests::import_reads_rows_reports_problems_and_duplicates_in_the_text ... ok
+test parties::tests::invalid_cnpjs_are_refused_with_reason_and_without_echo ... ok
+test parties::tests::official_alphanumeric_cnpj_and_numeric_cnpjs_are_valid ... ok
+test parties::tests::search_key_ignores_accents_case_and_spacing ... ok
+test parties::tests::single_substitutions_are_detected_except_differences_multiple_of_eleven ... ok
+test parties::tests::tax_id_follows_the_party_kind_and_masks_only_cpf ... ok
+test units::tests::quantities_require_units_and_never_convert_them_implicitly ... ok
+test values::tests::civil_dates_keep_calendar_meaning_and_reject_impossible_or_ambiguous_dates ... ok
+test values::tests::entity_versions_preserve_large_values_and_never_wrap ... ok
+test values::tests::identifiers_have_distinct_types_and_validate_deserialization ... ok
+test values::tests::instants_normalize_offsets_without_losing_microseconds ... ok
+test documents::tests::decompression_bomb_stops_at_the_expansion_limit ... ok
+test documents::tests::hostile_structures_are_checked_in_linear_time_and_within_the_step_budget ... ok
+test documents::tests::real_limit_rejects_a_stream_larger_than_the_expansion_budget ... ok
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.53s
+test a_budget_grant_cannot_edit_a_sibling_and_contract_access_is_not_inherited ... ok
+test budget_review_is_an_explicit_grant_without_editing_or_approval_authority ... ok
+test changing_the_source_limits_invalidates_a_previous_delegation ... ok
+test approvals_cannot_be_reused_for_another_version_or_proposal ... ok
+test consultation_only_grants_never_create_access_for_another_person ... ok
+test delegated_authority_is_bounded_by_act_amount_period_and_scope ... ok
+test delegation_needs_the_live_original_source_and_cannot_be_forwarded ... ok
+test grants_have_inclusive_start_exclusive_end_and_immediate_revocation ... ok
+test invalid_contexts_and_ambiguous_grant_identity_fail_closed ... ok
+test malformed_grants_and_permanent_support_cannot_be_used ... ok
+test mixed_increase_and_reduction_preserve_authority_even_when_net_is_zero ... ok
+test organization_work_contract_and_actor_all_require_exact_matches ... ok
+test original_holder_and_delegates_never_supply_two_independent_powers ... ok
+test negative_impacts_and_numeric_json_never_enter_the_monetary_policy ... ok
+test quorum_finds_independent_pair_even_if_the_first_candidate_collides_with_both ... ok
+test read_only_role_cannot_mutate_even_with_a_forged_explicit_action ... ok
+test quorum_uses_current_authority_instead_of_historic_approval_existence ... ok
+test segregation_blocks_the_proposer_both_directly_and_through_delegation ... ok
+test threshold_is_inclusive_and_invalid_quorum_policies_fail_closed ... ok
+test quorum_rechecks_the_delegator_and_requires_distinct_unconflicted_authorities ... ok
+test wire_names_remain_stable_and_distinguish_technical_and_financial_roles ... ok
+test two_grants_or_repeated_rows_from_one_person_remain_one_signature ... ok
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test fixed_and_civil_cadences_are_explicit_and_do_not_share_month_lengths ... ok
+test execution_excludes_start_day_and_compares_both_ends_with_validity ... ok
+test daylight_saving_gaps_and_folds_never_guess_a_timestamp ... ok
+test canonical_policies_and_validated_timezones_serialize_as_text ... ok
+test historical_subminute_offsets_never_shift_the_instant_when_formatted ... ok
+test local_datetime_parser_rejects_implicit_precision_loss_and_ambiguous_forms ... ok
+test out_of_range_operations_fail_and_final_residual_never_exceeds_year_9999 ... ok
+test open_pauses_are_explicit_projections_and_do_not_rewrite_formal_dates ... ok
+test original_anchor_survives_short_months_and_leap_years ... ok
+test overlap_open_overlap_and_reverse_pause_are_rejected_before_counting ... ok
+test pauses_are_half_open_and_scoped_to_one_front ... ok
+test regional_timezone_changes_dates_only_for_instants_not_civil_terms ... ok
+test schedule_preserves_formal_end_and_marks_only_actual_residuals ... ok
+test schedules_conserve_duration_and_advance_monotonically_for_both_policies ... ok
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test allocation_is_exclusive_while_live_and_recoverable_by_the_holder ... ok
+test fields_missing_in_one_version_are_compared_as_empty ... ok
+test comparison_identifies_who_changed_each_field_without_losing_the_draft ... ok
+test rebase_keeps_foreign_changes_that_the_draft_did_not_touch ... ok
+test old_versions_are_stale_and_repeated_input_is_classified_by_hash ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test allocation_uses_exact_ratios_at_the_largest_money_boundary ... ok
+test allocation_is_independent_of_query_order_even_near_precision_limits ... ok
+test allocation_validation_rejects_negative_or_undefined_bases ... ok
+test adjustment_uses_a_ten_place_factor_and_signed_truncation ... ok
+test canonical_text_and_deserialization_never_guess_a_convention ... ok
+test exact_operations_refuse_hidden_rounding_and_unsupported_precision ... ok
+test centavos_are_preserved_across_cumulative_measurements ... ok
+test field_scales_and_numeric_column_bounds_are_enforced_before_rounding ... ok
+test global_stage_closes_exactly_and_rejects_invalid_progress ... ok
+test largest_remainders_conserve_money_and_percentages_with_stable_ties ... ok
+test measurement_refuses_overrun_unapproved_reduction_and_inconsistent_history ... ok
+test negotiated_price_uses_one_bdi_one_discount_and_explicit_rounding ... ok
+test scratch_integer_capacity_does_not_reject_an_exact_representable_product ... ok
+test truncation_and_nearest_rounding_use_the_documented_signed_rules ... ok
+test cumulative_prices_are_monotone_and_telescope_for_fractional_quantities ... ok
+test generated_allocations_preserve_total_quota_and_determinism ... ok
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test contrast_measurement_rejects_near_threshold_and_composites_alpha ... ok
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test tests::only_known_modes_are_accepted ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test copy::tests::cancellation_and_step_budget_stop_the_work ... ok
+test copy::tests::common_generator_styles_are_accepted_and_rewritten ... ok
+test copy::tests::every_copy_conforms_when_read_strictly ... ok
+test copy::tests::forged_copies_do_not_conform ... ok
+test copy::tests::files_without_cross_reference_table_are_copied_with_a_single_table ... ok
+test copy::tests::image_bytes_that_look_like_structure_are_shielded ... ok
+test copy::tests::names_and_texts_outside_closed_sets_are_dropped ... ok
+test copy::tests::hostile_constructions_are_refused_or_become_clean_copies ... ok
+test copy::tests::page_text_with_structure_words_is_accepted ... ok
+test copy::tests::page_tree_is_flattened_with_inherited_attributes ... ok
+test copy::tests::reconstruction_construction_loses_every_active_object_in_the_copy ... ok
+test copy::tests::rewriting_the_copy_gives_the_same_copy ... ok
+test copy::tests::stream_limit_matches_the_page_limit ... ok
+test copy::tests::the_copy_alone_has_no_active_content_before_any_verification ... ok
+test copy::tests::typed_values_drop_the_font_matrix_payload_and_wrong_types ... ok
+test copy::tests::page_tree_cycles_and_too_many_pages_are_refused ... ok
+test copy::tests::whitelisted_resources_survive_and_unknown_keys_are_dropped ... ok
+test sandbox::tests::answer_and_parse_agree ... ok
+test sandbox::tests::identity_accepts_only_numeric_non_root_pairs ... ok
+test sandbox::tests::only_deadline_counts_against_the_file ... ok
+test sandbox::tests::truncated_or_foreign_answers_are_failures ... ok
+test copy::tests::unsupported_or_damaged_files_are_refused ... ok
+test copy::tests::hostile_files_finish_quickly_with_refusal ... ok
+test copy::tests::amplification_by_references_is_refused_by_the_copy_size_limit ... ok
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.16s
+test child_has_empty_environment_and_system_limits ... ok
+test child_cannot_read_parent_environment_network_or_storage ... ok
+test ordinary_files_are_copied_and_refusals_come_back ... ok
+test program_removed_after_configuration_is_unavailable ... ok
+test grandchild_holding_output_does_not_hold_the_parent ... ok
+test startup_check_reports_effective_isolation ... ok
+test system_call_filter_blocks_environment_network_and_files ... ok
+test missing_program_and_foreign_answers_are_failures ... ok
+test memory_bombs_are_refused_quickly_without_touching_the_parent ... ok
+test slow_files_are_killed_at_the_deadline_and_cancellation_kills_too ... ok
+test result: ok. 10 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 27.42s
+test migration::tests::administrative_identifiers_are_quoted ... ok
+test settings::tests::limits_and_environments_reject_ambiguous_settings ... ok
+test settings::tests::database_configuration_never_prints_its_input ... ok
+test result: ok. 3 passed; 0 failed; 52 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test access::format::tests::brazilian_local_time_is_sent_with_explicit_offset ... ok
+test access::format::tests::suggested_delegation_starts_now_without_rounding_before_source ... ok
+test access::format::tests::money_never_guesses_ambiguous_input_or_rounds ... ok
+test access::model::tests::focus_refresh_supersedes_pending_mutation_before_fetching_identity ... ok
+test access::model::tests::dirty_policy_change_requires_a_decision_and_keeps_other_drafts ... ok
+test access::model::tests::network_failure_hides_private_data_but_resumes_same_identity_draft ... ok
+test access::model::tests::another_identity_company_or_lost_admin_cannot_restore_draft ... ok
+test access::model::tests::refreshing_does_not_upgrade_saved_policy_version ... ok
+test auth::model::tests::password_length_is_characters_without_composition_challenges ... ok
+test auth::views::tests::session_labels_do_not_invent_a_local_timezone ... ok
+test access::model::tests::switching_delegation_keeps_the_draft_until_discard_is_confirmed ... ok
+test history::model::tests::conflict_keeps_the_draft_and_can_rebase_or_discard_it ... ok
+test history::model::tests::another_account_or_company_clears_the_draft ... ok
+test access::model::tests::route_unmount_preserves_only_a_bound_draft_until_authenticated_return ... ok
+test history::network::tests::chain_verification_is_requested_only_explicitly ... ok
+test history::tests::instants_are_shown_in_brasilia_time ... ok
+test organizations::model::tests::civil_expiry_uses_brasilia_and_does_not_hide_invalid_input ... ok
+test access::model::tests::switching_revision_keeps_values_and_version_until_discard_is_confirmed ... ok
+test organizations::model::tests::forbidden_identity_hides_private_context_and_preserves_only_bound_work ... ok
+test organizations::model::tests::hiding_only_transient_codes_does_not_create_a_draft ... ok
+test organizations::model::tests::expired_session_hides_work_until_same_identity_and_company_are_confirmed ... ok
+test organizations::model::tests::loss_of_administration_removes_cached_people_and_codes_without_company_change ... ok
+test organizations::model::tests::mandatory_refresh_supersedes_an_in_flight_response ... ok
+test organizations::model::tests::revoked_membership_clears_context_and_private_codes ... ok
+test organizations::network::tests::member_search_parameters_cannot_change_scope_or_path ... ok
+test prototype::model::tests::fixtures_have_exact_distinct_totals_and_net_values ... ok
+test prototype::model::tests::invalid_input_is_rejected_without_changing_the_draft ... ok
+test prototype::model::tests::routes_and_queries_do_not_silently_choose_another_context ... ok
+test prototype::model::tests::unrelated_context_never_exposes_draft_or_approval ... ok
+test organizations::model::tests::repeated_hiding_before_reselection_keeps_original_company_draft ... ok
+test organizations::model::tests::work_never_returns_to_another_identity_or_company ... ok
+test prototype::worksheet::state::tests::multiple_drafts_survive_reopening_and_are_never_carried_to_another_company ... ok
+test prototype::worksheet::state::tests::changing_one_field_invalidates_check_and_keeps_the_saved_version ... ok
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test assets::tests::exact_limit_passes_but_one_byte_over_fails_for_each_kind ... ok
+test assets::tests::local_stylesheet_import_is_validated_and_counted ... ok
+test assets::tests::inline_bootstrap_is_counted ... ok
+test assets::tests::extra_files_are_aggregated_instead_of_looking_only_at_main_wasm ... ok
+test assets::tests::stale_or_missing_brotli_is_rejected ... ok
+test plan::tests::changed_acceptance_cannot_silently_diverge_from_source ... ok
+test plan::tests::approved_documents_cross_reference_each_other ... ok
+test plan::tests::same_count_with_cyclic_dependency_is_rejected ... ok
+test plan::tests::unknown_primary_source_is_rejected ... ok
+test plan::tests::same_count_with_orphan_or_reassigned_rule_is_rejected ... ok
+test policy::tests::dotenv_file_is_rejected_even_when_empty ... ok
+test assets::tests::remote_stylesheets_and_imports_cannot_escape_the_budget ... ok
+test policy::tests::example_password_is_not_an_exception ... ok
+test policy::tests::hardcoded_rust_secret_and_connection_password_are_rejected ... ok
+test policy::tests::external_environment_reference_and_parser_are_allowed ... ok
+test policy::tests::every_javascript_module_extension_is_rejected ... ok
+test policy::tests::inline_script_cannot_hide_in_html_or_rust ... ok
+test tests::imposed_flags_match_the_repository_configuration ... ok
+test tests::target_rustflags_in_the_environment_stop_the_build ... ok
+test policy::tests::prefixed_database_url_and_comment_like_password_are_rejected ... ok
+test policy::tests::secrets_in_nested_maps_and_inline_toml_are_rejected ... ok
+test assets::tests::additional_large_javascript_file_breaks_real_compressed_budget ... ok
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.79s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

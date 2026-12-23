@@ -503,6 +503,20 @@ async fn designation_needs_work_or_contract_and_never_creates_access() {
             .unwrap(),
         "o próprio registro não é duplicidade"
     );
+    // Revisão 011-fix3 (M-2): o próprio CPF também não é duplicidade, com ou sem o
+    // próprio registro junto; o mesmo CPF visto de outro profissional é.
+    assert!(
+        !tx.professional_identity_taken(a.tenant, Some("52998224725"), None, Some(unregistered))
+            .await
+            .unwrap(),
+        "o próprio CPF não é duplicidade"
+    );
+    assert!(
+        tx.professional_identity_taken(a.tenant, Some("52998224725"), None, Some(professional))
+            .await
+            .unwrap(),
+        "o CPF de outro profissional é duplicidade"
+    );
     tx.savepoint().await.unwrap();
     let taken = crate::parties::ProfessionalFields {
         cpf: Some("52998224725".into()),

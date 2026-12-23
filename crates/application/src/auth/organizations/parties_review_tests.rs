@@ -1006,7 +1006,8 @@ async fn import_preview_never_reveals_cpf_and_confirmation_charges_and_audits_ea
     let seen = f.preview(&auditor, again).await.unwrap().import.unwrap();
     assert_eq!(seen.existing_count, 2);
     assert_eq!(f.cpf_quota_used(tenant, &auditor).await, 0);
-    assert_eq!(f.audit_count("party_cpf_checked").await, audits + 4);
+    // Revisão 011-fix3 (M-1): a prévia de quem é isento fica num só registro.
+    assert_eq!(f.audit_count("party_cpf_checked").await, audits + 3);
     let all = f.preview(&auditor, &batch).await.unwrap().import.unwrap();
     assert_eq!(all.lines[12].status, "existing");
     assert_eq!(f.cpf_quota_used(tenant, &auditor).await, 0);

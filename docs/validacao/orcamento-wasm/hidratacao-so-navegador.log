@@ -1,3 +1,6 @@
+# RESUMO escrito à mão, não é saída bruta de ferramenta (revisão 011-fix3, M-3).
+# Experimento feito durante a preparação do commit 60662af, sobre a base e0dff78, em 23/12/2026; a hora exata e a saída bruta do console não foram guardadas.
+# A explicação entre parênteses na segunda linha é tradução do revisor do experimento, não faz parte da mensagem original.
 # Experimento intermediário: erase_components só no navegador (servidor sem a configuração). E2E de permissões, Chrome 156, console do navegador:
 panicked at tachys-0.2.19/src/hydration.rs:195:9: internal error: entered unreachable code (failed_to_cast_marker_node: marcador de hidratação esperado, outro nó encontrado)
 Uncaught RuntimeError: unreachable

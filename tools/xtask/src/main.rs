@@ -228,26 +228,71 @@ fn setup(root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Configuração de compilação do servidor e do navegador: a mesma de `.cargo/config.toml`,
-/// repetida aqui para valer mesmo com `RUSTFLAGS` no ambiente. `erase_components` faz o
-/// Leptos apagar o tipo de cada componente e de cada trecho reativo, o que evita uma
-/// cópia do código de visualização por combinação de tipos (decisão 0008). Servidor e
-/// navegador precisam do mesmo valor, ou a hidratação não reconhece o HTML do servidor.
+/// Configuração de compilação do servidor e do navegador: a mesma de `.cargo/config.toml`.
+/// `erase_components` faz o Leptos apagar o tipo de cada componente e de cada trecho
+/// reativo, o que evita uma cópia do código de visualização por combinação de tipos
+/// (decisão 0008). Servidor e navegador precisam do mesmo valor, ou a hidratação não
+/// reconhece o HTML do servidor.
 const RUSTFLAGS: &str = "--cfg erase_components";
+
+/// Fonte das flags imposta pelo `xtask`. O Cargo usa uma única fonte, a primeira presente
+/// nesta ordem: `CARGO_ENCODED_RUSTFLAGS`, `RUSTFLAGS`, `target.<alvo>.rustflags` (inclusive
+/// `CARGO_TARGET_<ALVO>_RUSTFLAGS` e `[target.'cfg(..)']`) e `build.rustflags`. Com a
+/// primeira, as duas compilações recebem exatamente estas flags, quaisquer que sejam a
+/// configuração global e o ambiente, e os artefatos têm a mesma impressão dos de
+/// `cargo build` com `.cargo/config.toml`, sem recompilar tudo ao alternar.
+const RUSTFLAGS_SOURCE: &str = "CARGO_ENCODED_RUSTFLAGS";
+
+/// Variáveis de flags do ambiente que a compilação do `xtask` não usa.
+fn foreign_rustflags() -> Vec<String> {
+    let mut names = env::vars_os()
+        .filter_map(|(name, value)| {
+            let name = name.into_string().ok()?;
+            let flags = name == "RUSTFLAGS"
+                || name == "CARGO_ENCODED_RUSTFLAGS"
+                || name == "CARGO_BUILD_RUSTFLAGS"
+                || (name.starts_with("CARGO_TARGET_") && name.ends_with("_RUSTFLAGS"));
+            (flags && !value.is_empty()).then_some(name)
+        })
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+/// Recusa flags de alvo no ambiente: elas seriam descartadas sem aviso, e quem as definiu
+/// espera que valham. `RUSTFLAGS` geral continua aceito e é substituído, como antes.
+fn refuse_target_rustflags(names: &[String]) -> Result<()> {
+    let target = names
+        .iter()
+        .filter(|name| name.starts_with("CARGO_TARGET_") || *name == "CARGO_BUILD_RUSTFLAGS")
+        .cloned()
+        .collect::<Vec<_>>();
+    if target.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "O ambiente define {}. O cargo xtask build compila o servidor e o navegador com as mesmas flags ({RUSTFLAGS}) por {RUSTFLAGS_SOURCE} e não aplicaria essas variáveis. Retire-as do ambiente e repita; para compilar com outras flags, use cargo build diretamente, sabendo que servidor e navegador precisam da mesma configuração.",
+        target.join(", ")
+    )
+    .into())
+}
 
 /// `cargo build` com a configuração de compilação fixada.
 fn cargo_build(root: &Path, arguments: &[&str]) -> Result<()> {
     println!(
-        "Executando cargo {} com CARGO_BUILD_RUSTFLAGS={RUSTFLAGS}",
+        "Executando cargo {} com {RUSTFLAGS_SOURCE}={RUSTFLAGS}",
         arguments.join(" ")
     );
-    // RUSTFLAGS do ambiente teria precedência e retiraria a configuração fixada.
+    let encoded = RUSTFLAGS
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("\x1f");
     let status = Command::new("cargo")
         .args(arguments)
         .env_remove("LEPTOS_OUTPUT_NAME")
         .env_remove("RUSTFLAGS")
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .env("CARGO_BUILD_RUSTFLAGS", RUSTFLAGS)
+        .env_remove("CARGO_BUILD_RUSTFLAGS")
+        .env(RUSTFLAGS_SOURCE, encoded)
         .current_dir(root)
         .status()?;
     if !status.success() {
@@ -263,6 +308,8 @@ struct BuildReport {
     cargo: String,
     wasm_bindgen: String,
     rustflags: &'static str,
+    rustflags_source: &'static str,
+    ignored_environment: Vec<String>,
     host: String,
     server_build_ms: u128,
     wasm_build_ms: u128,
@@ -289,6 +336,14 @@ fn build(root: &Path) -> Result<()> {
         .collect::<Vec<_>>();
     if matches.len() != 1 || matches[0]["version"].as_str() != Some(cli_version.as_str()) {
         return Err("wasm-bindgen-cli precisa coincidir com wasm-bindgen no Cargo.lock".into());
+    }
+    let ignored_environment = foreign_rustflags();
+    refuse_target_rustflags(&ignored_environment)?;
+    if !ignored_environment.is_empty() {
+        println!(
+            "Ignorando {} do ambiente: valem as flags fixadas ({RUSTFLAGS}).",
+            ignored_environment.join(", ")
+        );
     }
     let total = Instant::now();
     let incremental = root.join("target/release/canteiro-api").exists();
@@ -383,6 +438,8 @@ fn build(root: &Path) -> Result<()> {
         cargo: capture(root, "cargo", &["--version"])?.trim().to_owned(),
         wasm_bindgen: cli.trim().to_owned(),
         rustflags: RUSTFLAGS,
+        rustflags_source: RUSTFLAGS_SOURCE,
+        ignored_environment,
         host: format!("{}-{}", env::consts::ARCH, env::consts::OS),
         server_build_ms,
         wasm_build_ms,
@@ -398,4 +455,47 @@ fn build(root: &Path) -> Result<()> {
     )?;
     println!("Compilação e orçamento aprovados. Evidências: target/evidence/build.json");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Revisão 011-fix3 (I-1): flags de alvo no ambiente seriam descartadas sem aviso
+    /// pela fonte imposta; a compilação para com a explicação. `RUSTFLAGS` geral é
+    /// substituído, como antes.
+    #[test]
+    fn target_rustflags_in_the_environment_stop_the_build() {
+        let error = refuse_target_rustflags(&[
+            "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS".to_owned(),
+            "RUSTFLAGS".to_owned(),
+        ])
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS")
+                && !error.contains("RUSTFLAGS,")
+                && error.contains("Retire-as"),
+            "{error}"
+        );
+        assert!(refuse_target_rustflags(&["CARGO_BUILD_RUSTFLAGS".to_owned()]).is_err());
+        assert!(refuse_target_rustflags(&["RUSTFLAGS".to_owned()]).is_ok());
+        assert!(refuse_target_rustflags(&[]).is_ok());
+    }
+
+    /// A fonte imposta tem a maior precedência do Cargo e leva as mesmas flags de
+    /// `.cargo/config.toml`, o que mantém a impressão dos artefatos.
+    #[test]
+    fn imposed_flags_match_the_repository_configuration() {
+        let config: toml::Value =
+            toml::from_str(include_str!("../../../.cargo/config.toml")).unwrap();
+        let configured = config["build"]["rustflags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(configured, RUSTFLAGS.split_whitespace().collect::<Vec<_>>());
+        assert_eq!(RUSTFLAGS_SOURCE, "CARGO_ENCODED_RUSTFLAGS");
+    }
 }

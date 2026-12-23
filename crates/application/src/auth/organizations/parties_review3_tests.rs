@@ -114,7 +114,7 @@ async fn updating_a_professional_to_another_professionals_cpf_is_a_charged_audit
         )
     );
     assert_eq!(f.professionals_count().await, 2);
-    // O próprio CPF e o próprio registro continuam aceitos na alteração.
+    // Um CPF ainda não usado, com o próprio registro de A, é aceito na alteração.
     let done = f
         .party_command(
             &clerk,
@@ -138,6 +138,179 @@ async fn updating_a_professional_to_another_professionals_cpf_is_a_charged_audit
     .await
     .unwrap();
     assert_eq!(updated, "***.345.678-**");
+    f.close().await;
+}
+
+/// Espera até `count` conexões de execução desta base estarem paradas em trava.
+async fn wait_for_lock_waiters(f: &Fixture, count: i64) {
+    for _ in 0..500 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE usename=$1 AND datname=current_database() AND wait_event_type='Lock'",
+        )
+        .bind(&f.runtime)
+        .fetch_one(&f.admin)
+        .await
+        .unwrap();
+        if waiting >= count {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("as alterações não chegaram à espera prevista");
+}
+
+/// Revisão 011-fix3 (M-2): (a) manter o próprio CPF na alteração não é duplicidade nem
+/// gera registro de conferência; (b) duas alterações simultâneas para o mesmo CPF novo:
+/// as duas passam pela conferência prévia, a segunda para no índice único enquanto a
+/// primeira não termina e recebe a violação de unicidade, que volta como duplicidade,
+/// cobrada e registrada como "Alteração recusada", sem gravar a segunda alteração.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn own_cpf_is_kept_and_concurrent_updates_to_the_same_cpf_refuse_the_second() {
+    let f = Fixture::new(6).await;
+    let owner = f.person("corrida-owner", true).await;
+    let first = f.person("corrida-first", true).await;
+    let second = f.person("corrida-second", true).await;
+    let (company, _) = f.create(&owner, "Construtora Fictícia Corrida").await;
+    let tenant = f.tenant_of(&company).await;
+    f.select(&owner, &company).await;
+    for person in [&first, &second] {
+        f.add(&owner, person, OrganizationRole::Member).await;
+        f.select(person, &company).await;
+        f.capability(&owner, person, Capability::PartiesView, true)
+            .await;
+        f.capability(&owner, person, Capability::PartiesManage, true)
+            .await;
+    }
+    for (name, document) in [
+        ("Mestre Fictício A", "529.982.247-25"),
+        ("Mestre Fictício B", "012.345.678-90"),
+    ] {
+        f.party_command(
+            &owner,
+            PartyCommand::CreateProfessional {
+                context: f.pctx(&owner).await,
+                professional: ProfessionalInput {
+                    name: name.into(),
+                    cpf: document.into(),
+                    ..ProfessionalInput::default()
+                },
+            },
+        )
+        .await
+        .unwrap();
+    }
+    let find = |state: &canteiro_contracts::parties::PartiesState, name: &str| {
+        state
+            .professionals
+            .iter()
+            .find(|p| p.name == name)
+            .unwrap()
+            .clone()
+    };
+    let state = f.parties(&owner, &list()).await.state;
+    let a = find(&state, "Mestre Fictício A");
+    let b = find(&state, "Mestre Fictício B");
+
+    // (a) B mantém o próprio CPF: aceito, sem registro de conferência.
+    let audits = f.audit_count("party_cpf_checked").await;
+    let kept = f
+        .party_command(
+            &first,
+            PartyCommand::UpdateProfessional {
+                context: f.pctx(&first).await,
+                professional_id: b.id.clone(),
+                expected_version: b.version,
+                professional: ProfessionalInput {
+                    name: "Mestre Fictício B Revisto".into(),
+                    cpf: "01234567890".into(),
+                    ..ProfessionalInput::default()
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(kept.message, "Profissional atualizado.");
+    assert_eq!(f.audit_count("party_cpf_checked").await, audits);
+    let b = find(&kept.state, "Mestre Fictício B Revisto");
+
+    // (b) A e B passam ao mesmo CPF novo ao mesmo tempo. A trava da cadeia de auditoria
+    // da empresa segura a primeira alteração depois do UPDATE e antes do registro; a
+    // segunda chega ao índice único e espera a primeira.
+    let new_cpf = "111.444.777-35";
+    let used = f.cpf_quota_used(tenant, &second).await;
+    let audits = f.audit_count("party_cpf_checked").await;
+    let mut hold = f.admin.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM canteiro.audit_heads WHERE tenant_id=$1 FOR UPDATE")
+        .bind(tenant)
+        .fetch_one(&mut *hold)
+        .await
+        .unwrap();
+    let update = |context: PartiesContext, id: &str, version: i64, name: &str| {
+        PartyCommand::UpdateProfessional {
+            context,
+            professional_id: id.to_owned(),
+            expected_version: version,
+            professional: ProfessionalInput {
+                name: name.into(),
+                cpf: new_cpf.into(),
+                ..ProfessionalInput::default()
+            },
+        }
+    };
+    let first_command = update(
+        f.pctx(&first).await,
+        &b.id,
+        b.version,
+        "Mestre Fictício B Revisto",
+    );
+    let second_command = update(f.pctx(&second).await, &a.id, a.version, "Mestre Fictício A");
+    let query = list();
+    let (winner, loser, ()) = tokio::join!(
+        f.service
+            .parties_execute(&first.token, first_command, Some(Uuid::new_v4()), &query),
+        async {
+            wait_for_lock_waiters(&f, 1).await;
+            f.service
+                .parties_execute(&second.token, second_command, Some(Uuid::new_v4()), &query)
+                .await
+        },
+        async {
+            wait_for_lock_waiters(&f, 2).await;
+            hold.rollback().await.unwrap();
+        }
+    );
+    assert_eq!(winner.unwrap().message, "Profissional atualizado.");
+    let error = loser.unwrap_err();
+    assert_eq!(error.code(), "professional_exists", "{}", error.message());
+    assert_eq!(f.cpf_quota_used(tenant, &second).await, used + 1);
+    assert_eq!(f.audit_count("party_cpf_checked").await, audits + 1);
+    assert_eq!(
+        f.cpf_audit().await.pop().unwrap(),
+        (
+            "***.444.777-**".to_owned(),
+            "Alteração recusada".to_owned(),
+            "CPF ou registro já cadastrado".to_owned()
+        )
+    );
+    let stored: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT name, cpf FROM canteiro.professionals ORDER BY name")
+            .fetch_all(&f.admin)
+            .await
+            .unwrap();
+    assert_eq!(
+        stored,
+        [
+            (
+                "Mestre Fictício A".to_owned(),
+                Some("52998224725".to_owned())
+            ),
+            (
+                "Mestre Fictício B Revisto".to_owned(),
+                Some("11144477735".to_owned())
+            ),
+        ]
+    );
     f.close().await;
 }
 
@@ -186,8 +359,49 @@ async fn full_cpf_viewers_pay_no_cpf_quota_and_quota_messages_say_what_remains()
         done.message
     );
     assert_eq!(f.cpf_quota_used(tenant, &auditor).await, 0);
-    // Cada CPF conferido na prévia e na confirmação continua registrado.
-    assert_eq!(f.audit_count("party_cpf_checked").await, audits + 40);
+    // Revisão 011-fix3 (M-1): quem é isento da cota tem um registro por operação, com a
+    // contagem, e não um por CPF: a prévia e a confirmação de 20 CPFs geram dois.
+    assert_eq!(f.audit_count("party_cpf_checked").await, audits + 2);
+    let batch_audit: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT after->>'origem', after->>'quantidade', after->>'resultado', after->>'cpf' FROM canteiro.audit_events WHERE action='party_cpf_checked' ORDER BY sequence DESC LIMIT 2",
+    )
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        batch_audit,
+        [
+            (
+                "Importação".to_owned(),
+                "20".to_owned(),
+                "0 já cadastrados, 20 sem cadastro".to_owned(),
+                None
+            ),
+            (
+                "Prévia de importação".to_owned(),
+                "20".to_owned(),
+                "0 já cadastrados, 20 sem cadastro".to_owned(),
+                None
+            ),
+        ]
+    );
+    // A prévia de 500 linhas de pessoa física fica num só registro, com as linhas já
+    // cadastradas pelo número.
+    let audits = f.audit_count("party_cpf_checked").await;
+    let large = f.preview(&auditor, &people(0, 500)).await.unwrap();
+    assert_eq!(large.import.unwrap().existing_count, 20);
+    assert_eq!(f.audit_count("party_cpf_checked").await, audits + 1);
+    let (result, lines): (String, String) = sqlx::query_as(
+        "SELECT after->>'resultado', after->>'linhas_ja_cadastradas' FROM canteiro.audit_events WHERE action='party_cpf_checked' ORDER BY sequence DESC LIMIT 1",
+    )
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(result, "20 já cadastrados, 480 sem cadastro");
+    assert!(
+        lines.starts_with("1, 2, 3,") && lines.ends_with(", 20"),
+        "{lines}"
+    );
     // Lote maior que 30 também passa para quem vê o CPF completo.
     f.confirm(&auditor, &people(100, 31)).await.unwrap();
     assert_eq!(f.cpf_quota_used(tenant, &auditor).await, 0);

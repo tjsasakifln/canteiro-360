@@ -1,0 +1,40 @@
+# Conferência da impressão dos artefatos (revisão 011-fix3, I-1). Executado depois de cargo xtask build, sem RUSTFLAGS no ambiente.
+# 2026-12-23T09:20:44Z base 4139c00 + alterações da etapa A
+$ cargo build --locked -p canteiro-api -p canteiro-jobs -p canteiro-persistence -p canteiro-pdf --release
+   Compiling ring v0.17.14
+   Compiling rustls v0.23.46
+   Compiling rustls-webpki v0.103.16
+   Compiling sqlx-core v0.9.0
+   Compiling sqlx-postgres v0.9.0
+   Compiling sqlx-macros-core v0.9.0
+   Compiling sqlx-macros v0.9.0
+   Compiling sqlx v0.9.0
+   Compiling canteiro-persistence v0.1.0 (/home/user/canteiro-360/crates/persistence)
+   Compiling tokio-rustls v0.26.6
+   Compiling canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+   Compiling hyper-rustls v0.27.10
+   Compiling rustls-platform-verifier v0.7.1
+   Compiling reqwest v0.13.5
+   Compiling canteiro-api v0.1.0 (/home/user/canteiro-360/crates/api)
+   Compiling canteiro-jobs v0.1.0 (/home/user/canteiro-360/crates/jobs)
+    Finished `release` profile [optimized] target(s) in 1m 49s
+$ cargo build --locked -p canteiro-web --no-default-features --features hydrate --target wasm32-unknown-unknown --profile wasm-release
+    Finished `wasm-release` profile [optimized] target(s) in 0.12s
+$ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="--cfg teste" cargo xtask build
+Plano aprovado: 72 issues, 192 regras, dependências, fontes e documentos coerentes.
+Política aprovada: 913 arquivos, sem lógica JS/TS própria ou credenciais embutidas detectadas.
+Verificação interrompida: O ambiente define CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS. O cargo xtask build compila o servidor e o navegador com as mesmas flags (--cfg erase_components) por CARGO_ENCODED_RUSTFLAGS e não aplicaria essas variáveis. Retire-as do ambiente e repita; para compilar com outras flags, use cargo build diretamente, sabendo que servidor e navegador precisam da mesma configuração.
+status=0
+# Leitura (anotação, não saída de ferramenta): a compilação do navegador ficou "Finished" sem recompilar nada; a do servidor recompilou 16 pacotes, a partir de ring,
+# cujo script de compilação (crate cc) observa a variável CARGO_ENCODED_RUSTFLAGS no ambiente do Cargo: ela existe na compilação do xtask e não na manual.
+# Os demais pacotes (381 na compilação do xtask) ficaram com a mesma impressão. A recusa com flags de alvo no ambiente termina antes de compilar.
+
+# Comparação das fontes de flags: quantas vezes "--cfg erase_components" aparece na chamada do rustc (cargo build -v, pacote canteiro-domain, diretório de saída temporário)
+$ CARGO_BUILD_RUSTFLAGS="--cfg erase_components" cargo build -p canteiro-domain -v   (forma usada pelo xtask até 60662af)
+2
+$ cargo build -p canteiro-domain -v   (só .cargo/config.toml)
+1
+$ CARGO_ENCODED_RUSTFLAGS=$'--cfg\x1ferase_components' cargo build -p canteiro-domain -v   (forma atual do xtask)
+1
+# A forma anterior somava a variável à lista de .cargo/config.toml e passava a flag duas vezes, o que muda a impressão de todos os artefatos:
+# alternar entre cargo build manual e cargo xtask build recompilava tudo (a primeira compilação desta rodada pelo xtask recompilou 381 pacotes).

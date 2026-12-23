@@ -938,6 +938,48 @@ async fn record_cpf_check(
     Ok(())
 }
 
+/// Registro único das conferências de CPF de uma prévia ou confirmação de importação de
+/// quem tem Ver CPF completo (isento da cota): quantos CPFs, quantos já cadastrados e as
+/// linhas recusadas, sem CPF. Quem consultou e quando ficam no próprio evento; o volume
+/// fica limitado a um evento por operação (revisão 011-fix3, M-1).
+async fn record_cpf_batch(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    actor: Uuid,
+    origin: &str,
+    checked: &[(rules::ImportRow, Option<bool>)],
+) -> Result<(), AuthError> {
+    let people = checked
+        .iter()
+        .filter(|(row, state)| row.kind == PartyKind::Person && state.is_some())
+        .collect::<Vec<_>>();
+    if people.is_empty() {
+        return Ok(());
+    }
+    let existing = people
+        .iter()
+        .filter(|(_, state)| *state == Some(true))
+        .map(|(row, _)| row.line.to_string())
+        .collect::<Vec<_>>();
+    let mut draft = AuditDraft::new("party_cpf_checked", "party", None)
+        .after("cadastro", "Cliente ou fornecedor")
+        .after("origem", origin)
+        .after("quantidade", people.len().to_string())
+        .after(
+            "resultado",
+            format!(
+                "{} já cadastrados, {} sem cadastro",
+                existing.len(),
+                people.len() - existing.len()
+            ),
+        );
+    if !existing.is_empty() {
+        draft = draft.after("linhas_ja_cadastradas", existing.join(", "));
+    }
+    protection::record(tx, tenant, actor, draft).await?;
+    Ok(())
+}
+
 /// Conferência de CPF recusada por duplicidade, para registro.
 struct CpfRefusal<'a> {
     tenant: Uuid,
@@ -1361,20 +1403,8 @@ impl AuthService {
                 // não paga cota por CPF, e cada CPF conferido fica na auditoria.
                 let reveal = access.caps.personal_data;
                 let checked = import_check(&mut tx, tenant, rows, reveal).await?;
-                for (row, state) in &checked {
-                    if let (PartyKind::Person, Some(found)) = (row.kind, state) {
-                        record_cpf_check(
-                            &mut tx,
-                            tenant,
-                            actor.id,
-                            &row.tax_id.display(false),
-                            found_label(*found),
-                            "Cliente ou fornecedor",
-                            "Prévia de importação",
-                        )
-                        .await?;
-                    }
-                }
+                record_cpf_batch(&mut tx, tenant, actor.id, "Prévia de importação", &checked)
+                    .await?;
                 let preview =
                     import_preview(problems, &checked, import_hash(key, tenant, actor.id, text));
                 let message = format!(
@@ -2267,9 +2297,17 @@ impl AuthService {
                 let mut created = 0usize;
                 let mut skipped = 0usize;
                 let mut refused: Vec<String> = vec![];
+                // Quem paga a cota tem um registro por CPF (até 30 por hora); quem é isento,
+                // um registro da operação inteira.
+                if exempt {
+                    record_cpf_batch(&mut tx, tenant, actor.id, "Importação", &checked).await?;
+                }
                 for (row, state) in &checked {
                     let found = *state == Some(true);
-                    if row.kind == PartyKind::Person {
+                    if row.kind == PartyKind::Person && found {
+                        refused.push(row.line.to_string());
+                    }
+                    if row.kind == PartyKind::Person && !exempt {
                         record_cpf_check(
                             &mut tx,
                             tenant,
@@ -2280,9 +2318,6 @@ impl AuthService {
                             &format!("Importação, linha {}", row.line),
                         )
                         .await?;
-                        if found {
-                            refused.push(row.line.to_string());
-                        }
                     }
                     if found {
                         continue;

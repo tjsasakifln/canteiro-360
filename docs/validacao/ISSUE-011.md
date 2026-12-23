@@ -207,3 +207,30 @@ PostgreSQL local 16.15 (CI usa 17.7).
 - Sem Ver CPF completo, importar mais de 30 pessoas físicas por hora exige dividir o texto.
 - `party-key-usage` trava as tabelas de contas enquanto conta; rodar fora do horário de uso.
 - A decisão 0006 continua aguardando confirmação do responsável pelo produto, agora com a isenção da cota para quem tem Ver CPF completo.
+
+## Rodada 4: revisão da terceira correção (`011-fix3`)
+
+Objeto: base `4139c00` com as correções desta rodada (commit "fix: corrigir achados da revisão da terceira correção da issue 11 e do orçamento WASM"). Revisão com 0 bloqueantes, 1 importante e 4 menores; I-1, M-3 e M-4 tratam do orçamento WASM ([decisão 0008](../decisoes/0008-orcamento-wasm.md), evidências em [orcamento-wasm](orcamento-wasm/manifest.json)).
+
+| Achado | Correção | Verificação |
+| --- | --- | --- |
+| I-1 `xtask build` não garantia as mesmas flags no servidor e no navegador | Flags impostas por `CARGO_ENCODED_RUSTFLAGS` (maior precedência do Cargo) nas duas compilações; `CARGO_TARGET_*_RUSTFLAGS` ou `CARGO_BUILD_RUSTFLAGS` no ambiente param a compilação com explicação; `build.json` registra `rustflags`, `rustflags_source` e `ignored_environment`. A forma anterior passava a flag duas vezes (conferido com `cargo build -v`) | Testes do `xtask` `target_rustflags_in_the_environment_stop_the_build` e `imposed_flags_match_the_repository_configuration`; `orcamento-wasm/impressao-artefatos.log` (recusa real e navegador sem recompilar depois do `xtask`) |
+| M-1 sem teto de registros "CPF conferido" para quem tem Ver CPF completo | Prévia e confirmação de importação de quem é isento geram um único registro por operação, com quantidade, já cadastrados e números das linhas, sem CPF. Quem paga a cota mantém um registro por CPF | `full_cpf_viewers_pay_no_cpf_quota_and_quota_messages_say_what_remains` (prévia de 500 linhas gera 1 registro) e `import_preview_never_reveals_cpf_and_confirmation_charges_and_audits_each_cpf`; os dois falham no código anterior (`mutacoes.log`) |
+| M-2 caminho do erro de unicidade e exclusão do próprio CPF sem teste | Teste da aplicação: B mantém o próprio CPF (aceito, sem registro de conferência); duas alterações simultâneas para o mesmo CPF, com a primeira segurada pela trava da cadeia de auditoria depois do `UPDATE`, a segunda recebe a violação de unicidade, recusa com `professional_exists`, cota +1 e "Alteração recusada". Persistência: próprio CPF com exclusão do alvo. Comentário do teste antigo corrigido | `own_cpf_is_kept_and_concurrent_updates_to_the_same_cpf_refuse_the_second` falha quando `professional_update` não traduz o 23505 (`mutacoes.log`) |
+| M-3 afirmações sem evidência | Percentuais por crate e tamanho da seção de código retirados da 0008; registro de hidratação marcado como resumo | Leitura da 0008 e do registro |
+| M-4 captura reaproveitada e WASM não recompilado | WASM recompilado do zero pelo `xtask` (`build-fix3.json`, 39,98 s), orçamento 607.884 B (`budget-fix3.json`), capturas de cadastros refeitas sobre esse artefato | `orcamento-wasm/e2e-parties-fix3.log` |
+
+### Resultados locais da rodada 4
+
+| Verificação | Resultado |
+| --- | --- |
+| `cargo fmt --all --check`, `cargo xtask check` | Aprovados |
+| Clippy SSR e WASM | Sem avisos |
+| Testes nativos | 266 aprovados, 0 falhas (`pos-revisao-4/native.log`) |
+| Persistência com banco | 52 aprovados, 0 falhas |
+| Aplicação com banco | 67 aprovados, 0 falhas (343,41 s) |
+| HTTP com banco | 12 aprovados, 0 falhas (149,50 s) |
+| `cargo xtask build` e orçamento | WASM 607.884 de 1.048.576 B; JS 9.190; CSS 12.781 |
+| E2E cadastros | 1 aprovado |
+
+PostgreSQL local 16.15 (CI usa 17.7).
