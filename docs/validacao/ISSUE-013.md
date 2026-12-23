@@ -27,7 +27,7 @@ Execução local com dados fictícios, PostgreSQL 16.15 local, Chrome for Testin
 
 | Verificação | Resultado observado |
 |---|---|
-| `cargo fmt --all -- --check`, `cargo xtask check` | Aprovados (72 issues, 192 regras; política sobre 1039 arquivos) |
+| `cargo fmt --all -- --check`, `cargo xtask check` | Aprovados (72 issues, 192 regras; política sobre 1042 arquivos) |
 | Clippy SSR com todos os alvos e WASM hidratado | Aprovados com `-D warnings` |
 | Conjunto nativo | 289 aprovados, zero falhas, 170 ignorados (exigem PostgreSQL ou navegador) |
 | Persistência com PostgreSQL | 58 aprovados (1 novo), migrações 1 a 19 |
