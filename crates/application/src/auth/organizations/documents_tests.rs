@@ -1886,11 +1886,36 @@ async fn r5_one_inspection_per_company_and_other_companies_proceed() {
     let tenant: Uuid = Uuid::parse_str(&alfa).unwrap();
     sqlx::query("INSERT INTO canteiro.document_inspection_slots VALUES ($1, $2, clock_timestamp() + interval '1 hour')")
         .bind(tenant).bind(Uuid::new_v4()).execute(&f.admin).await.unwrap();
-    let (_, blocked) = f
+    let (blocked_id, blocked) = f
         .send(&a, files, pdf_send(&aurora_a, "Terceiro da Alfa"))
         .await
         .unwrap();
     assert_eq!(blocked.settled, Settled::Quarantined);
+    // Revisão 010-fix7 (m4): a espera pela vaga da empresa grava uma linha na chegada e
+    // nenhuma a cada adiamento do serviço de tarefas.
+    let waits = || {
+        let (admin, id) = (f.admin.clone(), blocked_id.clone());
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM canteiro.audit_events WHERE action='document_quarantined' AND entity_id=$1::uuid")
+                .bind(id).fetch_one(&admin).await.unwrap()
+        }
+    };
+    assert_eq!(waits().await, 1);
+    let worker = DocumentWorker::new(DocumentJobs::new(f.database.clone()), files.clone());
+    for _ in 0..2 {
+        sqlx::query("UPDATE canteiro.document_uploads SET scan_available_at=clock_timestamp()-interval '1 second' WHERE id=$1::uuid")
+            .bind(&blocked_id).execute(&f.admin).await.unwrap();
+        worker.run_once(10).await.unwrap();
+    }
+    assert_eq!(waits().await, 1, "uma linha por espera, não por adiamento");
+    let still: (String, i32) = sqlx::query_as(
+        "SELECT status, inspection_attempts FROM canteiro.document_uploads WHERE id=$1::uuid",
+    )
+    .bind(&blocked_id)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(still, ("quarantined".into(), 0));
     sqlx::query("UPDATE canteiro.document_inspection_slots SET held_until=clock_timestamp()-interval '1 second' WHERE tenant_id=$1")
         .bind(tenant).execute(&f.admin).await.unwrap();
     let (_, freed) = f
@@ -2408,7 +2433,12 @@ async fn r6_server_failures_are_limited_then_held_and_resumed() {
     assert_eq!(
         canteiro_persistence::documents::resume_held_inspections(
             &f.migrator,
-            "leitor de PDF reinstalado"
+            &canteiro_persistence::documents::ResumeRequest {
+                operator: "Operação Fictícia",
+                reason: "leitor de PDF reinstalado",
+                company: Some(tenant),
+                upload: None,
+            }
         )
         .await
         .unwrap(),
@@ -2417,7 +2447,12 @@ async fn r6_server_failures_are_limited_then_held_and_resumed() {
     assert_eq!(
         canteiro_persistence::documents::resume_held_inspections(
             &f.migrator,
-            "leitor de PDF reinstalado"
+            &canteiro_persistence::documents::ResumeRequest {
+                operator: "Operação Fictícia",
+                reason: "leitor de PDF reinstalado",
+                company: Some(tenant),
+                upload: None,
+            }
         )
         .await
         .unwrap(),
@@ -2427,6 +2462,16 @@ async fn r6_server_failures_are_limited_then_held_and_resumed() {
     let recorded = audits(&upload).await;
     assert_eq!(recorded.len(), 3, "{recorded:?}");
     assert_eq!(recorded[2].0, "document_inspection_resumed");
+    // Revisão 010-fix7 (m3): a pessoa autora é avisada de que a inspeção recomeçou.
+    let resumed_notice: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM canteiro.outbox WHERE tenant_id=$1 AND payload->>'topic'='document_inspection_resumed' AND payload->>'recipient_id'=$2",
+    )
+    .bind(tenant)
+    .bind(owner.id.to_string())
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(resumed_notice, 1);
     assert_eq!(row(&upload).await.0, "accepted");
     std::fs::remove_dir_all(&dir).unwrap();
     f.close().await;
@@ -2448,17 +2493,25 @@ async fn r7_held_uploads_are_discarded_by_the_person_or_expire() {
     };
     let owner = f.person("dono", true).await;
     let stranger = f.person("estranho", true).await;
-    let (_, aurora, _) = f.document_company(&owner, "Construtora Suspensa").await;
+    let editor = f.person("editor", false).await;
+    let (company, aurora, _) = f.document_company(&owner, "Construtora Suspensa").await;
     f.document_company(&stranger, "Construtora de Outra Pessoa")
+        .await;
+    f.join_access_company(&owner, &editor, &company).await;
+    let editor_grant = f
+        .give_access(&owner, &editor, &aurora, Role::Inspector, "0", false)
         .await;
     let jobs = DocumentJobs::new(f.database.clone());
     let killed_worker = DocumentWorker::new(jobs.clone(), killed.clone());
     let worker = DocumentWorker::new(jobs, storage.files.clone());
-    let hold = |name: &'static str| {
-        let (f, killed, killed_worker, aurora, owner) =
-            (&f, &killed, &killed_worker, &aurora, &owner);
+    let hold_by = |name: &'static str, author: &'static str| {
+        let (f, killed, killed_worker, aurora) = (&f, &killed, &killed_worker, &aurora);
+        let author = if author == "editor" { &editor } else { &owner };
         async move {
-            let (upload, _) = f.send(owner, killed, pdf_send(aurora, name)).await.unwrap();
+            let (upload, _) = f
+                .send(author, killed, pdf_send(aurora, name))
+                .await
+                .unwrap();
             sqlx::query("UPDATE canteiro.document_uploads SET inspection_failures=$2, scan_available_at=clock_timestamp()-interval '1 second' WHERE id=$1::uuid")
                 .bind(&upload).bind(SERVER_RETRIES).execute(&f.admin).await.unwrap();
             assert_eq!(killed_worker.run_once(10).await.unwrap().quarantined, 1);
@@ -2468,9 +2521,11 @@ async fn r7_held_uploads_are_discarded_by_the_person_or_expire() {
             upload
         }
     };
+    let hold = |name: &'static str| hold_by(name, "dono");
     let discarded = hold("Suspenso descartado").await;
     let lapsed = hold("Suspenso vencido").await;
-    assert_eq!(storage.files_in("quarantine"), 2);
+    let editors = hold_by("Suspenso de quem perdeu o acesso", "editor").await;
+    assert_eq!(storage.files_in("quarantine"), 3);
     let discard = |upload: &str, state: &DocumentsResponse| DocumentCommand::DiscardUpload {
         context: dcontext(state),
         upload_id: upload.to_owned(),
@@ -2540,13 +2595,66 @@ async fn r7_held_uploads_are_discarded_by_the_person_or_expire() {
     };
     assert_eq!(status(&discarded).await, ("abandoned".into(), false, false));
     assert_eq!(status(&waiting).await, ("quarantined".into(), false, false));
+    assert_eq!(storage.files_in("quarantine"), 3);
+    // Revisão 010-fix7 (m5): quem perdeu o ato Anexar documentos (e até a consulta da
+    // referência) ainda vê e descarta o próprio envio suspenso. Outra pessoa da mesma
+    // empresa, mesmo com todos os atos, não descarta o envio dela.
+    refused_doc(
+        f.doc_command(&owner, &storage.files, discard(&editors, &state), None)
+            .await,
+        "document_unavailable",
+    );
+    f.access_command(
+        &owner,
+        AccessCommand::RevokeGrant {
+            context: f.current_scope(&owner).await,
+            grant_id: editor_grant.id.clone(),
+            grant_version: editor_grant.version,
+        },
+    )
+    .await
+    .unwrap();
+    let editor_state = f.docs(&editor, None, None).await;
+    assert!(
+        editor_state.state.scopes.is_empty(),
+        "sem consulta à referência"
+    );
+    let listed = editor_state
+        .state
+        .uploads
+        .iter()
+        .find(|u| u.id == editors)
+        .expect("o próprio suspenso continua listado");
+    assert!(listed.discardable);
+    let gone = f
+        .doc_command(
+            &editor,
+            &storage.files,
+            discard(&editors, &editor_state),
+            Some(Uuid::new_v4()),
+        )
+        .await
+        .unwrap();
+    assert!(
+        gone.message.contains("Envio descartado"),
+        "{}",
+        gone.message
+    );
+    assert_eq!(status(&editors).await, ("abandoned".into(), false, false));
     assert_eq!(storage.files_in("quarantine"), 2);
     // Antes do prazo, o serviço de tarefas não toca o suspenso (o outro envio em
     // quarentena só volta em 5 minutos).
     assert_eq!(worker.run_once(10).await.unwrap(), ScanSummary::default());
-    // Fim do prazo: encerrado sem inspeção.
+    // Fim do prazo: encerrado sem inspeção. Só a credencial de operação muda o prazo
+    // (revisão 010-fix7, m2).
+    let mut owner_tx = f.admin.begin().await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("SET LOCAL ROLE {}", f.owner)))
+        .execute(&mut *owner_tx)
+        .await
+        .unwrap();
     sqlx::query("UPDATE canteiro.document_uploads SET inspection_hold_deadline=clock_timestamp()-interval '1 second', scan_available_at=clock_timestamp()-interval '1 second' WHERE id=$1::uuid")
-        .bind(&lapsed).execute(&f.admin).await.unwrap();
+        .bind(&lapsed).execute(&mut *owner_tx).await.unwrap();
+    owner_tx.commit().await.unwrap();
     let summary = worker.run_once(10).await.unwrap();
     println!("rodada no fim do prazo: {summary:?}");
     assert_eq!(summary.held_expired, 1);

@@ -83,10 +83,10 @@ target/release/canteiro-jobs
 Nem a inicialização nem `--once` devolvem à inspeção os envios de PDF suspensos por falhas seguidas do leitor isolado ([documentos](documentos.md)). Depois de corrigir o leitor, o operador os retoma com um comando próprio, que confere o leitor como o serviço faria e usa a credencial de operação, a mesma das migrações:
 
 ```sh
-CANTEIRO_MIGRATION_DATABASE_URL=... target/release/canteiro-jobs --retomar-suspensos "leitor de PDF reinstalado na versão 0.1.0"
+CANTEIRO_MIGRATION_DATABASE_URL=... target/release/canteiro-jobs --retomar-suspensos --operador "Nome de quem retoma" --motivo "leitor de PDF reinstalado na versão 0.1.0" [--empresa <identificador da empresa>] [--envio <identificador do envio>]
 ```
 
-O motivo, de 3 a 200 caracteres, vai para a auditoria de cada envio retomado, com a origem do comando. Envios suspensos há mais de 7 dias não são retomados: o serviço os encerra como "não foi possível inspecionar" e a pessoa precisa enviar de novo. O papel de execução não lista nem retoma suspensos.
+Quem retoma (3 a 120 caracteres) e o motivo (3 a 200 caracteres) são obrigatórios e vão para a auditoria de cada envio retomado, com origem de operação e o nome do comando. Sem `--empresa` nem `--envio`, todos os suspensos de todas as empresas voltam; prefira limitar à empresa ou ao envio cujo problema foi corrigido, para não devolver à inspeção arquivos que derrubam o leitor por conta própria. A pessoa autora de cada envio retomado recebe o aviso "A inspeção do seu documento recomeçou". Envios cujo prazo de 7 dias já venceu não são retomados: o serviço os encerra como "não foi possível inspecionar" e a pessoa precisa enviar de novo. O papel de execução não lista os suspensos de todas as empresas, e o banco recusa a retomada, a mudança do prazo, o encerramento antes do prazo e o descarte por outra pessoa feitos com esse papel, mesmo por SQL direto (rodada 8, m2).
 
 ## 4. Configuração e segredos
 

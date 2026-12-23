@@ -6,16 +6,19 @@
 -- fora da inspeção até o prazo (scan_available_at = prazo): o serviço de tarefas o pega
 -- só para encerrá-lo, sem inspecionar, como "não foi possível inspecionar" (situação
 -- expired com o conteúdo descrito), nunca como recusa por defeito do arquivo.
-ALTER TABLE canteiro.document_uploads
-    ADD COLUMN inspection_hold_deadline TIMESTAMPTZ,
-    ADD CONSTRAINT document_uploads_inspection_hold_deadline
-        CHECK (inspection_held_at IS NULL OR inspection_hold_deadline IS NOT NULL);
+ALTER TABLE canteiro.document_uploads ADD COLUMN inspection_hold_deadline TIMESTAMPTZ;
 
--- Envios suspensos antes desta migração: prazo contado da suspensão registrada.
+-- Envios suspensos antes desta migração: prazo contado da suspensão registrada. O
+-- preenchimento vem antes da restrição, que é validada contra as linhas existentes
+-- (rodada 8, revisão 010-fix7, I1; decisão 0012).
 UPDATE canteiro.document_uploads
 SET inspection_hold_deadline = inspection_held_at + interval '7 days',
     scan_available_at = inspection_held_at + interval '7 days'
 WHERE inspection_held_at IS NOT NULL;
+
+ALTER TABLE canteiro.document_uploads
+    ADD CONSTRAINT document_uploads_inspection_hold_deadline
+        CHECK (inspection_held_at IS NULL OR inspection_hold_deadline IS NOT NULL);
 
 -- I1 e m7: a retomada deixou de ser feita pelo serviço de tarefas ao iniciar. Ela é um
 -- comando do operador, com a credencial de operação (a mesma das migrações), que o papel

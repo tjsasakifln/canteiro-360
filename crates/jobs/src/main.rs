@@ -7,12 +7,12 @@ use canteiro_application::{
 };
 use canteiro_persistence::{
     Database, DatabaseEnvironment, DatabaseSettings, TransactionLimits,
-    documents::{DocumentJobs, resume_held_inspections},
+    documents::{DocumentJobs, ResumeRequest, resume_held_inspections},
     history::OutboxWorker,
 };
 use std::{error::Error, process::ExitCode, time::Duration};
 
-const USAGE: &str = "Use canteiro-jobs --check, canteiro-jobs --once, canteiro-jobs (execução contínua) ou canteiro-jobs --retomar-suspensos \"<motivo>\" (operador, com a credencial de operação).";
+const USAGE: &str = "Use canteiro-jobs --check, canteiro-jobs --once, canteiro-jobs (execução contínua) ou canteiro-jobs --retomar-suspensos --operador \"<quem retoma>\" --motivo \"<motivo>\" [--empresa <identificador>] [--envio <identificador>] (operador, com a credencial de operação).";
 /// Intervalo entre lotes quando a fila está vazia.
 const IDLE: Duration = Duration::from_secs(5);
 /// Arquivos em quarentena verificados por rodada.
@@ -27,8 +27,46 @@ enum Mode {
     Loop,
     /// Comando do operador: devolve à fila os envios de PDF suspensos por falha do
     /// servidor, com o motivo informado (revisão 010-fix6, I1). Nunca roda sozinho, nem
-    /// na inicialização nem em `--once`.
-    Resume(String),
+    /// na inicialização nem em `--once`. Quem retoma é obrigatório e fica na auditoria;
+    /// empresa e envio limitam o alcance (revisão 010-fix7, m3).
+    Resume(Resume),
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Resume {
+    operator: String,
+    reason: String,
+    company: Option<uuid::Uuid>,
+    upload: Option<uuid::Uuid>,
+}
+
+fn resume_options(args: &[String]) -> Option<Resume> {
+    let mut found = Resume::default();
+    let (mut operator, mut reason) = (None, None);
+    for pair in args.chunks(2) {
+        let [name, value] = pair else {
+            return None;
+        };
+        let slot_taken = match name.as_str() {
+            "--operador" => operator.replace(value.clone()).is_some(),
+            "--motivo" => reason.replace(value.clone()).is_some(),
+            "--empresa" => found
+                .company
+                .replace(uuid::Uuid::parse_str(value).ok()?)
+                .is_some(),
+            "--envio" => found
+                .upload
+                .replace(uuid::Uuid::parse_str(value).ok()?)
+                .is_some(),
+            _ => return None,
+        };
+        if slot_taken {
+            return None;
+        }
+    }
+    found.operator = operator?;
+    found.reason = reason?;
+    Some(found)
 }
 
 fn mode(args: &[String]) -> Option<Mode> {
@@ -36,7 +74,7 @@ fn mode(args: &[String]) -> Option<Mode> {
         [] => Some(Mode::Loop),
         [one] if one == "--check" => Some(Mode::Check),
         [one] if one == "--once" => Some(Mode::Once),
-        [one, reason] if one == "--retomar-suspensos" => Some(Mode::Resume(reason.clone())),
+        [one, rest @ ..] if one == "--retomar-suspensos" => resume_options(rest).map(Mode::Resume),
         _ => None,
     }
 }
@@ -45,7 +83,7 @@ fn mode(args: &[String]) -> Option<Mode> {
 /// devolve à fila os envios suspensos, com a credencial de operação
 /// (`CANTEIRO_MIGRATION_DATABASE_URL`). O papel de execução comum à API e ao serviço de
 /// tarefas não lista nem retoma suspensos.
-async fn resume(reason: &str) -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn resume(request: &Resume) -> Result<(), Box<dyn Error + Send + Sync>> {
     environment()?;
     if DocumentFiles::from_env()?.is_none() {
         return Err("Informe CANTEIRO_OBJECT_ROOT: a retomada exige o leitor isolado de PDF conferido como no serviço.".into());
@@ -54,12 +92,25 @@ async fn resume(reason: &str) -> Result<(), Box<dyn Error + Send + Sync>> {
         &std::env::var("CANTEIRO_MIGRATION_DATABASE_URL")
             .map_err(|_| "Injete a credencial de operação (CANTEIRO_MIGRATION_DATABASE_URL) para retomar envios suspensos.")?,
     )?;
-    let resumed = resume_held_inspections(&operator, reason).await.map_err(|_| {
-        "A retomada não foi concluída. Informe um motivo de 3 a 200 caracteres e confira a credencial de operação; os envios já retomados ficam registrados na auditoria de cada empresa."
+    let resumed = resume_held_inspections(
+        &operator,
+        &ResumeRequest {
+            operator: &request.operator,
+            reason: &request.reason,
+            company: request.company,
+            upload: request.upload,
+        },
+    )
+    .await
+    .map_err(|_| {
+        "A retomada não foi concluída. Informe quem retoma (3 a 120 caracteres) e um motivo de 3 a 200 caracteres e confira a credencial de operação; os envios já retomados ficam registrados na auditoria de cada empresa, e a pessoa autora de cada um recebe um aviso."
     })?;
     tracing::warn!(
         retomados = resumed,
-        motivo = reason,
+        operador = request.operator.as_str(),
+        motivo = request.reason.as_str(),
+        empresa = ?request.company,
+        envio = ?request.upload,
         "envios de PDF suspensos por falha do servidor devolvidos à fila por comando do operador"
     );
     println!("Envios de PDF suspensos devolvidos à fila de inspeção: {resumed}.");
@@ -115,7 +166,7 @@ fn main() -> ExitCode {
     };
     let work = async {
         match &mode {
-            Mode::Resume(reason) => resume(reason).await,
+            Mode::Resume(request) => resume(request).await,
             _ => run(mode).await,
         }
     };
@@ -256,11 +307,60 @@ mod tests {
         assert_eq!(mode(&["--once".into()]), Some(Mode::Once));
         assert_eq!(mode(&["--other".into()]), None);
         assert_eq!(mode(&["--once".into(), "--check".into()]), None);
-        // Revisão 010-fix6 (I1): a retomada exige o comando e o motivo, nunca implícita.
+        // Revisão 010-fix6 (I1) e 010-fix7 (m3): a retomada exige o comando, quem retoma
+        // e o motivo, nunca implícita; empresa e envio são opcionais.
+        let args = |list: &[&str]| list.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
+        let company = "8f8f8f8f-1111-4222-8333-444444444444";
         assert_eq!(
-            mode(&["--retomar-suspensos".into(), "leitor reinstalado".into()]),
-            Some(Mode::Resume("leitor reinstalado".into()))
+            mode(&args(&[
+                "--retomar-suspensos",
+                "--operador",
+                "Operação Fictícia",
+                "--motivo",
+                "leitor reinstalado",
+                "--empresa",
+                company
+            ])),
+            Some(Mode::Resume(Resume {
+                operator: "Operação Fictícia".into(),
+                reason: "leitor reinstalado".into(),
+                company: Some(company.parse().unwrap()),
+                upload: None,
+            }))
         );
-        assert_eq!(mode(&["--retomar-suspensos".into()]), None);
+        for refused in [
+            &["--retomar-suspensos"][..],
+            &["--retomar-suspensos", "leitor reinstalado"],
+            &["--retomar-suspensos", "--motivo", "leitor reinstalado"],
+            &["--retomar-suspensos", "--operador", "Operação Fictícia"],
+            &[
+                "--retomar-suspensos",
+                "--operador",
+                "A",
+                "--motivo",
+                "m",
+                "--empresa",
+                "outra",
+            ],
+            &[
+                "--retomar-suspensos",
+                "--operador",
+                "A",
+                "--operador",
+                "B",
+                "--motivo",
+                "m",
+            ],
+            &[
+                "--retomar-suspensos",
+                "--operador",
+                "A",
+                "--motivo",
+                "m",
+                "--envio",
+            ],
+        ] {
+            assert_eq!(mode(&args(refused)), None, "{refused:?}");
+        }
     }
 }

@@ -1,0 +1,8 @@
+    Finished `dev` profile [unoptimized] target(s) in 3.19s
+     Running `target/debug/canteiro-db migrate`
+Migrações verificadas e usuário de execução conferido.
+19|t|405f2172386c7f9e
+20|t|9352d5ca485e3541
+21|t|6c4fb9e02e1513b6
+22|t|7786b4ff2067420b
+23|t|899c0777a415096a

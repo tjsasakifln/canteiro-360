@@ -1068,6 +1068,21 @@ async fn inspection_slots_are_one_per_company_and_person_and_expire() {
     fixture.cleanup().await;
 }
 
+/// Instrução de manutenção com a credencial de operação (dona do esquema), como o
+/// operador faria; o administrador do teste não é dono do esquema.
+async fn as_owner(fixture: &Fixture, sql: &'static str, id: Uuid) {
+    let mut tx = fixture.admin.begin().await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "SET LOCAL ROLE {}",
+        quoted_identifier(&fixture.owner_role)
+    )))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(sql).bind(id).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
 /// Rodadas 6 e 7 da issue 10 (revisões 010-fix5, I1, e 010-fix6, I1): envio suspenso
 /// por falhas do servidor sai da inspeção até o prazo fixo de 7 dias, conta nos envios em
 /// andamento da pessoa, só volta por comando do operador (com a credencial de operação;
@@ -1170,20 +1185,168 @@ async fn held_uploads_count_wait_for_the_operator_and_expire() {
             .unwrap()
     );
     tx.commit().await.unwrap();
-    // Retomada pelo operador: motivo obrigatório, credencial de operação, auditoria.
+    // Revisão 010-fix7 (m2): o papel de execução, com SQL direto, não retoma, não muda o
+    // prazo, não encerra antes do prazo, não descarta o envio de outra pessoa e não
+    // suspende uma quarentena comum sem as falhas do servidor.
+    let regular = upload_in(&store, &a).await;
+    let mut tx = scoped(&store, a.tenant, a.owner).await;
     assert!(
-        crate::documents::resume_held_inspections(&fixture.migrator, " ")
+        tx.document_upload_postpone(a.tenant, regular, content(&hash), 3600, 0, 0, None)
             .await
-            .is_err()
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+    let intruder = person(&fixture, "intrusa").await;
+    let finish = "status='{s}', inspection_held_at=NULL, scan_available_at=NULL, finished_at=clock_timestamp()";
+    for (actor, sql, state) in [
+        (
+            a.owner,
+            format!(
+                "UPDATE canteiro.document_uploads SET inspection_held_at=NULL, inspection_failures=0, scan_available_at=clock_timestamp() WHERE id='{upload}'"
+            ),
+            Some("42501"),
+        ),
+        (
+            a.owner,
+            format!(
+                "UPDATE canteiro.document_uploads SET inspection_hold_deadline=inspection_hold_deadline + interval '1 day' WHERE id='{upload}'"
+            ),
+            Some("42501"),
+        ),
+        (
+            a.owner,
+            format!(
+                "UPDATE canteiro.document_uploads SET {} WHERE id='{upload}'",
+                finish.replace("{s}", "expired")
+            ),
+            Some("42501"),
+        ),
+        (
+            intruder,
+            format!(
+                "UPDATE canteiro.document_uploads SET {} WHERE id='{upload}'",
+                finish.replace("{s}", "abandoned")
+            ),
+            Some("42501"),
+        ),
+        // A própria autora descarta (o caminho da aplicação).
+        (
+            a.owner,
+            format!(
+                "UPDATE canteiro.document_uploads SET {} WHERE id='{upload}'",
+                finish.replace("{s}", "abandoned")
+            ),
+            None,
+        ),
+        (
+            a.owner,
+            format!(
+                "UPDATE canteiro.document_uploads SET inspection_held_at=clock_timestamp(), inspection_hold_deadline=clock_timestamp()+interval '1 day', scan_available_at=clock_timestamp()+interval '1 day' WHERE id='{regular}'"
+            ),
+            Some("42501"),
+        ),
+        (
+            a.owner,
+            format!(
+                "UPDATE canteiro.document_uploads SET inspection_failures=4, inspection_held_at=clock_timestamp(), inspection_hold_deadline=clock_timestamp()+interval '31 days', scan_available_at=clock_timestamp()+interval '31 days' WHERE id='{regular}'"
+            ),
+            Some("42501"),
+        ),
+        (
+            a.owner,
+            format!(
+                "UPDATE canteiro.document_uploads SET inspection_failures=4, inspection_held_at=clock_timestamp(), inspection_hold_deadline=clock_timestamp(), scan_available_at=clock_timestamp() WHERE id='{regular}'"
+            ),
+            Some("42501"),
+        ),
+        (
+            a.owner,
+            format!(
+                "UPDATE canteiro.document_uploads SET inspection_hold_deadline=clock_timestamp()+interval '1 day' WHERE id='{regular}'"
+            ),
+            Some("42501"),
+        ),
+    ] {
+        let mut tx = scoped(&store, a.tenant, actor).await;
+        assert_eq!(attempt(&mut tx, &sql).await.as_deref(), state, "{sql}");
+        drop(tx);
+    }
+    // O serviço de tarefas (sem pessoa na sessão) também não descarta.
+    let mut tx = jobs.begin(a.tenant).await.unwrap();
+    assert_eq!(
+        attempt(
+            &mut tx,
+            &format!(
+                "UPDATE canteiro.document_uploads SET {} WHERE id='{upload}'",
+                finish.replace("{s}", "abandoned")
+            )
+        )
+        .await
+        .as_deref(),
+        Some("42501")
+    );
+    drop(tx);
+    // Retomada pelo operador: motivo e operador obrigatórios, credencial de operação,
+    // auditoria com origem de operação e o operador, aviso à pessoa (revisão 010-fix7,
+    // m3). Empresa ou envio opcionais limitam o alcance.
+    let resume = |operator: &'static str,
+                  reason: &'static str,
+                  company: Option<Uuid>,
+                  only: Option<Uuid>| {
+        let migrator = fixture.migrator.clone();
+        async move {
+            crate::documents::resume_held_inspections(
+                &migrator,
+                &crate::documents::ResumeRequest {
+                    operator,
+                    reason,
+                    company,
+                    upload: only,
+                },
+            )
+            .await
+        }
+    };
+    assert!(resume("Operação Fictícia", " ", None, None).await.is_err());
+    assert!(resume(" ", "leitor reinstalado", None, None).await.is_err());
+    let elsewhere = company(&fixture, "Outra empresa").await;
+    assert_eq!(
+        resume(
+            "Operação Fictícia",
+            "leitor reinstalado",
+            Some(elsewhere.tenant),
+            None
+        )
+        .await
+        .unwrap(),
+        0,
+        "outra empresa"
     );
     assert_eq!(
-        crate::documents::resume_held_inspections(&fixture.migrator, "leitor reinstalado")
-            .await
-            .unwrap(),
+        resume(
+            "Operação Fictícia",
+            "leitor reinstalado",
+            None,
+            Some(regular)
+        )
+        .await
+        .unwrap(),
+        0,
+        "envio que não está suspenso"
+    );
+    assert_eq!(
+        resume(
+            "Operação Fictícia",
+            "leitor reinstalado",
+            Some(a.tenant),
+            Some(upload)
+        )
+        .await
+        .unwrap(),
         1
     );
     assert_eq!(
-        crate::documents::resume_held_inspections(&fixture.migrator, "leitor reinstalado")
+        resume("Operação Fictícia", "leitor reinstalado", None, None)
             .await
             .unwrap(),
         0
@@ -1196,8 +1359,8 @@ async fn held_uploads_count_wait_for_the_operator_and_expire() {
         "o prazo da suspensão não recomeça"
     );
     assert_eq!(jobs.ready(10).await.unwrap(), vec![(a.tenant, upload)]);
-    let recorded: (String, String, Option<String>) = sqlx::query_as(
-        "SELECT reason, origin, after->>'origem' FROM canteiro.audit_events WHERE tenant_id=$1 AND entity_id=$2 AND action='document_inspection_resumed'",
+    let recorded: (String, String, Option<String>, Option<String>, i64) = sqlx::query_as(
+        "SELECT reason, origin, after->>'origem', after->>'operador', sequence FROM canteiro.audit_events WHERE tenant_id=$1 AND entity_id=$2 AND action='document_inspection_resumed'",
     )
     .bind(a.tenant)
     .bind(upload)
@@ -1205,13 +1368,35 @@ async fn held_uploads_count_wait_for_the_operator_and_expire() {
     .await
     .unwrap();
     assert_eq!(
-        recorded,
         (
-            "leitor reinstalado".into(),
-            "job".into(),
-            Some("canteiro-jobs --retomar-suspensos".into())
+            recorded.0.as_str(),
+            recorded.1.as_str(),
+            recorded.2.as_deref(),
+            recorded.3.as_deref()
+        ),
+        (
+            "leitor reinstalado",
+            "migration",
+            Some("canteiro-jobs --retomar-suspensos"),
+            Some("Operação Fictícia")
         )
     );
+    let notice: (String, String) = sqlx::query_as(
+        "SELECT payload->>'topic', payload->>'recipient_id' FROM canteiro.outbox WHERE tenant_id=$1 AND dedup_key=$2",
+    )
+    .bind(a.tenant)
+    .bind(format!("audit:{}:{}", recorded.4, a.owner))
+    .fetch_one(&fixture.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        notice,
+        ("document_inspection_resumed".into(), a.owner.to_string())
+    );
+    let mut tx = scoped(&store, a.tenant, a.owner).await;
+    let chain = tx.audit_verify(a.tenant).await.unwrap();
+    assert_eq!(chain.first_break, None, "cadeia da auditoria íntegra");
+    drop(tx);
     // Suspenso de novo: mantém o prazo original. Vencido o prazo, volta à fila só para o
     // encerramento como "não foi possível inspecionar" (expired com o conteúdo descrito).
     let mut tx = scoped(&store, a.tenant, a.owner).await;
@@ -1223,10 +1408,10 @@ async fn held_uploads_count_wait_for_the_operator_and_expire() {
     tx.commit().await.unwrap();
     let (_, _, held, _, again) = row().await.unwrap();
     assert!(held && (again - deadline).abs() < 5.0, "{again} {deadline}");
-    sqlx::query("UPDATE canteiro.document_uploads SET inspection_hold_deadline=clock_timestamp()-interval '1 second', scan_available_at=clock_timestamp()-interval '1 second' WHERE id=$1")
-        .bind(upload).execute(&fixture.admin).await.unwrap();
+    // Só a credencial de operação muda o prazo (revisão 010-fix7, m2).
+    as_owner(&fixture, "UPDATE canteiro.document_uploads SET inspection_hold_deadline=clock_timestamp()-interval '1 second', scan_available_at=clock_timestamp()-interval '1 second' WHERE id=$1", upload).await;
     assert_eq!(
-        crate::documents::resume_held_inspections(&fixture.migrator, "leitor reinstalado")
+        resume("Operação Fictícia", "leitor reinstalado", None, None)
             .await
             .unwrap(),
         0,
@@ -1248,6 +1433,93 @@ async fn held_uploads_count_wait_for_the_operator_and_expire() {
     .await
     .unwrap();
     assert_eq!((status.as_str(), sha_kept), ("expired", true));
+    assert!(jobs.ready(10).await.unwrap().is_empty());
+    database.close().await;
+    fixture.cleanup().await;
+}
+
+/// Rodada 8 da issue 10 (revisão 010-fix7, I1): a 0020 aplica sobre uma base que já tem
+/// envios suspensos pela 0017. Os suspensos recebem o prazo de 7 dias contado da suspensão
+/// registrada e saem da fila até esse prazo; o vencido volta só para ser encerrado.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn hold_migration_applies_over_uploads_already_held() {
+    use sqlx::migrate::Migrator;
+    use std::borrow::Cow;
+    let fixture = Fixture::new().await;
+    let partial = |count: usize| Migrator {
+        migrations: Cow::Owned(MIGRATOR.migrations[..count].to_vec()),
+        ignore_missing: MIGRATOR.ignore_missing,
+        locking: MIGRATOR.locking,
+        no_tx: MIGRATOR.no_tx,
+        table_name: MIGRATOR.table_name.clone(),
+        create_schemas: MIGRATOR.create_schemas.clone(),
+    };
+    let mut connection = PgConnection::connect_with(&fixture.migrator.options())
+        .await
+        .unwrap();
+    sqlx::raw_sql("SET search_path = public")
+        .execute(&mut connection)
+        .await
+        .unwrap();
+    initialize_environment(&mut connection, DatabaseEnvironment::Test)
+        .await
+        .unwrap();
+    // Base na versão 0019, com dois envios suspensos como a 0017 os deixava (fora da fila
+    // sem prazo): um suspenso há 8 dias e outro há 1 dia.
+    partial(19).run(&mut connection).await.unwrap();
+    connection.close().await.unwrap();
+    let a = company(&fixture, "Suspensa antes").await;
+    let held = |days: i32| {
+        let admin = fixture.admin.clone();
+        let (tenant, scope, owner) = (a.tenant, a.scope, a.owner);
+        async move {
+            sqlx::query_scalar::<_, Uuid>("INSERT INTO canteiro.document_uploads (tenant_id, id, scope_id, title, category, description, created_by, original_name, declared_size, expires_at, status, received_size, sha256, media_type, scan_available_at, inspection_failures, inspection_held_at) VALUES ($1, gen_random_uuid(), $2, 'Memorial fictício', 'memorial', 'Envio fictício suspenso', $3, 'memorial.pdf', 100, clock_timestamp() + interval '1 hour', 'quarantined', 100, $4, 'application/pdf', 'infinity', 4, clock_timestamp() - make_interval(days => $5)) RETURNING id")
+                .bind(tenant).bind(scope).bind(owner).bind(sha(70)).bind(days)
+                .fetch_one(&admin).await.unwrap()
+        }
+    };
+    let (old, recent) = (held(8).await, held(1).await);
+    // Migração completa, como numa implantação: 0020 e as seguintes.
+    migrate(
+        &fixture.migrator,
+        &fixture.runtime,
+        DatabaseEnvironment::Test,
+    )
+    .await
+    .expect("a 0020 aplica sobre envios já suspensos");
+    for id in [old, recent] {
+        let (deadline_ok, queue_ok, still_held): (bool, bool, bool) = sqlx::query_as(
+            "SELECT inspection_hold_deadline = inspection_held_at + interval '7 days', scan_available_at = inspection_hold_deadline, inspection_held_at IS NOT NULL AND status='quarantined' FROM canteiro.document_uploads WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_one(&fixture.admin)
+        .await
+        .unwrap();
+        assert!(deadline_ok && queue_ok && still_held, "{id}");
+    }
+    let validated: bool = sqlx::query_scalar(
+        "SELECT convalidated FROM pg_constraint WHERE conname='document_uploads_inspection_hold_deadline'",
+    )
+    .fetch_one(&fixture.admin)
+    .await
+    .unwrap();
+    assert!(
+        validated,
+        "a restrição fica validada depois do preenchimento"
+    );
+    // O vencido entra na fila para ser encerrado; o recente continua fora até o prazo.
+    let database = fixture.database(limits()).await;
+    let jobs = DocumentJobs::new(database.clone());
+    assert_eq!(jobs.ready(10).await.unwrap(), vec![(a.tenant, old)]);
+    let mut tx = jobs.begin(a.tenant).await.unwrap();
+    assert!(tx.document_upload_expire_held(a.tenant, old).await.unwrap());
+    assert!(
+        !tx.document_upload_expire_held(a.tenant, recent)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
     assert!(jobs.ready(10).await.unwrap().is_empty());
     database.close().await;
     fixture.cleanup().await;

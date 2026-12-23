@@ -45,7 +45,10 @@ fn root() -> bool {
 /// forjadas pelos programas de teste.
 fn printf_header() -> String {
     let header = String::from_utf8(canteiro_pdf::sandbox::header()).unwrap();
-    format!("{}isolamento 65534 1 0\\n", header.replace('\n', "\\n"))
+    format!(
+        "{}isolamento 65534 1 0 1000\\n",
+        header.replace('\n', "\\n")
+    )
 }
 
 /// Pico de memória residente do processo pai, em KiB.
@@ -453,7 +456,7 @@ fn strict_check_requires_own_network_as_root() {
         &dir,
         "rede",
         &format!(
-            "printf '{}isolamento 65534 {network} 0\\nrecusa uninspectable\\n'",
+            "printf '{}isolamento 65534 {network} 0 1000\\nrecusa uninspectable\\n'",
             header.replace('\n', "\\n")
         ),
     );
@@ -545,6 +548,7 @@ fn startup_check_reports_effective_isolation() {
     // Revisão 010-fix5 (m1): o filho não fica inspecionável por outros processos do
     // mesmo usuário de serviço.
     assert!(!isolation.dumpable);
+    assert!(isolation.memory_preferred, "{isolation:?}");
     if root() {
         assert!(isolation.other_user);
         assert_eq!(isolation.user, 65534);
@@ -582,6 +586,9 @@ fn startup_check_reports_effective_isolation() {
         let accepted = accepted.unwrap();
         assert_eq!(accepted.user, 65533);
         assert!(accepted.other_user && accepted.own_network && !accepted.dumpable);
+        // Revisão 010-fix7 (m1): com o programa 0711 o filho continua como primeiro alvo
+        // do limitador de memória (valor gravado pelo pai antes do `exec`).
+        assert!(accepted.memory_preferred, "{accepted:?}");
         assert!(shared.is_err_and(|e| e.contains("nobody")));
         assert!(readable.is_err_and(|e| e.contains("0711")));
     }
@@ -708,7 +715,7 @@ fn inspectable_child_is_refused_in_every_mode() {
         &dir,
         "inspecionavel",
         &format!(
-            "printf '{}isolamento 65534 1 1\\nrecusa uninspectable\\n'",
+            "printf '{}isolamento 65534 1 1 1000\\nrecusa uninspectable\\n'",
             header.replace('\n', "\\n")
         ),
     );

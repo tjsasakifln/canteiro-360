@@ -114,6 +114,7 @@ pub fn topic_title(topic: &str) -> &'static str {
         "document_accepted" | "document_pdf_accepted" => "Seu documento foi registrado",
         "document_rejected" => "Seu documento não foi aceito",
         "document_inspection_expired" => "Não foi possível inspecionar seu documento",
+        "document_inspection_resumed" => "A inspeção do seu documento recomeçou",
         "bank_account_changed" => "Conta bancária de cadastro alterada",
         "technical_exception_decided" => "Seu pedido de exceção técnica foi decidido",
         _ => "Aviso da empresa",
@@ -148,6 +149,9 @@ fn body(topic: &str, organization: &str) -> Option<String> {
         ),
         "document_inspection_expired" => format!(
             "Em {organization}, não foi possível inspecionar um PDF que você enviou: o leitor de PDF do servidor falhou repetidamente com ele e a inspeção ficou suspensa até o fim do prazo. O arquivo não foi considerado defeituoso nem registrado. Envie o arquivo de novo em Documentos."
+        ),
+        "document_inspection_resumed" => format!(
+            "Em {organization}, a equipe de operação retomou a inspeção de um PDF que você enviou e que estava suspensa. O envio continua em quarentena até o resultado, que aparece em Documentos. Se o leitor voltar a falhar com ele, o envio é suspenso de novo e o prazo de encerramento continua o mesmo."
         ),
         "bank_account_changed" => format!(
             "Em {organization}, a conta bancária de um cliente ou fornecedor foi alterada. Confira em Cadastros quem alterou, o motivo e a revisão; se não reconhecer a alteração, avise o administrador antes de qualquer pagamento."

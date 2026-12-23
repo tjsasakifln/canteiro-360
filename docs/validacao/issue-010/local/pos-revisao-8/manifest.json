@@ -1,0 +1,39 @@
+{
+ "objeto": "correções da revisão da issue 10, rodada 8 (migração 0020 corrigida, proteção das colunas de suspensão, retomada com operador, auditoria da espera, confirmação do descarte, oom_score_adj)",
+ "base": "1c513a8",
+ "commit_testado": "árvore de trabalho sobre 1c513a8, registrada no commit desta rodada (ver histórico do ramo)",
+ "data": "2026-12-23",
+ "ambiente": {
+  "execucao": "root (uid 0) em contêiner",
+  "postgresql": "16.15 local (CI usa 17.7)",
+  "navegador": "Chrome for Testing 156.0.8078.80 completo"
+ },
+ "migracoes": [
+  "0020_document_inspection_hold.sql (corrigida, decisão 0012)",
+  "0023_document_inspection_hold_guard.sql (nova)"
+ ],
+ "arquivos": {
+  "application.log": "1133670740d3bb6a21b74b433cb59854f926d303c9842a89521761105894ad0a",
+  "budget.log": "7a4eb220d5a2f39eb121dfbe4deb239511d51b0fab4d7d514e94043eb4bc9b66",
+  "build.json": "4273bb1c4a0937bb75015e44d1882cf28873c875e9293f84d226fae74b9996d3",
+  "build.log": "315e77ac3fc4c1fad83cba7548b74b175fde5a27264478a996cd3c013c11b166",
+  "check.log": "5c0dc64205c57adfd329c84a7c7325954cfdba6cebadb47e166b3710b8f80fe5",
+  "checksum-desenvolvimento.log": "2aed31ade1833192f0c9b2cf549ddbf63d5e916831686e27267c696ab064973c",
+  "clippy-wasm.log": "1b06c206522a9ad6653edd56b1bb9e19254f4cd592480fbc8b10cbddc2b994e9",
+  "clippy.log": "e8e4e3e0afa222c18deb351bdaa69e44055f1eb6d5e4bd6c82e81a09e11a21b7",
+  "documents-held-1280.png": "49b0d12372613c5093ded8e6b51bb94d778941f6c417c2142ef68e8a19ffbff4",
+  "documents-held-360.png": "faf941271a28e72f46e7d33b8e8297c76748a1feb311a02ba305b35d5ba71790",
+  "documents-held-confirm-1280.png": "c7480ce11c582ed79dd9ee4872c5c1a623d27f78896d74b9e8284b7160ce8542",
+  "documents-held-confirm-360.png": "d9378c6c4a09d550bccef8bf38e7edaec079e6843533a815d9a6cf398b87f4b2",
+  "documents-interface.json": "6067bed5b5e1ef99b53e159e52ac040530ebf84e47a237cf7a69fceb2f4fa3bd",
+  "e2e-documents.log": "5ec3c71ae2ce8a85139aee380aa667df8746740906140cfb3b6e0062cc5810bc",
+  "fmt.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "gates.txt": "d6d53891c7e8919cad8ba30837c085ba2b792f25b21df47595b8061498ff029f",
+  "http.log": "67c83fb3b7f43fdcc315c4dc3a3a6380c266ec0156c372039a3771d51696689c",
+  "migracao-0020-antes.log": "a600060f55f15eb7b311eee901da5c2ac7027b4d8bff4aad239244ef0cf723f4",
+  "migrate.log": "1f56ee21fb5d787d04caf60f1ddc77bb69431d4ed676705372ecd3239cb9f960",
+  "mutacoes.log": "0e3c4af37caa9babd3ab57c25cccd7fe53a104de4d2a95dddc399a042df0ee20",
+  "native.log": "cf0bc583c37393642c764846598f7527a3262115d241b5c46678670b9ce1ec34",
+  "persistence.log": "c8824a144c9d206bb70fe109b3d1d1ee4fcad190d1664a06dd19468f77003c51"
+ }
+}

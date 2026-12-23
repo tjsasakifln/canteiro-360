@@ -122,7 +122,7 @@ pub(super) fn UploadsPanel() -> impl IntoView {
     view! {
         <Show when=move || !uploads().is_empty()>
             <section class="documents-card" aria-labelledby="documents-uploads-title">
-                <h2 id="documents-uploads-title">"Seus envios em andamento ou não aceitos"</h2>
+                <h2 id="documents-uploads-title" tabindex="-1">"Seus envios em andamento ou não aceitos"</h2>
                 <ul id="documents-uploads" class="history-list">
                     <For each=uploads key=|u| (u.id.clone(), u.status.clone()) let:u>
                         <li data-status=u.status.clone()>
@@ -136,10 +136,28 @@ pub(super) fn UploadsPanel() -> impl IntoView {
                             })}
                             {u.discardable.then(|| {
                                 let upload = u.id.clone();
+                                let asked = u.id.clone();
+                                let confirmed = u.id.clone();
                                 let file = u.file_name.clone();
-                                view! { <button type="button" class="secondary-button documents-discard" disabled=move || d.busy.get()
-                                    aria-label=format!("Descartar o envio de {file}")
-                                    on:click=move |_| d.discard(upload.clone())>"Descartar este envio"</button> }
+                                let asking = move || d.confirm_discard.get().as_deref() == Some(asked.as_str());
+                                view! {
+                                    <button type="button" class="secondary-button documents-discard" disabled=move || d.busy.get()
+                                        hidden=asking.clone()
+                                        aria-label=format!("Descartar o envio de {file}")
+                                        on:click=move |_| d.ask_discard(upload.clone())>"Descartar este envio"</button>
+                                    <Show when=asking>
+                                        <div class="documents-confirm" role="group" aria-labelledby="documents-discard-question">
+                                            <p id="documents-discard-question"><strong>"Descartar este envio?"</strong></p>
+                                            <p>"O descarte é definitivo: o arquivo sai da quarentena, nada é registrado e o envio deixa de contar no seu limite. Para ter o documento, você precisará enviar o arquivo de novo. Se preferir esperar, a equipe de operação ainda pode retomar a inspeção até o encerramento."</p>
+                                            <div class="form-actions">
+                                                <button id="documents-discard-confirm" type="button" class="primary-button" disabled=move || d.busy.get()
+                                                    on:click={let confirmed = confirmed.clone(); move |_| d.discard(confirmed.clone())}>"Confirmar o descarte"</button>
+                                                <button id="documents-discard-keep" type="button" class="secondary-button" disabled=move || d.busy.get()
+                                                    on:click=move |_| d.keep_upload()>"Manter o envio"</button>
+                                            </div>
+                                        </div>
+                                    </Show>
+                                }
                             })}
                         </li>
                     </For>

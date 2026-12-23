@@ -1,0 +1,14 @@
+Rodada 8 da issue 10 (revisão 010-fix7), base 1c513a8, árvore de trabalho registrada no commit desta rodada.
+cargo fmt --all --check: aprovado
+cargo xtask check: aprovado (72 issues, 192 regras; política de arquivos)
+clippy SSR todos os alvos -D warnings: aprovado
+clippy WASM hydrate -D warnings: aprovado
+suíte nativa: 304 aprovados, 0 falhas, 182 ignorados
+persistência (--ignored): 63 aprovados, 0 falhas
+aplicação (--ignored, --test-threads=1): 85 aprovados, 0 falhas
+migração da base de desenvolvimento: aprovada (0023 aplicada; checksum da 0020 atualizado antes)
+HTTP (--ignored): 16 aprovados, 0 falhas; sem 429, sem limpeza de rate_limits
+cargo xtask build + budget: aprovados; WASM 753586/1048576 B, JS 9181/81920 B, CSS 14026/61440 B
+e2e documentos: 1 aprovado (Chrome for Testing 156.0.8078.80 completo)
+teste da migração contra a 0020 antiga: falhou como esperado (migracao-0020-antes.log)
+mutações: m1 e m4 detectadas (mutacoes.log)

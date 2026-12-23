@@ -1,0 +1,26 @@
+Prova de que o teste hold_migration_applies_over_uploads_already_held falhava com a 0020 antiga (HEAD 1c513a8, antes da correção):
+   Compiling canteiro-persistence v0.1.0 (/home/user/canteiro-360/crates/persistence)
+    Finished `test` profile [unoptimized] target(s) in 2.56s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_persistence-8936845893b919c2)
+
+running 1 test
+test database_tests::documents::hold_migration_applies_over_uploads_already_held ... FAILED
+
+failures:
+
+---- database_tests::documents::hold_migration_applies_over_uploads_already_held stdout ----
+
+thread 'database_tests::documents::hold_migration_applies_over_uploads_already_held' (10098) panicked at crates/persistence/src/documents_database_tests.rs:1305:6:
+a 0020 aplica sobre envios já suspensos: PersistenceError { kind: Internal, operation_id: OperationId(cfeafae0-62f4-420f-998e-53e22a61f6c8) }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    database_tests::documents::hold_migration_applies_over_uploads_already_held
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 66 filtered out; finished in 0.47s
+
+error: test failed, to rerun pass `-p canteiro-persistence --lib`
+Aplicação manual da 0020 antiga na base que o teste deixou na versão 19 com 2 envios suspensos (BEGIN ... ROLLBACK):
+BEGIN
+ERROR:  check constraint "document_uploads_inspection_hold_deadline" of relation "document_uploads" is violated by some row

@@ -138,6 +138,15 @@ fn not_waiting() -> AuthError {
         "Este envio não aguarda mais arquivo. Confira a situação na lista de envios e, se precisar, inicie um novo envio.",
     )
 }
+/// Descarte pedido para envio que deixou de estar suspenso (retomado pela operação,
+/// descartado em outra aba ou encerrado no prazo) ou que nunca esteve.
+fn not_held() -> AuthError {
+    AuthError::new(
+        AuthErrorKind::Conflict,
+        "upload_not_waiting",
+        "Este envio não está com a inspeção suspensa, então não pode ser descartado por aqui. Ele pode ter sido retomado pela equipe de operação, descartado em outra aba ou encerrado. Confira a situação atual na lista de envios.",
+    )
+}
 fn interrupted() -> AuthError {
     AuthError::new(
         AuthErrorKind::Conflict,
@@ -225,10 +234,10 @@ fn upload_view(upload: &StoredUpload) -> UploadView {
         UploadStatus::Receiving => "Recebendo o arquivo.".to_owned(),
         // Revisão 010-fix6 (m4): o texto diz só o que o servidor garante.
         UploadStatus::Quarantined if upload.inspection_held => format!(
-            "A inspeção deste arquivo está suspensa porque o leitor de PDF do servidor falhou repetidamente com ele. Ele continua em quarentena e não pode ser aberto nem baixado. A inspeção só recomeça se a equipe de operação a retomar; sem isso, o envio é encerrado em {} sem registrar o arquivo. Este envio conta no seu limite de envios em andamento. Se precisar do documento, descarte este envio, gere o PDF de novo no programa de origem e envie em outro envio.",
+            "A inspeção deste arquivo está suspensa porque o leitor de PDF do servidor falhou repetidamente com ele. Ele continua em quarentena e não pode ser aberto nem baixado. A inspeção só recomeça se a equipe de operação a retomar; sem isso, o envio é encerrado sem registrar o arquivo a partir de {}, na próxima verificação automática depois dessa data. Este envio conta no seu limite de envios em andamento. Se precisar do documento, descarte este envio, gere o PDF de novo no programa de origem e envie em outro envio.",
             upload
                 .inspection_hold_deadline
-                .map_or_else(|| "até 7 dias".to_owned(), brasilia_from)
+                .map_or_else(|| "7 dias da suspensão".to_owned(), brasilia_from)
         ),
         UploadStatus::Quarantined => "Arquivo em quarentena aguardando a verificação de segurança. Ele não pode ser aberto nem baixado até ser aprovado; uma nova verificação é feita automaticamente.".to_owned(),
         UploadStatus::Accepted => {
@@ -500,11 +509,15 @@ async fn documents_state(
                 .collect(),
         });
     }
+    // O envio suspenso da própria pessoa aparece mesmo sem acesso de consulta à
+    // referência, para que ela possa descartá-lo (revisão 010-fix7, m5).
     state.uploads = tx
         .document_uploads_by(tenant, actor.id, None, 20)
         .await?
         .iter()
-        .filter(|u| readable.contains(&u.scope_id))
+        .filter(|u| {
+            readable.contains(&u.scope_id) || (u.status == "quarantined" && u.inspection_held)
+        })
         .map(upload_view)
         .collect();
     Ok(state)
@@ -688,12 +701,14 @@ async fn settle(
                 return Err(not_waiting());
             }
             // Falha do servidor grava auditoria só na primeira volta e na suspensão, não a
-            // cada volta; o alerta operacional é agregado ([`alert`]). Espera pela vaga da
-            // própria pessoa só é registrada quando o arquivo chega (revisão 010-fix6, m5).
+            // cada volta; o alerta operacional é agregado ([`alert`]). Espera por vaga, da
+            // própria pessoa (revisão 010-fix6, m5) ou da empresa (revisão 010-fix7, m4),
+            // só é registrada quando o arquivo chega: uma linha por espera, não uma a cada
+            // adiamento de 30 s.
             let recorded = match why {
                 Postponed::Server(_) => failures == 1 || hold,
-                Postponed::Busy | Postponed::Deadline => true,
-                Postponed::Queued => upload.status == "receiving",
+                Postponed::Deadline => true,
+                Postponed::Busy | Postponed::Queued => upload.status == "receiving",
             };
             if recorded {
                 let action = if hold {
@@ -2111,20 +2126,16 @@ impl AuthService {
             DocumentCommand::DiscardUpload { upload_id, .. } => {
                 // Revisão 010-fix6 (I1): a pessoa descarta o próprio envio suspenso. Mesma
                 // resposta para envio inexistente, de outra empresa ou de outra pessoa.
+                // Revisão 010-fix7 (m5): o descarte do próprio envio não exige o ato
+                // Anexar documentos; quem o perdeu não fica com o suspenso preso no limite.
+                // A empresa da sessão e o vínculo vigente já foram conferidos acima
+                // (`checked_context`), e o banco só aceita o descarte da pessoa autora.
                 let upload_id = id(upload_id)?;
                 let upload = tx
                     .document_upload(tenant, upload_id, true)
                     .await?
                     .filter(|u| u.created_by == actor.id)
                     .ok_or_else(unavailable_document)?;
-                require(
-                    &mut tx,
-                    tenant,
-                    actor.id,
-                    upload.scope_id,
-                    AccessAction::AttachDocument,
-                )
-                .await?;
                 view_scope = Some(upload.scope_id);
                 view_document = upload.document_id;
                 let hash = protection::request_hash(
@@ -2149,7 +2160,7 @@ impl AuthService {
                     if !(upload.status == "quarantined" && upload.inspection_held)
                         || !tx.document_upload_abandon(tenant, upload.id).await?
                     {
-                        return Err(not_waiting());
+                        return Err(not_held());
                     }
                     protection::record(
                         &mut tx,
@@ -3281,6 +3292,8 @@ mod unit {
                         .contains("só recomeça se a equipe de operação")
                 );
                 assert!(!view.explanation.contains("sozinha"));
+                // Revisão 010-fix7 (m6): a data é a partir de quando, não a do encerramento.
+                assert!(view.explanation.contains("a partir de"));
                 assert!(!view.explanation.contains("não conta"));
             }
             if received {
@@ -3519,7 +3532,7 @@ mod unit {
         let forged = samples::pdf_from(&objects, "");
         let body = |head: Vec<u8>| {
             let mut answer = head;
-            answer.extend_from_slice(b"isolamento 65534 1 0\n");
+            answer.extend_from_slice(b"isolamento 65534 1 0 1000\n");
             answer.extend_from_slice(format!("copia {} 0 0\n", forged.len()).as_bytes());
             answer.extend_from_slice(&forged);
             answer

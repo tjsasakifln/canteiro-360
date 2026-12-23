@@ -322,7 +322,7 @@ async fn append(
 }
 
 /// Assuntos de aviso aceitos pelo consumidor. O texto é composto na entrega.
-pub(crate) const NOTICE_TOPICS: [&str; 11] = [
+pub(crate) const NOTICE_TOPICS: [&str; 12] = [
     "member_changed",
     "access_approved",
     "access_granted",
@@ -332,6 +332,7 @@ pub(crate) const NOTICE_TOPICS: [&str; 11] = [
     "document_pdf_accepted",
     "document_rejected",
     "document_inspection_expired",
+    "document_inspection_resumed",
     "bank_account_changed",
     "technical_exception_decided",
 ];

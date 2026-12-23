@@ -1,0 +1,8 @@
+Base canteiro_development, versão 20 em public._sqlx_migrations, atualizada com o superusuário local de teste.
+SHA-384 antigo (0020 de 3552074): 9ec52805818f4a3e1c084adf7e73c511f7b85fa7ac1139df1ac117c104abf768fa44714ef217b526bc54372121598053
+SHA-384 novo (0020 corrigida): 9352d5ca485e35411e4018c43e077caa777360bdd186010ffde794a44a3d4f59036541540a0597df7e5012b7f1bc7682
+Antes da atualização: envios suspensos sem prazo = 0; restrição validada = t. Saída (versão|checksum novo, linhas):
+0
+t
+20|9352d5ca485e35411e4018c43e077caa777360bdd186010ffde794a44a3d4f59036541540a0597df7e5012b7f1bc7682
+UPDATE 1

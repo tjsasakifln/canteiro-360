@@ -709,7 +709,41 @@ async fn documents_upload_versions_preview_and_safe_delivery_work_in_the_browser
     );
     let held_mobile = layout(&browser, &h, "held", 360).await?;
     let held_desktop = layout(&browser, &h, "held", 1280).await?;
+    // Revisão 010-fix7 (m5): o descarte pede confirmação antes de enviar qualquer
+    // comando; "Manter o envio" desiste sem mudar nada.
     press(&browser, "#documents-uploads .documents-discard").await?;
+    browser
+        .wait(
+            "return !!document.querySelector('#documents-discard-confirm') && document.activeElement.id==='documents-discard-confirm';",
+            WAIT,
+        )
+        .await?;
+    let question = browser
+        .execute("return document.querySelector('.documents-confirm').innerText;")
+        .await?;
+    let question = question.as_str().unwrap_or_default().to_owned();
+    assert!(
+        question.contains("O descarte é definitivo") && question.contains("retomar a inspeção"),
+        "{question}"
+    );
+    assert!(!question.contains('\u{2014}') && !question.contains('\u{2013}'));
+    let confirm_mobile = layout(&browser, &h, "held-confirm", 360).await?;
+    let confirm_desktop = layout(&browser, &h, "held-confirm", 1280).await?;
+    press(&browser, "#documents-discard-keep").await?;
+    browser
+        .wait(
+            "return !document.querySelector('#documents-discard-confirm') && !!document.querySelector('#documents-uploads .documents-discard:not([hidden])');",
+            WAIT,
+        )
+        .await?;
+    press(&browser, "#documents-uploads .documents-discard").await?;
+    browser
+        .wait(
+            "return !!document.querySelector('#documents-discard-confirm');",
+            WAIT,
+        )
+        .await?;
+    press(&browser, "#documents-discard-confirm").await?;
     let discarded = feedback(&browser).await?;
     assert!(discarded.contains("Envio descartado"), "{discarded}");
     browser
@@ -765,9 +799,11 @@ async fn documents_upload_versions_preview_and_safe_delivery_work_in_the_browser
                 "explanation":held_explanation,
                 "discardLabel":discard_label,
                 "discardMessage":discarded,
-                "layout":{"360":held_mobile,"1280":held_desktop}
+                "discardQuestion":question,
+                "layout":{"360":held_mobile,"1280":held_desktop},
+                "confirmLayout":{"360":confirm_mobile,"1280":confirm_desktop}
             },
-            "screenshots":["documents-refused-360.png","documents-versions-1280.png","documents-preview-360.png","documents-preview-1280.png","documents-held-360.png","documents-held-1280.png"]
+            "screenshots":["documents-refused-360.png","documents-versions-1280.png","documents-preview-360.png","documents-preview-1280.png","documents-held-360.png","documents-held-1280.png","documents-held-confirm-360.png","documents-held-confirm-1280.png"]
         }),
     )?;
     browser.close().await?;

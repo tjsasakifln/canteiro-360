@@ -36,6 +36,9 @@ pub(super) struct Documents {
     pub sig_role: RwSignal<String>,
     pub sig_date: RwSignal<String>,
     pub withdraw_reason: RwSignal<String>,
+    /// Envio suspenso com o descarte pedido, aguardando a confirmação da pessoa
+    /// (revisão 010-fix7, m5).
+    pub confirm_discard: RwSignal<Option<String>>,
     owner: RwSignal<Option<(String, String)>>,
     key: StoredValue<Option<(String, String)>>,
     active: StoredValue<Arc<AtomicBool>>,
@@ -78,6 +81,7 @@ impl Documents {
             sig_role: RwSignal::new(String::new()),
             sig_date: RwSignal::new(String::new()),
             withdraw_reason: RwSignal::new(String::new()),
+            confirm_discard: RwSignal::new(None),
             owner: RwSignal::new(None),
             key: StoredValue::new(None),
             active: StoredValue::new(active),
@@ -462,7 +466,20 @@ impl Documents {
         );
     }
 
-    /// Descarta o próprio envio com a inspeção suspensa (revisão 010-fix6, I1).
+    /// Pede o descarte: só mostra a confirmação, nada é enviado (revisão 010-fix7, m5).
+    pub fn ask_discard(self, upload: String) {
+        self.confirm_discard.set(Some(upload));
+        later(|| super::focus("documents-discard-confirm"));
+    }
+
+    /// Desiste do descarte e devolve o foco ao botão do envio.
+    pub fn keep_upload(self) {
+        self.confirm_discard.set(None);
+        later(|| super::focus("documents-uploads-title"));
+    }
+
+    /// Descarta o próprio envio com a inspeção suspensa (revisão 010-fix6, I1), depois da
+    /// confirmação.
     pub fn discard(self, upload: String) {
         let Some(context) = self.context() else {
             return;
@@ -473,7 +490,7 @@ impl Documents {
                 upload_id: upload,
             },
             true,
-            |_, _| {},
+            |me, _| me.confirm_discard.set(None),
         );
     }
 

@@ -28,8 +28,10 @@
 //! - morte do filho se o pai morrer (`PR_SET_PDEATHSIG`, conferido contra a corrida com
 //!   o `fork`), nenhum ganho de privilégio (`PR_SET_NO_NEW_PRIVS`), processo não
 //!   inspecionável por outros processos do mesmo usuário (`PR_SET_DUMPABLE` 0) e
-//!   preferência do limitador de memória do núcleo pelo filho (`oom_score_adj` 1000;
-//!   o encerramento pelo sistema não conta contra o arquivo, ver [`Failure::Killed`]);
+//!   preferência do limitador de memória do núcleo pelo filho (`oom_score_adj` 1000,
+//!   gravado antes do `exec` e da troca de usuário, herdado pelo programa, informado pelo
+//!   filho e exigido no modo estrito; o encerramento pelo sistema não conta contra o
+//!   arquivo, ver [`Failure::Killed`]);
 //! - prazo de relógio: passado o prazo o pai mata o filho (`kill` e `wait`), e a resposta
 //!   maior que o permitido também mata o filho. A leitura da resposta tem prazo próprio:
 //!   um processo que segure a saída aberta não prende o pai.
@@ -37,7 +39,8 @@
 //! Protocolo (versão [`PROTOCOL`]): o pai escreve os bytes do original na entrada padrão
 //! e fecha. O filho responde com o cabeçalho ([`header`]: protocolo, versão do pacote e
 //! identificador da compilação; resposta de outra compilação é recusada como
-//! [`Failure::Version`]), a linha `isolamento <usuário> <rede> <inspecionável>` e então
+//! [`Failure::Version`]), a linha
+//! `isolamento <usuário> <rede> <inspecionável> <oom_score_adj>` e então
 //! `copia <tamanho> <marcações> <assinaturas>` seguida dos bytes da cópia, ou
 //! `recusa <motivo>`. Marcações e assinaturas são as do original que a cópia não tem. O
 //! filho que passa do próprio teto de memória termina com o código [`MEMORY_EXIT`]; o
@@ -56,7 +59,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// Versão do protocolo entre pai e filho.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 /// Identificador da compilação (ver `build.rs`): igual no servidor e no filho
 /// compilados das mesmas fontes.
 pub const BUILD: &str = env!("CANTEIRO_PDF_BUILD");
@@ -213,6 +216,9 @@ pub struct Isolation {
     /// O filho podia ser inspecionado por outros processos do mesmo usuário
     /// (`PR_GET_DUMPABLE` diferente de 0). O leitor verdadeiro informa sempre falso.
     pub dumpable: bool,
+    /// O filho é o primeiro alvo do limitador de memória do núcleo (`oom_score_adj` 1000
+    /// lido pelo próprio filho; revisão 010-fix7, m1).
+    pub memory_preferred: bool,
     /// Filtro de chamadas de sistema instalado (sem ele o filho não responde).
     pub filter: bool,
 }
@@ -221,7 +227,7 @@ impl Isolation {
     /// Descrição para o registro de operação.
     pub fn describe(&self) -> String {
         format!(
-            "usuário {}{}, {}, {}, filtro de chamadas de sistema {}",
+            "usuário {}{}, {}, {}, {}, filtro de chamadas de sistema {}",
             self.user,
             if self.other_user {
                 " (diferente do servidor)"
@@ -237,6 +243,11 @@ impl Isolation {
                 "inspecionável por outros processos do mesmo usuário"
             } else {
                 "não inspecionável por outros processos"
+            },
+            if self.memory_preferred {
+                "primeiro alvo do limitador de memória do núcleo"
+            } else {
+                "sem preferência no limitador de memória do núcleo"
             },
             if self.filter { "ativo" } else { "ausente" },
         )
@@ -433,6 +444,9 @@ impl Sandbox {
                 if strict && root && !isolation.other_user {
                     return Err("O leitor isolado de PDF rodou como root. Configure CANTEIRO_PDF_SANDBOX_USER com um usuário de serviço sem acesso ao armazenamento.".to_owned());
                 }
+                if strict && !isolation.memory_preferred {
+                    return Err("O leitor isolado de PDF não ficou como primeiro alvo do limitador de memória do núcleo (oom_score_adj 1000). Confira se o programa é da mesma versão do servidor e se o contêiner permite gravar /proc/self/oom_score_adj.".to_owned());
+                }
                 if strict && root && !isolation.own_network {
                     return Err("O leitor isolado de PDF rodou na rede do servidor. Em homologação e produção o servidor como root precisa poder criar uma rede própria para o leitor (unshare com CLONE_NEWNET); confira as permissões do contêiner.".to_owned());
                 }
@@ -524,6 +538,11 @@ impl Sandbox {
         // inicialização (revisão 010-fix6, m6). Se o núcleo deixar de criar a rede (limite
         // de redes, contêiner reconfigurado), o filho não roda na rede do servidor.
         if self.strict && limits::effective_root() && !isolation.own_network {
+            return (Outcome::Failed(Failure::Unavailable), Some(isolation));
+        }
+        // Revisão 010-fix7 (m1): no modo estrito a preferência do limitador de memória
+        // também é conferida em cada execução.
+        if self.strict && !isolation.memory_preferred {
             return (Outcome::Failed(Failure::Unavailable), Some(isolation));
         }
         (outcome, Some(isolation))
@@ -767,16 +786,18 @@ fn parse_head(answer: &[u8]) -> Result<(Isolation, &str, &[u8]), Outcome> {
         return Err(protocol());
     };
     let isolation = match first.split(' ').collect::<Vec<_>>().as_slice() {
-        ["isolamento", user, network, dumpable] => match (
+        ["isolamento", user, network, dumpable, oom] => match (
             user.parse::<u32>(),
             network.parse::<u64>(),
             dumpable.parse::<u8>(),
+            oom.parse::<i16>(),
         ) {
-            (Ok(user), Ok(network), Ok(dumpable @ (0 | 1))) => Isolation {
+            (Ok(user), Ok(network), Ok(dumpable @ (0 | 1)), Ok(oom @ -1000..=1000)) => Isolation {
                 user,
                 other_user: user != limits::effective_uid(),
                 own_network: network != 0 && Some(network) != current_network(),
                 dumpable: dumpable == 1,
+                memory_preferred: oom == 1000,
                 filter: true,
             },
             _ => return Err(protocol()),
@@ -857,15 +878,18 @@ pub struct Report {
     pub network: u64,
     /// `PR_GET_DUMPABLE` depois do isolamento (o leitor verdadeiro informa 0).
     pub dumpable: bool,
+    /// `oom_score_adj` lido pelo filho (o leitor verdadeiro informa 1000).
+    pub oom: i16,
 }
 
 impl Report {
     fn line(&self) -> String {
         format!(
-            "isolamento {} {} {}\n",
+            "isolamento {} {} {} {}\n",
             self.user,
             self.network,
-            u8::from(self.dumpable)
+            u8::from(self.dumpable),
+            self.oom
         )
     }
 }
@@ -928,21 +952,26 @@ pub fn answer_conformance(copy: &[u8], report: Report) -> Vec<u8> {
 }
 
 /// Isolamento instalado pelo próprio filho antes de ler a entrada: fecha todos os
-/// descritores herdados e confere que só sobraram as três saídas padrão, pede
-/// preferência ao limitador de memória do núcleo, deixa de ser inspecionável por outros
-/// processos e instala o filtro de chamadas de sistema. Pública para o programa de teste
+/// descritores herdados e confere que só sobraram as três saídas padrão, lê a
+/// preferência do limitador de memória do núcleo (gravada pelo pai antes do `exec`), deixa
+/// de ser inspecionável por outros processos e instala o filtro de chamadas de sistema. Pública para o programa de teste
 /// que confere o filtro.
 pub fn confine() -> Result<Report, String> {
     use std::os::unix::fs::MetadataExt;
     limits::close_inherited()?;
-    // Falha aqui não impede a execução: a preferência só ajuda o servidor. Escrito antes
-    // de `PR_SET_DUMPABLE`, que passa os arquivos de `/proc/self` para o root.
-    let _ = std::fs::write("/proc/self/oom_score_adj", b"1000");
+    // Revisão 010-fix7 (m1): o valor é gravado pelo pai no `pre_exec`, antes da troca de
+    // usuário. Com o programa 0711, o filho já nasce não inspecionável e os arquivos de
+    // `/proc/self` passam ao root: o filho não consegue mais gravá-lo, só ler.
+    let oom = std::fs::read_to_string("/proc/self/oom_score_adj")
+        .ok()
+        .and_then(|v| v.trim().parse::<i16>().ok())
+        .unwrap_or(0);
     let dumpable = limits::not_dumpable()?;
     let report = Report {
         user: limits::effective_uid(),
         network: std::fs::metadata("/proc/self/ns/net").map_or(0, |m| m.ino()),
         dumpable,
+        oom,
     };
     filter::install()?;
     Ok(report)
@@ -1244,6 +1273,23 @@ mod limits {
         parent: u32,
         root: bool,
     ) -> std::io::Result<()> {
+        // Revisão 010-fix7 (m1): preferência do limitador de memória do núcleo pelo filho,
+        // gravada antes da troca de usuário e do `exec` (o valor é herdado pelo programa).
+        // Aumentar o próprio valor não exige privilégio. Falha aqui não impede o `exec`: o
+        // filho informa o valor lido e o modo estrito recusa sem 1000.
+        // SAFETY: `open`, `write` e `close` com caminho e dados estáticos terminados em
+        // nulo, seguros para sinais assíncronos, sem alocação.
+        #[allow(unsafe_code)]
+        unsafe {
+            let fd = libc::open(
+                c"/proc/self/oom_score_adj".as_ptr(),
+                libc::O_WRONLY | libc::O_CLOEXEC,
+            );
+            if fd >= 0 {
+                let _ = libc::write(fd, b"1000".as_ptr().cast(), 4);
+                libc::close(fd);
+            }
+        }
         set(libc::RLIMIT_AS, limits.address_space, limits.address_space)?;
         if let Some(data) = data {
             set(libc::RLIMIT_DATA, data, data)?;
@@ -1336,7 +1382,7 @@ mod tests {
 
     fn line(extra: &str) -> Vec<u8> {
         let mut out = header();
-        out.extend_from_slice(b"isolamento 65534 1 0\n");
+        out.extend_from_slice(b"isolamento 65534 1 0 1000\n");
         out.extend_from_slice(extra.as_bytes());
         out
     }
@@ -1365,11 +1411,12 @@ mod tests {
                 user: 65534,
                 network: 7,
                 dumpable: false,
+                oom: 1000,
             },
         ));
         assert_eq!(
-            isolation.map(|i| (i.user, i.filter, i.dumpable)),
-            Some((65534, true, false))
+            isolation.map(|i| (i.user, i.filter, i.dumpable, i.memory_preferred)),
+            Some((65534, true, false, true))
         );
     }
 
@@ -1462,7 +1509,17 @@ mod tests {
             [header(), b"isolamento 1 1\nrecusa uninspectable\n".to_vec()].concat(),
             [
                 header(),
-                b"isolamento 1 1 2\nrecusa uninspectable\n".to_vec(),
+                b"isolamento 1 1 2 1000\nrecusa uninspectable\n".to_vec(),
+            ]
+            .concat(),
+            [
+                header(),
+                b"isolamento 1 1 0\nrecusa uninspectable\n".to_vec(),
+            ]
+            .concat(),
+            [
+                header(),
+                b"isolamento 1 1 0 1001\nrecusa uninspectable\n".to_vec(),
             ]
             .concat(),
             Vec::new(),

@@ -804,20 +804,38 @@ impl AuthTransaction {
     }
 }
 
-/// Retomada de envios suspensos por comando do operador (revisão 010-fix6, I1), com a
-/// credencial de operação (a mesma das migrações), que o servidor HTTP e o laço do
-/// `canteiro-jobs` não recebem. Cada envio suspenso, de qualquer empresa, com o prazo da
-/// suspensão ainda aberto, volta à fila sem falhas acumuladas, numa transação própria com
-/// o registro `document_inspection_resumed` na auditoria da empresa, com o motivo
-/// informado pelo operador. O prazo da suspensão não recomeça. Devolve quantos voltaram.
+/// Pedido de retomada do operador (revisão 010-fix7, m3): quem retoma (nome ou
+/// identificador da pessoa de operação, gravado na auditoria), o motivo e, opcionalmente,
+/// a empresa ou o envio a retomar. Sem empresa nem envio, retoma todos os suspensos.
+#[derive(Clone, Copy, Debug)]
+pub struct ResumeRequest<'a> {
+    pub operator: &'a str,
+    pub reason: &'a str,
+    pub company: Option<Uuid>,
+    pub upload: Option<Uuid>,
+}
+
+fn plain(text: &str, range: std::ops::RangeInclusive<usize>) -> bool {
+    range.contains(&text.chars().count()) && !text.chars().any(char::is_control)
+}
+
+/// Retomada de envios suspensos por comando do operador (revisões 010-fix6, I1, e
+/// 010-fix7, m3), com a credencial de operação (a mesma das migrações), que o servidor
+/// HTTP e o laço do `canteiro-jobs` não recebem. Cada envio suspenso, com o prazo da
+/// suspensão ainda aberto (da empresa ou do envio pedidos, ou de todas as empresas),
+/// volta à fila sem falhas acumuladas, numa transação própria com o registro
+/// `document_inspection_resumed` na auditoria da empresa (origem `migration`, com o
+/// operador e o motivo) e o aviso à pessoa autora. O prazo da suspensão não recomeça.
+/// Devolve quantos voltaram.
 pub async fn resume_held_inspections(
     migrator: &crate::DatabaseSettings,
-    reason: &str,
+    request: &ResumeRequest<'_>,
 ) -> Result<u64, crate::PersistenceError> {
     use sqlx::Connection;
     let operation = crate::error::operation_id();
-    let reason = reason.trim();
-    if !(3..=200).contains(&reason.chars().count()) || reason.chars().any(char::is_control) {
+    let reason = request.reason.trim();
+    let operator = request.operator.trim();
+    if !plain(reason, 3..=200) || !plain(operator, 3..=120) {
         return Err(crate::PersistenceError::new(
             crate::PersistenceErrorKind::InvalidInput,
             operation,
@@ -839,27 +857,53 @@ pub async fn resume_held_inspections(
             .execute(&mut *tx)
             .await
             .map_err(sql)?;
-        let done: Option<Uuid> = sqlx::query_scalar(
-            "WITH due AS (SELECT tenant_id, id FROM canteiro.document_uploads \
-               WHERE status='quarantined' AND inspection_held_at IS NOT NULL AND inspection_hold_deadline>clock_timestamp() \
-               ORDER BY inspection_held_at, id LIMIT 1 FOR UPDATE SKIP LOCKED), \
-             resumed AS (UPDATE canteiro.document_uploads u SET inspection_held_at=NULL, inspection_failures=0, scan_available_at=clock_timestamp() \
-               FROM due WHERE u.tenant_id=due.tenant_id AND u.id=due.id RETURNING u.tenant_id, u.id, u.scope_id, u.original_name) \
-             INSERT INTO canteiro.audit_events(tenant_id, id, origin, operation_id, scope_id, entity_type, entity_id, action, reason, after) \
-             SELECT r.tenant_id, gen_random_uuid(), 'job', $1, r.scope_id, 'document_upload', r.id, 'document_inspection_resumed', $2, \
-               jsonb_build_object('arquivo', r.original_name, 'motivo', 'inspeção retomada por comando do operador', 'origem', 'canteiro-jobs --retomar-suspensos') \
-             FROM resumed r RETURNING entity_id",
+        // Envio travado por um descarte ou encerramento em curso fica para a próxima
+        // execução; os dois conferem a situação de novo com a linha travada.
+        let due: Option<(Uuid, Uuid)> = sqlx::query_as(
+            "SELECT tenant_id, id FROM canteiro.document_uploads \
+             WHERE status='quarantined' AND inspection_held_at IS NOT NULL AND inspection_hold_deadline>clock_timestamp() \
+               AND ($1::uuid IS NULL OR tenant_id=$1) AND ($2::uuid IS NULL OR id=$2) \
+             ORDER BY inspection_held_at, id LIMIT 1 FOR UPDATE SKIP LOCKED",
         )
-        .bind(command)
-        .bind(reason)
+        .bind(request.company)
+        .bind(request.upload)
         .fetch_optional(&mut *tx)
         .await
         .map_err(sql)?;
+        let Some((tenant, id)) = due else {
+            tx.commit().await.map_err(sql)?;
+            break;
+        };
+        // Empresa do envio na transação: o aviso entra na saída transacional dela.
+        sqlx::query("SELECT set_config('canteiro.tenant_id', $1::text, true)")
+            .bind(tenant)
+            .execute(&mut *tx)
+            .await
+            .map_err(sql)?;
+        let done: i64 = sqlx::query_scalar(
+            "WITH resumed AS (UPDATE canteiro.document_uploads u SET inspection_held_at=NULL, inspection_failures=0, scan_available_at=clock_timestamp() \
+               WHERE u.tenant_id=$1 AND u.id=$2 AND u.status='quarantined' AND u.inspection_held_at IS NOT NULL AND u.inspection_hold_deadline>clock_timestamp() \
+               RETURNING u.tenant_id, u.id, u.scope_id, u.original_name, u.created_by), \
+             recorded AS (INSERT INTO canteiro.audit_events(tenant_id, id, origin, operation_id, scope_id, entity_type, entity_id, action, reason, after) \
+               SELECT r.tenant_id, gen_random_uuid(), 'migration', $3, r.scope_id, 'document_upload', r.id, 'document_inspection_resumed', $4, \
+                 jsonb_build_object('arquivo', r.original_name, 'motivo', 'inspeção retomada por comando do operador', 'operador', $5::text, 'origem', 'canteiro-jobs --retomar-suspensos') \
+               FROM resumed r RETURNING tenant_id, sequence), \
+             noticed AS (INSERT INTO canteiro.outbox(tenant_id, id, kind, dedup_key, payload) \
+               SELECT a.tenant_id, gen_random_uuid(), 'member_notice', 'audit:' || a.sequence || ':' || r.created_by, \
+                 jsonb_build_object('recipient_id', r.created_by, 'topic', 'document_inspection_resumed') \
+               FROM recorded a CROSS JOIN resumed r ON CONFLICT (tenant_id, dedup_key) DO NOTHING RETURNING 1) \
+             SELECT count(*) FROM resumed",
+        )
+        .bind(tenant)
+        .bind(id)
+        .bind(command)
+        .bind(reason)
+        .bind(operator)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(sql)?;
         tx.commit().await.map_err(sql)?;
-        match done {
-            Some(_) => resumed += 1,
-            None => break,
-        }
+        resumed += u64::try_from(done).unwrap_or_default();
     }
     connection.close().await.map_err(sql)?;
     Ok(resumed)

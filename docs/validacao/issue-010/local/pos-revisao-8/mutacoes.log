@@ -1,0 +1,4 @@
+m1 (oom_score_adj com programa 0711), teste startup_check_reports_effective_isolation, como root:
+- código antigo (gravação no próprio filho em confine, sem gravação no pre_exec): 0711 com usuário dedicado 65533 -> recusado no modo estrito "não ficou como primeiro alvo do limitador de memória do núcleo (oom_score_adj 1000)"; teste FAILED (sandbox.rs:583).
+- código novo (gravação no pre_exec antes da troca de usuário): 0711 com usuário dedicado -> Ok(Isolation { user: 65533, other_user: true, own_network: true, dumpable: false, memory_preferred: true, filter: true }); teste ok.
+m4: com o código antigo (Busy => true) o teste r5_one_inspection_per_company_and_other_companies_proceed falha: 'uma linha por espera, não por adiamento' left 3 right 1; com a correção passa.

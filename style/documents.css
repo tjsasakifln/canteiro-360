@@ -17,6 +17,8 @@
 .documents-progress progress { width: 100%; height: 1.1rem; accent-color: var(--primary); }
 .documents-warning { border-left: 3px solid #a16207; background: #fff8e6; color: #713f12; padding: .6rem .85rem; }
 .documents-explanation { border-left: 3px solid var(--primary); background: #eff6ff; padding: .55rem .8rem; }
+.documents-confirm { border-left: 3px solid #a16207; background: #fff8e6; color: #713f12; padding: .6rem .85rem; margin-top: .5rem; }
+.documents-confirm p { margin: 0 0 .4rem; }
 .documents-list { list-style: none; padding: 0; margin: .75rem 0 0; display: grid; gap: .75rem; }
 .documents-list > li { border: 1px solid #cbd5e1; border-radius: 10px; padding: .85rem 1rem; min-width: 0; }
 .documents-list > li p { margin: .25rem 0; }
