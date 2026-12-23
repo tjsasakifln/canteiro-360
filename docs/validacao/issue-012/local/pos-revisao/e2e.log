@@ -1,0 +1,12 @@
+     Running tests/portfolio.rs (target/debug/deps/portfolio-5f0443c6178144fe)
+test portfolio_work_allocation_and_private_map_work_in_the_browser ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.16s
+exit[portfolio]=0
+     Running tests/history.rs (target/debug/deps/history-e4f7462d7a924549)
+test protected_edit_conflict_comparison_and_chronological_history_work_in_the_browser ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 78.23s
+exit[history]=0
+     Running tests/access.rs (target/debug/deps/access-40d1e3415b0b24ed)
+test scoped_roles_policies_and_independent_decisions_work_in_the_browser ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 69.28s
+exit[access]=0

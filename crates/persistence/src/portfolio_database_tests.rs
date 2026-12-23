@@ -5,7 +5,7 @@
 use super::*;
 use crate::{
     auth::{AuthStore, AuthTransaction},
-    portfolio::{LocationFields, Saved, WorkFields},
+    portfolio::{LocationFields, Saved, StoredSegment, WorkFields},
 };
 
 async fn person(fixture: &Fixture, label: &str) -> Uuid {
@@ -204,20 +204,32 @@ async fn portfolio_rows_are_isolated_valid_and_permanent() {
     ] {
         assert!(attempt(&mut tx, &sql).await.is_some(), "{sql}");
     }
+    // Contrato de outra obra da empresa (o contrato `ca` pertence a `wa` como obra principal).
+    let (wc, cc) = (Uuid::new_v4(), Uuid::new_v4());
+    for (id, kind, parent) in [(wc, "work", None), (cc, "contract", Some(wc))] {
+        sqlx::query("INSERT INTO canteiro.access_scopes(tenant_id,id,kind,name,parent_id,created_by) VALUES($1,$2,$3,'Referência fictícia',$4,$5)")
+            .bind(ta).bind(id).bind(kind).bind(parent).bind(oa)
+            .execute(&mut *tx.tx).await.unwrap();
+    }
     let link = Uuid::new_v4();
     assert!(
-        tx.portfolio_insert_link(ta, link, wa, "contract", ca, oa)
+        tx.portfolio_insert_link(ta, link, wa, "contract", cc, oa)
             .await
             .unwrap()
     );
     assert!(
-        !tx.portfolio_insert_link(ta, Uuid::new_v4(), wa, "contract", ca, oa)
+        !tx.portfolio_insert_link(ta, Uuid::new_v4(), wa, "contract", cc, oa)
             .await
             .unwrap(),
         "vínculo vigente repetido"
     );
     // Vínculo de contrato só com referência de contrato da mesma empresa.
     assert!(attempt(&mut tx, &format!("INSERT INTO canteiro.work_links(tenant_id,id,work_id,kind,target_id,created_by) VALUES('{ta}','{}','{wa}','contract','{wa}','{oa}')", Uuid::new_v4())).await.is_some());
+    // Contrato cuja obra principal é a própria obra não recebe vínculo (revisão 012, M-9).
+    assert_eq!(
+        attempt(&mut tx, &format!("INSERT INTO canteiro.work_links(tenant_id,id,work_id,kind,target_id,created_by) VALUES('{ta}','{}','{wa}','contract','{ca}','{oa}')", Uuid::new_v4())).await.as_deref(),
+        Some("23514")
+    );
     assert!(
         tx.portfolio_end_link(ta, wa, link, "Contrato encerrado", oa)
             .await
@@ -247,6 +259,179 @@ async fn portfolio_rows_are_isolated_valid_and_permanent() {
             .unwrap()
             .is_empty()
     );
+    tx.tx.rollback().await.unwrap();
+    database.close().await;
+}
+
+/// Revisão 012, I-1 e M-9: inserção direta pelo papel de execução numa revisão já gravada
+/// é recusada no fim da transação; trecho só em obra linear e com trecho de origem na
+/// mesma revisão; Editar cadastro da obra só para gestor em obra.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn confirmed_revisions_do_not_accept_new_lines_and_grants_follow_the_rules() {
+    let fixture = Fixture::ready().await;
+    let (ta, oa, wa, ca) = company(&fixture, "Revisões").await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let mut tx = scoped(&store, ta, oa).await;
+    assert_eq!(
+        tx.portfolio_insert_work(ta, wa, &work("REV-1"), oa)
+            .await
+            .unwrap(),
+        Saved::Done
+    );
+    tx.commit().await.unwrap();
+    // Revisão 1 do rateio (60% + 40%) e dos trechos (T1 e T1.1), gravadas pela aplicação.
+    let mut tx = scoped(&store, ta, oa).await;
+    tx.portfolio_insert_allocation(
+        ta,
+        wa,
+        1,
+        Some(("1000", "m")),
+        &[
+            ("4299001".into(), "60".into(), Some("600".into())),
+            ("4299002".into(), "40".into(), Some("400".into())),
+        ],
+        oa,
+    )
+    .await
+    .unwrap();
+    let segment = |position: i32, code: &str, parent: Option<&str>| StoredSegment {
+        position,
+        code: code.into(),
+        parent_code: parent.map(str::to_owned),
+        extension: Some("500".into()),
+        ..StoredSegment::default()
+    };
+    tx.portfolio_insert_segments(
+        ta,
+        wa,
+        1,
+        &[segment(1, "T1", None), segment(2, "T1.1", Some("T1"))],
+        oa,
+    )
+    .await
+    .unwrap();
+    assert!(
+        tx.portfolio_bump_work(ta, wa, 1, Some(1), Some(1), oa)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+
+    let refused = |sql: String| {
+        let store = store.clone();
+        async move {
+            let mut tx = scoped(&store, ta, oa).await;
+            sqlx::raw_sql(sqlx::AssertSqlSafe(sql.clone()))
+                .execute(&mut *tx.tx)
+                .await
+                .unwrap_or_else(|e| panic!("{sql}: {e}"));
+            let outcome = tx.commit().await;
+            assert!(outcome.is_err(), "aceito: {sql}");
+        }
+    };
+    // Linha nova numa revisão de rateio já confirmada (somaria 125%).
+    refused(format!("INSERT INTO canteiro.work_allocation_lines(tenant_id,work_id,revision,position,municipality_code,percent,dimension,created_by) VALUES('{ta}','{wa}',1,3,'4299003',25,250,'{oa}')")).await;
+    // Cabeçalho de uma revisão que a obra não abriu nesta transação.
+    refused(format!("INSERT INTO canteiro.work_allocations(tenant_id,work_id,revision,dimension,dimension_unit,created_by) VALUES('{ta}','{wa}',2,1000,'m','{oa}'); INSERT INTO canteiro.work_allocation_lines(tenant_id,work_id,revision,position,municipality_code,percent,dimension,created_by) VALUES('{ta}','{wa}',2,1,'4299001',100,1000,'{oa}')")).await;
+    // Trecho novo numa revisão de trechos já confirmada.
+    refused(format!("INSERT INTO canteiro.work_segments(tenant_id,work_id,revision,position,code,extension,created_by) VALUES('{ta}','{wa}',1,3,'T9',10,'{oa}')")).await;
+    // Revisão que salta números ou volta atrás.
+    let mut tx = scoped(&store, ta, oa).await;
+    assert_eq!(
+        attempt(&mut tx, &format!("UPDATE canteiro.works SET segments_revision=3,version=version+1,updated_by='{oa}' WHERE id='{wa}'")).await.as_deref(),
+        Some("42501")
+    );
+    assert_eq!(
+        attempt(&mut tx, &format!("UPDATE canteiro.works SET allocation_revision=0,version=version+1,updated_by='{oa}' WHERE id='{wa}'")).await.as_deref(),
+        Some("42501")
+    );
+    tx.tx.rollback().await.unwrap();
+    // Nova revisão aberta pela obra na mesma transação: subtrecho órfão ou de terceiro nível
+    // é recusado; a lista válida é aceita.
+    for rows in [
+        vec![segment(1, "T1", None), segment(2, "T2.1", Some("T2"))],
+        vec![
+            segment(1, "T1", None),
+            segment(2, "T1.1", Some("T1")),
+            segment(3, "T1.1.1", Some("T1.1")),
+        ],
+    ] {
+        let mut tx = scoped(&store, ta, oa).await;
+        assert!(
+            tx.portfolio_bump_work(ta, wa, 2, Some(2), None, oa)
+                .await
+                .unwrap()
+        );
+        tx.portfolio_insert_segments(ta, wa, 2, &rows, oa)
+            .await
+            .unwrap();
+        assert!(tx.commit().await.is_err(), "{rows:?}");
+    }
+    // Obra que não é linear não recebe trechos.
+    let mut tx = scoped(&store, ta, oa).await;
+    let mut building = work("REV-2");
+    building.nature = "building".into();
+    building.dimension = None;
+    building.dimension_unit = None;
+    assert!(
+        tx.portfolio_update_work(ta, wa, 2, &building, oa)
+            .await
+            .is_ok()
+    );
+    assert!(
+        tx.portfolio_bump_work(ta, wa, 3, Some(2), None, oa)
+            .await
+            .unwrap()
+    );
+    tx.portfolio_insert_segments(ta, wa, 2, &[segment(1, "T1", None)], oa)
+        .await
+        .unwrap();
+    assert!(tx.commit().await.is_err(), "trecho em edificação");
+    // A lista válida continua aceita.
+    let mut tx = scoped(&store, ta, oa).await;
+    assert!(
+        tx.portfolio_bump_work(ta, wa, 2, Some(2), None, oa)
+            .await
+            .unwrap()
+    );
+    tx.portfolio_insert_segments(
+        ta,
+        wa,
+        2,
+        &[segment(1, "T1", None), segment(2, "T1.1", Some("T1"))],
+        oa,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = scoped(&store, ta, oa).await;
+    assert_eq!(tx.portfolio_segments(ta, wa, 1).await.unwrap().len(), 2);
+    assert_eq!(
+        tx.portfolio_allocation_lines(ta, wa, 1)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // Editar cadastro da obra: gestor em obra; nunca em contrato nem para outro papel.
+    let grant = |scope: Uuid, role: &str| {
+        format!(
+            "INSERT INTO canteiro.access_grants(tenant_id,id,scope_id,user_id,role,actions,max_amount,valid_from,created_by) VALUES('{ta}','{}','{scope}','{oa}','{role}',ARRAY['view','edit_work'],0,now(),'{oa}')",
+            Uuid::new_v4()
+        )
+    };
+    assert_eq!(
+        attempt(&mut tx, &grant(ca, "manager")).await.as_deref(),
+        Some("23514")
+    );
+    assert_eq!(
+        attempt(&mut tx, &grant(wa, "viewer")).await.as_deref(),
+        Some("23514")
+    );
+    assert_eq!(attempt(&mut tx, &grant(wa, "manager")).await, None);
     tx.tx.rollback().await.unwrap();
     database.close().await;
 }

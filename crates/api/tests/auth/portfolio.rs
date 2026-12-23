@@ -274,3 +274,79 @@ async fn portfolio_http_revalidates_coordinates_and_allocation_and_hides_other_c
         .json();
     assert_eq!(filtered["state"]["total"], 1);
 }
+
+/// Revisão 012, M-8: obra da mesma empresa sem Consultar responde como inexistente pelo
+/// endereço direto, igual a uma obra de outra empresa.
+#[tokio::test]
+#[ignore = "requer PostgreSQL de desenvolvimento provisionado"]
+async fn portfolio_http_same_company_work_without_access_is_not_found() {
+    let f = Fixture::new().await;
+    let a = company(&f, "Construtora Fictícia Carteira Gama").await;
+    let current = state(&f, &a, "").await.json();
+    let csrf = current["csrf"].as_str().unwrap().to_owned();
+    let mut w = work(json!(""), json!(""));
+    w["code"] = json!("HTTP-SEM-ACESSO");
+    let created = send(
+        &f,
+        Some(&a),
+        "POST",
+        "/api/carteira/comando",
+        Some(json!({"command":"create_work","context":context(&current),"name":"Obra Fictícia Reservada","work":w}).to_string()),
+        Some(&csrf),
+        Some(&Uuid::new_v4().to_string()),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::OK, "{}", created.text);
+    let work_id = created.json()["subject"].as_str().unwrap().to_owned();
+
+    // Pessoa convidada para a mesma empresa, sem nenhum acesso por obra.
+    let (email, _, member) = f.account().await;
+    let owner = a.bearer();
+    let org = f.service.organizations_context(&owner).await.unwrap();
+    let active = org.state.active.as_ref().unwrap().organization.clone();
+    let invited = f
+        .service
+        .organizations_execute(
+            &owner,
+            OrganizationCommand::Invite {
+                scope: canteiro_contracts::organizations::OrganizationScope {
+                    organization_id: active.id.clone(),
+                    context_version: org.state.context_version,
+                    organization_version: active.version,
+                },
+                email,
+                role: canteiro_contracts::organizations::OrganizationRole::Member,
+                valid_for_hours: 24,
+                membership_valid_until: None,
+            },
+        )
+        .await
+        .unwrap();
+    let token = member.bearer();
+    f.service
+        .organizations_execute(
+            &token,
+            OrganizationCommand::AcceptInvitation {
+                token: invited.invitation_code.unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    let context = f.service.organizations_context(&token).await.unwrap();
+    f.service
+        .organizations_execute(
+            &token,
+            OrganizationCommand::Select {
+                organization_id: active.id.clone(),
+                expected_context_version: context.state.context_version,
+            },
+        )
+        .await
+        .unwrap();
+    let hidden = state(&f, &member, &format!("?obra={work_id}")).await;
+    let missing = state(&f, &member, &format!("?obra={}", Uuid::new_v4())).await;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{}", hidden.text);
+    assert_eq!(hidden.text, missing.text);
+    assert!(!hidden.text.contains("Obra Fictícia Reservada"));
+    assert_eq!(state(&f, &member, "").await.json()["state"]["total"], 0);
+}

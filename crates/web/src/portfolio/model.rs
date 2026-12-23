@@ -697,6 +697,7 @@ impl Portfolio {
                 Some(PortfolioCommand::Link {
                     context,
                     work_id: p.open.get_untracked()?,
+                    expected_version: p.detail()?.version,
                     kind: if p.take("pf-link-kind") == "asset" {
                         LinkKind::Asset
                     } else {
@@ -718,10 +719,13 @@ impl Portfolio {
             |context, p| {
                 let target = p.take("pf-end-target");
                 let work = p.open.get_untracked()?;
-                Some(if p.detail()?.external_ids.iter().any(|x| x.id == target) {
+                let detail = p.detail()?;
+                let expected_version = detail.version;
+                Some(if detail.external_ids.iter().any(|x| x.id == target) {
                     PortfolioCommand::EndExternalId {
                         context,
                         work_id: work,
+                        expected_version,
                         external_id: target,
                         reason: p.take("pf-end-reason"),
                     }
@@ -729,6 +733,7 @@ impl Portfolio {
                     PortfolioCommand::EndLink {
                         context,
                         work_id: work,
+                        expected_version,
                         link_id: target,
                         reason: p.take("pf-end-reason"),
                     }
@@ -752,6 +757,7 @@ impl Portfolio {
                 Some(PortfolioCommand::AddExternalId {
                     context,
                     work_id: p.open.get_untracked()?,
+                    expected_version: p.detail()?.version,
                     system: p.take("pf-ext-system"),
                     value: p.take("pf-ext-value"),
                 })

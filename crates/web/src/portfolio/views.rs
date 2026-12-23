@@ -690,7 +690,7 @@ fn segments_view() -> AnyView {
     let can_edit = move || p.detail().is_some_and(|d| d.can_edit);
     view! {
         <h3 id="pf-segments" tabindex="-1">"Trechos e subtrechos"</h3>
-        <p class="field-hint">{move || p.detail().map(|d| if d.segments_revision > 0 { format!("Revisão {} gravada. Cada gravação cria uma nova revisão; as anteriores ficam no histórico.", d.segments_revision) } else { "Nenhum trecho gravado.".into() }).unwrap_or_default()}</p>
+        <p class="field-hint">{move || p.detail().map(|d| if d.segments_revision > 0 { format!("Revisão {} gravada. Cada gravação cria uma nova revisão; as anteriores ficam guardadas sem alteração e o histórico registra quem gravou e quantos trechos.", d.segments_revision) } else { "Nenhum trecho gravado.".into() }).unwrap_or_default()}</p>
         <p class="field-hint">"Subtrecho indica o código de um trecho listado acima. Marcos em metros."</p>
         <div class="pf-rows">
             {move || (0..count.get()).map(|i| view! {

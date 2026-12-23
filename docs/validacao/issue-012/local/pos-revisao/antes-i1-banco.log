@@ -1,0 +1,22 @@
+   Compiling canteiro-persistence v0.1.0 (/home/user/canteiro-360/crates/persistence)
+    Finished `test` profile [unoptimized] target(s) in 1.46s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_persistence-8936845893b919c2)
+
+running 1 test
+test database_tests::portfolio::confirmed_revisions_do_not_accept_new_lines_and_grants_follow_the_rules ... FAILED
+
+failures:
+
+---- database_tests::portfolio::confirmed_revisions_do_not_accept_new_lines_and_grants_follow_the_rules stdout ----
+
+thread 'database_tests::portfolio::confirmed_revisions_do_not_accept_new_lines_and_grants_follow_the_rules' (19087) panicked at crates/persistence/src/portfolio_database_tests.rs:331:13:
+aceito: INSERT INTO canteiro.work_allocation_lines(tenant_id,work_id,revision,position,municipality_code,percent,dimension,created_by) VALUES('addfd1c2-13b1-4c73-a577-a1c8917030bf','b452a993-acf4-4333-8902-71d11e22ece2',1,3,'4299003',25,250,'99a1bc03-ba41-40dd-ade8-30bc86d66098')
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    database_tests::portfolio::confirmed_revisions_do_not_accept_new_lines_and_grants_follow_the_rules
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 60 filtered out; finished in 0.34s
+
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

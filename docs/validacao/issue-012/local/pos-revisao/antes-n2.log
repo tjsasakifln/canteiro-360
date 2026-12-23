@@ -1,0 +1,22 @@
+     Running unittests src/lib.rs (target/debug/deps/canteiro_application-d0130158ddbeab71)
+
+running 1 test
+test auth::organizations::tests::access_tests::parties_tests::review::round3::full_cpf_viewers_pay_no_cpf_quota_and_quota_messages_say_what_remains ... FAILED
+
+failures:
+
+---- auth::organizations::tests::access_tests::parties_tests::review::round3::full_cpf_viewers_pay_no_cpf_quota_and_quota_messages_say_what_remains stdout ----
+
+thread 'auth::organizations::tests::access_tests::parties_tests::review::round3::full_cpf_viewers_pay_no_cpf_quota_and_quota_messages_say_what_remains' (26903) panicked at crates/application/src/auth/organizations/parties_review3_tests.rs:397:5:
+assertion `left == right` failed
+  left: [None, None]
+ right: [Some("MUBseRYpDD7b0n_wNd6Co27331iJXGrDMfJ2rAmPIdk"), Some("MUBseRYpDD7b0n_wNd6Co27331iJXGrDMfJ2rAmPIdk")]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    auth::organizations::tests::access_tests::parties_tests::review::round3::full_cpf_viewers_pay_no_cpf_quota_and_quota_messages_say_what_remains
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 118 filtered out; finished in 3.61s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`

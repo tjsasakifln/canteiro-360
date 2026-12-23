@@ -6,6 +6,7 @@ use canteiro_contracts::history::*;
 use canteiro_domain::concurrency::{EDIT_LEASE_SECONDS, FieldValue};
 use canteiro_persistence::history::{AuditFilter, StoredAuditEvent, StoredOutbox};
 use serde_json::{Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Eventos por página do relatório.
 pub const HISTORY_PAGE: i64 = 50;
@@ -300,6 +301,9 @@ fn field_label(key: &str) -> String {
         "tipo_vinculo" => "Tipo de vínculo".into(),
         "vinculo" => "Vínculo".into(),
         "identificacao_externa" => "Identificação externa".into(),
+        "contrato" => "Contrato".into(),
+        "resumo_da_previa" => "Resumo da prévia".into(),
+        "conferencia_linhas" => "Conferência das linhas".into(),
         other => other.replace('_', " "),
     }
 }
@@ -348,9 +352,80 @@ fn parse(text: Option<&str>) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-fn changes(event: &StoredAuditEvent) -> Vec<ChangeView> {
+/// Quem lê o histórico: o administrador com segundo fator vê o nome de qualquer contrato;
+/// as demais pessoas, só o dos contratos que consultam agora (revisão 012, I-2).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Reader {
+    full: bool,
+    contracts: BTreeMap<Uuid, String>,
+}
+
+impl Reader {
+    async fn load(
+        tx: &mut AuthTransaction,
+        tenant: Uuid,
+        full: bool,
+        filter: &AuditFilter,
+    ) -> Result<Self, AuthError> {
+        let readable: Option<BTreeSet<Uuid>> =
+            filter.scopes.as_ref().map(|s| s.iter().copied().collect());
+        let contracts = tx
+            .access_scopes(tenant)
+            .await?
+            .into_iter()
+            .filter(|s| s.kind == "contract")
+            .filter(|s| readable.as_ref().is_none_or(|r| r.contains(&s.id)))
+            .map(|s| (s.id, s.name))
+            .collect();
+        Ok(Self { full, contracts })
+    }
+
+    fn contract(&self, value: Option<&Value>) -> String {
+        match value
+            .and_then(Value::as_str)
+            .and_then(|v| Uuid::parse_str(v).ok())
+        {
+            None => "Não informado".into(),
+            Some(id) => self
+                .contracts
+                .get(&id)
+                .cloned()
+                .unwrap_or_else(|| "Contrato fora do seu acesso".into()),
+        }
+    }
+}
+
+/// Valor de um campo, com os códigos internos da carteira traduzidos (também em registros
+/// gravados antes da revisão 012) e contratos conforme o acesso de quem lê.
+fn field_value(key: &str, value: Option<&Value>, contract_link: bool, reader: &Reader) -> String {
+    use canteiro_domain::portfolio::{AssetKind, CoordinateOrigin, Tenure, WorkNature};
+    let text = value.and_then(Value::as_str);
+    match key {
+        "contrato" => return reader.contract(value),
+        // Registros antigos gravavam o nome do contrato no vínculo.
+        "vinculo" if contract_link && !reader.full => return "Contrato fora do seu acesso".into(),
+        _ => {}
+    }
+    let translated = text.and_then(|t| match key {
+        "natureza" => WorkNature::parse(t).map(|v| v.label().to_owned()),
+        "tipo" => AssetKind::parse(t).map(|v| v.label().to_owned()),
+        "posse" => Tenure::parse(t).map(|v| v.label().to_owned()),
+        "origem_coordenada" => CoordinateOrigin::parse(t).map(|v| v.label().to_owned()),
+        "latitude" | "longitude" => t
+            .parse::<canteiro_domain::decimal::ExactDecimal>()
+            .ok()
+            .map(canteiro_domain::portfolio::display),
+        _ => None,
+    });
+    translated.unwrap_or_else(|| display(value))
+}
+
+fn changes(event: &StoredAuditEvent, reader: &Reader) -> Vec<ChangeView> {
     let before = parse(event.before.as_deref());
     let after = parse(event.after.as_deref());
+    let contract_link = [&before, &after]
+        .iter()
+        .any(|m| m.get("tipo_vinculo").and_then(Value::as_str) == Some("Contrato"));
     let mut keys: Vec<&String> = before.keys().chain(after.keys()).collect();
     keys.sort();
     keys.dedup();
@@ -358,16 +433,16 @@ fn changes(event: &StoredAuditEvent) -> Vec<ChangeView> {
         .map(|key| ChangeView {
             label: field_label(key),
             before: if before.contains_key(key) {
-                display(before.get(key))
+                field_value(key, before.get(key), contract_link, reader)
             } else {
                 String::new()
             },
-            after: display(after.get(key)),
+            after: field_value(key, after.get(key), contract_link, reader),
         })
         .collect()
 }
 
-fn event_view(event: &StoredAuditEvent) -> AuditEventView {
+fn event_view(event: &StoredAuditEvent, reader: &Reader) -> AuditEventView {
     AuditEventView {
         sequence: event.sequence,
         recorded_at: event.recorded_at.to_rfc3339(),
@@ -387,7 +462,7 @@ fn event_view(event: &StoredAuditEvent) -> AuditEventView {
         version: event.entity_version,
         previous_version: event.previous_version,
         reason: event.reason.clone(),
-        changes: changes(event),
+        changes: changes(event, reader),
         hash_prefix: event
             .hash
             .iter()
@@ -496,6 +571,7 @@ async fn history_state(
     };
     state.organization = Some(summary(&org, &own)?);
     let (full, filter) = authorized_filter(tx, actor, &own, tenant).await?;
+    let reader = Reader::load(tx, tenant, full, &filter).await?;
     state.full_history = full;
     state.can_edit = full;
     state.record = Some(snapshot(tx, &org, full).await?);
@@ -529,7 +605,7 @@ async fn history_state(
         .audit_page(tenant, &filter, HISTORY_PAGE, start)
         .await?
         .iter()
-        .map(event_view)
+        .map(|e| event_view(e, &reader))
         .collect();
     if full {
         if verify {
@@ -614,6 +690,7 @@ impl AuthService {
         let (org, own) = locked_context(&mut tx, &actor, &context).await?;
         let tenant = org.tenant_id;
         let (full, filter) = authorized_filter(&mut tx, &actor, &own, tenant).await?;
+        let reader = Reader::load(&mut tx, tenant, full, &filter).await?;
         let total = tx.audit_total(tenant, &filter).await?;
         if total > HISTORY_EXPORT_LIMIT {
             return Err(invalid(
@@ -631,7 +708,7 @@ impl AuthService {
             }
             offset += page.len() as i64;
             for event in &page {
-                let view = event_view(event);
+                let view = event_view(event, &reader);
                 let changes = view
                     .changes
                     .iter()
@@ -924,7 +1001,7 @@ mod unit {
             after: Some(r#"{"role":"administrator","versao_empresa":4}"#.into()),
             hash: vec![0xab; 32],
         };
-        let view = event_view(&event);
+        let view = event_view(&event, &Reader::default());
         assert_eq!(view.author, "Pessoa sem acesso atual");
         assert_eq!(view.hash_prefix, "abababababab");
         let role = view.changes.iter().find(|c| c.label == "Papel").unwrap();

@@ -1,0 +1,38 @@
+     Running unittests src/lib.rs (target/debug/deps/canteiro_application-d0130158ddbeab71)
+
+running 1 test
+test auth::organizations::tests::access_tests::portfolio_tests::review_history_counts_duplicates_and_large_allocations ... FAILED
+
+failures:
+
+---- auth::organizations::tests::access_tests::portfolio_tests::review_history_counts_duplicates_and_large_allocations stdout ----
+
+thread 'auth::organizations::tests::access_tests::portfolio_tests::review_history_counts_duplicates_and_large_allocations' (21133) panicked at crates/application/src/auth/organizations/portfolio_tests.rs:1242:5:
+conferências que falharam:
+M-2 contratos distintos: 2
+M-2 contrato fora do acesso contado: 2
+M-2 linha conta contrato invisível
+M-2 identificador do contrato invisível enviado: <uuid>
+I-2 nome do contrato no histórico do membro
+M-4 natureza sem rótulo
+M-4 origem sem rótulo
+M-4 latitude sem vírgula
+M-4 município sem nome
+M-4 valor interno no histórico: "linear"
+M-4 valor interno no histórico: "survey"
+M-4 valor interno no histórico: "-27.5954"
+M-4 valor interno no histórico: "4299001"
+M-4 valor interno no histórico: "<uuid>"
+M-1 mensagem revela obra invisível: Já existe outra obra com este código nesta empresa. Use outro código. Nada foi gravado.
+M-1 mensagem revela obra invisível: Já existe outra obra com este código nesta empresa. Use outro código. Nada foi gravado.
+M-1 mensagem revela obra invisível: Esta identificação externa já está ligada a uma obra desta empresa. Confira o sistema e o código. Nada foi gravado.
+M-6 rateio válido de 200 municípios recusado: unavailable Não foi possível concluir agora. Seu formulário foi preservado. Tente novamente.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    auth::organizations::tests::access_tests::portfolio_tests::review_history_counts_duplicates_and_large_allocations
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 117 filtered out; finished in 4.07s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`

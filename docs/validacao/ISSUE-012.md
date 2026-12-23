@@ -64,3 +64,38 @@ Também revisado: empresa errada (RLS e aplicação), versão antiga, duplicidad
 - O percurso de navegador cobre o administrador; a visão de quem só consulta está coberta em aplicação e HTTP.
 - O e2e de cálculos, que exige o verificador WASM separado, não foi executado nesta etapa (a tela de cálculos não mudou).
 - Cenários integrados (rateio usado por medição e financeiro, contrato de várias obras, painel com prazos e saldos) pertencem à issue 70. Execução em CI (PostgreSQL 17.7) não foi feita. Esta etapa não declara prontidão comercial (issue 72).
+
+## Correção da revisão 012 (achados I-1, I-2, M-1 a M-9, N-1 e N-2)
+
+Objeto: commit base `474168b` mais as correções deste bloco (commit "fix: corrigir achados da revisão da issue 12"), PostgreSQL 16.15 local. A seção anterior fica como registro do que foi verificado antes; os resultados abaixo são do código corrigido.
+
+| Achado | Correção | Teste que falhava antes | Depois |
+|---|---|---|---|
+| I-1 linha de rateio ou trecho incluído depois em revisão já gravada não era conferido | Migração `0018_portfolio_review.sql`: a obra guarda a transação que abriu cada revisão (`segments_xact`, `allocation_xact`, preenchidas só pelo banco); cabeçalho, linha de rateio e trecho fora dessa transação são recusados no fim da transação; a soma do rateio é conferida também quando só linhas entram; revisão só avança de uma em uma | `confirmed_revisions_do_not_accept_new_lines_and_grants_follow_the_rules` com o papel de execução inserindo direto: [antes](issue-012/local/pos-revisao/antes-i1-banco.log) aceitou a linha de 125% | aprovado |
+| I-2 histórico mostrava o nome de contrato fora do acesso | O vínculo grava só a referência do contrato; o nome é resolvido na leitura conforme o acesso de quem lê; registros antigos com o nome aparecem como "Contrato fora do seu acesso" para quem não tem acesso total | `review_history_counts_duplicates_and_large_allocations` ([antes](issue-012/local/pos-revisao/antes-aplicacao.log): "I-2 nome do contrato no histórico do membro") | aprovado |
+| M-1 recusa de código duplicado dizia que havia outra obra | Para quem não vê a obra que usa o valor, a mensagem diz só que o valor não pode ser usado; quem vê a obra recebe o nome dela | mesmo teste (antes: 3 mensagens com "Já existe" ou "obra desta empresa") | aprovado; risco residual registrado na decisão 0009, D11 |
+| M-2 contagem de contratos repetia contrato e contava contrato invisível | Contagem por contrato distinto e só dos que a pessoa consulta; identificador do contrato invisível não vai à tela | mesmo teste (antes: 4 falhas M-2) | aprovado |
+| M-3 vincular, desvincular e identificação externa sem versão esperada | Campo `expected_version` nos quatro comandos, conferido no servidor; a tela envia a versão vista | `review_versions_are_checked_and_races_keep_one_write` (o contrato antigo não tinha o campo, então não há execução anterior) | aprovado |
+| M-4 histórico com valores internos e ponto decimal | Rótulos em português para natureza, tipo, posse e origem; nomes para empreendimento, centro de custo, cliente e titular; município como "Nome/UF"; coordenadas com vírgula | mesmo teste de histórico (antes: 9 falhas M-4) | aprovado |
+| M-5 descrição longa de trecho com mensagem de extensão | Mensagem própria: "A descrição do trecho tem até 300 caracteres, sem quebras de linha." | teste de domínio (301 caracteres e quebra de linha recusados; 300 aceito) | aprovado |
+| M-6 rateio de 200 municípios estourava o limite do registro de auditoria | Acima de 20 municípios o histórico guarda revisão, quantidade e resumo verificável (SHA-256 truncado das linhas canônicas); até 20, também por extenso | mesmo teste (antes: rateio válido recusado com "unavailable") | aprovado; registro abaixo de 1.000 bytes |
+| M-7 texto dizia que revisões anteriores ficavam "no histórico" | Tela e guia dizem que as anteriores ficam guardadas sem alteração e que a tela mostra só a vigente | revisão do texto | corrigido |
+| M-8 testes que faltavam | Totais e busca do membro, filtro por empreendimento com obra invisível, acesso direto HTTP por identificador da mesma empresa sem acesso (`portfolio_http_same_company_work_without_access_is_not_found`), corrida de dois rateios e de duas criações com o mesmo código | novos testes | aprovados |
+| M-9 regras só na aplicação | Banco: trecho só em obra linear, subtrecho de trecho da mesma revisão e no máximo dois níveis, contrato principal não repetido como vínculo, Editar cadastro da obra só para gestor em obra | teste de banco (antes: aceitou) | aprovado |
+| N-1 registro com `status=0` que não era do xtask | Linha original mantida e anotada; repetido com `PIPESTATUS`: status real 1 ([registro](orcamento-wasm/impressao-artefatos.log), [recusa](issue-012/local/pos-revisao/n1-xtask-recusa.log)) | | corrigido |
+| N-2 registro agregado de CPF conferido sem ligação com a prévia | O registro leva `resumo_da_previa`, o mesmo da confirmação; decisão 0006 explica o que não é guardado | `full_cpf_viewers_pay_no_cpf_quota...` ([antes](issue-012/local/pos-revisao/antes-n2.log): `[None, None]`) | aprovado |
+
+Resultados locais depois das correções:
+
+| Verificação | Resultado |
+|---|---|
+| Formatação, `cargo xtask check` | aprovados |
+| Clippy servidor e WASM | sem avisos |
+| Testes nativos | 285 aprovados, 0 falhas ([registro](issue-012/local/pos-revisao/native.full.log)) |
+| Persistência com PostgreSQL | 57 aprovados ([registro](issue-012/local/pos-revisao/persistence.full.log)) |
+| Aplicação com PostgreSQL | 77 aprovados, 0 falhas, 507,59 s ([registro](issue-012/local/pos-revisao/application.full.log)) |
+| HTTP | 14 aprovados, inclusive o novo de acesso direto ([registro](issue-012/local/pos-revisao/http.full.log)) |
+| Compilação de produção e orçamento | aprovados; WASM 668.808 de 1.048.576 B, JS 9.177 de 81.920 B, CSS 13.324 de 61.440 B ([registro](issue-012/local/pos-revisao/build.log), [build.json](issue-012/local/pos-revisao/build.json)) |
+| Navegador: carteira, histórico, permissões | 3 aprovados (25,16 s, 78,23 s, 69,28 s) ([registro](issue-012/local/pos-revisao/e2e.log)); capturas da carteira em 360 e 1280 px conferidas visualmente, sem rolagem horizontal ([alocação 360](issue-012/local/pos-revisao/portfolio-allocation-360.png), [painel 1280](issue-012/local/pos-revisao/portfolio-panel-1280.png)) |
+
+Limites desta correção: eventos de histórico gravados antes dela mantêm o código do município e o valor interno onde não havia rótulo conhecido; a recusa por unicidade ainda permite concluir que um código existe em alguma obra da empresa (D11, pendente de confirmação do responsável pelo produto); a corrida de rateio cobre duas gravações simultâneas na mesma obra, não carga alta. Antes dos testes de navegador a tabela de limite de tentativas do banco de desenvolvimento foi esvaziada (1.988 registros de execuções anteriores), sem efeito sobre dados de negócio.

@@ -55,3 +55,7 @@ Cadastro, contato, conta, profissional e designação não são excluídos (o ba
 ## D8. Profissionais e designação
 
 Profissional não é usuário: não tem vínculo com conta de acesso. Exige CPF ou conselho, registro e UF, para deduplicar na empresa. A designação vale para obra ou contrato (referências de acesso da issue 8), com função e período; responsável técnico exige registro. Designar não cria vínculo, concessão nem acesso. Designa quem cadastra e consulta a obra, ou administrador com verificação em duas etapas. ART/RRT e alertas ficam para a issue 14.
+
+## Revisão 012, N-2
+
+O registro agregado de "CPF conferido" (prévia e confirmação de importação de quem é isento da cota) passa a levar o resumo da prévia (`resumo_da_previa`), o mesmo valor que a confirmação exige. Ele liga a prévia à confirmação do mesmo texto. O texto importado e os CPFs não são guardados; por isso, depois, não se reconstitui a que CPFs correspondem os números de linha já cadastrados, só que foram o mesmo texto conferido na prévia e confirmado.

@@ -1,0 +1,4 @@
+Plano aprovado: 72 issues, 192 regras, dependências, fontes e documentos coerentes.
+Política aprovada: 996 arquivos, sem lógica JS/TS própria ou credenciais embutidas detectadas.
+Verificação interrompida: O ambiente define CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS. O cargo xtask build compila o servidor e o navegador com as mesmas flags (--cfg erase_components) por CARGO_ENCODED_RUSTFLAGS e não aplicaria essas variáveis. Retire-as do ambiente e repita; para compilar com outras flags, use cargo build diretamente, sabendo que servidor e navegador precisam da mesma configuração.
+status=1

@@ -342,6 +342,7 @@ async fn full_cpf_viewers_pay_no_cpf_quota_and_quota_messages_say_what_remains()
     let batch = people(0, 20);
     let preview = f.preview(&auditor, &batch).await.unwrap().import.unwrap();
     assert_eq!(preview.new_count, 20);
+    let preview_hash = preview.preview_hash.clone();
     let done = f
         .party_command(
             &auditor,
@@ -385,6 +386,15 @@ async fn full_cpf_viewers_pay_no_cpf_quota_and_quota_messages_say_what_remains()
             ),
         ]
     );
+    // Revisão 012, N-2: os dois registros levam o resumo da mesma prévia, que liga o que
+    // foi conferido na prévia ao que foi confirmado sem guardar o texto.
+    let hashes: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT after->>'resumo_da_previa' FROM canteiro.audit_events WHERE action='party_cpf_checked' ORDER BY sequence DESC LIMIT 2",
+    )
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(hashes, [Some(preview_hash.clone()), Some(preview_hash)]);
     // A prévia de 500 linhas de pessoa física fica num só registro, com as linhas já
     // cadastradas pelo número.
     let audits = f.audit_count("party_cpf_checked").await;

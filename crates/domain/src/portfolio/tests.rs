@@ -233,6 +233,17 @@ fn segments_only_on_linear_works_with_two_levels() {
         check_segments(WorkNature::Linear, &[backwards]),
         Err(PortfolioError::SegmentChainage)
     );
+    // Revisão 012, M-5: descrição longa ou com quebra de linha tem mensagem própria.
+    for description in ["x".repeat(301), "Linha um\nLinha dois".into()] {
+        let mut long = seg("T1", "");
+        long.description = description;
+        let error = check_segments(WorkNature::Linear, &[long]).unwrap_err();
+        assert_eq!(error, PortfolioError::SegmentDescription);
+        assert!(error.to_string().contains("descrição do trecho"));
+    }
+    let mut fits = seg("T1", "");
+    fits.description = "x".repeat(300);
+    assert!(check_segments(WorkNature::Linear, &[fits]).is_ok());
 }
 
 #[test]

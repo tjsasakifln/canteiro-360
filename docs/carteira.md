@@ -19,8 +19,8 @@ Issue 12 (regras OP02 e ORC04, adaptadas). Tela em `/carteira`, rotas em `/api/c
 
 ## Trechos e rateio por município
 
-- Obra linear aceita trechos e subtrechos (código, trecho de origem, marcos inicial e final, extensão em metros e descrição). Cada gravação cria uma revisão nova; as anteriores ficam no histórico.
-- O rateio distribui a obra entre municípios. Os percentuais somam exatamente 100% e, se a obra tem dimensão, as dimensões somam exatamente a dimensão total, em decimal exato. A tela mostra a soma enquanto se digita e diz quanto falta ou excede ("faltam 10% e 0,5 m"); o servidor recusa com a mesma parcela e nada é gravado. O banco confere de novo ao fim da transação.
+- Obra linear aceita trechos e subtrechos (código, trecho de origem, marcos inicial e final, extensão em metros e descrição). Cada gravação cria uma revisão nova; as anteriores ficam guardadas sem alteração. O histórico registra quem gravou, a revisão, quantos trechos e subtrechos e um resumo verificável das linhas; a tela mostra só a revisão vigente (consulta das revisões anteriores fica para depois).
+- O rateio distribui a obra entre municípios. Os percentuais somam exatamente 100% e, se a obra tem dimensão, as dimensões somam exatamente a dimensão total, em decimal exato. A tela mostra a soma enquanto se digita e diz quanto falta ou excede ("faltam 10% e 0,5 m"); o servidor recusa com a mesma parcela e nada é gravado. O banco confere de novo ao fim da transação, também quando a transação só inclui linhas; uma revisão de rateio ou de trechos só recebe linhas na transação que a abriu, e uma revisão já gravada não recebe linha nova (migração 0018).
 - "Calcular percentuais pelas dimensões" distribui 100% proporcionalmente às dimensões informadas, com o resto na maior parcela, para conferência antes de gravar.
 - Obra linear sem rateio, ou com rateio gravado para uma dimensão que depois mudou, aparece com "Rateio pendente".
 
@@ -30,7 +30,10 @@ Issue 12 (regras OP02 e ORC04, adaptadas). Tela em `/carteira`, rotas em `/api/c
 - Alterar o cadastro, trechos, rateio, vínculos de contrato e identificações de uma obra exige o ato **Editar cadastro da obra**, concedido só ao papel gestor e só em obra, ou ser administrador com verificação em duas etapas.
 - Criar obra, criar ou alterar empreendimento, ativo e centro de custo, vincular e desvincular ativo e trocar empreendimento ou centro de custo de uma obra são atos do administrador com verificação em duas etapas.
 - Quem não administra vê só o título dos empreendimentos e o nome e o tipo dos ativos ligados às obras que consulta, sem cliente, titular ou localização do ativo.
-- Toda mutação confere empresa, vínculo, versão esperada e chave de operação; repetir a mesma chave devolve o resultado guardado, e conteúdo diferente com a mesma chave é recusado. Cada ato entra na auditoria encadeada da issue 9 com antes e depois.
+- Contagem de contratos: cada contrato distinto conta uma vez (vinculado ou com a obra como principal), e só os que a pessoa consulta. Contrato fora do acesso aparece como "Contrato fora do seu acesso", sem nome nem identificador.
+- O histórico guarda o contrato de um vínculo só como referência e mostra o nome apenas a quem consulta o contrato no momento da leitura. Valores aparecem com rótulos em português e vírgula decimal; rateio com mais de 20 municípios fica resumido (quantidade e resumo verificável das linhas).
+- Código interno e identificação externa são únicos na empresa. Quando o valor já está numa obra que a pessoa não vê, a recusa não diz onde ele está (decisão 0009, D11).
+- Toda mutação confere empresa, vínculo, versão esperada e chave de operação (inclusive vincular, desvincular e acrescentar ou encerrar identificação externa); repetir a mesma chave devolve o resultado guardado, e conteúdo diferente com a mesma chave é recusado. Cada ato entra na auditoria encadeada da issue 9 com antes e depois.
 
 ## Mapa privado
 

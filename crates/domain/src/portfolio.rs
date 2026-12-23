@@ -74,6 +74,8 @@ pub enum PortfolioError {
     SegmentExtension,
     #[error("Uma obra admite até 200 trechos e subtrechos.")]
     SegmentCount,
+    #[error("A descrição do trecho tem até 300 caracteres, sem quebras de linha.")]
+    SegmentDescription,
     #[error("Informe de 1 a 200 municípios no rateio.")]
     AllocationCount,
     #[error("Cada município aparece uma vez no rateio. Some as parcelas na mesma linha.")]
@@ -679,7 +681,7 @@ pub fn check_segments(
         let description = match optional_text(&input.description, 300) {
             None => None,
             Some(Ok(v)) => Some(v),
-            Some(Err(())) => return Err(PortfolioError::SegmentExtension),
+            Some(Err(())) => return Err(PortfolioError::SegmentDescription),
         };
         out.push(Segment {
             position: index as i32 + 1,

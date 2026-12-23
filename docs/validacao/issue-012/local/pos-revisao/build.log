@@ -1,0 +1,3 @@
+Orçamento inicial (.br servido + inline bruto): WASM 668808/1048576 B, JS 9177/81920 B, CSS 13324/61440 B.
+Compilação e orçamento aprovados. Evidências: target/evidence/build.json
+exit=0

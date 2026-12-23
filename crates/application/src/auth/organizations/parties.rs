@@ -948,6 +948,7 @@ async fn record_cpf_batch(
     actor: Uuid,
     origin: &str,
     checked: &[(rules::ImportRow, Option<bool>)],
+    preview_hash: &str,
 ) -> Result<(), AuthError> {
     let people = checked
         .iter()
@@ -964,6 +965,8 @@ async fn record_cpf_batch(
     let mut draft = AuditDraft::new("party_cpf_checked", "party", None)
         .after("cadastro", "Cliente ou fornecedor")
         .after("origem", origin)
+        // Liga a prévia à confirmação do mesmo texto, que não é guardado (revisão 012, N-2).
+        .after("resumo_da_previa", preview_hash)
         .after("quantidade", people.len().to_string())
         .after(
             "resultado",
@@ -1403,10 +1406,17 @@ impl AuthService {
                 // não paga cota por CPF, e cada CPF conferido fica na auditoria.
                 let reveal = access.caps.personal_data;
                 let checked = import_check(&mut tx, tenant, rows, reveal).await?;
-                record_cpf_batch(&mut tx, tenant, actor.id, "Prévia de importação", &checked)
-                    .await?;
-                let preview =
-                    import_preview(problems, &checked, import_hash(key, tenant, actor.id, text));
+                let hash = import_hash(key, tenant, actor.id, text);
+                record_cpf_batch(
+                    &mut tx,
+                    tenant,
+                    actor.id,
+                    "Prévia de importação",
+                    &checked,
+                    &hash,
+                )
+                .await?;
+                let preview = import_preview(problems, &checked, hash);
                 let message = format!(
                     "Prévia pronta: {} novos, {}{} já cadastrados e {} com problema. Nada foi gravado ainda.{}",
                     preview.new_count,
@@ -2300,7 +2310,15 @@ impl AuthService {
                 // Quem paga a cota tem um registro por CPF (até 30 por hora); quem é isento,
                 // um registro da operação inteira.
                 if exempt {
-                    record_cpf_batch(&mut tx, tenant, actor.id, "Importação", &checked).await?;
+                    record_cpf_batch(
+                        &mut tx,
+                        tenant,
+                        actor.id,
+                        "Importação",
+                        &checked,
+                        preview_hash,
+                    )
+                    .await?;
                 }
                 for (row, state) in &checked {
                     let found = *state == Some(true);

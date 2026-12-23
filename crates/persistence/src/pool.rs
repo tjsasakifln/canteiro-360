@@ -183,6 +183,8 @@ async fn validate_runtime(
          AND NOT has_column_privilege(current_user, 'canteiro.works', 'id', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.works', 'tenant_id', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.works', 'created_by', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.works', 'segments_xact', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.works', 'allocation_xact', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.work_links', 'target_id', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.work_links', 'work_id', 'UPDATE') \
          AND NOT has_any_column_privilege(current_user, 'canteiro.cost_centers', 'UPDATE') \

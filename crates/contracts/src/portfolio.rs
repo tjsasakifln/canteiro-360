@@ -156,24 +156,32 @@ pub enum PortfolioCommand {
     Link {
         context: PortfolioContext,
         work_id: String,
+        /// Versão da obra que a pessoa viu.
+        expected_version: i64,
         kind: LinkKind,
         target_id: String,
     },
     EndLink {
         context: PortfolioContext,
         work_id: String,
+        /// Versão da obra que a pessoa viu.
+        expected_version: i64,
         link_id: String,
         reason: String,
     },
     AddExternalId {
         context: PortfolioContext,
         work_id: String,
+        /// Versão da obra que a pessoa viu.
+        expected_version: i64,
         system: String,
         value: String,
     },
     EndExternalId {
         context: PortfolioContext,
         work_id: String,
+        /// Versão da obra que a pessoa viu.
+        expected_version: i64,
         external_id: String,
         reason: String,
     },

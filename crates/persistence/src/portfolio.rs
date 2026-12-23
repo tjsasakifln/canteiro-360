@@ -80,7 +80,8 @@ pub struct StoredWork {
     pub allocation_revision: i64,
     pub version: i64,
     pub asset_ids: Vec<Uuid>,
-    pub contracts: i64,
+    /// Contratos distintos da obra: vinculados e os que têm a obra como principal.
+    pub contract_ids: Vec<Uuid>,
     pub external_ids: Vec<String>,
     pub allocation_dimension: Option<String>,
     pub allocation_unit: Option<String>,
@@ -91,8 +92,8 @@ const WORKS: &str = "SELECT s.id,s.name,w.nature,w.code,w.enterprise_id,e.title 
  w.cep,w.street,w.number,w.district,w.latitude::text AS latitude,w.longitude::text AS longitude,w.coordinate_origin,\
  coalesce(w.segments_revision,0) AS segments_revision,coalesce(w.allocation_revision,0) AS allocation_revision,coalesce(w.version,0) AS version,\
  ARRAY(SELECT l.target_id FROM canteiro.work_links l WHERE l.tenant_id=s.tenant_id AND l.work_id=s.id AND l.kind='asset' AND l.ended_at IS NULL ORDER BY l.created_at,l.id) AS asset_ids,\
- (SELECT count(*) FROM canteiro.work_links l WHERE l.tenant_id=s.tenant_id AND l.work_id=s.id AND l.kind='contract' AND l.ended_at IS NULL)\
- + (SELECT count(*) FROM canteiro.access_scopes c WHERE c.tenant_id=s.tenant_id AND c.parent_id=s.id AND c.kind='contract') AS contracts,\
+ ARRAY(SELECT l.target_id FROM canteiro.work_links l WHERE l.tenant_id=s.tenant_id AND l.work_id=s.id AND l.kind='contract' AND l.ended_at IS NULL \
+ UNION SELECT c.id FROM canteiro.access_scopes c WHERE c.tenant_id=s.tenant_id AND c.parent_id=s.id AND c.kind='contract' ORDER BY 1) AS contract_ids,\
  ARRAY(SELECT x.system || ': ' || x.value FROM canteiro.work_external_ids x WHERE x.tenant_id=s.tenant_id AND x.work_id=s.id AND x.ended_at IS NULL ORDER BY x.created_at,x.id) AS external_ids,\
  a.dimension::text AS allocation_dimension,a.dimension_unit AS allocation_unit \
  FROM canteiro.access_scopes s LEFT JOIN canteiro.works w ON w.tenant_id=s.tenant_id AND w.id=s.id \

@@ -70,6 +70,18 @@ fn key_required() -> AuthError {
 fn duplicate(message: &'static str) -> AuthError {
     AuthError::new(AuthErrorKind::Conflict, "portfolio_duplicate", message)
 }
+fn duplicate_owned(message: String) -> AuthError {
+    AuthError::new(AuthErrorKind::Conflict, "portfolio_duplicate", message)
+}
+/// Recusa por unicidade na empresa sem dizer onde está o valor (revisão 012, M-1).
+fn code_refused() -> AuthError {
+    duplicate("Este código não pode ser usado nesta obra. Escolha outro código. Nada foi gravado.")
+}
+fn external_id_refused() -> AuthError {
+    duplicate(
+        "Esta identificação externa não pode ser usada nesta obra. Confira o sistema e o código. Nada foi gravado.",
+    )
+}
 fn needs_registration() -> AuthError {
     invalid(
         "Complete primeiro o cadastro da obra, com a natureza, e depois grave trechos, rateio e vínculos.",
@@ -240,7 +252,12 @@ fn registration(w: &StoredWork) -> String {
     }
 }
 
-fn row(w: &StoredWork) -> WorkRow {
+/// Contratos distintos da obra que a pessoa consulta (todos, para o administrador).
+fn visible_contracts<'a>(w: &'a StoredWork, reach: &'a Reach) -> impl Iterator<Item = Uuid> + 'a {
+    w.contract_ids.iter().copied().filter(|c| reach.sees(*c))
+}
+
+fn row(w: &StoredWork, reach: &Reach) -> WorkRow {
     WorkRow {
         id: w.id.to_string(),
         name: w.name.clone(),
@@ -254,7 +271,7 @@ fn row(w: &StoredWork) -> WorkRow {
         located: w.latitude.is_some(),
         allocation_pending: allocation_pending(w),
         assets: w.asset_ids.len() as i64,
-        contracts: w.contracts,
+        contracts: visible_contracts(w, reach).count() as i64,
         external_ids: w.external_ids.clone(),
     }
 }
@@ -311,10 +328,11 @@ fn matches(w: &StoredWork, f: &PortfolioFilters) -> bool {
         && (!f.pending || allocation_pending(w) || registration(w) != "Cadastro completo")
 }
 
-fn summarize(works: &[&StoredWork]) -> PortfolioSummary {
+fn summarize(works: &[&StoredWork], reach: &Reach) -> PortfolioSummary {
     let mut by_nature: BTreeMap<&str, i64> = BTreeMap::new();
     let mut by_uf: BTreeMap<String, i64> = BTreeMap::new();
     let mut totals: BTreeMap<String, ExactDecimal> = BTreeMap::new();
+    let mut contracts: BTreeSet<Uuid> = BTreeSet::new();
     let mut summary = PortfolioSummary {
         works: works.len() as i64,
         ..PortfolioSummary::default()
@@ -342,7 +360,7 @@ fn summarize(works: &[&StoredWork]) -> PortfolioSummary {
         if allocation_pending(w) {
             summary.allocation_pending += 1;
         }
-        summary.contract_links += w.contracts;
+        contracts.extend(visible_contracts(w, reach));
         if let (Some(v), Some(u)) = (
             w.dimension
                 .as_deref()
@@ -357,6 +375,7 @@ fn summarize(works: &[&StoredWork]) -> PortfolioSummary {
             }
         }
     }
+    summary.contract_links = contracts.len() as i64;
     summary.by_nature = by_nature
         .into_iter()
         .map(|(label, count)| Count {
@@ -524,7 +543,7 @@ async fn portfolio_state(
         .filter(|w| matches(w, &query.filters))
         .collect();
     state.total = filtered.len() as i64;
-    state.summary = summarize(&filtered);
+    state.summary = summarize(&filtered, &reach);
     let located: Vec<(&StoredWork, GeoPoint)> = filtered
         .iter()
         .filter_map(|w| point_of(&w.latitude, &w.longitude).map(|p| (*w, p)))
@@ -558,7 +577,7 @@ async fn portfolio_state(
         .iter()
         .skip(usize::try_from(query.filters.offset).unwrap_or(0))
         .take(PORTFOLIO_PAGE as usize)
-        .map(|w| row(w))
+        .map(|w| row(w, &reach))
         .collect();
 
     // Cadastros base: completos para o administrador; para as demais pessoas, só o nome
@@ -798,7 +817,7 @@ async fn work_detail(
         None
     };
     Ok(WorkDetail {
-        row: row(w),
+        row: row(w, reach),
         version: w.version,
         can_edit: can_edit(tx, actor, reach, w.id).await?,
         input: work_input(w),
@@ -816,7 +835,12 @@ async fn work_detail(
                 } else {
                     LinkKind::Contract
                 },
-                target_id: l.target_id.to_string(),
+                // O identificador do contrato fora do acesso também não vai à tela.
+                target_id: if l.kind == "asset" || reach.sees(l.target_id) {
+                    l.target_id.to_string()
+                } else {
+                    String::new()
+                },
                 label: if l.kind == "asset" || reach.sees(l.target_id) {
                     l.label
                 } else {
@@ -977,6 +1001,7 @@ fn location_changes(
     mut draft: AuditDraft,
     before: Option<&StoredWork>,
     after: &WorkFields,
+    labels: &Labels,
 ) -> AuditDraft {
     let l = &after.location;
     let pairs: [(&str, Option<String>, Option<String>); 12] = [
@@ -1071,9 +1096,9 @@ fn location_changes(
         };
         if canon(&old) != canon(&new) {
             if before.is_some() {
-                draft = draft.before(key, old.unwrap_or_default());
+                draft = draft.before(key, labels.show(key, old));
             }
-            draft = draft.after(key, new.unwrap_or_default());
+            draft = draft.after(key, labels.show(key, new));
         }
     }
     draft
@@ -1085,6 +1110,105 @@ fn link_kind(kind: LinkKind) -> &'static str {
         LinkKind::Contract => "contract",
     }
 }
+
+/// Valores legíveis para o histórico (revisão 012, M-4): rótulos em português no lugar dos
+/// códigos internos, títulos e nomes no lugar de identificadores e decimais com vírgula.
+#[derive(Default)]
+struct Labels {
+    enterprises: BTreeMap<Uuid, String>,
+    cost_centers: BTreeMap<Uuid, String>,
+    parties: BTreeMap<Uuid, String>,
+    municipalities: BTreeMap<String, String>,
+}
+
+impl Labels {
+    async fn load(
+        tx: &mut AuthTransaction,
+        tenant: Uuid,
+        codes: impl IntoIterator<Item = Option<String>>,
+    ) -> Result<Self, AuthError> {
+        let codes: Vec<String> = codes
+            .into_iter()
+            .flatten()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let municipalities = if codes.is_empty() {
+            BTreeMap::new()
+        } else {
+            tx.municipalities(None, &codes)
+                .await?
+                .into_iter()
+                .map(|m| (m.code, format!("{}/{}", m.name, m.uf)))
+                .collect()
+        };
+        Ok(Self {
+            enterprises: tx
+                .portfolio_enterprises(tenant, None)
+                .await?
+                .into_iter()
+                .map(|e| (e.id, e.title))
+                .collect(),
+            cost_centers: tx
+                .portfolio_cost_centers(tenant)
+                .await?
+                .into_iter()
+                .map(|c| (c.id, format!("{} {}", c.code, c.name)))
+                .collect(),
+            parties: tx.portfolio_parties(tenant).await?.into_iter().collect(),
+            municipalities,
+        })
+    }
+
+    fn show(&self, key: &str, value: Option<String>) -> String {
+        let Some(value) = value.filter(|v| !v.is_empty()) else {
+            return String::new();
+        };
+        let named = |map: &BTreeMap<Uuid, String>| {
+            Uuid::parse_str(&value)
+                .ok()
+                .and_then(|id| map.get(&id).cloned())
+                .unwrap_or_else(|| "Cadastro sem nome disponível".into())
+        };
+        match key {
+            "natureza" => WorkNature::parse(&value).map_or(value, |v| v.label().into()),
+            "tipo" => AssetKind::parse(&value).map_or(value, |v| v.label().into()),
+            "posse" => Tenure::parse(&value).map_or(value, |v| v.label().into()),
+            "origem_coordenada" => {
+                CoordinateOrigin::parse(&value).map_or(value, |v| v.label().into())
+            }
+            "empreendimento" => named(&self.enterprises),
+            "centro_de_custo" => named(&self.cost_centers),
+            "cliente" | "titular" => named(&self.parties),
+            "municipio" => self.municipalities.get(&value).cloned().unwrap_or(value),
+            "latitude" | "longitude" => value
+                .parse::<ExactDecimal>()
+                .map(rules::display)
+                .unwrap_or(value),
+            _ => value,
+        }
+    }
+}
+
+/// Resumo verificável de linhas gravadas (revisão 012, M-6): os primeiros 16 dígitos
+/// hexadecimais do SHA-256 das linhas canônicas, uma por linha.
+fn digest_lines(lines: impl IntoIterator<Item = String>) -> String {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    for line in lines {
+        digest.update(line.as_bytes());
+        digest.update(b"\n");
+    }
+    digest
+        .finalize()
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Até este número de municípios o histórico lista o rateio por extenso.
+const ALLOCATION_AUDIT_LINES: usize = 20;
 
 impl AuthService {
     pub async fn portfolio_context(
@@ -1347,6 +1471,7 @@ impl AuthService {
                         Saved::Stale => return Err(stale()),
                         Saved::Duplicate => return Err(dup()),
                     }
+                    let labels = Labels::load(tx, tenant, []).await?;
                     let mut draft =
                         AuditDraft::new("enterprise_updated", "enterprise", Some(target))
                             .versions(Some(before.version), before.version + 1);
@@ -1364,34 +1489,30 @@ impl AuthService {
                         draft = draft
                             .before(
                                 "cliente",
-                                before
-                                    .client_party_id
-                                    .map(|v| v.to_string())
-                                    .unwrap_or_default(),
+                                labels
+                                    .show("cliente", before.client_party_id.map(|v| v.to_string())),
                             )
                             .after(
                                 "cliente",
-                                fields
-                                    .client_party_id
-                                    .map(|v| v.to_string())
-                                    .unwrap_or_default(),
+                                labels
+                                    .show("cliente", fields.client_party_id.map(|v| v.to_string())),
                             );
                     }
                     if before.cost_center_id != fields.cost_center_id {
                         draft = draft
                             .before(
                                 "centro_de_custo",
-                                before
-                                    .cost_center_id
-                                    .map(|v| v.to_string())
-                                    .unwrap_or_default(),
+                                labels.show(
+                                    "centro_de_custo",
+                                    before.cost_center_id.map(|v| v.to_string()),
+                                ),
                             )
                             .after(
                                 "centro_de_custo",
-                                fields
-                                    .cost_center_id
-                                    .map(|v| v.to_string())
-                                    .unwrap_or_default(),
+                                labels.show(
+                                    "centro_de_custo",
+                                    fields.cost_center_id.map(|v| v.to_string()),
+                                ),
                             );
                     }
                     protection::record(tx, tenant, actor.id, draft).await?;
@@ -1481,6 +1602,15 @@ impl AuthService {
                     {
                         return Err(stale());
                     }
+                    let labels = Labels::load(
+                        tx,
+                        tenant,
+                        [
+                            before.municipality_code.clone(),
+                            fields.location.municipality_code.clone(),
+                        ],
+                    )
+                    .await?;
                     let mut draft = AuditDraft::new("asset_updated", "asset", Some(target))
                         .versions(Some(before.version), before.version + 1);
                     for (key, old, new) in [
@@ -1521,8 +1651,8 @@ impl AuthService {
                         };
                         if canon(&old) != canon(&new) {
                             draft = draft
-                                .before(key, old.unwrap_or_default())
-                                .after(key, new.unwrap_or_default());
+                                .before(key, labels.show(key, old))
+                                .after(key, labels.show(key, new));
                         }
                     }
                     protection::record(tx, tenant, actor.id, draft).await?;
@@ -1541,8 +1671,14 @@ impl AuthService {
                         AuditDraft::new("asset_created", "asset", Some(new_id))
                             .versions(None, 1)
                             .after("nome", fields.name.as_str())
-                            .after("tipo", fields.kind.as_str())
-                            .after("posse", fields.tenure.as_str()),
+                            .after(
+                                "tipo",
+                                Labels::default().show("tipo", Some(fields.kind.clone())),
+                            )
+                            .after(
+                                "posse",
+                                Labels::default().show("posse", Some(fields.tenure.clone())),
+                            ),
                     )
                     .await?;
                     Ok(("Ativo cadastrado. Duas obras no mesmo ativo continuam sendo obras distintas.".into(), Some(new_id)))
@@ -1582,8 +1718,15 @@ impl AuthService {
                     .scope(Some(new_id))
                     .versions(None, 1)
                     .after("nome", name.as_str());
-                protection::record(tx, tenant, actor.id, location_changes(draft, None, &fields))
-                    .await?;
+                let labels =
+                    Labels::load(tx, tenant, [fields.location.municipality_code.clone()]).await?;
+                protection::record(
+                    tx,
+                    tenant,
+                    actor.id,
+                    location_changes(draft, None, &fields, &labels),
+                )
+                .await?;
                 Ok((
                     "Obra cadastrada. Conceda o acesso Consultar à equipe na página de permissões para que ela apareça para outras pessoas.".into(),
                     Some(new_id),
@@ -1606,6 +1749,23 @@ impl AuthService {
                     return Err(stale());
                 }
                 let fields = work_fields(tx, tenant, work).await?;
+                // Código de outra obra: só confirma qual é para quem vê essa obra (M-1).
+                if let Some(code) = &fields.code
+                    && let Some(owner) = tx
+                        .portfolio_works(tenant, None)
+                        .await?
+                        .into_iter()
+                        .find(|w| w.id != target && w.code.as_ref() == Some(code))
+                {
+                    return Err(if reach.sees(owner.id) {
+                        duplicate_owned(format!(
+                            "A obra {} já usa este código nesta empresa. Use outro código. Nada foi gravado.",
+                            owner.name
+                        ))
+                    } else {
+                        code_refused()
+                    });
+                }
                 // Empreendimento e centro de custo são cadastros do administrador.
                 if !reach.administrator
                     && (fields.enterprise_id != before.enterprise_id
@@ -1634,11 +1794,7 @@ impl AuthService {
                 match outcome {
                     Saved::Done => {}
                     Saved::Stale => return Err(stale()),
-                    Saved::Duplicate => {
-                        return Err(duplicate(
-                            "Já existe outra obra com este código nesta empresa. Use outro código. Nada foi gravado.",
-                        ));
-                    }
+                    Saved::Duplicate => return Err(code_refused()),
                 }
                 let draft = AuditDraft::new("work_updated", "work", Some(target))
                     .scope(Some(target))
@@ -1646,8 +1802,21 @@ impl AuthService {
                         (before.version > 0).then_some(before.version),
                         before.version + 1,
                     );
-                let draft =
-                    location_changes(draft, (before.version > 0).then_some(&before), &fields);
+                let labels = Labels::load(
+                    tx,
+                    tenant,
+                    [
+                        before.municipality_code.clone(),
+                        fields.location.municipality_code.clone(),
+                    ],
+                )
+                .await?;
+                let draft = location_changes(
+                    draft,
+                    (before.version > 0).then_some(&before),
+                    &fields,
+                    &labels,
+                );
                 protection::record(tx, tenant, actor.id, draft).await?;
                 let dimension_changed = before.version > 0
                     && before.allocation_revision > 0
@@ -1731,12 +1900,27 @@ impl AuthService {
                         .after(
                             "subtrechos",
                             rows.iter().filter(|s| s.parent_code.is_some()).count(),
+                        )
+                        .after(
+                            "conferencia_linhas",
+                            digest_lines(rows.iter().map(|s| {
+                                format!(
+                                    "{};{};{};{};{};{};{}",
+                                    s.code,
+                                    s.parent_code.clone().unwrap_or_default(),
+                                    s.municipality_code.clone().unwrap_or_default(),
+                                    s.start_chainage.clone().unwrap_or_default(),
+                                    s.end_chainage.clone().unwrap_or_default(),
+                                    s.extension.clone().unwrap_or_default(),
+                                    s.description.clone().unwrap_or_default()
+                                )
+                            })),
                         ),
                 )
                 .await?;
                 Ok((
                     format!(
-                        "Trechos gravados na revisão {revision}. A revisão anterior continua no histórico."
+                        "Trechos gravados na revisão {revision}. A revisão anterior fica guardada sem alteração."
                     ),
                     Some(target),
                 ))
@@ -1800,28 +1984,45 @@ impl AuthService {
                 {
                     return Err(stale());
                 }
-                protection::record(
-                    tx,
-                    tenant,
-                    actor.id,
+                // Até 20 municípios o rateio vai por extenso; acima disso, só a quantidade e
+                // o resumo das linhas, que cabem no registro de qualquer tamanho de rateio.
+                let mut draft =
                     AuditDraft::new("work_allocation_saved", "work", Some(target))
                         .scope(Some(target))
                         .versions(Some(before.version), before.version + 1)
                         .after("revisao", revision)
                         .after("municipios", stored.len())
                         .after(
-                            "rateio",
-                            stored
-                                .iter()
-                                .map(|(m, p, d)| match d {
-                                    Some(d) => format!("{m}: {p}% e {d}"),
-                                    None => format!("{m}: {p}%"),
-                                })
-                                .collect::<Vec<_>>()
-                                .join("; "),
-                        ),
-                )
-                .await?;
+                            "conferencia_linhas",
+                            digest_lines(stored.iter().map(|(m, p, d)| {
+                                format!("{m};{p};{}", d.clone().unwrap_or_default())
+                            })),
+                        );
+                if stored.len() <= ALLOCATION_AUDIT_LINES {
+                    let labels =
+                        Labels::load(tx, tenant, stored.iter().map(|(m, _, _)| Some(m.clone())))
+                            .await?;
+                    let unit = total.map(|(_, u)| u.label()).unwrap_or_default();
+                    draft = draft.after(
+                        "rateio",
+                        checked
+                            .iter()
+                            .map(|l| {
+                                let place = labels.show("municipio", Some(l.municipality.clone()));
+                                match l.dimension {
+                                    Some(d) => format!(
+                                        "{place}: {}% e {} {unit}",
+                                        rules::display(l.percent),
+                                        rules::display(d)
+                                    ),
+                                    None => format!("{place}: {}%", rules::display(l.percent)),
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join("; "),
+                    );
+                }
+                protection::record(tx, tenant, actor.id, draft).await?;
                 Ok((
                     format!(
                         "Rateio gravado na revisão {revision}: soma 100%{}.",
@@ -1836,12 +2037,13 @@ impl AuthService {
             }
             PortfolioCommand::Link {
                 work_id,
+                expected_version,
                 kind,
                 target_id,
                 ..
             } => {
                 let work = id(work_id)?;
-                let before = self.registered(tx, tenant, work, None).await?;
+                let before = self.registered(tx, tenant, work, *expected_version).await?;
                 let target = id(target_id)?;
                 let label = match kind {
                     LinkKind::Asset => {
@@ -1898,7 +2100,20 @@ impl AuthService {
                                 "Contrato"
                             },
                         )
-                        .after("vinculo", label.as_str()),
+                        // O contrato fica só como referência: o histórico mostra o nome a
+                        // quem consulta o contrato quando lê (revisão 012, I-2).
+                        .after(
+                            if *kind == LinkKind::Asset {
+                                "vinculo"
+                            } else {
+                                "contrato"
+                            },
+                            if *kind == LinkKind::Asset {
+                                label
+                            } else {
+                                target.to_string()
+                            },
+                        ),
                 )
                 .await?;
                 Ok((
@@ -1908,12 +2123,13 @@ impl AuthService {
             }
             PortfolioCommand::EndLink {
                 work_id,
+                expected_version,
                 link_id,
                 reason: why,
                 ..
             } => {
                 let work = id(work_id)?;
-                let before = self.registered(tx, tenant, work, None).await?;
+                let before = self.registered(tx, tenant, work, *expected_version).await?;
                 let why = reason(why)?;
                 let link = id(link_id)?;
                 // Encerrar vínculo de ativo também é ato de administrador.
@@ -1952,11 +2168,15 @@ impl AuthService {
                             },
                         )
                         .after(
-                            "vinculo",
-                            if ended.kind == "asset" || reach.sees(ended.target_id) {
-                                ended.label.as_str()
+                            if ended.kind == "asset" {
+                                "vinculo"
                             } else {
-                                "Contrato fora do seu acesso"
+                                "contrato"
+                            },
+                            if ended.kind == "asset" {
+                                ended.label.clone()
+                            } else {
+                                ended.target_id.to_string()
                             },
                         ),
                 )
@@ -1968,12 +2188,13 @@ impl AuthService {
             }
             PortfolioCommand::AddExternalId {
                 work_id,
+                expected_version,
                 system,
                 value,
                 ..
             } => {
                 let work = id(work_id)?;
-                let before = self.registered(tx, tenant, work, None).await?;
+                let before = self.registered(tx, tenant, work, *expected_version).await?;
                 let system = required(
                     system,
                     2,
@@ -1989,14 +2210,31 @@ impl AuthService {
                 if tx.portfolio_external_ids(tenant, work).await?.len() >= 20 {
                     return Err(invalid("Uma obra admite até 20 identificações externas."));
                 }
+                // Só confirma em qual obra está a identificação para quem vê essa obra
+                // (revisão 012, M-1). A recusa em si continua inevitável: a identificação
+                // é única na empresa (decisão 0009).
+                let wanted = format!("{system}: {value}").to_uppercase();
+                if let Some(owner) = tx
+                    .portfolio_works(tenant, None)
+                    .await?
+                    .into_iter()
+                    .find(|w| w.external_ids.iter().any(|x| x.to_uppercase() == wanted))
+                {
+                    return Err(if reach.sees(owner.id) {
+                        duplicate_owned(format!(
+                            "Esta identificação externa já está ligada à obra {}. Confira o sistema e o código. Nada foi gravado.",
+                            owner.name
+                        ))
+                    } else {
+                        external_id_refused()
+                    });
+                }
                 let new_id = Uuid::new_v4();
                 if !tx
                     .portfolio_insert_external_id(tenant, new_id, work, &system, &value, actor.id)
                     .await?
                 {
-                    return Err(duplicate(
-                        "Esta identificação externa já está ligada a uma obra desta empresa. Confira o sistema e o código. Nada foi gravado.",
-                    ));
+                    return Err(external_id_refused());
                 }
                 if !tx
                     .portfolio_bump_work(tenant, work, before.version, None, None, actor.id)
@@ -2018,12 +2256,13 @@ impl AuthService {
             }
             PortfolioCommand::EndExternalId {
                 work_id,
+                expected_version,
                 external_id,
                 reason: why,
                 ..
             } => {
                 let work = id(work_id)?;
-                let before = self.registered(tx, tenant, work, None).await?;
+                let before = self.registered(tx, tenant, work, *expected_version).await?;
                 let why = reason(why)?;
                 let ended = tx
                     .portfolio_end_external_id(tenant, work, id(external_id)?, &why, actor.id)
@@ -2112,7 +2351,7 @@ mod tests {
             allocation_revision: 0,
             version,
             asset_ids: vec![],
-            contracts: 0,
+            contract_ids: vec![],
             external_ids: vec![],
             allocation_dimension: None,
             allocation_unit: None,
@@ -2140,12 +2379,28 @@ mod tests {
         b.dimension = Some("250.5".into());
         b.dimension_unit = Some("m2".into());
         b.asset_ids = vec![Uuid::new_v4(), Uuid::new_v4()];
-        b.contracts = 2;
-        let c = stored(1, Some("linear"));
-        let s = summarize(&[&a, &b, &c]);
+        let shared = Uuid::new_v4();
+        let hidden = Uuid::new_v4();
+        b.contract_ids = vec![shared, Uuid::new_v4()];
+        let mut c = stored(1, Some("linear"));
+        // O mesmo contrato em duas obras conta uma vez; o invisível não conta.
+        c.contract_ids = vec![shared, hidden];
+        let all = Reach {
+            tenant: Uuid::nil(),
+            administrator: true,
+            visible: None,
+        };
+        let s = summarize(&[&a, &b, &c], &all);
         assert_eq!(s.works, 3);
         assert_eq!(s.dimension_totals, ["2.000 m", "250,5 m²"]);
-        assert_eq!(s.contract_links, 2);
+        assert_eq!(s.contract_links, 3);
+        let some = Reach {
+            tenant: Uuid::nil(),
+            administrator: false,
+            visible: Some([a.id, b.id, c.id, shared].into_iter().collect()),
+        };
+        assert_eq!(summarize(&[&a, &b, &c], &some).contract_links, 1);
+        assert_eq!(row(&c, &some).contracts, 1);
         assert_eq!(s.unlocated, 3);
     }
 }
