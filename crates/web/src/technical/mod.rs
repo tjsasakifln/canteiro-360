@@ -24,6 +24,14 @@ const TABS: [(&str, &str, &str); 5] = [
 pub fn TechnicalPage() -> impl IntoView {
     let t = Technical::new();
     provide_context(t);
+    // A caixa de pendências abre esta tela já na referência do item (issue 15). O
+    // servidor confere o acesso como em qualquer consulta.
+    let query = leptos_router::hooks::use_query_map();
+    if let Some(reference) = query.with_untracked(|q| q.get("referencia"))
+        && reference.len() == 36
+    {
+        t.open.set(Some(reference));
+    }
     Effect::new(move |_| t.load(false));
     #[cfg(feature = "hydrate")]
     {

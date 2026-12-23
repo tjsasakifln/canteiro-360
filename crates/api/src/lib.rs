@@ -7,6 +7,7 @@ mod documents;
 pub mod error;
 mod forms;
 mod history;
+mod inbox;
 mod organizations;
 mod parties;
 mod portfolio;
@@ -44,6 +45,7 @@ pub fn router(config: &Config) -> Router {
         .merge(portfolio::routes())
         .merge(projects::routes())
         .merge(technical::routes())
+        .merge(inbox::routes())
         .route(
             "/api/prototipo/calculos/rateio",
             axum::routing::post(calculations::allocation)

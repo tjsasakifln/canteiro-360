@@ -568,6 +568,57 @@ pub(super) async fn delegation_linked(
         .delegation_peers(scope, users, via))
 }
 
+/// Direitos da empresa carregados uma vez, para conferir vários itens da caixa de
+/// pendências (issue 15) com a mesma regra das decisões.
+pub(super) struct Rights(Snapshot);
+
+pub(super) async fn rights(tx: &mut AuthTransaction, tenant: Uuid) -> Result<Rights, AuthError> {
+    Ok(Rights(Snapshot::load(tx, tenant).await?))
+}
+
+impl Rights {
+    /// A pessoa tem agora o ato na referência e não está impedida: não é uma das
+    /// pessoas excluídas nem está ligada a elas por delegação nos atos informados.
+    pub(super) fn holds(
+        &self,
+        user: Uuid,
+        scope: Uuid,
+        action: AccessAction,
+        excluded: &[Uuid],
+        via: &[AccessAction],
+        now: DateTime<Utc>,
+    ) -> bool {
+        self.0.permits(user, scope, action, zero(), now)
+            && !self
+                .0
+                .delegation_peers(scope, excluded.to_vec(), via)
+                .contains(&user)
+            && !excluded.contains(&user)
+    }
+
+    /// Pessoas que passam em `holds` agora.
+    pub(super) fn holders(
+        &self,
+        scope: Uuid,
+        action: AccessAction,
+        excluded: &[Uuid],
+        via: &[AccessAction],
+        now: DateTime<Utc>,
+    ) -> BTreeSet<Uuid> {
+        let people: BTreeSet<Uuid> = self
+            .0
+            .grants
+            .iter()
+            .filter(|g| g.scope_id == scope)
+            .map(|g| g.user_id)
+            .collect();
+        people
+            .into_iter()
+            .filter(|u| self.holds(*u, scope, action, excluded, via, now))
+            .collect()
+    }
+}
+
 /// Referências em que a pessoa tem agora algum dos atos.
 pub(super) async fn scopes_with_any(
     tx: &mut AuthTransaction,

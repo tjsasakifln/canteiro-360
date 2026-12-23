@@ -1,0 +1,10 @@
+.inbox-item h3 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+.inbox-due { font-weight: 700; }
+.inbox-essential { background: #fef3c7; color: #713f12; }
+.inbox-item[data-category="approval"] { border-left: 4px solid var(--primary); }
+.inbox-communication[data-state="failed"], .inbox-communication[data-state="retrying"] { color: #92400e; }
+.inbox-actions { flex-wrap: wrap; }
+.inbox-preference { display: flex; gap: .6rem; align-items: center; font-weight: 650; min-height: 44px; }
+.inbox-preference input { width: 1.25rem; height: 1.25rem; }
+.inbox-page select { width: 100%; min-height: 46px; border: 1px solid #64748b; border-radius: 7px; padding: .5rem; font: inherit; background: #fff; }
+.inbox-forward { margin-bottom: 1rem; }

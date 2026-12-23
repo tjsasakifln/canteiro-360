@@ -28,7 +28,7 @@ Membros comuns podem ter validade definida. A interface identifica o horário de
 
 O administrador informa o e-mail, o papel, a validade do convite e, quando aplicável, a validade do vínculo. O prazo do convite varia de **1 a 168 horas**. A interface sugere 72 horas.
 
-O código completo é mostrado somente na resposta à criação. Ele deve ser copiado e enviado pelo administrador ao destinatário. **Esta etapa não envia o convite por e-mail automaticamente.** A fila geral de notificações pertence à issue #15. A mensagem da interface distingue criação do convite de envio da mensagem.
+O código completo é mostrado somente na resposta à criação. Ele deve ser copiado e enviado pelo administrador ao destinatário. **O convite não é enviado por e-mail automaticamente.** Desde a issue #15, quem convidou acompanha o convite em [Pendências](notificacoes.md) até o aceite, a revogação ou o vencimento, e recebe um aviso informativo quando ele é aceito; o código nunca entra no aviso (decisão 0013, N12). A mensagem da interface distingue criação do convite de envio da mensagem.
 
 O destinatário entra com a conta do mesmo e-mail verificado, cola o código, confere empresa/papel/validade e aceita. Não é necessário cadastrar outra conta. Aceitar um convite administrativo exige segunda etapa confirmada.
 

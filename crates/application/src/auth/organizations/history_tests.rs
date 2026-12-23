@@ -114,6 +114,15 @@ impl Fixture {
     }
 }
 
+/// Destino que aceita sem gravar: esvazia a fila preparada pelos convites (issue 15),
+/// para que o teste conte só o aviso que ele mesmo provoca.
+struct Sink;
+impl Courier for Sink {
+    async fn deliver(&self, _: &Notice) -> Result<(), DeliveryFailure> {
+        Ok(())
+    }
+}
+
 /// Destino que falha sempre, para simular indisponibilidade do serviço de avisos.
 struct Unavailable(Arc<AtomicU32>);
 impl Courier for Unavailable {
@@ -600,6 +609,15 @@ async fn outbox_failure_between_commit_and_delivery_stays_pending_and_rerun_does
         .find(|v| v.id == m.id.to_string())
         .unwrap()
         .version;
+    // Os convites da preparação geram avisos da caixa de pendências (issue 15).
+    Dispatcher::new(
+        OutboxWorker::new(f.database.clone()),
+        Sink,
+        DispatcherConfig::default(),
+    )
+    .run_once()
+    .await
+    .unwrap();
     f.execute(&a, change(&m, version, f.current_scope(&a).await))
         .await
         .unwrap();
@@ -630,7 +648,7 @@ async fn outbox_failure_between_commit_and_delivery_stays_pending_and_rerun_does
     assert_eq!(failing.run_once().await.unwrap(), Default::default());
 
     // Queda entre entregar e confirmar: o aviso chegou, a confirmação não.
-    sqlx::query("UPDATE canteiro.outbox SET available_at=clock_timestamp()")
+    sqlx::query("UPDATE canteiro.outbox SET available_at=clock_timestamp() WHERE status='pending'")
         .execute(&f.admin)
         .await
         .unwrap();

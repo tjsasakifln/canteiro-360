@@ -5,6 +5,7 @@ pub mod auth;
 pub mod documents;
 mod error;
 pub mod history;
+pub mod inbox;
 mod migration;
 pub mod organizations;
 pub mod parties;

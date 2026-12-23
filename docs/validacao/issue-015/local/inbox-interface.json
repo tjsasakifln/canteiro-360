@@ -1,0 +1,120 @@
+{
+  "admin": {
+    "fields": [
+      {
+        "id": "inbox-quiet-deadline",
+        "label": true
+      },
+      {
+        "id": "inbox-quiet-task",
+        "label": true
+      },
+      {
+        "id": "inbox-quiet-notice",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 1265,
+    "small": [],
+    "width": 1280
+  },
+  "approval": {
+    "fields": [
+      {
+        "id": "inbox-quiet-deadline",
+        "label": true
+      },
+      {
+        "id": "inbox-quiet-task",
+        "label": true
+      },
+      {
+        "id": "inbox-quiet-notice",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 1265,
+    "small": [],
+    "width": 1280
+  },
+  "card": "Exceção técnica aguardando sua decisão\nAprovações\nImpacto alto\nEssencial\nObra: Obra Fictícia Pendências Navegador\nSem prazo definido\nVocê tem Aprovar exceção técnica nesta referência e não pediu a exceção.\nSituação: Aberta.\nRegistrada na sua caixa em 23/12/2026.\nAviso entregue em 23/12/2026 às 18:02\nAbrir Obrigações técnicas para decidir\nLink desta pendência\nEncaminhar\nEste aviso é essencial porque bloqueia uma decisão ou um prazo. Você pode encaminhá-lo, mas não silenciá-lo.",
+  "conflict": {
+    "fields": [
+      {
+        "id": "inbox-quiet-deadline",
+        "label": true
+      },
+      {
+        "id": "inbox-quiet-task",
+        "label": true
+      },
+      {
+        "id": "inbox-quiet-notice",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 360,
+    "small": [],
+    "width": 360
+  },
+  "forward": {
+    "fields": [
+      {
+        "id": "inbox-forward-to",
+        "label": true
+      },
+      {
+        "id": "inbox-forward-note",
+        "label": true
+      },
+      {
+        "id": "inbox-quiet-deadline",
+        "label": true
+      },
+      {
+        "id": "inbox-quiet-task",
+        "label": true
+      },
+      {
+        "id": "inbox-quiet-notice",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 360,
+    "small": [],
+    "width": 360
+  },
+  "logs": [
+    {
+      "level": "SEVERE",
+      "message": "http://127.0.0.1:46151/api/pendencias/item?empresa=477d4b51-1bdb-45a1-b531-aff724393848&item=145d13cc-a69d-4aa7-8e07-06059d323095 - Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "source": "network",
+      "timestamp": 1798059770812
+    },
+    {
+      "level": "SEVERE",
+      "message": "http://127.0.0.1:46151/api/pendencias/item?empresa=477d4b51-1bdb-45a1-b531-aff724393848&item=f3eebc64-a122-4da0-9d13-a17475e159d0 - Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "source": "network",
+      "timestamp": 1798059771387
+    },
+    {
+      "level": "SEVERE",
+      "message": "http://127.0.0.1:46151/api/pendencias/comando - Failed to load resource: the server responded with a status of 409 (Conflict)",
+      "source": "network",
+      "timestamp": 1798059774978
+    }
+  ],
+  "messages": {
+    "conflict": "Este item mudou desde que você abriu a página. Nada foi gravado. Confira a situação atual e repita a ação se ainda fizer sentido; o recado de encaminhamento continua preenchido.",
+    "forwarded": "Item encaminhado. A pessoa já tinha este item na caixa e recebeu um novo aviso. O encaminhamento não transfere autoridade: o ato continua conferido na tela do módulo.",
+    "local": "Escolha a pessoa que vai receber a pendência.",
+    "missing": "Este link não está disponível\nEste item não está disponível para você. Ele pode ter sido resolvido, encaminhado ou o seu acesso mudou. Confira sua caixa de pendências.\nSuas outras pendências continuam abaixo. Se esperava ver este item, confira se a empresa ativa é a certa.\nEscolher empresa",
+    "muted": "Lembretes silenciados. O item continua na sua caixa e você pode retomá-los quando quiser.",
+    "quiet": "Prazos silenciados: itens não essenciais desta categoria ficam só na caixa, sem aviso. Itens essenciais continuam gerando aviso."
+  },
+  "received": "Exceção técnica aguardando sua decisão\nAprovações\nImpacto alto\nEssencial\nObra: Obra Fictícia Pendências Navegador\nSem prazo definido\nVocê tem Aprovar exceção técnica nesta referência e não pediu a exceção.\nSituação: Aberta.\nEncaminhado por inbox-aprov-prfbm_dbdmjyrzynoag6etey1gwompwc4hzenhur4hc@example.invalid.\nRegistrada na sua caixa em 23/12/2026.\nAviso na fila de envio.\nAbrir Obrigações técnicas para decidir\nLink desta pendência\nEncaminhar\nEste aviso é essencial porque bloqueia uma decisão ou um prazo. Você pode encaminhá-lo, mas não silenciá-lo."
+}

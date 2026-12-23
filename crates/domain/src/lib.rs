@@ -9,6 +9,7 @@ pub mod calendar;
 pub mod concurrency;
 pub mod decimal;
 pub mod documents;
+pub mod notifications;
 pub mod parties;
 pub mod portfolio;
 pub mod projects;

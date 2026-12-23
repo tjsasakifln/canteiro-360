@@ -18,6 +18,7 @@ mod calculations;
 mod documents;
 pub mod form_components;
 mod history;
+mod inbox;
 mod organizations;
 mod parties;
 mod portfolio;
@@ -68,7 +69,7 @@ pub fn App() -> impl IntoView {
                         <span class="brand-symbol" aria-hidden="true">"C"</span>
                         <span>"Canteiro "<strong>"360"</strong></span>
                     </a>
-                    <nav class="site-account-nav" aria-label="Conta"><a class="account-link" href="/organizacoes">"Empresas"</a><a class="account-link" href="/permissoes">"Permissões"</a><a class="account-link" href="/documentos">"Documentos"</a><a class="account-link" href="/cadastros">"Cadastros"</a><a class="account-link" href="/carteira">"Carteira"</a><a class="account-link" href="/projetos">"Projetos"</a><a class="account-link" href="/obrigacoes-tecnicas">"Obrigações técnicas"</a><a class="account-link" href="/historico">"Histórico"</a><a class="account-link" href="/acesso">"Entrar"</a><span class="environment-label">"Em desenvolvimento"</span></nav>
+                    <nav class="site-account-nav" aria-label="Conta"><a class="account-link" href="/pendencias">"Pendências"</a><a class="account-link" href="/organizacoes">"Empresas"</a><a class="account-link" href="/permissoes">"Permissões"</a><a class="account-link" href="/documentos">"Documentos"</a><a class="account-link" href="/cadastros">"Cadastros"</a><a class="account-link" href="/carteira">"Carteira"</a><a class="account-link" href="/projetos">"Projetos"</a><a class="account-link" href="/obrigacoes-tecnicas">"Obrigações técnicas"</a><a class="account-link" href="/historico">"Histórico"</a><a class="account-link" href="/acesso">"Entrar"</a><span class="environment-label">"Em desenvolvimento"</span></nav>
                 </div>
             </header>
             <main id="conteudo" class="page-width main-content" tabindex="-1">
@@ -78,6 +79,8 @@ pub fn App() -> impl IntoView {
                     <Route path=path!("/organizacoes") view=organizations::OrganizationsPage/>
                     <Route path=path!("/permissoes") view=access::PermissionsPage/>
                     <Route path=path!("/historico") view=history::HistoryPage/>
+                    <Route path=path!("/pendencias") view=inbox::InboxPage/>
+                    <Route path=path!("/pendencias/:organization/:item") view=inbox::InboxPage/>
                     <Route path=path!("/documentos") view=documents::DocumentsPage/>
                     <Route path=path!("/cadastros") view=parties::PartiesPage/>
                     <Route path=path!("/carteira") view=portfolio::PortfolioPage/>

@@ -1896,3 +1896,6 @@ async fn review_014_issuers_and_concurrent_file_and_substitution() {
     refused_tc(failed, "technical_duplicate");
     f.close().await;
 }
+
+#[path = "inbox_tests.rs"]
+mod inbox_tests;

@@ -331,3 +331,6 @@ async fn technical_http_requires_csrf_and_key_and_hides_other_companies() {
     .await;
     assert_eq!(write.status, StatusCode::NOT_FOUND, "{}", write.text);
 }
+
+#[path = "inbox.rs"]
+mod inbox;

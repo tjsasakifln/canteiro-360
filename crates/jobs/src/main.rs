@@ -19,6 +19,8 @@ const IDLE: Duration = Duration::from_secs(5);
 const SCAN_BATCH: i32 = 20;
 /// Limpeza de respostas guardadas vencidas, uma vez por hora.
 const PURGE_EVERY: u32 = 720;
+/// Varredura da caixa de pendências a cada 60 ciclos (cerca de 5 minutos).
+const SWEEP_EVERY: u32 = 60;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Mode {
@@ -215,6 +217,12 @@ async fn run(mode: Mode) -> Result<(), Box<dyn Error + Send + Sync>> {
                 "verificação de documentos"
             );
         }
+        let swept = dispatcher.sweep_inbox().await?;
+        tracing::info!(
+            reminders = swept.reminders,
+            withdrawn = swept.withdrawn,
+            "varredura de pendências"
+        );
         let summary = dispatcher.run_once().await?;
         let purged = dispatcher.purge_results().await?;
         tracing::info!(
@@ -252,6 +260,17 @@ async fn run(mode: Mode) -> Result<(), Box<dyn Error + Send + Sync>> {
                 }
                 Ok(_) => {}
                 Err(_) => tracing::warn!("verificação de documentos adiada para o próximo ciclo"),
+            }
+        }
+        if rounds.is_multiple_of(SWEEP_EVERY) {
+            match dispatcher.sweep_inbox().await {
+                Ok(s) if s.reminders + s.withdrawn > 0 => tracing::info!(
+                    reminders = s.reminders,
+                    withdrawn = s.withdrawn,
+                    "varredura de pendências"
+                ),
+                Ok(_) => {}
+                Err(_) => tracing::warn!("varredura de pendências adiada para o próximo ciclo"),
             }
         }
         match dispatcher.run_once().await {

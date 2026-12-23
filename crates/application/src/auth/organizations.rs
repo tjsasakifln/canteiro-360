@@ -15,6 +15,7 @@ use uuid::Uuid;
 mod access;
 mod documents;
 mod history;
+mod inbox;
 mod parties;
 mod portfolio;
 mod projects;
@@ -24,6 +25,7 @@ pub use documents::{
     ReceiveTicket, SCAN_ATTEMPTS, ScanSummary, Settled, SettledUpload, UPLOAD_SECONDS,
 };
 pub use history::{HISTORY_EXPORT_LIMIT, HISTORY_PAGE, HistoryError};
+pub(crate) use inbox::{Gate as InboxGate, notice_body, notice_title, sweep_tenant};
 pub use parties::{PARTIES_PAGE, PartiesQuery};
 pub use portfolio::{PORTFOLIO_PAGE, PortfolioQuery};
 pub use projects::ProjectQuery;
@@ -498,6 +500,7 @@ impl AuthService {
                         .after("role", invited_role.as_str()),
                 )
                 .await?;
+                inbox::invitation_created(&mut tx, org.tenant_id, invitation_id, actor.id).await?;
                 invitation_code = Some(invite);
                 "Convite criado. Copie o código e envie-o ao e-mail informado. A pessoa precisa entrar com esse mesmo e-mail e aceitar o acesso. Nenhuma mensagem foi enviada automaticamente."
             }
@@ -525,6 +528,7 @@ impl AuthService {
                         .after("status", "revoked"),
                 )
                 .await?;
+                inbox::settle_invitations(&mut tx, org.tenant_id, Some(actor.id)).await?;
                 "Convite revogado. O código não poderá conceder acesso."
             }
             OrganizationCommand::PreviewInvitation { token: input } => {
@@ -586,6 +590,10 @@ impl AuthService {
                         .after("role", invite.role.clone()),
                 )
                 .await?;
+                if let Some((_, author)) = tx.inbox_invitation(org.tenant_id, invite.id).await? {
+                    inbox::invitation_accepted(&mut tx, org.tenant_id, invite.id, author, actor.id)
+                        .await?;
+                }
                 "Convite aceito com sua conta atual. Selecione a empresa para continuar."
             }
             OrganizationCommand::RotateAccessCode { scope } => {

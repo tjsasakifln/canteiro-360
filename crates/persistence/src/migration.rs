@@ -97,6 +97,10 @@ pub async fn migrate(
         GRANT UPDATE (ends_on, end_reason, version, updated_by, updated_at) ON canteiro.technical_designations TO {role}; \
         GRANT UPDATE (active, retire_reason, version, updated_by, updated_at) ON canteiro.technical_obligations TO {role}; \
         GRANT UPDATE (status, decided_by, decided_at, decision_grant_id, decision_grant_version, decision_note, revoked_by, revoked_at, revoke_reason, version, updated_by, updated_at) ON canteiro.technical_exceptions TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.inbox_items, canteiro.inbox_events, canteiro.notification_preferences TO {role}; \
+        GRANT UPDATE (status, closed_reason, closed_at, forwarded_to, forwarded_by, forward_note, muted, occurrences, last_event_at, due_on, version) ON canteiro.inbox_items TO {role}; \
+        GRANT UPDATE (quiet, version, updated_at) ON canteiro.notification_preferences TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.inbox_sweep_tenants(integer) TO {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \

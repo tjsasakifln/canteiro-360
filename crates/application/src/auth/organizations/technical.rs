@@ -1402,6 +1402,17 @@ impl AuthService {
                         .after("documento_anexado", document.is_some()),
                 )
                 .await?;
+                if let Some(until) = valid_until {
+                    inbox::record_expires(
+                        tx,
+                        tenant,
+                        scope.id,
+                        new_id,
+                        &until.to_string(),
+                        actor.id,
+                    )
+                    .await?;
+                }
                 Ok((
                     format!(
                         "Registro gravado: {} {}. {}Anexar o arquivo não é consulta ao conselho; registre a consulta quando ela for feita.",
@@ -1510,6 +1521,7 @@ impl AuthService {
                         .after("encerrado_em", end.to_string()),
                 )
                 .await?;
+                inbox::record_closed(tx, tenant, r.id, actor.id).await?;
                 Ok((
                     format!(
                         "{} encerrado em {}. Os dados e a vigência anterior continuam guardados.",
@@ -1556,6 +1568,7 @@ impl AuthService {
                         .after("numero", r.number.as_str()),
                 )
                 .await?;
+                inbox::record_closed(tx, tenant, r.id, actor.id).await?;
                 Ok((
                     format!(
                         "{} invalidado. Ele deixa de comprovar exigências e as pendências reabrem; o histórico do que foi gravado continua disponível.",
@@ -1720,6 +1733,9 @@ impl AuthService {
                         .after("a_partir_de", on.to_string()),
                 )
                 .await?;
+                if *relation == Relation::Substitutes {
+                    inbox::record_closed(tx, tenant, to.id, actor.id).await?;
+                }
                 Ok((
                     if *relation == Relation::Substitutes {
                         format!(
@@ -2126,6 +2142,7 @@ impl AuthService {
                     .after("fundamento", kind.label()),
                 )
                 .await?;
+                inbox::exception_requested(tx, tenant, scope.id, new_id, actor.id).await?;
                 Ok((
                     "Pedido de exceção gravado. Outra pessoa, com o ato Aprovar exceção técnica nesta referência, decide; até lá a exigência continua pendente.".into(),
                     Some(new_id),
@@ -2244,6 +2261,7 @@ impl AuthService {
                     sequence,
                 )
                 .await?;
+                inbox::exception_decided(tx, tenant, e.id, actor.id).await?;
                 Ok((
                     if *approve {
                         "Exceção aprovada. A exigência fica identificada como não aplicável, com o fundamento e a decisão registrados."

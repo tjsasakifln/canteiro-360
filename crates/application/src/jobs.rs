@@ -8,6 +8,7 @@
 //!   após uma queda entre entregar e confirmar não duplica o aviso;
 //! - falhas temporárias voltam para a fila com espera crescente; esgotadas as tentativas,
 //!   a mensagem fica como não entregue e a falha é auditada separadamente do fato.
+use crate::auth::organizations::{InboxGate, notice_body, notice_title, sweep_tenant};
 use canteiro_persistence::{
     auth::AuthStoreError,
     history::{ClaimedMessage, OutboxWorker},
@@ -94,6 +95,28 @@ pub struct RunSummary {
     pub failed: u32,
     /// Reservadas por outro consumidor ou com reserva perdida antes da confirmação.
     pub skipped: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SweepSummary {
+    pub reminders: u32,
+    pub withdrawn: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InboxNotice {
+    recipient_id: Uuid,
+    item_id: Uuid,
+    stage: String,
+}
+
+/// Situação de um aviso da caixa de pendências no momento do envio.
+enum InboxCheck {
+    Send(Notice),
+    /// Item resolvido, retirado ou de pessoa que perdeu o acesso: não é entregue.
+    NotPending,
+    Malformed,
 }
 
 #[derive(Deserialize)]
@@ -208,6 +231,13 @@ impl<C: Courier> Dispatcher<C> {
         summary: &mut RunSummary,
     ) -> Result<(), AuthStoreError> {
         let (tenant, id, lease) = (message.tenant_id, message.id, message.lease_id);
+        if message.kind == "inbox_notice" {
+            return match self.inbox_check(&message).await? {
+                InboxCheck::Send(notice) => self.deliver(&message, notice, summary).await,
+                InboxCheck::NotPending => self.refuse(&message, "not_pending", summary).await,
+                InboxCheck::Malformed => self.refuse(&message, "rejected", summary).await,
+            };
+        }
         let parsed = (message.kind == "member_notice")
             .then(|| serde_json::from_str::<MemberNotice>(&message.payload).ok())
             .flatten();
@@ -249,6 +279,64 @@ impl<C: Courier> Dispatcher<C> {
             }
             return Ok(());
         }
+        self.deliver(&message, notice, summary).await
+    }
+
+    /// Revalida o item da caixa no contexto da empresa antes de comunicar.
+    async fn inbox_check(&self, message: &ClaimedMessage) -> Result<InboxCheck, AuthStoreError> {
+        let tenant = message.tenant_id;
+        let Ok(payload) = serde_json::from_str::<InboxNotice>(&message.payload) else {
+            return Ok(InboxCheck::Malformed);
+        };
+        let Some(organization) = self.worker.organization_name(tenant).await? else {
+            return Ok(InboxCheck::Malformed);
+        };
+        let mut tx = self.worker.transaction(tenant).await?;
+        let item = tx.inbox_item(tenant, payload.item_id, false).await?;
+        let gate = InboxGate::load(&mut tx, tenant)
+            .await
+            .map_err(|_| AuthStoreError)?;
+        tx.commit().await?;
+        let Some(item) = item.filter(|i| i.recipient_id == payload.recipient_id) else {
+            return Ok(InboxCheck::NotPending);
+        };
+        if !gate.deliverable(&item) {
+            return Ok(InboxCheck::NotPending);
+        }
+        Ok(InboxCheck::Send(Notice {
+            tenant,
+            message_id: message.id,
+            recipient: item.recipient_id,
+            title: notice_title(&item.category, &payload.stage).into(),
+            body: notice_body(&organization, &item.category),
+        }))
+    }
+
+    async fn refuse(
+        &self,
+        message: &ClaimedMessage,
+        code: &str,
+        summary: &mut RunSummary,
+    ) -> Result<(), AuthStoreError> {
+        if self
+            .worker
+            .fail(message.tenant_id, message.id, message.lease_id, code, None)
+            .await?
+        {
+            summary.failed += 1;
+        } else {
+            summary.skipped += 1;
+        }
+        Ok(())
+    }
+
+    async fn deliver(
+        &self,
+        message: &ClaimedMessage,
+        notice: Notice,
+        summary: &mut RunSummary,
+    ) -> Result<(), AuthStoreError> {
+        let (tenant, id, lease) = (message.tenant_id, message.id, message.lease_id);
         let outcome = self.courier.deliver(&notice).await;
         let changed = match outcome {
             Ok(()) => {
@@ -290,6 +378,22 @@ impl<C: Courier> Dispatcher<C> {
             summary.skipped += 1;
         }
         Ok(())
+    }
+
+    /// Varredura da caixa de pendências: retira itens que deixaram de valer e grava os
+    /// lembretes do dia. Repetir no mesmo dia não grava de novo.
+    pub async fn sweep_inbox(&self) -> Result<SweepSummary, AuthStoreError> {
+        let mut out = SweepSummary::default();
+        for tenant in self.worker.inbox_tenants(200).await? {
+            let mut tx = self.worker.transaction(tenant).await?;
+            let (reminders, withdrawn) = sweep_tenant(&mut tx, tenant)
+                .await
+                .map_err(|_| AuthStoreError)?;
+            tx.commit().await?;
+            out.reminders += reminders;
+            out.withdrawn += withdrawn;
+        }
+        Ok(out)
     }
 
     /// Descarta respostas guardadas vencidas das chaves de operação.

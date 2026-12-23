@@ -131,6 +131,7 @@ pub(crate) fn action_label(action: &str) -> &'static str {
         "authority_revised" => "Pedido de alçada revisado",
         "authority_decided" => "Decisão de alçada registrada",
         "communication_failed" => "Comunicação não entregue",
+        "communication_cancelled" => "Aviso cancelado porque a pendência já não valia",
         "communication_retried" => "Comunicação reenviada",
         "history_exported" => "Histórico exportado",
         "document_upload_started" => "Envio de documento iniciado",
@@ -208,6 +209,12 @@ pub(crate) fn action_label(action: &str) -> &'static str {
         "technical_exception_approved" => "Exceção técnica aprovada",
         "technical_exception_rejected" => "Exceção técnica recusada",
         "technical_exception_revoked" => "Exceção técnica revogada",
+        "inbox_forwarded" => "Pendência encaminhada",
+        "inbox_muted" => "Lembretes de pendência silenciados",
+        "inbox_unmuted" => "Lembretes de pendência retomados",
+        "inbox_dismissed" => "Aviso marcado como lido",
+        "inbox_withdrawn" => "Pendência retirada por mudança de acesso",
+        "inbox_preference_changed" => "Preferência de avisos alterada",
         _ => "Registro da empresa",
     }
 }
@@ -246,6 +253,8 @@ fn entity_label(entity: &str) -> &'static str {
         "technical_designation" => "Atuação técnica",
         "technical_obligation" => "Exigência técnica",
         "technical_exception" => "Exceção técnica",
+        "inbox_item" => "Pendência",
+        "notification_preference" => "Preferência de avisos",
         _ => "Registro",
     }
 }
@@ -394,6 +403,7 @@ fn display(value: Option<&Value>) -> String {
             "unavailable" => "Serviço de avisos indisponível".into(),
             "recipient_missing" => "Pessoa sem vínculo".into(),
             "rejected" => "Aviso recusado".into(),
+            "not_pending" => "Pendência já encerrada".into(),
             "failed" => "Não entregue".into(),
             "pending" => "Aguardando envio".into(),
             "" => "Não informado".into(),
@@ -588,7 +598,11 @@ fn communication_view(message: StoredOutbox) -> CommunicationView {
         .to_owned();
     CommunicationView {
         id: message.id.to_string(),
-        topic: crate::jobs::topic_title(&topic).into(),
+        topic: if message.kind == "inbox_notice" {
+            "Aviso da caixa de pendências".into()
+        } else {
+            crate::jobs::topic_title(&topic).into()
+        },
         status_label: match message.status.as_str() {
             "delivered" => "Entregue",
             "failed" => "Não entregue",
@@ -602,6 +616,9 @@ fn communication_view(message: StoredOutbox) -> CommunicationView {
             match code {
                 "recipient_missing" => "A pessoa não tem mais vínculo com a empresa.",
                 "rejected" => "O aviso foi recusado pelo destino.",
+                "not_pending" => {
+                    "A pendência já não valia quando o aviso ia sair. Nada foi enviado."
+                }
                 _ => "O serviço de avisos estava indisponível.",
             }
             .into()
@@ -923,7 +940,9 @@ impl AuthService {
                 let Some(message) = tx.outbox_get(tenant, target).await? else {
                     return Err(denied().into());
                 };
+                // Aviso cancelado porque a pendência deixou de valer não é reenviado.
                 if message.status != "failed"
+                    || message.last_error.as_deref() == Some("not_pending")
                     || !tx.outbox_retry(tenant, target, message_version).await?
                 {
                     return Err(stale().into());
@@ -1082,6 +1101,7 @@ mod unit {
             "access_delegated",
             "authority_decided",
             "communication_failed",
+            "communication_cancelled",
             "history_exported",
         ] {
             assert_ne!(action_label(action), "Registro da empresa");

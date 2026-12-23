@@ -7,7 +7,7 @@ O sistema confere datas, atividades, documentos anexados e atuações. Ele **nã
 ## O que a página mostra
 
 - **Referência:** só as referências que a pessoa consulta. Registros de uma referência não valem para outra, sem herança entre obra, contrato e orçamento.
-- **Pendências:** cada exigência avaliada na data e no evento escolhidos (finalizar orçamento, aprovar orçamento, início da execução, medição, aceite técnico), com o que falta, a origem da regra e quem pode resolver. Vencimentos (30 dias) e substituições aparecem como alerta.
+- **Pendências:** cada exigência avaliada na data e no evento escolhidos (finalizar orçamento, aprovar orçamento, início da execução, medição, aceite técnico), com o que falta, a origem da regra e quem pode resolver. Vencimentos (30 dias) e substituições aparecem como alerta. Desde a issue 15, o pedido de exceção entra na caixa de [Pendências](notificacoes.md) de quem pode decidir, e o registro com fim de vigência, na de quem gere, com lembretes (decisão 0013).
 - **Documentos técnicos:** ART, RRT, licença ou alvará, seguro, garantia e CNO, com número, atividades cobertas, profissional e conselho (ART e RRT), emissor, vigência, documento anexado, consultas registradas e ligações.
 - **Atuações:** quem responde por cada atividade, com período. O relatório de responsáveis técnicos (ORC24) mostra atividade, profissional, registro no conselho, cargo e empresa, ART ou RRT e, à parte, quem digitou.
 - **Exigências e exceções:** exigências por atividade e evento, com origem (norma, contrato ou política da empresa) e localização; pedidos de exceção com fundamento e decisão.

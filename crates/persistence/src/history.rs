@@ -446,6 +446,22 @@ impl OutboxWorker {
         Ok(AuthTransaction { tx })
     }
 
+    /// Transação no contexto da empresa, sem autor, para trabalhos que precisam ler e
+    /// gravar várias tabelas juntos (varredura da caixa de pendências).
+    pub async fn transaction(&self, tenant: Uuid) -> Result<AuthTransaction, AuthStoreError> {
+        self.begin(tenant).await
+    }
+
+    /// Empresas com itens abertos na caixa de pendências, sem conteúdo.
+    pub async fn inbox_tenants(&self, limit: i32) -> Result<Vec<Uuid>, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT tenant_id FROM canteiro.inbox_sweep_tenants($1)")
+                .bind(limit)
+                .fetch_all(&self.database.pool)
+                .await?,
+        )
+    }
+
     /// Identificadores prontos de todas as empresas, sem conteúdo.
     pub async fn ready(&self, limit: i32) -> Result<Vec<(Uuid, Uuid)>, AuthStoreError> {
         Ok(
@@ -537,7 +553,10 @@ impl OutboxWorker {
         code: &str,
         retry_after_seconds: Option<i32>,
     ) -> Result<bool, AuthStoreError> {
-        if !matches!(code, "unavailable" | "rejected" | "recipient_missing") {
+        if !matches!(
+            code,
+            "unavailable" | "rejected" | "recipient_missing" | "not_pending"
+        ) {
             return Err(AuthStoreError);
         }
         let mut tx = self.begin(tenant).await?;
@@ -556,7 +575,13 @@ impl OutboxWorker {
                 entity_id: Some(id),
                 entity_version: None,
                 previous_version: None,
-                action: "communication_failed",
+                // Aviso da caixa cuja pendência deixou de valer é cancelado, não falha
+                // de comunicação (issue 15).
+                action: if code == "not_pending" {
+                    "communication_cancelled"
+                } else {
+                    "communication_failed"
+                },
                 reason: "",
                 before: None,
                 after: Some(format!("{{\"erro\":\"{code}\"}}")),
