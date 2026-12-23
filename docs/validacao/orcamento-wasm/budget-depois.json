@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "route": "/",
+  "scope": "todos os arquivos servidos em target/site e scripts/estilos inline da rota; soma conservadora",
+  "compression": "arquivos .br conferidos byte a byte; inline contabilizado sem compressão; HTML reference usa Brotli quality=11 lgwin=22 e não representa medida de rede",
+  "assets": [
+    {
+      "path": "pkg/access.css",
+      "kind": "css",
+      "raw_bytes": 4598,
+      "brotli_bytes": 1095,
+      "budget_bytes": 1095
+    },
+    {
+      "path": "pkg/canteiro-web.css",
+      "kind": "css",
+      "raw_bytes": 6422,
+      "brotli_bytes": 1596,
+      "budget_bytes": 1596
+    },
+    {
+      "path": "pkg/canteiro-web.js",
+      "kind": "javascript",
+      "raw_bytes": 63661,
+      "brotli_bytes": 8521,
+      "budget_bytes": 8521
+    },
+    {
+      "path": "pkg/canteiro-web_bg.wasm",
+      "kind": "wasm",
+      "raw_bytes": 3997304,
+      "brotli_bytes": 607884,
+      "budget_bytes": 607884
+    },
+    {
+      "path": "pkg/documents.css",
+      "kind": "css",
+      "raw_bytes": 3682,
+      "brotli_bytes": 990,
+      "budget_bytes": 990
+    },
+    {
+      "path": "pkg/history.css",
+      "kind": "css",
+      "raw_bytes": 4362,
+      "brotli_bytes": 1063,
+      "budget_bytes": 1063
+    },
+    {
+      "path": "pkg/organizations.css",
+      "kind": "css",
+      "raw_bytes": 5253,
+      "brotli_bytes": 1145,
+      "budget_bytes": 1145
+    },
+    {
+      "path": "pkg/parties.css",
+      "kind": "css",
+      "raw_bytes": 2115,
+      "brotli_bytes": 626,
+      "budget_bytes": 626
+    },
+    {
+      "path": "pkg/prototype.css",
+      "kind": "css",
+      "raw_bytes": 41303,
+      "brotli_bytes": 6266,
+      "budget_bytes": 6266
+    },
+    {
+      "path": "HTML:inline-script-0",
+      "kind": "javascript",
+      "raw_bytes": 552,
+      "brotli_bytes": null,
+      "budget_bytes": 552
+    },
+    {
+      "path": "HTML:inline-script-1",
+      "kind": "javascript",
+      "raw_bytes": 94,
+      "brotli_bytes": null,
+      "budget_bytes": 94
+    },
+    {
+      "path": "HTML:inline-script-2",
+      "kind": "javascript",
+      "raw_bytes": 23,
+      "brotli_bytes": null,
+      "budget_bytes": 23
+    }
+  ],
+  "totals": {
+    "wasm_brotli_bytes": 607884,
+    "javascript_brotli_bytes": 8521,
+    "css_brotli_bytes": 12781,
+    "other_brotli_bytes": 0,
+    "inline_javascript_raw_bytes": 669,
+    "inline_css_raw_bytes": 0
+  },
+  "wasm_limit_bytes": 1048576,
+  "javascript_limit_bytes": 81920,
+  "css_limit_bytes": 61440,
+  "javascript_budget_bytes": 9190,
+  "css_budget_bytes": 12781,
+  "html_raw_bytes": 5546,
+  "html_reference_brotli_bytes": 1979
+}

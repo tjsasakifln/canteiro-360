@@ -1,0 +1,12 @@
+# Medição do wasm-opt (Binaryen 116, pacote wasm-opt 0.116.1, instalado fora do repositório) sobre o WASM com erase_components, saída do wasm-bindgen.
+# Brotli com a mesma configuração do xtask (brotli 9.1.1, qualidade 11, janela 22). Extensões: bulk-memory, nontrapping-float-to-int, sign-ext, mutable-globals, reference-types, multivalue; todas com --strip-debug --strip-producers, exceto -Oz --converge.
+# arquivo bytes_sem_compressao bytes_brotli
+erase.wasm raw 3997304 br 607884
+somente-strip(-O0).wasm raw 3998476 br 607472
+opt-O1.wasm raw 3862451 br 618719
+opt-O2.wasm raw 3678622 br 661471
+opt-O3.wasm raw 3641970 br 659297
+opt-O4.wasm raw 3643367 br 660137
+opt-Os.wasm raw 3613425 br 656458
+opt-Oz.wasm raw 3351090 br 661232
+-Oz --converge.wasm raw 3345419 br 658817

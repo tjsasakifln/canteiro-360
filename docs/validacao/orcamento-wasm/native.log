@@ -1,0 +1,77 @@
+     Running unittests src/lib.rs (target/debug/deps/canteiro_api-fa9022609d2c1e43)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running unittests src/main.rs (target/debug/deps/canteiro_api-0d7bdf8e059a3817)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/auth.rs (target/debug/deps/auth-b9562ea42cb70417)
+test result: ok. 0 passed; 0 failed; 12 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/calculations.rs (target/debug/deps/calculations-462f0256d7a4fbfc)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/forms.rs (target/debug/deps/forms-b9df511cf54c2b76)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.89s
+     Running tests/http.rs (target/debug/deps/http-92f0cda5bf2c8d80)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_application-4896f10758c7b041)
+test result: ok. 37 passed; 0 failed; 62 ignored; 0 measured; 0 filtered out; finished in 14.50s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_calculation_verification-2d126e492b1be552)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (target/debug/deps/canteiro_calculation_verification-d70fefce7e03355a)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/reference.rs (target/debug/deps/reference-72b4168466e24280)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_contracts-676db56689f42592)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.06s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_domain-2bfc2b06cf6ad7cd)
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.71s
+     Running tests/access.rs (target/debug/deps/access-9b13a0018a615049)
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/calendar_rules.rs (target/debug/deps/calendar_rules-1fb5e6a89ce58631)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/concurrency.rs (target/debug/deps/concurrency-3b02f890be8ca7af)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/decimal_engine.rs (target/debug/deps/decimal_engine-df01e73544630b5b)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_e2e-9da3dceabf4d7d15)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/access.rs (target/debug/deps/access-126195ba47a4f110)
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/auth.rs (target/debug/deps/auth-812640051ac03cc2)
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/browser.rs (target/debug/deps/browser-0943fafdca83a09f)
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/calculations.rs (target/debug/deps/calculations-5b165030a8499e83)
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/documents.rs (target/debug/deps/documents-33d93716bd9205ce)
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/forms.rs (target/debug/deps/forms-7819e95ceb5f49e5)
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/history.rs (target/debug/deps/history-74efc321e0bd41cd)
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/organizations.rs (target/debug/deps/organizations-5544bf6d30eafb01)
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/parties.rs (target/debug/deps/parties-6ad88c39814de4ef)
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/prototype.rs (target/debug/deps/prototype-24f375c063566d8c)
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (target/debug/deps/canteiro_jobs-94390e3e9692041a)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_pdf-9661eaa51553ad86)
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.03s
+     Running tests/sandbox.rs (target/debug/deps/sandbox-2041a63d83776ea9)
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 31.64s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_persistence-c0288a4d43001ad6)
+test result: ok. 3 passed; 0 failed; 51 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/canteiro-db.rs (target/debug/deps/canteiro_db-7c3332b71ae21854)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_web-f9689323fae3f0be)
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (target/debug/deps/xtask-61b597fe954c3390)
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.95s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

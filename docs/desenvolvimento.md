@@ -42,6 +42,8 @@ cargo build --locked -p canteiro-api -p canteiro-jobs -p canteiro-persistence --
 cargo build --locked -p canteiro-web --no-default-features --features hydrate --target wasm32-unknown-unknown --profile wasm-release
 ```
 
+As duas compilações usam `--cfg erase_components`, definido em `.cargo/config.toml` (`[build] rustflags`) e aplicado de novo pelo `xtask` mesmo que `RUSTFLAGS` esteja no ambiente. Com ele, o Leptos apaga o tipo de cada componente e de cada trecho reativo, o que reduziu o WebAssembly inicial de 1.038.881 B para 607.884 B com Brotli ([decisão 0008](decisoes/0008-orcamento-wasm.md)). Servidor e navegador precisam da mesma configuração; com valores diferentes, a hidratação não reconhece o HTML do servidor. A primeira compilação depois de mudar a configuração refaz todas as dependências. `wasm-opt` não é usado: nas medições, todos os níveis aumentaram o tamanho transferido com Brotli.
+
 Em seguida, produz a interoperabilidade com `wasm-bindgen`, copia o CSS, gera os arquivos Brotli, renderiza a rota inicial pelo próprio serviço HTTP e mede o conjunto resultante. Não exporte `LEPTOS_OUTPUT_NAME`: o processo de compilação remove essa variável, pois ela muda a convenção de nome do WASM dentro do Leptos. O nome em execução é configurado por `LeptosOptions`.
 
 Não use `--all-features` para compilar servidor e navegador juntos. `ssr` e `hydrate` pertencem a alvos diferentes; cada um possui sua verificação própria.
@@ -122,7 +124,7 @@ O adaptador recebe uma URL externa por `DatabaseSettings::from_external_url`, n�
 
 As verificações de segredos são uma barreira automatizada de formatos e padrões conhecidos, complementada pela revisão do código. A única exceção de manutenção de dependências está justificada na [decisão técnica da fundação](decisoes/0001-fundacao.md); outras advertências de segurança não recebem exceção automática.
 
-Os limites de UX13 são 1 MiB para WASM, 80 KiB para interoperabilidade JS e 60 KiB para CSS, com Brotli nos arquivos externos. Os scripts inline são cobrados pelo tamanho sem compressão, de forma conservadora, pois fazem parte da resposta HTML inteira. O orçamento não apresenta compressões isoladas desses trechos como se fossem transferências reais.
+Os limites de UX13 são 1 MiB para WASM, 80 KiB para interoperabilidade JS e 60 KiB para CSS, com Brotli nos arquivos externos. O orçamento soma todos os `.wasm` servidos em `target/site`; não há divisão do pacote por rota, então a entrada principal é o próprio pacote. Em 23/12/2026 o WASM ocupava 607.884 B (folga de 42%). Os scripts inline são cobrados pelo tamanho sem compressão, de forma conservadora, pois fazem parte da resposta HTML inteira. O orçamento não apresenta compressões isoladas desses trechos como se fossem transferências reais.
 
 ## 6. Ensaios do navegador
 

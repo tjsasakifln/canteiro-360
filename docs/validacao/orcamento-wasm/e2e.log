@@ -1,0 +1,40 @@
+     Running unittests src/lib.rs (target/debug/deps/canteiro_e2e-c8b44c27a5c8612d)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/access.rs (target/debug/deps/access-7863b5a11d2bbcc7)
+test scoped_roles_policies_and_independent_decisions_work_in_the_browser ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 51.33s
+     Running tests/auth.rs (target/debug/deps/auth-f35c50689aa30a0e)
+test account_access_recovers_without_losing_input_and_preserves_mfa ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.41s
+     Running tests/browser.rs (target/debug/deps/browser-b547549b4000fea7)
+test initial_route_performance_desktop_and_mobile ... Lab result: {"cache":"cold","clsP75":0.0,"controlledInteractionP75Ms":26.59999999962747,"hydrationP75Ms":1719.0,"lcpP75Ms":700.0,"n":20,"profile":"desktop"}
+Lab result: {"cache":"warm","clsP75":0.0,"controlledInteractionP75Ms":31.5,"hydrationP75Ms":1715.4000000003723,"lcpP75Ms":700.0,"n":20,"profile":"desktop"}
+Lab result: {"cache":"cold","clsP75":0.0,"controlledInteractionP75Ms":28.59999999962747,"hydrationP75Ms":1721.5,"lcpP75Ms":692.0,"n":20,"profile":"mobile"}
+Lab result: {"cache":"warm","clsP75":0.0,"controlledInteractionP75Ms":27.299999999813735,"hydrationP75Ms":1719.7000000001865,"lcpP75Ms":696.0,"n":20,"profile":"mobile"}
+test rendered_page_hydrates_and_recovers_with_keyboard ... Functional browser acceptance passed; evidence: target/evidence
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 188.04s
+     Running tests/calculations.rs (target/debug/deps/calculations-9eb4e3039e2a0441)
+test independent_vectors_match_native_and_real_browser_wasm ... ok
+test previews_are_readable_keyboard_operable_and_preserve_invalid_input ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.73s
+     Running tests/documents.rs (target/debug/deps/documents-1b03f6770ca5bf6d)
+test documents_upload_versions_preview_and_safe_delivery_work_in_the_browser ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.93s
+     Running tests/forms.rs (target/debug/deps/forms-0d749ae4a0877ac3)
+test forms_drafts_tables_and_context ... Forms acceptance passed; evidence: target/evidence
+test forms_http_ssr_and_presentation ... ok
+test forms_local_selection_and_expansion_feedback ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 45.74s
+     Running tests/history.rs (target/debug/deps/history-72b2238b9d28d5f1)
+test protected_edit_conflict_comparison_and_chronological_history_work_in_the_browser ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 49.55s
+     Running tests/organizations.rs (target/debug/deps/organizations-bb46b0563b41d5ac)
+test organization_membership_context_and_invitations_work_through_the_browser ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.74s
+     Running tests/parties.rs (target/debug/deps/parties-502ca8a18904d2f5)
+test parties_lookup_reuse_bank_revisions_professionals_and_import_work_in_the_browser ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.93s
+     Running tests/prototype.rs (target/debug/deps/prototype-12f46dceebba85d2)
+test prototype_accessibility_context_and_recovery ... Prototype acceptance passed; evidence: target/evidence
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 15.59s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

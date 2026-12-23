@@ -228,12 +228,41 @@ fn setup(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Configuração de compilação do servidor e do navegador: a mesma de `.cargo/config.toml`,
+/// repetida aqui para valer mesmo com `RUSTFLAGS` no ambiente. `erase_components` faz o
+/// Leptos apagar o tipo de cada componente e de cada trecho reativo, o que evita uma
+/// cópia do código de visualização por combinação de tipos (decisão 0008). Servidor e
+/// navegador precisam do mesmo valor, ou a hidratação não reconhece o HTML do servidor.
+const RUSTFLAGS: &str = "--cfg erase_components";
+
+/// `cargo build` com a configuração de compilação fixada.
+fn cargo_build(root: &Path, arguments: &[&str]) -> Result<()> {
+    println!(
+        "Executando cargo {} com CARGO_BUILD_RUSTFLAGS={RUSTFLAGS}",
+        arguments.join(" ")
+    );
+    // RUSTFLAGS do ambiente teria precedência e retiraria a configuração fixada.
+    let status = Command::new("cargo")
+        .args(arguments)
+        .env_remove("LEPTOS_OUTPUT_NAME")
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env("CARGO_BUILD_RUSTFLAGS", RUSTFLAGS)
+        .current_dir(root)
+        .status()?;
+    if !status.success() {
+        return Err(format!("cargo terminou com {status}").into());
+    }
+    Ok(())
+}
+
 #[derive(Serialize)]
 struct BuildReport {
     schema_version: u8,
     rustc: String,
     cargo: String,
     wasm_bindgen: String,
+    rustflags: &'static str,
     host: String,
     server_build_ms: u128,
     wasm_build_ms: u128,
@@ -264,9 +293,8 @@ fn build(root: &Path) -> Result<()> {
     let total = Instant::now();
     let incremental = root.join("target/release/canteiro-api").exists();
     let start = Instant::now();
-    command(
+    cargo_build(
         root,
-        "cargo",
         &[
             "build",
             "--locked",
@@ -284,9 +312,8 @@ fn build(root: &Path) -> Result<()> {
     )?;
     let server_build_ms = start.elapsed().as_millis();
     let start = Instant::now();
-    command(
+    cargo_build(
         root,
-        "cargo",
         &[
             "build",
             "--locked",
@@ -355,6 +382,7 @@ fn build(root: &Path) -> Result<()> {
         rustc: capture(root, "rustc", &["--version"])?.trim().to_owned(),
         cargo: capture(root, "cargo", &["--version"])?.trim().to_owned(),
         wasm_bindgen: cli.trim().to_owned(),
+        rustflags: RUSTFLAGS,
         host: format!("{}-{}", env::consts::ARCH, env::consts::OS),
         server_build_ms,
         wasm_build_ms,

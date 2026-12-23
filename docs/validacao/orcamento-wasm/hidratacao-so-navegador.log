@@ -1,0 +1,4 @@
+# Experimento intermediário: erase_components só no navegador (servidor sem a configuração). E2E de permissões, Chrome 156, console do navegador:
+panicked at tachys-0.2.19/src/hydration.rs:195:9: internal error: entered unreachable code (failed_to_cast_marker_node: marcador de hidratação esperado, outro nó encontrado)
+Uncaught RuntimeError: unreachable
+Resultado: data-perm-ready="false" depois de 30 s; teste falhou. Com a configuração nos dois lados, o mesmo teste passa (e2e.log).

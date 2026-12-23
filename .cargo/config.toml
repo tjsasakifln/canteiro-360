@@ -3,3 +3,8 @@ xtask = "run --locked --package xtask --"
 
 [build]
 jobs = 2
+# Leptos com tipos de componente apagados no servidor e no navegador (decisão 0008). Os
+# dois lados precisam da mesma configuração: a renderização do servidor e a hidratação
+# do navegador produzem e esperam a mesma estrutura de marcadores. O `cargo xtask build`
+# aplica o mesmo valor mesmo com RUSTFLAGS no ambiente.
+rustflags = ["--cfg", "erase_components"]

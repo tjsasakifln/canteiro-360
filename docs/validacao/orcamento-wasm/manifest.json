@@ -1,0 +1,23 @@
+{
+  "objeto": "Orçamento do WebAssembly inicial (decisão 0008)",
+  "base": "e0dff78",
+  "configuracao": "--cfg erase_components no servidor e no navegador (.cargo/config.toml e cargo xtask build)",
+  "wasm_brotli_antes": 1038881,
+  "wasm_brotli_depois": 607884,
+  "limite": 1048576,
+  "folga_depois_percentual": 42.0,
+  "ferramentas": {"rustc": "1.99.1", "wasm-bindgen-cli": "0.2.130", "chrome": "156.0.8078.80", "postgresql_local": "16.15"},
+  "resultados": {
+    "fmt_xtask_check": "aprovados",
+    "clippy_ssr_wasm": "sem avisos",
+    "nativos": "252 aprovados, 0 falhas (native.log)",
+    "http": "12 aprovados, 0 falhas (http.log)",
+    "xtask_build_budget": "aprovados (build-depois.json, budget-depois.json)",
+    "e2e": "14 aprovados em 10 binários: acesso, conta, navegador e desempenho, cálculos, documentos, formulários, histórico, empresas, cadastros, protótipo (e2e.log)"
+  },
+  "observacoes": [
+    "O e2e de cálculos exige o verificador WASM separado (passo próprio da CI), compilado e removido de target/site antes de cargo xtask budget.",
+    "wasm-opt medido e não adotado (wasm-opt.log).",
+    "Configuração só no navegador quebrou a hidratação (hidratacao-so-navegador.log)."
+  ]
+}
