@@ -115,9 +115,27 @@ impl Fixture {
             scanner: canteiro_application::files::Scanner::Structural,
             pdf: canteiro_application::pdf_sandbox::built_for_tests(),
         };
+        // Cada arranjo chega de um endereço de rede próprio e aleatório: os limites por
+        // rede de execuções anteriores (na mesma base de desenvolvimento, dentro da
+        // janela) não recaem sobre esta execução. Limites por pessoa usam e-mails novos.
+        let bytes = Uuid::new_v4().into_bytes();
+        let mut segments = [0u16; 8];
+        segments[0] = 0xfd00;
+        for (i, segment) in segments.iter_mut().enumerate().skip(1) {
+            *segment = u16::from_be_bytes([bytes[2 * i], bytes[2 * i + 1]]);
+        }
+        let peer = std::net::SocketAddr::from((std::net::Ipv6Addr::from(segments), 443));
         let app = router(&config)
             .layer(Extension(files))
-            .layer(Extension(AuthHttp::new(service.clone(), ORIGIN.into())));
+            .layer(Extension(AuthHttp::new(service.clone(), ORIGIN.into())))
+            .layer(tower::util::MapRequestLayer::new(
+                move |mut request: Request<Body>| {
+                    request
+                        .extensions_mut()
+                        .insert(axum::extract::ConnectInfo(peer));
+                    request
+                },
+            ));
         Self {
             app,
             service,

@@ -159,6 +159,8 @@ pub(crate) fn action_label(action: &str) -> &'static str {
         "party_capability_revoked" => "Permissão de cadastro retirada",
         "parties_imported" => "Cadastros importados",
         "parties_exported" => "Cadastros exportados",
+        "party_cpf_checked" => "CPF conferido",
+        "bank_accounts_viewed" => "Números de conta consultados",
         _ => "Registro da empresa",
     }
 }
@@ -243,6 +245,18 @@ fn field_label(key: &str) -> String {
         "contato_ou_endereco" => "Contato ou endereço".into(),
         "cpf" => "CPF".into(),
         "cpf_completo" => "CPF completo".into(),
+        "cpf_alterado" => "CPF alterado".into(),
+        "cpf_conferidos" => "CPFs conferidos".into(),
+        "recusadas_cpf" => "Linhas recusadas por CPF já cadastrado".into(),
+        "resultado" => "Resultado".into(),
+        "cadastro" => "Cadastro".into(),
+        "revisoes_abertas" => "Revisões de conta consultadas".into(),
+        "criados" => "Cadastros criados".into(),
+        "ja_existentes" => "Já cadastrados".into(),
+        "banco" => "Banco".into(),
+        "conta" => "Conta".into(),
+        "registro" => "Registro no conselho".into(),
+        "papel" => "Papel".into(),
         other => other.replace('_', " "),
     }
 }

@@ -411,7 +411,10 @@ async fn parties_lookup_reuse_bank_revisions_professionals_and_import_work_in_th
         .await?;
     press(&browser, "#parties-import-preview").await?;
     let summary = browser.text("#parties-import-summary").await?;
-    assert_eq!(summary, "1 novos · 1 já cadastrados · 1 com problema");
+    assert_eq!(
+        summary,
+        "0 novos · 1 a conferir na confirmação · 1 já cadastrados · 1 com problema"
+    );
     layout(&browser, &h, "import", 360).await?;
     press(&browser, ".parties-import-confirm").await?;
     let imported = feedback(&browser).await?;

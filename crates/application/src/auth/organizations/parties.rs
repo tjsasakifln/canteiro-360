@@ -16,7 +16,8 @@ use canteiro_domain::parties::{
     TaxId,
 };
 use canteiro_persistence::parties::{
-    NewBankRevision, PartyFields, ProfessionalFields, StoredParty, StoredProfessional,
+    NewBankRevision, PartyFields, ProfessionalFields, ProfessionalUpdate, StoredParty,
+    StoredProfessional,
 };
 use chrono::NaiveDate;
 
@@ -937,6 +938,17 @@ async fn record_cpf_check(
     Ok(())
 }
 
+/// Conferência de CPF recusada por duplicidade, para registro.
+struct CpfRefusal<'a> {
+    tenant: Uuid,
+    actor: Uuid,
+    exempt: bool,
+    masked: &'a str,
+    result: &'a str,
+    target: &'a str,
+    origin: &'a str,
+}
+
 fn found_label(found: bool) -> &'static str {
     if found {
         "Já cadastrado"
@@ -945,17 +957,25 @@ fn found_label(found: bool) -> &'static str {
     }
 }
 
-/// Cota esgotada ou operação maior que a cota de conferências de CPF (30 por hora).
-fn cpf_quota(checks: usize) -> AuthError {
-    AuthError::new(
-        AuthErrorKind::RateLimited,
-        "rate_limited",
-        if checks > 1 {
-            "Esta operação confere mais CPFs do que cabe na cota de 30 conferências por hora de cada pessoa nesta empresa. Nada foi gravado. Divida a importação em partes menores ou aguarde até uma hora."
-        } else {
-            "A cota de 30 conferências de CPF por hora acabou. Nada foi gravado. Aguarde até uma hora ou peça a outra pessoa que cadastra."
-        },
-    )
+/// Recusa pela cota de conferências de CPF (30 por hora): operação maior que a cota,
+/// cota restante menor que a operação ou cota esgotada. `remaining` é o que restava
+/// antes desta operação.
+fn cpf_quota(checks: usize, remaining: usize) -> AuthError {
+    let limit = CPF_CHECKS;
+    let message = if checks > limit as usize {
+        format!(
+            "Esta operação confere {checks} CPFs de pessoa física, mais do que a cota de {limit} conferências por hora de cada pessoa nesta empresa. Nada foi gravado. Divida a importação em partes de até {limit} pessoas físicas."
+        )
+    } else if remaining == 0 {
+        format!(
+            "A cota de {limit} conferências de CPF por hora acabou. Nada foi gravado. Aguarde até uma hora ou peça a quem tem a permissão Ver CPF completo."
+        )
+    } else {
+        format!(
+            "Esta operação confere {checks} CPFs de pessoa física. Restam {remaining} conferências na cota desta hora. Nada foi gravado. Divida a importação em partes de até {remaining} pessoas físicas ou aguarde até uma hora."
+        )
+    };
+    AuthError::new(AuthErrorKind::RateLimited, "rate_limited", message)
 }
 
 /// Quantas conferências de CPF o ato faz: uma por pessoa física da importação, uma nos
@@ -1039,7 +1059,8 @@ fn import_preview(
             .count()
     };
     ImportPreview {
-        new_count: count(&["new", "pending"]),
+        new_count: count(&["new"]),
+        pending_count: count(&["pending"]),
         existing_count: count(&["existing"]),
         invalid_count: count(&["invalid"]),
         preview_hash,
@@ -1111,66 +1132,69 @@ impl AuthService {
     /// Recusa por documento já cadastrado depois de conferir um CPF: desfaz o ato e a
     /// reserva da chave, cobra de novo a conferência (o ponto de salvamento também
     /// desfez a cobrança), registra a conferência e confirma só isso.
-    #[allow(clippy::too_many_arguments)]
     async fn refuse_duplicate(
         &self,
         mut tx: AuthTransaction,
-        tenant: Uuid,
-        actor: Uuid,
-        masked: &str,
-        result: &str,
-        target: &str,
+        refusal: CpfRefusal<'_>,
         error: AuthError,
     ) -> Result<PartiesResponse, AuthError> {
-        tx.rollback_to_savepoint().await?;
-        // A conferência já aconteceu: conta mesmo que, nesse intervalo, a cota tenha
-        // acabado por outra operação da mesma pessoa.
-        tx.attempt(
-            &self.rate_bucket("parties-cpf", &format!("{tenant}:{actor}")),
-            1,
-            CPF_CHECKS,
-            CPF_WINDOW,
-        )
-        .await?;
-        record_cpf_check(
-            &mut tx,
+        let CpfRefusal {
             tenant,
             actor,
+            exempt,
             masked,
             result,
             target,
-            "Inclusão recusada",
-        )
-        .await?;
+            origin,
+        } = refusal;
+        tx.rollback_to_savepoint().await?;
+        // A conferência já aconteceu: conta mesmo que, nesse intervalo, a cota tenha
+        // acabado por outra operação da mesma pessoa. Quem vê o CPF completo não paga.
+        if !exempt {
+            tx.attempt(
+                &self.rate_bucket("parties-cpf", &format!("{tenant}:{actor}")),
+                1,
+                CPF_CHECKS,
+                CPF_WINDOW,
+            )
+            .await?;
+        }
+        record_cpf_check(&mut tx, tenant, actor, masked, result, target, origin).await?;
         tx.commit().await?;
         Err(error)
     }
 
     /// Cobra `checks` conferências de CPF na cota da pessoa na empresa, na transação do
-    /// ato. Operação maior que a cota ou cota esgotada é recusada sem consultar nada; a
-    /// transação desfeita não deixa a cobrança, e nada foi revelado.
+    /// ato. Operação maior que a cota ou cota insuficiente é recusada sem consultar nada;
+    /// a transação desfeita não deixa a cobrança, e nada foi revelado. Quem tem Ver CPF
+    /// completo (`exempt`) já vê e busca os CPFs da empresa: a cota não o protege de nada
+    /// e não é cobrada (rodada 3 da revisão, I-2). A conferência continua registrada.
     async fn charge_cpf(
         &self,
         tx: &mut AuthTransaction,
         tenant: Uuid,
         actor: Uuid,
         checks: usize,
+        exempt: bool,
     ) -> Result<(), AuthError> {
-        if checks == 0 {
+        if checks == 0 || exempt {
             return Ok(());
         }
         let weight = i32::try_from(checks).unwrap_or(i32::MAX);
-        if weight > CPF_CHECKS
-            || !tx
-                .attempt(
-                    &self.rate_bucket("parties-cpf", &format!("{tenant}:{actor}")),
-                    weight,
-                    CPF_CHECKS,
-                    CPF_WINDOW,
-                )
-                .await?
-        {
-            return Err(cpf_quota(checks));
+        if weight > CPF_CHECKS {
+            return Err(cpf_quota(checks, 0));
+        }
+        let total = tx
+            .attempt_count(
+                &self.rate_bucket("parties-cpf", &format!("{tenant}:{actor}")),
+                weight,
+                CPF_WINDOW,
+            )
+            .await?;
+        if total > CPF_CHECKS {
+            let before = total.saturating_sub(weight);
+            let remaining = usize::try_from(CPF_CHECKS.saturating_sub(before).max(0)).unwrap_or(0);
+            return Err(cpf_quota(checks, remaining));
         }
         Ok(())
     }
@@ -1240,6 +1264,8 @@ impl AuthService {
                 },
             );
         }
+        // Quem vê o CPF completo não paga a cota de conferências de CPF.
+        let exempt = access.caps.personal_data;
         let mut subject: Option<Uuid> = None;
         let mut replayed = false;
         let mut detail_party: Option<String> = query.party.clone();
@@ -1250,7 +1276,8 @@ impl AuthService {
                 access.view()?;
                 let tax = TaxId::parse_for(*kind, tax_id).map_err(identity_error)?;
                 if *kind == PartyKind::Person {
-                    self.charge_cpf(&mut tx, tenant, actor.id, 1).await?;
+                    self.charge_cpf(&mut tx, tenant, actor.id, 1, exempt)
+                        .await?;
                 }
                 let existing = tx.party_by_tax_id(tenant, tax.as_str()).await?;
                 if *kind == PartyKind::Person {
@@ -1286,7 +1313,8 @@ impl AuthService {
                 access.view()?;
                 let fields = professional_fields(professional)?;
                 if fields.cpf.is_some() {
-                    self.charge_cpf(&mut tx, tenant, actor.id, 1).await?;
+                    self.charge_cpf(&mut tx, tenant, actor.id, 1, exempt)
+                        .await?;
                 }
                 let found = tx
                     .professional_by_identity(
@@ -1329,13 +1357,9 @@ impl AuthService {
             PartyCommand::ImportPreview { text, .. } => {
                 access.manage()?;
                 let (rows, problems) = rules::parse_import(text).map_err(input)?;
-                // Só quem vê o CPF completo sabe na prévia se o CPF já existe; cada CPF
-                // conferido conta na cota e fica na auditoria.
+                // Só quem vê o CPF completo sabe na prévia se o CPF já existe; essa pessoa
+                // não paga cota por CPF, e cada CPF conferido fica na auditoria.
                 let reveal = access.caps.personal_data;
-                if reveal {
-                    self.charge_cpf(&mut tx, tenant, actor.id, cpf_checks(&command))
-                        .await?;
-                }
                 let checked = import_check(&mut tx, tenant, rows, reveal).await?;
                 for (row, state) in &checked {
                     if let (PartyKind::Person, Some(found)) = (row.kind, state) {
@@ -1353,14 +1377,18 @@ impl AuthService {
                 }
                 let preview =
                     import_preview(problems, &checked, import_hash(key, tenant, actor.id, text));
-                let pending = checked.iter().any(|(_, state)| state.is_none());
                 let message = format!(
-                    "Prévia pronta: {} novos, {} já cadastrados e {} com problema. Nada foi gravado ainda.{}",
+                    "Prévia pronta: {} novos, {}{} já cadastrados e {} com problema. Nada foi gravado ainda.{}",
                     preview.new_count,
+                    if preview.pending_count > 0 {
+                        format!("{} a conferir na confirmação, ", preview.pending_count)
+                    } else {
+                        String::new()
+                    },
                     preview.existing_count,
                     preview.invalid_count,
-                    if pending {
-                        " Os CPFs de pessoa física são conferidos na confirmação."
+                    if preview.pending_count > 0 {
+                        " Os CPFs de pessoa física são conferidos na confirmação; os que já estiverem cadastrados nesta empresa não são gravados."
                     } else {
                         ""
                     }
@@ -1470,7 +1498,8 @@ impl AuthService {
         }
         // A repetição devolve o resultado guardado sem conferir de novo; o ato novo cobra
         // a cota antes de consultar qualquer CPF.
-        self.charge_cpf(&mut tx, tenant, actor.id, checks).await?;
+        self.charge_cpf(&mut tx, tenant, actor.id, checks, exempt)
+            .await?;
 
         let message: String = match &command {
             PartyCommand::CreateParty {
@@ -1497,11 +1526,15 @@ impl AuthService {
                         return self
                             .refuse_duplicate(
                                 tx,
-                                tenant,
-                                actor.id,
-                                &tax.display(false),
-                                "Já cadastrado",
-                                "Cliente ou fornecedor",
+                                CpfRefusal {
+                                    tenant,
+                                    actor: actor.id,
+                                    exempt,
+                                    masked: &tax.display(false),
+                                    result: "Já cadastrado",
+                                    target: "Cliente ou fornecedor",
+                                    origin: "Inclusão recusada",
+                                },
                                 party_exists(),
                             )
                             .await;
@@ -1841,11 +1874,15 @@ impl AuthService {
                         return self
                             .refuse_duplicate(
                                 tx,
-                                tenant,
-                                actor.id,
-                                &cpf_display(fields.cpf.as_deref(), false),
-                                "CPF ou registro já cadastrado",
-                                "Profissional",
+                                CpfRefusal {
+                                    tenant,
+                                    actor: actor.id,
+                                    exempt,
+                                    masked: &cpf_display(fields.cpf.as_deref(), false),
+                                    result: "CPF ou registro já cadastrado",
+                                    target: "Profissional",
+                                    origin: "Inclusão recusada",
+                                },
                                 professional_exists(),
                             )
                             .await;
@@ -1891,8 +1928,10 @@ impl AuthService {
                         "Informe o CPF ou o registro no conselho, para identificar o profissional sem duplicidade.",
                     ));
                 }
-                let other = tx
-                    .professional_by_identity(
+                // Cada identidade é conferida à parte e sem contar o próprio alvo; a
+                // violação de unicidade (inclusão concorrente) também é duplicidade.
+                let taken = tx
+                    .professional_identity_taken(
                         tenant,
                         fields.cpf.as_deref(),
                         fields
@@ -1901,29 +1940,36 @@ impl AuthService {
                             .zip(fields.registration_uf.as_deref())
                             .zip(fields.registration.as_deref())
                             .map(|((a, b), c)| (a, b, c)),
+                        Some(target.id),
                     )
                     .await?;
-                if other.is_some_and(|o| o.id != target.id) {
-                    if checks > 0 {
+                let outcome = if taken {
+                    ProfessionalUpdate::Duplicate
+                } else {
+                    tx.professional_update(tenant, target.id, target.version, &fields, actor.id)
+                        .await?
+                };
+                match outcome {
+                    ProfessionalUpdate::Updated => {}
+                    ProfessionalUpdate::Stale => return Err(stale()),
+                    ProfessionalUpdate::Duplicate if checks > 0 => {
                         return self
                             .refuse_duplicate(
                                 tx,
-                                tenant,
-                                actor.id,
-                                &cpf_display(fields.cpf.as_deref(), false),
-                                "CPF ou registro já cadastrado",
-                                "Profissional",
+                                CpfRefusal {
+                                    tenant,
+                                    actor: actor.id,
+                                    exempt,
+                                    masked: &cpf_display(fields.cpf.as_deref(), false),
+                                    result: "CPF ou registro já cadastrado",
+                                    target: "Profissional",
+                                    origin: "Alteração recusada",
+                                },
                                 professional_exists(),
                             )
                             .await;
                     }
-                    return Err(professional_exists());
-                }
-                if !tx
-                    .professional_update(tenant, target.id, target.version, &fields, actor.id)
-                    .await?
-                {
-                    return Err(stale());
+                    ProfessionalUpdate::Duplicate => return Err(professional_exists()),
                 }
                 let mut draft =
                     AuditDraft::new("professional_updated", "professional", Some(target.id))
@@ -1938,8 +1984,14 @@ impl AuthService {
                         .before("registro", target.registration.clone().unwrap_or_default())
                         .after("registro", fields.registration.clone().unwrap_or_default());
                 }
+                // O CPF conferido fica mascarado no próprio registro da alteração.
+                if fields.cpf.is_some() {
+                    draft = draft.after("cpf", cpf_display(fields.cpf.as_deref(), false));
+                }
                 if target.cpf != fields.cpf {
-                    draft = draft.after("cpf", "alterado");
+                    draft = draft
+                        .before("cpf", cpf_display(target.cpf.as_deref(), false))
+                        .after("cpf_alterado", "sim");
                 }
                 protection::record(&mut tx, tenant, actor.id, draft).await?;
                 "Profissional atualizado.".into()

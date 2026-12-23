@@ -18,14 +18,36 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     if command == "party-key-usage" {
         // Contagem para decidir quando uma chave anterior pode sair da configuração.
-        // Nenhum número de conta é lido; nada é alterado no banco.
-        for (envelope, key, count) in party_key_usage(&migrator).await? {
-            match key {
-                Some(key) => println!("Chave {key}: {count} revisões de conta."),
-                None => println!(
-                    "Envelope {envelope} sem identificador de chave: {count} revisões de conta (ilegíveis com as chaves atuais)."
+        // Nenhum número de conta é lido; nada é alterado no banco. A consulta trava as
+        // tabelas de contas enquanto conta: rodar fora do horário de uso.
+        let (usage, accounts) = party_key_usage(&migrator).await?;
+        for item in &usage {
+            let name = match item.key {
+                Some(key) => format!("Chave {key}"),
+                None => format!(
+                    "Envelope {} sem identificador de chave (ilegível com as chaves atuais)",
+                    item.envelope
                 ),
-            }
+            };
+            println!(
+                "{name}: {} revisões de conta, {} delas vigentes.",
+                item.revisions, item.current
+            );
+        }
+        if !accounts.is_empty() {
+            println!(
+                "Contas cuja revisão vigente depende de cada chave (registre de novo antes de retirar a chave):"
+            );
+        }
+        for account in &accounts {
+            let key = account.key.map_or_else(
+                || format!("envelope {}", account.envelope),
+                |k| format!("chave {k}"),
+            );
+            println!(
+                "  {key}: empresa {}, cadastro {}, conta {}",
+                account.tenant_id, account.party_id, account.account_id
+            );
         }
         return Ok(());
     }

@@ -168,3 +168,42 @@ O PostgreSQL local (16.15; CI usa 17.7) foi reiniciado durante a rodada; todas a
 - A decisão 0006 continua aguardando confirmação do responsável pelo produto.
 
 Commit testado na rodada 2: `79d7f85` (código idêntico ao da árvore em que as suítes acima rodaram; o commit só acrescentou esta validação e as evidências). Na conferência final, `cargo xtask check` contou 821 arquivos na política, por causa das evidências novas.
+
+## Correções pós-revisão, rodada 3
+
+Objeto: achados de `reviews/011-fix2.md` (0 bloqueantes, 2 importantes, 6 menores) sobre `79d7f85` e `2b77c44`, corrigidos sobre a base `12ab2e1`. As seções anteriores ficam preservadas. Evidências em `docs/validacao/issue-011/local/pos-revisao-3/`; `mutacoes.log` traz a saída real dos testes novos executados contra `12ab2e1`, antes da correção.
+
+| Achado | Correção | Teste que exercita |
+| --- | --- | --- |
+| I-1 alteração de profissional não via o CPF de outro profissional quando o registro era o do próprio alvo | CPF e registro conferidos em consultas separadas, sem `LIMIT 1` e sem contar o próprio alvo (`professional_identity_taken`). A violação de unicidade na gravação (inclusão concorrente) volta como duplicidade (`ProfessionalUpdate::Duplicate`), com a mesma recusa: cota cobrada, registro "Alteração recusada" e mensagem "CPF ou registro já cadastrado" | `updating_a_professional_to_another_professionals_cpf_is_a_charged_audited_duplicate`: antes, `unavailable` sem cota nem registro (`mutacoes.log`); depois, `professional_exists`, cota +1, registro mascarado. Persistência: `designation_needs_work_or_contract_and_never_creates_access` confere a consulta separada e o `23505` como `Duplicate` |
+| I-2 quem tem Ver CPF completo pagava a prévia e a confirmação | Decisão: quem tem Ver CPF completo já vê e busca os CPFs, então não paga a cota por CPF; as conferências continuam registradas. A recusa distingue operação maior que 30 ("até 30 pessoas físicas") de cota insuficiente ("Restam N conferências"). Decisão 0006 (D5) e `cadastros.md` atualizados | `full_cpf_viewers_pay_no_cpf_quota_and_quota_messages_say_what_remains`: prévia e confirmação de 20 pessoas físicas e lote de 31, sem cobrança, 40 registros; sem a permissão, 31 recusado com o número e, com 25 usadas, 10 recusado com "Restam 5". Antes, a confirmação das 20 era recusada (`mutacoes.log`) |
+| M-1 textos prometiam `party_cpf_checked` em toda conferência; origem errada na alteração | Texto corrigido: a conferência sem inclusão fica em `party_cpf_checked`; inclusão e alteração feitas ficam no próprio registro, com o CPF mascarado (a alteração de profissional passou a registrar o CPF mascarado e o anterior, quando muda). Origem "Alteração recusada" passada como parâmetro | Teste de I-1 (origem e CPF mascarado do registro de alteração) |
+| M-2 histórico sem rótulo para conferência de CPF e consulta de contas | Rótulos "CPF conferido", "Números de conta consultados" e dos campos novos | Revisão do código; a tela do histórico usa a mesma função |
+| M-3 prévia chamava de "novos" as linhas a conferir | `pending_count` próprio; resumo "N novos · N a conferir na confirmação · ...", sem separar o que já existe | Testes de prévia (contagens) e e2e de cadastros (`parties-import-360.png`, conferida visualmente) |
+| M-4 `party-key-usage` não dizia quais contas registrar de novo | Conta à parte a revisão vigente e lista empresa, cadastro e conta (sem número) de cada revisão vigente por chave. A trava das tabelas durante a contagem continua e está documentada (`seguranca-acesso.md`, `persistencia.md`, saída da ferramenta) | Teste de persistência das contas: revisão antiga sem vigente, chave 2 com a conta listada, RLS forçada nas duas tabelas |
+| M-5 limpeza de limites sem registro; suíte HTTP dependia de estado residual | Cada arranjo HTTP chega de um endereço de rede próprio e aleatório, então os limites por rede de execuções anteriores não recaem sobre a nova. Nesta rodada não houve limpeza: a base tinha 523 linhas de limites (maior contagem 76) e a suíte passou (`http-preparo.log`). Sobre a rodada 2: o `DELETE 1800` de `pos-revisao-2/http-preparo.log` foi feito com `canteiro_test_admin` em `canteiro_development`, base local descartável deste executor, com dados fictícios | Suíte HTTP completa |
+| M-6 comentário do teste descrevia um lote que o teste não montava | Lote de 31 CPFs que variam só nas três primeiras posições, com o miolo do CPF existente, que está no lote; a linha dele também sai `pending` sem Ver CPF completo e `existing` com a permissão | `import_preview_never_reveals_cpf_and_confirmation_charges_and_audits_each_cpf` |
+
+Revisão própria: a isenção vale só para quem tem Ver CPF completo vigente no momento do ato (mesma leitura de permissão do restante do ato) e também na recusa por duplicidade; quem não tem a permissão continua com a cobrança antes de qualquer consulta. A mensagem de cota insuficiente usa a contagem da própria transação, que é desfeita na recusa, então informar o restante não cobra nada. `AuthError` passou a aceitar mensagem montada (`Cow<'static, str>`), sem mudar as demais mensagens.
+
+### Resultados locais da rodada 3
+
+| Verificação | Resultado |
+| --- | --- |
+| `cargo fmt --all`, `cargo xtask check` | Aprovados |
+| Clippy SSR e WASM | Sem avisos |
+| Testes nativos | 252 aprovados, 0 falhas (`native.log`) |
+| Persistência com banco | 51 aprovados, 0 falhas (`persistence.log`) |
+| Aplicação com banco | 62 aprovados, 0 falhas (360,52 s) (`application.log`) |
+| HTTP com banco | 12 aprovados, 0 falhas (165,24 s) (`http.log`); exige também `CANTEIRO_MIGRATION_DATABASE_URL` desde a rodada 4 da issue 10 |
+| `cargo xtask build` e orçamento | WASM 1.038.881 de 1.048.576 B; JS 9.177; CSS 12.781 (`budget.json`) |
+| E2E cadastros | Aprovado (`e2e-parties.log`) |
+
+PostgreSQL local 16.15 (CI usa 17.7).
+
+### Limites que permanecem depois da rodada 3
+
+- Quem cadastra sem Ver CPF completo ainda descobre na confirmação se um CPF que testa já existe, ao custo de uma conferência e de um registro por CPF (uso aceito em D5).
+- Sem Ver CPF completo, importar mais de 30 pessoas físicas por hora exige dividir o texto.
+- `party-key-usage` trava as tabelas de contas enquanto conta; rodar fora do horário de uso.
+- A decisão 0006 continua aguardando confirmação do responsável pelo produto, agora com a isenção da cota para quem tem Ver CPF completo.

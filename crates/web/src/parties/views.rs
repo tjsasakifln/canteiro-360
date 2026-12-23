@@ -522,6 +522,20 @@ pub(super) fn professionals_tab() -> AnyView {
     .into_any()
 }
 
+/// Resumo da prévia. As pessoas físicas a conferir ficam à parte: a confirmação ainda
+/// pode recusar as que já estiverem cadastradas.
+fn import_summary(v: &ImportPreview) -> String {
+    let pending = if v.pending_count > 0 {
+        format!(" · {} a conferir na confirmação", v.pending_count)
+    } else {
+        String::new()
+    };
+    format!(
+        "{} novos{pending} · {} já cadastrados · {} com problema",
+        v.new_count, v.existing_count, v.invalid_count
+    )
+}
+
 pub(super) fn import_tab() -> AnyView {
     let p = parties();
     let preview = move || p.preview.get();
@@ -529,7 +543,7 @@ pub(super) fn import_tab() -> AnyView {
         <p class="field-hint">"Cole as linhas de uma planilha (até 500), separadas por ponto e vírgula ou tabulação, nesta ordem: tipo (PF ou PJ); documento; nome; nome fantasia; papel (cliente, fornecedor ou ambos); e-mail; telefone; município; UF; CEP. A importação só cria cadastros novos; nunca altera os existentes."</p>
         {form(IMPORT, ("parties-import-preview", "Conferir prévia"), Parties::preview_import)}
         <div class="parties-preview" hidden=move || preview().is_none()>
-            <p id="parties-import-summary"><strong>{move || preview().map(|v| format!("{} novos · {} já cadastrados · {} com problema", v.new_count, v.existing_count, v.invalid_count)).unwrap_or_default()}</strong></p>
+            <p id="parties-import-summary"><strong>{move || preview().map(|v| import_summary(&v)).unwrap_or_default()}</strong></p>
             <ul class="history-list">{move || preview().map(|v| v.lines).unwrap_or_default().into_iter().map(|l| view! {
                 <li data-status=l.status><p>{format!("Linha {}: {} {}", l.line, l.name, l.explanation)}</p></li>
             }).collect_view()}</ul>

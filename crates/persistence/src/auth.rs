@@ -313,9 +313,19 @@ impl AuthTransaction {
         maximum: i32,
         seconds: i32,
     ) -> Result<bool, AuthStoreError> {
+        Ok(self.attempt_count(bucket, weight, seconds).await? <= maximum)
+    }
+    /// Soma `weight` na janela e devolve o total já somado, com esta cobrança. Quem
+    /// recusa a operação pelo total desfaz a transação, e a cobrança não fica.
+    pub async fn attempt_count(
+        &mut self,
+        bucket: &[u8],
+        weight: i32,
+        seconds: i32,
+    ) -> Result<i32, AuthStoreError> {
         let count: i32 = sqlx::query_scalar("INSERT INTO canteiro_auth.rate_limits (bucket,window_start,attempts) VALUES ($1,clock_timestamp(),LEAST($3,1000000)) ON CONFLICT(bucket) DO UPDATE SET attempts=CASE WHEN canteiro_auth.rate_limits.window_start<=clock_timestamp()-($2::integer * interval '1 second') THEN LEAST($3,1000000) ELSE LEAST(canteiro_auth.rate_limits.attempts+$3,1000000) END, window_start=CASE WHEN canteiro_auth.rate_limits.window_start<=clock_timestamp()-($2::integer * interval '1 second') THEN clock_timestamp() ELSE canteiro_auth.rate_limits.window_start END RETURNING attempts")
             .bind(bucket).bind(seconds).bind(weight.max(1)).fetch_one(&mut *self.tx).await?;
-        Ok(count <= maximum)
+        Ok(count)
     }
     /// Ponto de salvamento único para desfazer um ato recusado e ainda registrar a
     /// recusa na mesma transação.

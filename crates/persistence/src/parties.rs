@@ -6,6 +6,14 @@ use crate::auth::{AuthStoreError, AuthTransaction};
 use chrono::{DateTime, NaiveDate, Utc};
 use uuid::Uuid;
 
+/// Resultado da alteração de profissional.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfessionalUpdate {
+    Updated,
+    Stale,
+    Duplicate,
+}
+
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct StoredParty {
     pub id: Uuid,
@@ -517,6 +525,31 @@ impl AuthTransaction {
             .await?)
     }
 
+    /// CPF ou registro já usado por outro profissional da empresa, sem contar `exclude`
+    /// (o próprio alvo de uma alteração). Cada identidade é conferida à parte: um
+    /// profissional com o registro e outro com o CPF não se escondem um atrás do outro.
+    pub async fn professional_identity_taken(
+        &mut self,
+        tenant: Uuid,
+        cpf: Option<&str>,
+        registration: Option<(&str, &str, &str)>,
+        exclude: Option<Uuid>,
+    ) -> Result<bool, AuthStoreError> {
+        let (council, uf, number) = registration.unzip3();
+        Ok(sqlx::query_scalar(
+            "SELECT ($2::text IS NOT NULL AND EXISTS(SELECT 1 FROM canteiro.professionals WHERE tenant_id=$1 AND cpf=$2 AND id IS DISTINCT FROM $6)) \
+             OR ($3::text IS NOT NULL AND EXISTS(SELECT 1 FROM canteiro.professionals WHERE tenant_id=$1 AND council=$3 AND registration_uf=$4 AND registration=$5 AND id IS DISTINCT FROM $6))",
+        )
+        .bind(tenant)
+        .bind(cpf)
+        .bind(council)
+        .bind(uf)
+        .bind(number)
+        .bind(exclude)
+        .fetch_one(&mut *self.tx)
+        .await?)
+    }
+
     pub async fn professional_search(
         &mut self,
         tenant: Uuid,
@@ -551,7 +584,9 @@ impl AuthTransaction {
             .execute(&mut *self.tx).await?.rows_affected() == 1)
     }
 
-    /// Falso para versão antiga; erro de banco para identidade já usada por outro cadastro.
+    /// Versão antiga ou identidade já usada por outro cadastro (violação de unicidade de
+    /// CPF ou registro, inclusive por inclusão concorrente). Depois de `Duplicate`, a
+    /// transação só pode continuar voltando a um ponto de salvamento.
     pub async fn professional_update(
         &mut self,
         tenant: Uuid,
@@ -559,13 +594,21 @@ impl AuthTransaction {
         expected: i64,
         fields: &ProfessionalFields,
         actor: Uuid,
-    ) -> Result<bool, AuthStoreError> {
-        Ok(sqlx::query("UPDATE canteiro.professionals SET name=$4,search_key=$5,cpf=$6,council=$7,registration=$8,registration_uf=$9,profession=$10,email=$11,phone=$12,updated_by=$13,updated_at=clock_timestamp(),version=version+1 WHERE tenant_id=$1 AND id=$2 AND version=$3")
+    ) -> Result<ProfessionalUpdate, AuthStoreError> {
+        let result = sqlx::query("UPDATE canteiro.professionals SET name=$4,search_key=$5,cpf=$6,council=$7,registration=$8,registration_uf=$9,profession=$10,email=$11,phone=$12,updated_by=$13,updated_at=clock_timestamp(),version=version+1 WHERE tenant_id=$1 AND id=$2 AND version=$3")
             .bind(tenant).bind(id).bind(expected).bind(&fields.name).bind(&fields.search_key)
             .bind(&fields.cpf).bind(&fields.council).bind(&fields.registration)
             .bind(&fields.registration_uf).bind(&fields.profession).bind(&fields.email)
             .bind(&fields.phone).bind(actor)
-            .execute(&mut *self.tx).await?.rows_affected() == 1)
+            .execute(&mut *self.tx).await;
+        match result {
+            Ok(done) if done.rows_affected() == 1 => Ok(ProfessionalUpdate::Updated),
+            Ok(_) => Ok(ProfessionalUpdate::Stale),
+            Err(sqlx::Error::Database(db)) if db.code().as_deref() == Some("23505") => {
+                Ok(ProfessionalUpdate::Duplicate)
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub async fn professional_set_status(

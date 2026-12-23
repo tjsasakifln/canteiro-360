@@ -200,7 +200,7 @@ async fn parties_lookup_reuses_identity_in_company_and_never_reveals_another() {
             )
             .await
             .unwrap_err();
-        refusals.push((error.code(), error.message()));
+        refusals.push((error.code(), error.message().to_owned()));
     }
     assert_eq!(refusals[0], refusals[1]);
     assert_eq!(refusals[0].0, "party_unavailable");
@@ -966,10 +966,11 @@ async fn permissions_versions_inactivation_and_import_preview_are_enforced() {
     assert_eq!(
         (
             preview.new_count,
+            preview.pending_count,
             preview.existing_count,
             preview.invalid_count
         ),
-        (3, 1, 1)
+        (2, 1, 1, 1)
     );
     let wrong = f
         .party_command(

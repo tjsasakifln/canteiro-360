@@ -1,0 +1,3 @@
+# HTTP, rodada 3. Base: canteiro_development, base local descartável deste executor (dados fictícios, recriável por migração).
+# Sem limpeza de canteiro_auth.rate_limits nesta rodada. Antes da suíte: 523 linhas, maior contagem 76.
+# Cada arranjo HTTP passa a usar um endereço de rede próprio e aleatório (fd00::/8).

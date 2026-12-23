@@ -814,10 +814,12 @@ async fn unreadable_bank_revision_becomes_a_local_notice() {
 
 /// CPF fictício válido derivado de `n` (dígitos verificadores pelo módulo 11).
 fn cpf(n: u32) -> String {
-    let mut digits: Vec<u32> = format!("{:09}", 100_000_000 + n)
-        .chars()
-        .map(|c| c.to_digit(10).unwrap())
-        .collect();
+    cpf_from(&format!("{:09}", 100_000_000 + n))
+}
+
+/// CPF válido com os nove primeiros dígitos dados.
+fn cpf_from(base: &str) -> String {
+    let mut digits: Vec<u32> = base.chars().map(|c| c.to_digit(10).unwrap()).collect();
     for size in [9, 10] {
         let sum: u32 = digits
             .iter()
@@ -908,26 +910,41 @@ async fn import_preview_never_reveals_cpf_and_confirmation_charges_and_audits_ea
         assert_eq!(line.status, "pending", "prévia revelou o CPF: {line:?}");
         assert!(!line.explanation.contains("Já cadastrado"), "{line:?}");
     }
+    // Rodada 3 (M-3): as pessoas físicas a conferir aparecem à parte, sem separar as que
+    // já existem.
     assert_eq!(
         (
             preview.new_count,
+            preview.pending_count,
             preview.existing_count,
             preview.invalid_count
         ),
-        (3, 0, 0)
+        (1, 2, 0, 0)
     );
     assert!(response.message.contains("conferidos na confirmação"));
     assert_eq!(f.audit_count("party_cpf_checked").await, audits);
     assert_eq!(f.cpf_quota_used(tenant, &clerk).await, 0);
 
-    // Lote de 31 CPFs que compartilham a mesma máscara do miolo: a prévia continua sem
-    // revelar nada; a confirmação passa da cota e é recusada sem gravar nem cobrar.
+    // Lote de 31 CPFs que variam só nas três primeiras posições e compartilham o miolo
+    // visível na máscara (***.345.678-**) do CPF já cadastrado, que está entre eles: a
+    // prévia continua sem revelar nada, nem a linha dele; a confirmação passa da cota e
+    // é recusada sem gravar nem cobrar.
     let batch: String = (0..31)
-        .map(|n| format!("PF;{};Lote {n};;cliente\n", cpf(n)))
+        .map(|n| {
+            format!(
+                "PF;{};Lote {n};;cliente\n",
+                cpf_from(&format!("{n:03}345678"))
+            )
+        })
         .collect();
+    assert!(
+        batch.contains("01234567890"),
+        "o CPF existente está no lote"
+    );
     let big = f.preview(&clerk, &batch).await.unwrap().import.unwrap();
     assert_eq!(big.lines.len(), 31);
     assert!(big.lines.iter().all(|l| l.status == "pending"));
+    assert_eq!(big.lines[12].status, "pending", "linha do CPF existente");
     let rows = f.party_rows().await;
     let error = f
         .party_command(
@@ -982,16 +999,17 @@ async fn import_preview_never_reveals_cpf_and_confirmation_charges_and_audits_ea
         ]
     );
 
-    // Com Ver CPF completo, a prévia mostra o CPF já cadastrado e cobra uma conferência
-    // por linha de pessoa física, com registro de cada uma; o lote acima da cota é recusado.
+    // Com Ver CPF completo, a prévia mostra o CPF já cadastrado, com registro de cada
+    // conferência. Essa pessoa já vê os CPFs (e os busca pelo início), então não paga
+    // cota por CPF (rodada 3, I-2): o lote maior que a cota também tem prévia.
     let again = "PF;01234567890;Outra tentativa;;cliente\nPF;529.982.247-25;Pessoa Nova;;cliente";
     let seen = f.preview(&auditor, again).await.unwrap().import.unwrap();
     assert_eq!(seen.existing_count, 2);
-    assert_eq!(f.cpf_quota_used(tenant, &auditor).await, 2);
+    assert_eq!(f.cpf_quota_used(tenant, &auditor).await, 0);
     assert_eq!(f.audit_count("party_cpf_checked").await, audits + 4);
-    let error = f.preview(&auditor, &batch).await.unwrap_err();
-    assert_eq!(error.code(), "rate_limited");
-    assert_eq!(f.cpf_quota_used(tenant, &auditor).await, 2);
+    let all = f.preview(&auditor, &batch).await.unwrap().import.unwrap();
+    assert_eq!(all.lines[12].status, "existing");
+    assert_eq!(f.cpf_quota_used(tenant, &auditor).await, 0);
     let leaked: i64 = sqlx::query_scalar("SELECT count(*) FROM canteiro.audit_events WHERE coalesce(after::text,'') ~ '01234567890|52998224725'")
         .fetch_one(&f.admin).await.unwrap();
     assert_eq!(leaked, 0, "a auditoria guarda só o CPF mascarado");
@@ -1113,3 +1131,6 @@ async fn cpf_quota_uses_the_act_connection_and_refused_duplicates_are_audited() 
     }
     f.close().await;
 }
+
+#[path = "parties_review3_tests.rs"]
+mod round3;

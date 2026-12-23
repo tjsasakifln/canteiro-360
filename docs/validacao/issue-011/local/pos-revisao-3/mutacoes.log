@@ -1,0 +1,41 @@
+# Rodada 3 da correção da issue 11: testes novos executados contra o código de 12ab2e1, antes da correção.
+# Comando: CANTEIRO_TEST_DATABASE_URL=<base de teste local> cargo test --locked -p canteiro-application -- --ignored --test-threads=1 round3 import_preview_never_reveals
+# Data: 2026-12-23T06:36:19Z
+
+running 4 tests
+test auth::organizations::tests::access_tests::documents_tests::review_round3_pdfs_are_served_only_as_safe_copies ... ok
+test auth::organizations::tests::access_tests::parties_tests::review::import_preview_never_reveals_cpf_and_confirmation_charges_and_audits_each_cpf ... FAILED
+test auth::organizations::tests::access_tests::parties_tests::review::round3::full_cpf_viewers_pay_no_cpf_quota_and_quota_messages_say_what_remains ... FAILED
+test auth::organizations::tests::access_tests::parties_tests::review::round3::updating_a_professional_to_another_professionals_cpf_is_a_charged_audited_duplicate ... FAILED
+
+failures:
+
+---- auth::organizations::tests::access_tests::parties_tests::review::import_preview_never_reveals_cpf_and_confirmation_charges_and_audits_each_cpf stdout ----
+
+thread 'auth::organizations::tests::access_tests::parties_tests::review::import_preview_never_reveals_cpf_and_confirmation_charges_and_audits_each_cpf' (23804) panicked at crates/application/src/auth/organizations/parties_review_tests.rs:1000:5:
+assertion `left == right` failed
+  left: 2
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- auth::organizations::tests::access_tests::parties_tests::review::round3::full_cpf_viewers_pay_no_cpf_quota_and_quota_messages_say_what_remains stdout ----
+
+thread 'auth::organizations::tests::access_tests::parties_tests::review::round3::full_cpf_viewers_pay_no_cpf_quota_and_quota_messages_say_what_remains' (23816) panicked at crates/application/src/auth/organizations/parties_review3_tests.rs:182:10:
+called `Result::unwrap()` on an `Err` value: AuthError { kind: RateLimited, code: "rate_limited", message: "Esta operação confere mais CPFs do que cabe na cota de 30 conferências por hora de cada pessoa nesta empresa. Nada foi gravado. Divida a importação em partes menores ou aguarde até uma hora." }
+
+---- auth::organizations::tests::access_tests::parties_tests::review::round3::updating_a_professional_to_another_professionals_cpf_is_a_charged_audited_duplicate stdout ----
+
+thread 'auth::organizations::tests::access_tests::parties_tests::review::round3::updating_a_professional_to_another_professionals_cpf_is_a_charged_audited_duplicate' (23826) panicked at crates/application/src/auth/organizations/parties_review3_tests.rs:104:5:
+assertion `left == right` failed: Não foi possível concluir agora. Seu formulário foi preservado. Tente novamente.
+  left: "unavailable"
+ right: "professional_exists"
+
+
+failures:
+    auth::organizations::tests::access_tests::parties_tests::review::import_preview_never_reveals_cpf_and_confirmation_charges_and_audits_each_cpf
+    auth::organizations::tests::access_tests::parties_tests::review::round3::full_cpf_viewers_pay_no_cpf_quota_and_quota_messages_say_what_remains
+    auth::organizations::tests::access_tests::parties_tests::review::round3::updating_a_professional_to_another_professionals_cpf_is_a_charged_audited_duplicate
+
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 95 filtered out; finished in 15.55s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`

@@ -95,14 +95,37 @@ pub async fn migrate(
     Ok(())
 }
 
-/// Revisões de conta bancária por formato do envelope e identificador da chave
-/// (`(envelope, chave, revisões)`), para decidir quando uma chave anterior pode sair da
-/// configuração. Consulta administrativa com o usuário de migração: a segurança por linha
-/// é desligada só dentro de uma transação que é sempre desfeita, então nada muda no banco.
-/// Não lê nem devolve números de conta; o envelope 1 não guarda identificador.
+/// Uso de cada chave dos dados de cadastro: `(envelope, chave)` com o total de revisões
+/// e quantas delas são a revisão vigente da conta.
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct PartyKeyUsage {
+    pub envelope: i32,
+    pub key: Option<i32>,
+    pub revisions: i64,
+    pub current: i64,
+}
+
+/// Conta cuja revisão vigente depende de uma chave: empresa, cadastro e conta, sem número.
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct PartyKeyAccount {
+    pub envelope: i32,
+    pub key: Option<i32>,
+    pub tenant_id: uuid::Uuid,
+    pub party_id: uuid::Uuid,
+    pub account_id: uuid::Uuid,
+}
+
+/// Revisões de conta bancária por formato do envelope e identificador da chave, e as
+/// contas cuja revisão vigente depende de cada chave (as que precisam ser registradas de
+/// novo antes de retirar a chave). Consulta administrativa com o usuário de migração: a
+/// segurança por linha é desligada só dentro de uma transação que é sempre desfeita, então
+/// nada muda no banco. Enquanto conta, a transação trava as duas tabelas de contas
+/// (leitura e gravação de contas de todas as empresas esperam, no máximo 60 s): rodar
+/// fora do horário de uso. Não lê nem devolve números de conta; o envelope 1 não guarda
+/// identificador.
 pub async fn party_key_usage(
     migrator: &DatabaseSettings,
-) -> Result<Vec<(i32, Option<i32>, i64)>, PersistenceError> {
+) -> Result<(Vec<PartyKeyUsage>, Vec<PartyKeyAccount>), PersistenceError> {
     let operation = operation_id();
     let mut connection = tokio::time::timeout(
         Duration::from_secs(5),
@@ -114,19 +137,32 @@ pub async fn party_key_usage(
     let sql = |e: sqlx::Error| PersistenceError::from_sql(&e, operation);
     let mut tx = connection.begin().await.map_err(sql)?;
     sqlx::raw_sql("SET LOCAL search_path = pg_catalog; SET LOCAL lock_timeout = '5s'; SET LOCAL statement_timeout = '60s'; \
-        ALTER TABLE canteiro.party_bank_account_revisions NO FORCE ROW LEVEL SECURITY")
+        ALTER TABLE canteiro.party_bank_account_revisions NO FORCE ROW LEVEL SECURITY; \
+        ALTER TABLE canteiro.party_bank_accounts NO FORCE ROW LEVEL SECURITY")
         .execute(&mut *tx)
         .await
         .map_err(sql)?;
-    let rows = sqlx::query_as(
-        "SELECT get_byte(account_sealed, 0), CASE WHEN get_byte(account_sealed, 0) = 2 THEN get_byte(account_sealed, 1) END, count(*) \
-         FROM canteiro.party_bank_account_revisions GROUP BY 1, 2 ORDER BY 1, 2",
-    )
+    let keyed = "SELECT r.tenant_id, r.account_id, a.party_id, (a.current_revision = r.revision) AS current, \
+         get_byte(r.account_sealed, 0) AS envelope, \
+         CASE WHEN get_byte(r.account_sealed, 0) = 2 THEN get_byte(r.account_sealed, 1) END AS key \
+         FROM canteiro.party_bank_account_revisions r \
+         JOIN canteiro.party_bank_accounts a ON a.tenant_id = r.tenant_id AND a.id = r.account_id";
+    let usage = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT envelope, key, count(*) AS revisions, count(*) FILTER (WHERE current) AS current \
+         FROM ({keyed}) k GROUP BY 1, 2 ORDER BY 1, 2"
+    )))
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(sql)?;
+    let accounts = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT envelope, key, tenant_id, party_id, account_id FROM ({keyed}) k WHERE current \
+         ORDER BY envelope, key, tenant_id, party_id, account_id"
+    )))
     .fetch_all(&mut *tx)
     .await
     .map_err(sql)?;
     tx.rollback().await.map_err(sql)?;
-    Ok(rows)
+    Ok((usage, accounts))
 }
 
 pub(crate) fn quoted_identifier(value: &str) -> String {

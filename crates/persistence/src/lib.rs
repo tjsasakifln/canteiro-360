@@ -13,7 +13,7 @@ mod settings;
 mod unit_of_work;
 
 pub use error::{PersistenceError, PersistenceErrorKind};
-pub use migration::{MIGRATOR, migrate, party_key_usage};
+pub use migration::{MIGRATOR, PartyKeyAccount, PartyKeyUsage, migrate, party_key_usage};
 pub use pool::Database;
 pub use settings::{
     DatabaseEnvironment, DatabaseSettings, InvalidDatabaseSettings, TransactionLimits,

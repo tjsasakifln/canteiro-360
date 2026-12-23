@@ -354,7 +354,7 @@ pub struct LookupResult {
 pub struct ImportLine {
     pub line: usize,
     /// `new`, `pending` (pessoa física conferida só na confirmação, para quem não tem Ver
-    /// CPF completo; conta em `new_count`), `existing` ou `invalid`.
+    /// CPF completo; conta em `pending_count`), `existing` ou `invalid`.
     pub status: String,
     pub name: String,
     pub explanation: String,
@@ -364,6 +364,9 @@ pub struct ImportLine {
 pub struct ImportPreview {
     pub lines: Vec<ImportLine>,
     pub new_count: usize,
+    /// Pessoas físicas a conferir na confirmação. Não diz quantas já existem.
+    #[serde(default)]
+    pub pending_count: usize,
     pub existing_count: usize,
     pub invalid_count: usize,
     pub preview_hash: String,

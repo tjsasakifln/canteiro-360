@@ -396,17 +396,46 @@ async fn bank_rows_need_the_capability_and_revisions_are_permanent() {
     tx.commit().await.unwrap();
     // Revisão da correção (M-e): contagem administrativa das revisões por chave, sem
     // números e sem mudar a proteção da tabela.
+    // Rodada 3 (M-4): a revisão vigente é contada à parte e a conta que depende de cada
+    // chave é listada, sem número.
+    let (usage, accounts) = crate::party_key_usage(&fixture.migrator).await.unwrap();
     assert_eq!(
-        crate::party_key_usage(&fixture.migrator).await.unwrap(),
-        vec![(1, None, 1), (2, Some(2), 1)]
+        usage,
+        vec![
+            crate::PartyKeyUsage {
+                envelope: 1,
+                key: None,
+                revisions: 1,
+                current: 0
+            },
+            crate::PartyKeyUsage {
+                envelope: 2,
+                key: Some(2),
+                revisions: 1,
+                current: 1
+            },
+        ]
     );
-    let forced: bool = sqlx::query_scalar(
-        "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid='canteiro.party_bank_account_revisions'::regclass",
-    )
-    .fetch_one(&fixture.admin)
-    .await
-    .unwrap();
-    assert!(forced, "a proteção por linha continua forçada");
+    assert_eq!(
+        accounts,
+        vec![crate::PartyKeyAccount {
+            envelope: 2,
+            key: Some(2),
+            tenant_id: a.tenant,
+            party_id: party,
+            account_id: account,
+        }]
+    );
+    for table in ["party_bank_account_revisions", "party_bank_accounts"] {
+        let forced: bool = sqlx::query_scalar(
+            "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid=('canteiro.' || $1)::regclass",
+        )
+        .bind(table)
+        .fetch_one(&fixture.admin)
+        .await
+        .unwrap();
+        assert!(forced, "a proteção por linha continua forçada em {table}");
+    }
     database.close().await;
     fixture.cleanup().await;
 }
@@ -454,6 +483,43 @@ async fn designation_needs_work_or_contract_and_never_creates_access() {
         tx.professional_insert(a.tenant, unregistered, &cpf_only, a.owner)
             .await
             .unwrap()
+    );
+    // Rodada 3 (I-1): o registro do próprio alvo não esconde o CPF de outro profissional,
+    // e a violação de unicidade na alteração volta como duplicidade, não como falha.
+    let registration = Some(("crea", "SC", "SC-123456"));
+    assert!(
+        tx.professional_identity_taken(
+            a.tenant,
+            Some("52998224725"),
+            registration,
+            Some(professional)
+        )
+        .await
+        .unwrap()
+    );
+    assert!(
+        !tx.professional_identity_taken(a.tenant, None, registration, Some(professional))
+            .await
+            .unwrap(),
+        "o próprio registro não é duplicidade"
+    );
+    tx.savepoint().await.unwrap();
+    let taken = crate::parties::ProfessionalFields {
+        cpf: Some("52998224725".into()),
+        ..base.clone()
+    };
+    assert_eq!(
+        tx.professional_update(a.tenant, professional, 1, &taken, a.owner)
+            .await
+            .unwrap(),
+        crate::parties::ProfessionalUpdate::Duplicate
+    );
+    tx.rollback_to_savepoint().await.unwrap();
+    assert_eq!(
+        tx.professional_update(a.tenant, professional, 9, &base, a.owner)
+            .await
+            .unwrap(),
+        crate::parties::ProfessionalUpdate::Stale
     );
     let grants_before: i64 = sqlx::query_scalar("SELECT count(*) FROM canteiro.access_grants")
         .fetch_one(&mut *tx.tx)
