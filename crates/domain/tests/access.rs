@@ -40,7 +40,9 @@ fn grant(number: u128, user: u128, role: Role) -> AccessGrant {
         // Editar cadastro da obra só vale em referência de obra.
         actions: Action::ALL
             .into_iter()
-            .filter(|action| role.permits(*action) && *action != Action::EditWork)
+            .filter(|action| {
+                role.permits(*action) && !matches!(action, Action::EditWork | Action::ManageProject)
+            })
             .collect(),
         valid_from: time("2026-01-01T00:00:00Z"),
         valid_until: Some(time("2027-01-01T00:00:00Z")),
@@ -129,6 +131,31 @@ fn wire_names_remain_stable_and_distinguish_technical_and_financial_roles() {
     );
     on_contract.scope.kind = ScopeKind::Work;
     assert_eq!(validate_grant(&on_contract), Ok(()));
+    // Issue 13: Gerir projeto só para gestor e responsável técnico, e só num projeto.
+    assert_eq!(Action::ManageProject.as_str(), "manage_project");
+    assert_eq!(ScopeKind::Project.as_str(), "project");
+    for role in Role::ALL {
+        assert_eq!(
+            role.permits(Action::ManageProject),
+            matches!(role, Role::Manager | Role::TechnicalResponsible)
+        );
+    }
+    let mut on_work = grant(91, 20, Role::TechnicalResponsible);
+    on_work.scope.kind = ScopeKind::Work;
+    on_work.actions = vec![Action::View, Action::ManageProject];
+    assert_eq!(
+        validate_grant(&on_work),
+        Err(AccessError::ProjectActionScope)
+    );
+    on_work.scope.kind = ScopeKind::Project;
+    assert_eq!(validate_grant(&on_work), Ok(()));
+    let mut edit_on_project = grant(92, 20, Role::Manager);
+    edit_on_project.scope.kind = ScopeKind::Project;
+    edit_on_project.actions = vec![Action::View, Action::EditWork];
+    assert_eq!(
+        validate_grant(&edit_on_project),
+        Err(AccessError::WorkActionScope)
+    );
     for role in [Role::Support, Role::Viewer, Role::Client] {
         for action in Action::ALL {
             assert_eq!(role.permits(action), action == Action::View);

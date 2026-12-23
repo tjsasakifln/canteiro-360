@@ -77,7 +77,10 @@ impl AccessRole {
         }
         match self {
             Self::Viewer | Self::Client | Self::Support => false,
-            Self::Manager => matches!(action, A::ProposeChange | A::AttachDocument | A::EditWork),
+            Self::Manager => matches!(
+                action,
+                A::ProposeChange | A::AttachDocument | A::EditWork | A::ManageProject
+            ),
             Self::Budgeter => matches!(
                 action,
                 A::EditBudget | A::ReviewBudget | A::ProposeChange | A::AttachDocument
@@ -93,6 +96,7 @@ impl AccessRole {
                     | A::ProposeChange
                     | A::TechnicalAccept
                     | A::AttachDocument
+                    | A::ManageProject
             ),
             Self::Approver => matches!(
                 action,
@@ -120,10 +124,11 @@ pub enum AccessAction {
     TechnicalAccept,
     AttachDocument,
     EditWork,
+    ManageProject,
 }
 
 impl AccessAction {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::View,
         Self::EditBudget,
         Self::ReviewBudget,
@@ -137,6 +142,7 @@ impl AccessAction {
         Self::TechnicalAccept,
         Self::AttachDocument,
         Self::EditWork,
+        Self::ManageProject,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -154,6 +160,7 @@ impl AccessAction {
             Self::TechnicalAccept => "technical_accept",
             Self::AttachDocument => "attach_document",
             Self::EditWork => "edit_work",
+            Self::ManageProject => "manage_project",
         }
     }
 
@@ -172,6 +179,7 @@ impl AccessAction {
             Self::TechnicalAccept => "Dar aceite técnico",
             Self::AttachDocument => "Anexar documentos",
             Self::EditWork => "Editar cadastro da obra",
+            Self::ManageProject => "Gerir projeto",
         }
     }
 
@@ -192,6 +200,8 @@ pub enum ScopeKind {
     Work,
     Contract,
     Budget,
+    /// Projeto (issue 13): referência própria, sem obra mãe e sem herança.
+    Project,
 }
 
 impl ScopeKind {
@@ -200,6 +210,7 @@ impl ScopeKind {
             Self::Work => "work",
             Self::Contract => "contract",
             Self::Budget => "budget",
+            Self::Project => "project",
         }
     }
 
@@ -208,6 +219,7 @@ impl ScopeKind {
             Self::Work => "Obra",
             Self::Contract => "Contrato",
             Self::Budget => "Orçamento",
+            Self::Project => "Projeto",
         }
     }
 }
@@ -248,6 +260,10 @@ pub enum AccessError {
         "Editar cadastro da obra só pode ser concedido numa obra, não em contrato ou orçamento."
     )]
     WorkActionScope,
+    #[error(
+        "Gerir projeto só pode ser concedido num projeto, ao gestor ou ao responsável técnico."
+    )]
+    ProjectActionScope,
     #[error("Este ato não foi concedido ao vínculo.")]
     ActionNotGranted,
     #[error("O valor da operação ultrapassa a alçada concedida.")]
@@ -407,6 +423,10 @@ pub fn validate_grant(grant: &AccessGrant) -> Result<(), AccessError> {
     // Editar cadastro da obra só existe na referência de obra (issue 12).
     if distinct.contains(&AccessAction::EditWork) && grant.scope.kind != ScopeKind::Work {
         return Err(AccessError::WorkActionScope);
+    }
+    // Gerir projeto só existe na referência de projeto (issue 13).
+    if distinct.contains(&AccessAction::ManageProject) && grant.scope.kind != ScopeKind::Project {
+        return Err(AccessError::ProjectActionScope);
     }
     if let Some(source) = grant.source_grant_id {
         valid_id(source)?;

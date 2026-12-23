@@ -5,6 +5,7 @@
 @import url("documents.css");
 @import url("parties.css");
 @import url("portfolio.css");
+@import url("projects.css");
 
 :root {
   color-scheme: light;

@@ -1,0 +1,93 @@
+{
+  "blocked": {
+    "fields": [
+      {
+        "id": "pj-discard-reason",
+        "label": true
+      },
+      {
+        "id": "pj-decision-date",
+        "label": true
+      },
+      {
+        "id": "pj-decision-summary",
+        "label": true
+      },
+      {
+        "id": "pj-close-kind",
+        "label": true
+      },
+      {
+        "id": "pj-close-reason",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 360,
+    "width": 360
+  },
+  "done": {
+    "fields": [],
+    "ids": [],
+    "scroll": 1265,
+    "width": 1280
+  },
+  "empty": {
+    "fields": [
+      {
+        "id": "pj-filter-text",
+        "label": true
+      },
+      {
+        "id": "pj-filter-status",
+        "label": true
+      },
+      {
+        "id": "pj-filter-discipline",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 360,
+    "width": 360
+  },
+  "logs": [
+    {
+      "level": "SEVERE",
+      "message": "http://127.0.0.1:40221/api/projetos/comando?projeto=d038b8af-9974-4ddd-949f-8c05a56c2861 - Failed to load resource: the server responded with a status of 409 (Conflict)",
+      "source": "network",
+      "timestamp": 1798033715356
+    }
+  ],
+  "messages": {
+    "accepted": "Entrega E-01 aceita na revisão 1 do escopo. O aceite não gera medição, fatura nem transferência de direitos; esses atos seguem fluxos próprios.",
+    "approved": "Revisão 1 do escopo aprovada e vigente.",
+    "created": "Projeto cadastrado em elaboração. Conceda na página de permissões o acesso Consultar e o ato Gerir projeto a quem vai conduzi-lo; o cadastro do projeto não dá direito técnico automático.",
+    "denied": "A revisão 1 não pode ser aprovada. Defina o responsável de: E-02. Defina ao menos um critério de aceite de: E-02. Nada foi gravado.",
+    "own": "Você registrou esta entrega ou responde por ela. O aceite cabe a outra pessoa com o ato Dar aceite técnico.",
+    "partial": "Confirme cada critério de aceite como atendido antes de aceitar. Se algum não foi atendido, devolva a entrega com o motivo.",
+    "reason": "Explique o motivo da devolução com ao menos 5 caracteres.",
+    "refused": "Escolha a disciplina do projeto.",
+    "saved": "Rascunho da revisão 1 gravado. 1 de 2 entregas prontas para aprovação. Antes de aprovar: Defina o responsável de: E-02. Defina ao menos um critério de aceite de: E-02.",
+    "started": "Execução iniciada. As entregas da revisão vigente já podem ter o andamento registrado."
+  },
+  "partial": {
+    "fields": [
+      {
+        "id": "",
+        "label": true
+      },
+      {
+        "id": "",
+        "label": true
+      },
+      {
+        "id": "pj-note-E-01",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 360,
+    "width": 360
+  }
+}

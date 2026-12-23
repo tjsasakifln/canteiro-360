@@ -51,6 +51,9 @@ fn rule_error(error: rules::AccessError) -> AuthError {
         E::WorkActionScope => invalid(
             "Editar cadastro da obra só pode ser concedido numa obra, não em contrato ou orçamento.",
         ),
+        E::ProjectActionScope => invalid(
+            "Gerir projeto só pode ser concedido num projeto, ao gestor ou ao responsável técnico.",
+        ),
         E::InvalidGrant => invalid(
             "Selecione os atos permitidos ao papel, sem repetição, e mantenha o direito de consulta.",
         ),
@@ -484,6 +487,89 @@ pub(super) async fn permitted(
         .permits(actor, scope, action, zero(), now))
 }
 
+/// Atos que a pessoa tem agora na referência exata.
+pub(super) async fn actions_on(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    actor: Uuid,
+    scope: Uuid,
+    now: DateTime<Utc>,
+) -> Result<BTreeSet<AccessAction>, AuthError> {
+    let data = Snapshot::load(tx, tenant).await?;
+    Ok(AccessAction::ALL
+        .into_iter()
+        .filter(|a| data.permits(actor, scope, *a, zero(), now))
+        .collect())
+}
+
+/// Resultado de uma decisão sem valor (aprovação de escopo ou aceite de entrega).
+pub(super) enum Decision {
+    /// Vínculo usado e sua versão.
+    Granted((Uuid, i64)),
+    Conflict,
+    Denied,
+}
+
+/// Decisão de uma pessoa, sem valor monetário, na referência exata: mesma regra das
+/// alçadas (vínculo vigente, delegação sem ampliar, impedimento de quem propôs e de quem
+/// delegou a quem está impedido), com uma aprovação.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn decision_grant(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    actor: Uuid,
+    scope: Uuid,
+    action: AccessAction,
+    subject: (Uuid, i64),
+    proposer: Uuid,
+    conflicted: Vec<Uuid>,
+    now: DateTime<Utc>,
+) -> Result<Decision, AuthError> {
+    let data = Snapshot::load(tx, tenant).await?;
+    let Ok(target) = data.scope(scope) else {
+        return Ok(Decision::Denied);
+    };
+    let context = rules::ApprovalContext {
+        proposal_id: subject.0,
+        scope: target,
+        action,
+        version: subject.1,
+        proposer_id: proposer,
+        impact: rules::MonetaryImpact::new(zero(), zero()).map_err(rule_error)?,
+        rule: rules::ApprovalRule {
+            threshold: zero(),
+            approvals_above_threshold: 1,
+            segregate_proposer: true,
+        },
+        conflicted_users: conflicted,
+    };
+    let mut conflict = false;
+    for right in data
+        .rights
+        .iter()
+        .filter(|g| g.user_id == actor && g.scope == target)
+    {
+        match rules::authorize_approval(&context, right, data.source(right), actor, now) {
+            Ok(done) => {
+                let version = data
+                    .grants
+                    .iter()
+                    .find(|g| g.id == done.grant_id)
+                    .map(|g| g.version)
+                    .ok_or_else(AuthError::unavailable)?;
+                return Ok(Decision::Granted((done.grant_id, version)));
+            }
+            Err(rules::AccessError::ConflictOfInterest) => conflict = true,
+            Err(_) => {}
+        }
+    }
+    Ok(if conflict {
+        Decision::Conflict
+    } else {
+        Decision::Denied
+    })
+}
+
 impl AuthService {
     pub async fn access_context(&self, token: &str) -> Result<AccessResponse, AuthError> {
         self.limit("access-context", token, 120, 60).await?;
@@ -592,10 +678,15 @@ impl AuthService {
                             "O limite desta configuração é de 500 obras, contratos e orçamentos por empresa.",
                         ));
                     }
+                    if kind == ScopeKind::Project {
+                        return Err(invalid(
+                            "Projetos são criados na página de projetos, junto com o cadastro do projeto.",
+                        ));
+                    }
                     let name = name(&input)?;
                     let parent = parent_id.as_deref().map(id).transpose()?;
                     if match kind {
-                        ScopeKind::Work => parent.is_some(),
+                        ScopeKind::Work | ScopeKind::Project => parent.is_some(),
                         ScopeKind::Contract => parent.is_none_or(|p| {
                             !data.scopes.iter().any(|s| s.id == p && s.kind == "work")
                         }),

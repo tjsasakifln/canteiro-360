@@ -317,13 +317,20 @@ impl Access {
             .into_iter()
             .any(|s| s.id == id && s.kind == ScopeKind::Work)
     }
+    /// A referência escolhida é um projeto.
+    pub fn selected_is_project(self) -> bool {
+        let id = self.draft.get().selected_scope;
+        self.scopes()
+            .into_iter()
+            .any(|s| s.id == id && s.kind == ScopeKind::Project)
+    }
     pub fn scope_name(self) -> String {
         let id = self.draft.get().selected_scope;
         self.scopes()
             .into_iter()
             .find(|s| s.id == id)
             .map(|s| s.name)
-            .unwrap_or_else(|| "Escolha uma obra, contrato ou orçamento".into())
+            .unwrap_or_else(|| "Escolha uma obra, contrato, orçamento ou projeto".into())
     }
     pub fn local_error(self, message: impl Into<String>, field: &'static str) {
         self.error.set(Some(AuthFailure {
@@ -597,6 +604,11 @@ impl Access {
         // Editar cadastro da obra só é concedido numa obra.
         if !self.selected_is_work() {
             d.grant_actions.retain(|a| *a != AccessAction::EditWork);
+        }
+        // Gerir projeto só é concedido num projeto.
+        if !self.selected_is_project() {
+            d.grant_actions
+                .retain(|a| *a != AccessAction::ManageProject);
         }
         let Some(max_amount) = self.amount(&d.grant_limit, "perm-grant-limit") else {
             return;

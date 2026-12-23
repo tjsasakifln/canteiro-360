@@ -185,6 +185,29 @@ async fn validate_runtime(
          AND NOT has_column_privilege(current_user, 'canteiro.works', 'created_by', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.works', 'segments_xact', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.works', 'allocation_xact', 'UPDATE') \
+         AND NOT has_any_column_privilege(current_user, 'canteiro.project_deliverable_decisions', 'UPDATE') \
+         AND NOT has_any_column_privilege(current_user, 'canteiro.project_decisions', 'UPDATE') \
+         AND NOT has_any_column_privilege(current_user, 'canteiro.project_milestones', 'UPDATE') \
+         AND NOT has_any_column_privilege(current_user, 'canteiro.project_revision_deliverables', 'UPDATE') \
+         AND NOT has_any_column_privilege(current_user, 'canteiro.project_revision_criteria', 'UPDATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.project_deliverable_decisions', 'DELETE,TRUNCATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.project_decisions', 'DELETE,TRUNCATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.projects', 'DELETE,TRUNCATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.project_scope_revisions', 'DELETE,TRUNCATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.project_deliverables', 'DELETE,TRUNCATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.project_stakeholders', 'DELETE,TRUNCATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.projects', 'id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.projects', 'tenant_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.projects', 'code', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.projects', 'created_by', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.projects', 'contract_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.project_scope_revisions', 'number', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.project_scope_revisions', 'based_on', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.project_scope_revisions', 'project_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.project_scope_revisions', 'created_by', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.project_deliverables', 'code', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.project_deliverables', 'project_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.project_stakeholders', 'project_id', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.work_links', 'target_id', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.work_links', 'work_id', 'UPDATE') \
          AND NOT has_any_column_privilege(current_user, 'canteiro.cost_centers', 'UPDATE') \

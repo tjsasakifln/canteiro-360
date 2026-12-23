@@ -11,6 +11,8 @@ mod organizations;
 mod parties;
 #[path = "auth/portfolio.rs"]
 mod portfolio;
+#[path = "auth/projects.rs"]
+mod projects;
 
 use axum::{
     Extension, Router,

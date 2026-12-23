@@ -10,6 +10,7 @@ pub mod organizations;
 pub mod parties;
 mod pool;
 pub mod portfolio;
+pub mod projects;
 mod settings;
 mod unit_of_work;
 

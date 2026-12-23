@@ -10,6 +10,7 @@ mod history;
 mod organizations;
 mod parties;
 mod portfolio;
+mod projects;
 
 use axum::{
     Json, Router,
@@ -40,6 +41,7 @@ pub fn router(config: &Config) -> Router {
         .merge(documents::routes())
         .merge(parties::routes())
         .merge(portfolio::routes())
+        .merge(projects::routes())
         .route(
             "/api/prototipo/calculos/rateio",
             axum::routing::post(calculations::allocation)

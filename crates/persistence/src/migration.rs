@@ -86,6 +86,12 @@ pub async fn migrate(
         GRANT UPDATE (name, kind, tenure, holder_party_id, municipality_code, cep, street, number, district, latitude, longitude, coordinate_origin, version, updated_by, updated_at) ON canteiro.assets TO {role}; \
         GRANT UPDATE (nature, code, enterprise_id, cost_center_id, description, road, dimension, dimension_unit, municipality_code, cep, street, number, district, latitude, longitude, coordinate_origin, segments_revision, allocation_revision, version, updated_by, updated_at) ON canteiro.works TO {role}; \
         GRANT UPDATE (ended_at, ended_by, end_reason) ON canteiro.work_links, canteiro.work_external_ids TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.projects, canteiro.project_scope_revisions, canteiro.project_milestones, canteiro.project_revision_deliverables, canteiro.project_revision_criteria, canteiro.project_deliverables, canteiro.project_deliverable_decisions, canteiro.project_stakeholders, canteiro.project_decisions TO {role}; \
+        GRANT DELETE ON canteiro.project_milestones, canteiro.project_revision_deliverables, canteiro.project_revision_criteria TO {role}; \
+        GRANT UPDATE (discipline, discipline_label, objective, work_id, enterprise_id, external_reference, responsible_member_id, responsible_professional_id, status, closure_kind, closure_reason, closed_at, closed_by, current_revision, version, updated_by, updated_at) ON canteiro.projects TO {role}; \
+        GRANT UPDATE (status, scope_text, exclusions, change_reason, editors, version, updated_by, updated_at, approved_by, approved_at, approval_grant_id, approval_grant_version, discarded_by, discarded_at, discard_reason) ON canteiro.project_scope_revisions TO {role}; \
+        GRANT UPDATE (status, delivered_by, delivered_at, version, updated_by, updated_at) ON canteiro.project_deliverables TO {role}; \
+        GRANT UPDATE (name, role, role_label, party_id, contact, active, version, updated_by, updated_at) ON canteiro.project_stakeholders TO {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \

@@ -11,6 +11,7 @@ pub mod decimal;
 pub mod documents;
 pub mod parties;
 pub mod portfolio;
+pub mod projects;
 pub mod units;
 
 pub use values::{

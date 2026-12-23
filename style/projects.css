@@ -1,0 +1,16 @@
+.pj-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .5rem 1.5rem; margin: 0 0 1rem; }
+.pj-facts div { min-width: 0; }
+.pj-facts dt { font-weight: 650; font-size: .9rem; color: var(--text-muted); }
+.pj-facts dd { margin: 0; overflow-wrap: anywhere; }
+.pj-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pj-criteria, .pj-milestones { margin: .25rem 0 .75rem; padding-left: 1.25rem; }
+.pj-criteria li, .pj-milestones li { overflow-wrap: anywhere; }
+.pj-decision { border: 1px solid var(--border); border-radius: 10px; padding: .5rem 1rem; margin: .5rem 0; min-width: 0; }
+.pj-decision legend { font-weight: 650; padding: 0 .25rem; }
+.pj-rows { list-style: none; padding: 0; margin: 0 0 .75rem; display: grid; gap: .75rem; }
+.pj-row { border: 1px solid var(--border); border-radius: 10px; padding: .5rem 1rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0 1rem; align-items: end; min-width: 0; }
+.pj-row .pj-wide { grid-column: 1 / -1; }
+.pj-row > button { margin-bottom: 1rem; justify-self: start; }
+.pj-viewed { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: .5rem; }
+.pj-scope-editor, .pj-editor { border-color: var(--primary); }
+#pj-scope-check { margin: 1rem 0; }
