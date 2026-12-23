@@ -1854,6 +1854,19 @@ impl AuthService {
                     .and_then(WorkNature::parse)
                     .ok_or_else(needs_registration)?;
                 let checked = rules::check_segments(nature, segments).map_err(rule)?;
+                // Lista vazia só retira trechos existentes; sem trechos, não há o que gravar
+                // (o banco também recusa revisão vazia sem trechos anteriores).
+                if checked.is_empty()
+                    && (before.segments_revision == 0
+                        || tx
+                            .portfolio_segments(tenant, target, before.segments_revision)
+                            .await?
+                            .is_empty())
+                {
+                    return Err(invalid(
+                        "A obra não tem trechos para retirar. Inclua ao menos um trecho para gravar uma revisão. Nada foi gravado.",
+                    ));
+                }
                 known_municipalities(tx, checked.iter().filter_map(|s| s.municipality.clone()))
                     .await?;
                 let revision = before.segments_revision + 1;

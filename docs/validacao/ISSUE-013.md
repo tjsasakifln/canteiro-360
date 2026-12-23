@@ -61,3 +61,43 @@ Também revisado: empresa errada (RLS e aplicação), acesso direto por identifi
 - CI usa PostgreSQL 17.7; a execução local usou 16.15 (a migração não usa recurso exclusivo da 17).
 - Leitor de tela não exercitado; a verificação de acessibilidade foi por rótulos, foco e teclado.
 - Vínculo com contrato e cenários compostos ficam para a issue 70 (decisão 0010, P10).
+
+## Correção da revisão independente 013
+
+Objeto: árvore de trabalho sobre `3552074` (branch `claude/charming-curie-n1nhbt`), antes do commit "fix: corrigir achados da revisão da issue 13". Revisão de origem: achados I-1 a I-4, M-1 a M-7 e N-1 (este sobre `cf738ab`). Registros completos em [pos-revisao](issue-013/local/pos-revisao/).
+
+| Achado | Correção | Teste |
+|---|---|---|
+| I-1 delegação contornava a segregação | Na aprovação e no aceite ficam impedidos também quem concedeu ou recebeu, por delegação, Gerir projeto, Registrar execução ou Dar aceite técnico de quem editou ou entregou, inclusive por vínculo já revogado ou vencido (`decision_grant` com `via`; `canteiro.delegation_peers`). Decisão 0010, P4 e P5 | Aplicação: `delegation_never_bypasses_segregation_and_replays_recheck_access` |
+| I-2 diretório de e-mails, cadastros e profissionais a quem gere um projeto | Responsável: só quem vê o projeto, mais o atual; administrador com segundo fator vê todos. Partes e profissionais só com a capacidade de consulta de cadastros. P8 | Aplicação: `people_lists_emails_discarded_drafts_and_enterprises_are_restricted` |
+| I-3 SQL direto do papel de execução | Migração 0021: editores só acrescentam e incluem quem grava; conteúdo só por editor; quem entregou fica fixo; aceite exige decisão na mesma transação; vínculo usado conferido (pessoa, ato, referência, vigência); revisão vigente só aponta para revisão aprovada | Banco, papel de execução: `direct_sql_cannot_bypass_editors_delegation_delivery_or_current_revision` |
+| I-4 cobertura | Entregador com Dar aceite técnico recebe `conflict_of_interest` (dois vínculos), delegação nos dois sentidos, mesma chave com conteúdo diferente (`operation_key_reused`), repetição após revogar Consultar | Aplicação, mesmos dois testes |
+| M-1 busca pelo nome da obra | Projeto visível ligado a obra não visível: zero, e um depois de conceder a obra | Aplicação, segundo teste |
+| M-2 comentário sobre papel de execução | Comentário corrigido; o papel de execução é exercitado no teste de banco | Leitura |
+| M-3 e-mails a quem só consulta | E-mails só para quem gere, aprova ou aceita; os demais veem rótulo neutro. P12 | Aplicação, segundo teste |
+| M-4 rascunho descartado | Visível só a quem gere ou aprova. P13 | Aplicação, segundo teste |
+| M-5 empreendimento fora do alcance | Só os oferecidos a quem grava; identificador oculto não é enviado. P14 | Aplicação, segundo teste |
+| M-6 texto da tela | "Nenhuma revisão substituída ou descartada." | Captura aberta (abaixo) |
+| M-7 validação | Esta seção lista só o que foi executado e visto; a afirmação anterior sobre delegação não tinha teste e passa a ter | Registros guardados |
+| N-1 revisão de rateio ou trechos sem linhas | 0021: rateio só avança com cabeçalho; trechos só com linhas ou limpando a revisão; lista vazia em obra sem trechos é recusada na aplicação | Banco: `confirmed_revisions_do_not_accept_new_lines_and_grants_follow_the_rules` |
+
+Antes da correção (testes novos sobre o código anterior): banco 1 aprovado e 2 reprovados ([antes-banco.log](issue-013/local/pos-revisao/antes-banco.log)); aplicação 3 aprovados e 2 reprovados ([antes-aplicacao.log](issue-013/local/pos-revisao/antes-aplicacao.log)).
+
+Depois da correção ([gates.txt](issue-013/local/pos-revisao/gates.txt)):
+
+| Etapa | Resultado |
+|---|---|
+| Formatação, `xtask check`, clippy WASM | Aprovados |
+| Clippy servidor | Reprovado na primeira execução (`cloned_ref_to_slice_refs` num teste novo); corrigido e aprovado em [clippy-ssr-rerun.log](issue-013/local/pos-revisao/clippy-ssr-rerun.log) |
+| Testes nativos | 293 aprovados, 174 dependentes de banco ignorados nesta etapa |
+| Banco (PostgreSQL 16.15) | 59 aprovados em 16,76 s |
+| Aplicação com banco, serial | 83 aprovados em 575,44 s |
+| Migração do banco de desenvolvimento | Aprovada |
+| API HTTP | 15 aprovados em 334,16 s |
+| Compilação otimizada e limites | WASM 720.084 de 1.048.576 bytes; JS 9.184 de 81.920; CSS 13.730 de 61.440 |
+| Navegador | Projetos aprovado (63,58 s); carteira aprovado (22,08 s) |
+| `cargo deny` | Reprovado em avisos de segurança publicados depois da base, sem relação com esta correção: `serde_json` 1.0.154 (RUSTSEC-2026-0649, 0650 e 0659, corrigidos até 1.0.157), `url` 2.5.8 (RUSTSEC-2026-0592, corrigido em 2.5.9), `chrono` e `chrono-tz` sem manutenção. O `Cargo.lock` não mudou desde `3552074`; as versões são fixadas no `Cargo.toml`. Atualizar depende de decisão do responsável ([deny.log](issue-013/local/pos-revisao/deny.log)) |
+
+Capturas abertas e conferidas nesta correção (três): [projeto aceito 360 px](issue-013/local/pos-revisao/evidencias/projects-accepted-360.png) (texto de M-6 visível), [rascunho bloqueado 1280 px](issue-013/local/pos-revisao/evidencias/projects-draft-blocked-1280.png), [painel da carteira 360 px](issue-013/local/pos-revisao/evidencias/portfolio-panel-360.png). As demais capturas da pasta foram geradas pela mesma execução e não foram abertas.
+
+Limites: revisão independente desta correção ainda não feita; leitor de tela não exercitado; a capacidade de consulta de cadastros como condição para escolher parte e profissional é decisão registrada (0010, P8) e pode ser revista pelo responsável pelo produto.

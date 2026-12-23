@@ -1,0 +1,32 @@
+    Finished `test` profile [unoptimized] target(s) in 0.14s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_persistence-8936845893b919c2)
+
+running 3 tests
+test database_tests::projects::direct_sql_cannot_bypass_editors_delegation_delivery_or_current_revision ... FAILED
+test database_tests::portfolio::confirmed_revisions_do_not_accept_new_lines_and_grants_follow_the_rules ... FAILED
+test database_tests::projects::project_rows_are_isolated_complete_segregated_and_permanent ... ok
+
+failures:
+
+---- database_tests::projects::direct_sql_cannot_bypass_editors_delegation_delivery_or_current_revision stdout ----
+
+thread 'database_tests::projects::direct_sql_cannot_bypass_editors_delegation_delivery_or_current_revision' (11399) panicked at crates/persistence/src/projects_database_tests.rs:562:5:
+assertion `left == right` failed
+  left: None
+ right: Some("42501")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- database_tests::portfolio::confirmed_revisions_do_not_accept_new_lines_and_grants_follow_the_rules stdout ----
+
+thread 'database_tests::portfolio::confirmed_revisions_do_not_accept_new_lines_and_grants_follow_the_rules' (11398) panicked at crates/persistence/src/portfolio_database_tests.rs:331:13:
+aceito: UPDATE canteiro.works SET allocation_revision=allocation_revision+1,version=version+1,updated_by='08e0d952-2307-409f-9677-7249fa2df994' WHERE tenant_id='593eab95-1006-4a4f-9df8-32c6aec25021' AND id='f697f12d-99f2-4bf4-8b80-0b39c8d2c046'
+
+
+failures:
+    database_tests::portfolio::confirmed_revisions_do_not_accept_new_lines_and_grants_follow_the_rules
+    database_tests::projects::direct_sql_cannot_bypass_editors_delegation_delivery_or_current_revision
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 60 filtered out; finished in 0.64s
+
+error: test failed, to rerun pass `-p canteiro-persistence --lib`
+codigo: 101

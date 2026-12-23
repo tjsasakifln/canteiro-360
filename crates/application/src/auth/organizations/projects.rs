@@ -439,7 +439,23 @@ fn revision_view(
     today: Option<CivilDate>,
     current: bool,
     viewer: Uuid,
+    people: bool,
 ) -> RevisionView {
+    // P12: e-mails de quem editou, aprovou e decidiu só para quem gere, aprova ou aceita.
+    let approver = |email: &Option<String>| {
+        if people {
+            email.clone().unwrap_or_default()
+        } else {
+            "pessoa com o ato Aprovar alteração".to_owned()
+        }
+    };
+    let decider = |email: &str| {
+        if people {
+            email.to_owned()
+        } else {
+            "pessoa com o ato Dar aceite técnico".to_owned()
+        }
+    };
     let status = RevisionStatus::parse(&r.stored.status).unwrap_or(RevisionStatus::Draft);
     let summary = match status {
         RevisionStatus::Draft => {
@@ -448,7 +464,7 @@ fn revision_view(
         RevisionStatus::Approved | RevisionStatus::Superseded => format!(
             "Aprovada em {} por {}.",
             r.stored.approved_on.clone().unwrap_or_default(),
-            r.stored.approver_email.clone().unwrap_or_default()
+            approver(&r.stored.approver_email)
         ),
         RevisionStatus::Discarded => format!(
             "Descartada: {}",
@@ -468,7 +484,11 @@ fn revision_view(
         version: r.stored.version,
         based_on: r.stored.based_on.map(i64::from),
         summary,
-        editors: r.stored.editor_emails.clone(),
+        editors: if people {
+            r.stored.editor_emails.clone()
+        } else {
+            vec![]
+        },
         scope: r.scope.input(),
         milestones: r
             .scope
@@ -497,12 +517,17 @@ fn revision_view(
                         if x.decision == "accepted" {
                             format!(
                                 "Aceita em {} por {} na revisão {} do escopo. Responsável: {who}.",
-                                x.decided_on, x.author_email, x.revision
+                                x.decided_on,
+                                decider(&x.author_email),
+                                x.revision
                             )
                         } else {
                             format!(
                                 "Devolvida em {} por {} na revisão {}: {}",
-                                x.decided_on, x.author_email, x.revision, x.note
+                                x.decided_on,
+                                decider(&x.author_email),
+                                x.revision,
+                                x.note
                             )
                         }
                     })
@@ -568,6 +593,7 @@ async fn detail(
 ) -> Result<ProjectDetail, AuthError> {
     let tenant = reach.tenant;
     let can = abilities(tx, actor, reach, p.id).await?;
+    let show_people = can.manage || can.approve || can.accept;
     let stored = tx.project_revisions(tenant, p.id).await?;
     let deliverables = tx.project_deliverables(tenant, p.id).await?;
     let decisions = tx.project_deliverable_decisions(tenant, p.id).await?;
@@ -580,7 +606,10 @@ async fn detail(
             current = Some(revision(tx, tenant, p.id, r.clone()).await?);
         } else if r.status == "draft" && (can.manage || can.approve) {
             draft = Some(revision(tx, tenant, p.id, r.clone()).await?);
-        } else if viewed == Some(number) && r.status != "draft" {
+        } else if viewed == Some(number)
+            && (r.status == "superseded"
+                || (r.status == "discarded" && (can.manage || can.approve)))
+        {
             old = Some(revision(tx, tenant, p.id, r.clone()).await?);
         }
     }
@@ -622,13 +651,13 @@ async fn detail(
             .collect(),
         _ => vec![],
     };
+    let offered = enterprise_choices(tx, reach).await?;
+    let enterprise_visible = p.enterprise_id.is_some_and(|e| {
+        reach.administrator || offered.contains(&e) || p.work_id.is_some_and(|w| reach.sees(w))
+    });
     let enterprise = match (p.enterprise_id, &p.enterprise_title) {
         (None, _) => String::new(),
-        (Some(_), Some(title))
-            if reach.administrator || p.work_id.is_some_and(|w| reach.sees(w)) =>
-        {
-            title.clone()
-        }
+        (Some(_), Some(title)) if enterprise_visible => title.clone(),
         _ => "Empreendimento fora do seu acesso".into(),
     };
     let stakeholders = tx
@@ -666,7 +695,11 @@ async fn detail(
             kind_label: decision_label(&d.kind).into(),
             summary: d.summary,
             decided_on: d.decided_on,
-            author: d.author_email,
+            author: if show_people {
+                d.author_email
+            } else {
+                "Equipe do projeto".into()
+            },
         })
         .collect();
     let status = status_of(p);
@@ -703,13 +736,17 @@ async fn detail(
                 .filter(|w| reach.sees(*w))
                 .map(|v| v.to_string())
                 .unwrap_or_default(),
-            enterprise_id: p.enterprise_id.map(|v| v.to_string()).unwrap_or_default(),
+            enterprise_id: p
+                .enterprise_id
+                .filter(|_| enterprise_visible)
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
             external_reference: p.external_reference.clone().unwrap_or_default(),
             responsible: responsible_of(p.responsible_member_id, p.responsible_professional_id)
                 .map(Responsible::key)
                 .unwrap_or_default(),
         },
-        abilities: can,
+        abilities: can.clone(),
         work: work_label(p, reach),
         enterprise,
         responsible: names.show(responsible_of(
@@ -717,20 +754,49 @@ async fn detail(
             p.responsible_professional_id,
         )),
         closure,
-        current: current
-            .as_ref()
-            .map(|c| revision_view(c, &names, &deliverables, &decisions, today, true, actor.id)),
-        draft: draft
-            .as_ref()
-            .map(|d| revision_view(d, &names, &deliverables, &decisions, today, false, actor.id)),
+        current: current.as_ref().map(|c| {
+            revision_view(
+                c,
+                &names,
+                &deliverables,
+                &decisions,
+                today,
+                true,
+                actor.id,
+                show_people,
+            )
+        }),
+        draft: draft.as_ref().map(|d| {
+            revision_view(
+                d,
+                &names,
+                &deliverables,
+                &decisions,
+                today,
+                false,
+                actor.id,
+                show_people,
+            )
+        }),
         blockers,
         diff,
-        viewed: old
-            .as_ref()
-            .map(|o| revision_view(o, &names, &deliverables, &decisions, today, false, actor.id)),
+        viewed: old.as_ref().map(|o| {
+            revision_view(
+                o,
+                &names,
+                &deliverables,
+                &decisions,
+                today,
+                false,
+                actor.id,
+                show_people,
+            )
+        }),
         revisions: stored
             .iter()
-            .filter(|r| !matches!(r.status.as_str(), "draft" | "approved"))
+            .filter(|r| {
+                r.status == "superseded" || (r.status == "discarded" && (can.manage || can.approve))
+            })
             .map(|r| {
                 let status = RevisionStatus::parse(&r.status).unwrap_or(RevisionStatus::Draft);
                 RevisionSummary {
@@ -744,7 +810,11 @@ async fn detail(
                         _ => format!(
                             "Aprovada em {} por {}",
                             r.approved_on.clone().unwrap_or_default(),
-                            r.approver_email.clone().unwrap_or_default()
+                            if show_people {
+                                r.approver_email.clone().unwrap_or_default()
+                            } else {
+                                "pessoa com o ato Aprovar alteração".to_owned()
+                            }
                         ),
                     },
                 }
@@ -851,48 +921,38 @@ async fn project_state(
         .collect();
     let manages = state.detail.as_ref().is_some_and(|d| d.abilities.manage);
     if reach.administrator || manages {
-        let visible_works: BTreeSet<Uuid> = scopes
-            .iter()
-            .filter(|s| s.kind == "work" && reach.sees(s.id))
-            .map(|s| s.id)
-            .collect();
-        let works = tx.portfolio_works(tenant, None).await?;
-        let allowed: BTreeSet<Uuid> = works
-            .iter()
-            .filter(|w| visible_works.contains(&w.id))
-            .filter_map(|w| w.enterprise_id)
-            .collect();
+        let offered = enterprise_choices(tx, &reach).await?;
         state.enterprises = tx
             .portfolio_enterprises(tenant, None)
             .await?
             .into_iter()
-            .filter(|e| reach.administrator || allowed.contains(&e.id))
+            .filter(|e| offered.contains(&e.id))
             .map(|e| Choice {
                 value: e.id.to_string(),
                 label: e.title,
             })
             .collect();
-        state.responsibles = tx
-            .project_members(tenant)
-            .await?
-            .into_iter()
-            .map(|(id, email)| Choice {
-                value: Responsible::Member(id).key(),
-                label: email,
-            })
-            .chain(tx.project_professionals(tenant).await?.into_iter().map(
-                |(id, name, profession)| Choice {
-                    value: Responsible::Professional(id).key(),
-                    label: match profession {
-                        Some(p) => format!("{name}, {p} (sem acesso ao sistema)"),
-                        None => format!("{name} (sem acesso ao sistema)"),
-                    },
-                },
-            ))
-            .collect();
-        state.parties = tx
-            .portfolio_parties(tenant)
-            .await?
+        let (keep, keep_parties, project) = match &query.project {
+            Some(target) => {
+                let target = id(target)?;
+                let p = all
+                    .iter()
+                    .find(|p| p.id == target)
+                    .ok_or_else(project_unavailable)?;
+                let parties: Vec<Uuid> = tx
+                    .project_stakeholders(tenant, target)
+                    .await?
+                    .into_iter()
+                    .filter_map(|x| x.party_id)
+                    .collect();
+                (kept_people(tx, tenant, p).await?, parties, Some(target))
+            }
+            None => (vec![], vec![], None),
+        };
+        let directory = Directory::load(tx, actor, &reach, project, &keep, &keep_parties).await?;
+        state.responsibles = directory.responsibles();
+        state.parties = directory
+            .parties
             .into_iter()
             .map(|(id, name)| Choice {
                 value: id.to_string(),
@@ -949,6 +1009,7 @@ fn open(p: &StoredProject) -> Result<(), AuthError> {
 /// obra, quando ela tem um; responsável membro vigente ou profissional ativo.
 async fn fields(
     tx: &mut AuthTransaction,
+    actor: &Actor,
     reach: &Reach,
     input: &ProjectInput,
     before: Option<&StoredProject>,
@@ -1011,14 +1072,23 @@ async fn fields(
             Some(w)
         }
     };
-    let mut enterprise_id = optional_id(&input.enterprise_id)?;
-    if let Some(e) = enterprise_id
-        && tx.portfolio_enterprises(tenant, Some(e)).await?.is_empty()
-    {
-        return Err(invalid(
-            "Escolha o empreendimento na lista desta empresa. Nada foi gravado.",
-        ));
-    }
+    // Empreendimento: só entre os oferecidos a quem grava (todos para o administrador; os
+    // das obras que a pessoa consulta para os demais). O já gravado fora do acesso continua.
+    let offered = enterprise_choices(tx, reach).await?;
+    let kept = before.and_then(|b| b.enterprise_id);
+    let mut enterprise_id = match optional_id(&input.enterprise_id)? {
+        None => kept.filter(|e| !offered.contains(e)),
+        Some(e) if Some(e) == kept => Some(e),
+        Some(e) => {
+            if !offered.contains(&e) || tx.portfolio_enterprises(tenant, Some(e)).await?.is_empty()
+            {
+                return Err(invalid(
+                    "Escolha o empreendimento na lista oferecida a você. Nada foi gravado.",
+                ));
+            }
+            Some(e)
+        }
+    };
     if let Some(w) = work_id
         && let Some(own) = tx
             .portfolio_works(tenant, Some(w))
@@ -1038,7 +1108,13 @@ async fn fields(
         }
     }
     let responsible = Responsible::parse(&input.responsible).map_err(rule)?;
-    check_people(tx, tenant, responsible.into_iter()).await?;
+    let keep = match before {
+        Some(b) => kept_people(tx, tenant, b).await?,
+        None => vec![],
+    };
+    Directory::load(tx, actor, reach, before.map(|b| b.id), &keep, &[])
+        .await?
+        .check(responsible.into_iter())?;
     Ok(ProjectFields {
         code,
         discipline: discipline.as_str().into(),
@@ -1052,36 +1128,151 @@ async fn fields(
     })
 }
 
-/// Responsáveis informados: membro com vínculo vigente ou profissional ativo da empresa.
-async fn check_people(
+/// Pessoas e cadastros que quem grava pode escolher no projeto (revisão 013, I-2), como
+/// na issue 11: o administrador com verificação em duas etapas vê todos os membros; quem
+/// consulta cadastros vê os profissionais e os clientes e fornecedores ativos; quem só
+/// gere o projeto escolhe entre os membros que já consultam o projeto e mantém os
+/// responsáveis e cadastros já gravados. Sem a capacidade de cadastros, a parte
+/// interessada é registrada só pelo nome.
+struct Directory {
+    members: Vec<(Uuid, String)>,
+    professionals: Vec<(Uuid, String, Option<String>)>,
+    parties: Vec<(Uuid, String)>,
+}
+impl Directory {
+    async fn load(
+        tx: &mut AuthTransaction,
+        actor: &Actor,
+        reach: &Reach,
+        project: Option<Uuid>,
+        keep: &[Responsible],
+        keep_parties: &[Uuid],
+    ) -> Result<Self, AuthError> {
+        let tenant = reach.tenant;
+        let granted: Vec<canteiro_domain::parties::Capability> = tx
+            .party_capabilities(tenant, actor.id)
+            .await?
+            .iter()
+            .filter_map(|c| canteiro_domain::parties::Capability::parse(c))
+            .collect();
+        let registry = canteiro_domain::parties::Capabilities::resolve(
+            &granted,
+            reach.administrator,
+            actor.mfa,
+        )
+        .view;
+        let viewers = match (reach.administrator, project) {
+            (true, _) => None,
+            (false, Some(p)) => {
+                let now = tx.now().await?;
+                Some(access::scope_viewers(tx, tenant, p, now).await?)
+            }
+            (false, None) => Some(BTreeSet::new()),
+        };
+        let kept = |r: Responsible| keep.contains(&r);
+        let members = tx
+            .project_members(tenant)
+            .await?
+            .into_iter()
+            .filter(|(id, _)| {
+                viewers.as_ref().is_none_or(|v| v.contains(id)) || kept(Responsible::Member(*id))
+            })
+            .collect();
+        let professionals = tx
+            .project_professionals(tenant)
+            .await?
+            .into_iter()
+            .filter(|(id, _, _)| registry || kept(Responsible::Professional(*id)))
+            .collect();
+        let parties = tx
+            .portfolio_parties(tenant)
+            .await?
+            .into_iter()
+            .filter(|(id, _)| registry || keep_parties.contains(id))
+            .collect();
+        Ok(Self {
+            members,
+            professionals,
+            parties,
+        })
+    }
+    fn responsibles(&self) -> Vec<Choice> {
+        self.members
+            .iter()
+            .map(|(id, email)| Choice {
+                value: Responsible::Member(*id).key(),
+                label: email.clone(),
+            })
+            .chain(
+                self.professionals
+                    .iter()
+                    .map(|(id, name, profession)| Choice {
+                        value: Responsible::Professional(*id).key(),
+                        label: match profession {
+                            Some(p) => format!("{name}, {p} (sem acesso ao sistema)"),
+                            None => format!("{name} (sem acesso ao sistema)"),
+                        },
+                    }),
+            )
+            .collect()
+    }
+    /// Responsáveis informados: só entre os oferecidos a quem grava.
+    fn check(&self, people: impl Iterator<Item = Responsible>) -> Result<(), AuthError> {
+        for p in people {
+            let known = match p {
+                Responsible::Member(id) => self.members.iter().any(|m| m.0 == id),
+                Responsible::Professional(id) => self.professionals.iter().any(|m| m.0 == id),
+            };
+            if !known {
+                return Err(rule(ProjectError::Responsible));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Responsáveis já gravados no projeto: cadastro, revisão vigente e rascunho aberto.
+async fn kept_people(
     tx: &mut AuthTransaction,
     tenant: Uuid,
-    people: impl Iterator<Item = Responsible>,
-) -> Result<(), AuthError> {
-    let people: BTreeSet<Responsible> = people.collect();
-    if people.is_empty() {
-        return Ok(());
-    }
-    let members: BTreeSet<Uuid> = tx
-        .project_members(tenant)
+    p: &StoredProject,
+) -> Result<Vec<Responsible>, AuthError> {
+    let mut out: Vec<Responsible> =
+        responsible_of(p.responsible_member_id, p.responsible_professional_id)
+            .into_iter()
+            .collect();
+    for r in tx
+        .project_revisions(tenant, p.id)
         .await?
         .into_iter()
-        .map(|m| m.0)
-        .collect();
-    let professionals: BTreeSet<Uuid> = tx
-        .project_professionals(tenant)
+        .filter(|r| matches!(r.status.as_str(), "approved" | "draft"))
+    {
+        let (_, rows) = tx.project_revision_content(tenant, p.id, r.number).await?;
+        out.extend(rows.iter().filter_map(|d| {
+            responsible_of(d.responsible_member_id, d.responsible_professional_id)
+        }));
+    }
+    Ok(out)
+}
+
+/// Empreendimentos que quem grava pode escolher: todos para o administrador; para os
+/// demais, os das obras que a pessoa consulta.
+async fn enterprise_choices(
+    tx: &mut AuthTransaction,
+    reach: &Reach,
+) -> Result<BTreeSet<Uuid>, AuthError> {
+    let tenant = reach.tenant;
+    let all = tx.portfolio_enterprises(tenant, None).await?;
+    if reach.administrator {
+        return Ok(all.into_iter().map(|e| e.id).collect());
+    }
+    Ok(tx
+        .portfolio_works(tenant, None)
         .await?
         .into_iter()
-        .map(|p| p.0)
-        .collect();
-    let known = people.iter().all(|p| match p {
-        Responsible::Member(id) => members.contains(id),
-        Responsible::Professional(id) => professionals.contains(id),
-    });
-    if !known {
-        return Err(rule(ProjectError::Responsible));
-    }
-    Ok(())
+        .filter(|w| reach.sees(w.id))
+        .filter_map(|w| w.enterprise_id)
+        .collect())
 }
 
 fn stakeholder_fields(
@@ -1286,7 +1477,7 @@ impl AuthService {
                     "Informe o nome do projeto com 2 a 160 caracteres, sem quebras de linha.",
                 )
                 .map_err(rule)?;
-                let fields = fields(tx, reach, project, None).await?;
+                let fields = fields(tx, actor, reach, project, None).await?;
                 if tx.access_scopes(tenant).await?.len() >= SCOPE_LIMIT {
                     return Err(invalid(
                         "O limite desta configuração é de 500 obras, contratos, orçamentos e projetos por empresa. Nada foi gravado.",
@@ -1347,7 +1538,7 @@ impl AuthService {
                         "O código do projeto não muda depois do cadastro. Nada foi gravado.",
                     ));
                 }
-                let fields = fields(tx, reach, input, Some(p)).await?;
+                let fields = fields(tx, actor, reach, input, Some(p)).await?;
                 match tx
                     .project_update(tenant, p.id, p.version, &fields, actor.id)
                     .await?
@@ -1399,12 +1590,10 @@ impl AuthService {
                 let p = project()?;
                 open(p)?;
                 let parsed = rules::parse_scope(scope).map_err(rule)?;
-                check_people(
-                    tx,
-                    tenant,
-                    parsed.deliverables.iter().filter_map(|d| d.responsible),
-                )
-                .await?;
+                let keep = kept_people(tx, tenant, p).await?;
+                Directory::load(tx, actor, reach, Some(p.id), &keep, &[])
+                    .await?
+                    .check(parsed.deliverables.iter().filter_map(|d| d.responsible))?;
                 let revisions = tx.project_revisions(tenant, p.id).await?;
                 let current = match revisions.iter().find(|r| r.status == "approved") {
                     Some(c) => Some(revision(tx, tenant, p.id, c.clone()).await?),
@@ -1629,7 +1818,14 @@ impl AuthService {
                     AccessAction::ApproveChange,
                     (draft.stored.id, draft.stored.version),
                     draft.stored.created_by,
-                    draft.stored.editors.clone(),
+                    draft
+                        .stored
+                        .editors
+                        .iter()
+                        .copied()
+                        .chain([draft.stored.created_by])
+                        .collect(),
+                    &[AccessAction::ManageProject],
                     now,
                 )
                 .await?
@@ -1637,7 +1833,7 @@ impl AuthService {
                     access::Decision::Granted(g) => g,
                     access::Decision::Conflict => {
                         return Err(segregation(
-                            "Quem editou esta revisão do escopo, ou delegou acesso a quem editou, não pode aprová-la. Peça a outra pessoa com o ato Aprovar alteração no projeto. Nada foi gravado.",
+                            "Quem abriu ou editou esta revisão do escopo, quem concedeu Gerir projeto a quem editou e quem recebeu esse ato de quem editou não podem aprová-la. Peça a outra pessoa com o ato Aprovar alteração no projeto. Nada foi gravado.",
                         ));
                     }
                     access::Decision::Denied => return Err(approve_denied()),
@@ -2010,6 +2206,11 @@ impl AuthService {
                     (d.id, d.version),
                     delivered_by,
                     conflicted,
+                    &[
+                        AccessAction::ManageProject,
+                        AccessAction::RecordExecution,
+                        AccessAction::TechnicalAccept,
+                    ],
                     now,
                 )
                 .await?
@@ -2135,12 +2336,19 @@ impl AuthService {
             } => {
                 let p = project()?;
                 open(p)?;
-                let parties: BTreeSet<Uuid> = tx
-                    .portfolio_parties(tenant)
+                let kept_parties: Vec<Uuid> = tx
+                    .project_stakeholders(tenant, p.id)
                     .await?
                     .into_iter()
-                    .map(|x| x.0)
+                    .filter_map(|x| x.party_id)
                     .collect();
+                let parties: BTreeSet<Uuid> =
+                    Directory::load(tx, actor, reach, Some(p.id), &[], &kept_parties)
+                        .await?
+                        .parties
+                        .into_iter()
+                        .map(|x| x.0)
+                        .collect();
                 let f = stakeholder_fields(&parties, stakeholder)?;
                 let (target, created) = match optional_id(stakeholder_id)? {
                     None => {

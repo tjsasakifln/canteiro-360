@@ -374,6 +374,20 @@ async fn project_rows_are_isolated_complete_segregated_and_permanent() {
         Some("23514")
     );
     drop(tx);
+    // O aceite usa um vínculo com Dar aceite técnico (correção I-3 da revisão 013).
+    let accept = grant(
+        &fixture,
+        ta,
+        project,
+        approver,
+        "technical_responsible",
+        &["view", "technical_accept"],
+        oa,
+    )
+    .await
+    .unwrap();
+    let decision =
+        |by: Uuid| decision(by).replace(&format!("'{approval}'"), &format!("'{accept}'"));
     let mut tx = scoped(&store, ta, approver).await;
     // Responsável diferente da revisão vigente: recusado.
     assert_eq!(
@@ -397,6 +411,11 @@ async fn project_rows_are_isolated_complete_segregated_and_permanent() {
         attempt(&mut tx, &decision(approver)).await.as_deref(),
         Some("23505")
     );
+    assert!(
+        tx.project_deliverable_set(ta, deliverable.id, 2, "accepted", approver)
+            .await
+            .unwrap()
+    );
     tx.commit().await.unwrap();
     let mut tx = scoped(&store, ta, approver).await;
     for sql in [
@@ -407,4 +426,319 @@ async fn project_rows_are_isolated_complete_segregated_and_permanent() {
         assert!(attempt(&mut tx, &sql).await.is_some(), "{sql}");
     }
     drop(tx);
+}
+
+/// Insere um vínculo delegado a partir de outro, com o mesmo papel.
+async fn delegated(
+    fixture: &Fixture,
+    tenant: Uuid,
+    source: Uuid,
+    user: Uuid,
+    actions: &[&str],
+    by: Uuid,
+) -> Uuid {
+    let id = Uuid::new_v4();
+    let actions: Vec<String> = actions.iter().map(|a| (*a).to_owned()).collect();
+    sqlx::query("INSERT INTO canteiro.access_grants(tenant_id,id,scope_id,user_id,role,actions,max_amount,valid_from,valid_until,source_grant_id,created_by,reason) SELECT tenant_id,$2,scope_id,$3,role,$4,0,valid_from,'2099-01-01T00:00:00Z',id,$5,'Ausência fictícia do titular' FROM canteiro.access_grants WHERE tenant_id=$1 AND id=$6")
+        .bind(tenant).bind(id).bind(user).bind(&actions).bind(by).bind(source)
+        .execute(&fixture.admin).await.unwrap();
+    id
+}
+
+/// Correção I-3 da revisão 013: instruções diretas do papel de execução não contornam
+/// editores, segregação por delegação, vínculo da decisão, registro da entrega, aceite
+/// sem decisão nem revisão vigente arbitrária.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn direct_sql_cannot_bypass_editors_delegation_delivery_or_current_revision() {
+    let fixture = Fixture::ready().await;
+    let (ta, oa, _) = company(&fixture, "Gama").await;
+    let g = person(&fixture, Some(ta), "titular").await;
+    let d = person(&fixture, Some(ta), "delegado").await;
+    let r = person(&fixture, Some(ta), "aprovador").await;
+    let t = person(&fixture, Some(ta), "tecnico").await;
+    let x = person(&fixture, Some(ta), "substituto").await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let project = Uuid::new_v4();
+    let mut tx = scoped(&store, ta, oa).await;
+    tx.access_create_scope(ta, project, "project", "Projeto Gama", None, oa)
+        .await
+        .unwrap();
+    tx.project_insert(ta, project, &fields("PRJ-G", None), oa)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let gm = grant(
+        &fixture,
+        ta,
+        project,
+        g,
+        "manager",
+        &["view", "manage_project"],
+        oa,
+    )
+    .await
+    .unwrap();
+    let ga = grant(
+        &fixture,
+        ta,
+        project,
+        g,
+        "approver",
+        &["view", "approve_change"],
+        oa,
+    )
+    .await
+    .unwrap();
+    let ra = grant(
+        &fixture,
+        ta,
+        project,
+        r,
+        "approver",
+        &["view", "approve_change"],
+        oa,
+    )
+    .await
+    .unwrap();
+    let rv = grant(&fixture, ta, project, r, "viewer", &["view"], oa)
+        .await
+        .unwrap();
+    let rt = grant(
+        &fixture,
+        ta,
+        project,
+        r,
+        "technical_responsible",
+        &["view", "technical_accept"],
+        oa,
+    )
+    .await
+    .unwrap();
+    let tt = grant(
+        &fixture,
+        ta,
+        project,
+        t,
+        "technical_responsible",
+        &["view", "record_execution", "technical_accept"],
+        oa,
+    )
+    .await
+    .unwrap();
+    // g delega Gerir projeto a d; t delega Dar aceite técnico a x.
+    delegated(&fixture, ta, gm, d, &["view", "manage_project"], g).await;
+    let xt = delegated(&fixture, ta, tt, x, &["view", "technical_accept"], t).await;
+
+    // d edita o rascunho.
+    let mut tx = scoped(&store, ta, d).await;
+    tx.project_revision_open(ta, project, 1, None, d)
+        .await
+        .unwrap();
+    assert!(
+        tx.project_revision_save(ta, project, 1, 1, ("Escopo fictício", "", ""), d)
+            .await
+            .unwrap()
+    );
+    tx.project_revision_replace(
+        ta,
+        project,
+        1,
+        &[],
+        &[line("E-01", Some(t), &["Critério"])],
+        d,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let revision = |sql: &str| {
+        format!(
+            "UPDATE canteiro.project_scope_revisions SET {sql},version=version+1 WHERE tenant_id='{ta}' AND project_id='{project}' AND number=1"
+        )
+    };
+    // Editores não são apagados nem trocados.
+    let mut tx = scoped(&store, ta, d).await;
+    assert_eq!(
+        attempt(
+            &mut tx,
+            &revision(&format!("editors='{{}}',updated_by='{d}'"))
+        )
+        .await
+        .as_deref(),
+        Some("42501")
+    );
+    assert_eq!(
+        attempt(
+            &mut tx,
+            &revision(&format!("editors=ARRAY['{r}']::uuid[],updated_by='{d}'"))
+        )
+        .await
+        .as_deref(),
+        Some("42501")
+    );
+    drop(tx);
+    // Quem não editou não inclui nem exclui linhas do rascunho; revisão não nasce aprovada.
+    let mut tx = scoped(&store, ta, r).await;
+    assert_eq!(
+        attempt(&mut tx, &format!("INSERT INTO canteiro.project_milestones(tenant_id,project_id,revision,code,position,name,target_date,created_by) VALUES('{ta}','{project}',1,'M-9',9,'Marco alheio','2030-03-01','{r}')")).await.as_deref(),
+        Some("42501")
+    );
+    assert_eq!(
+        attempt(&mut tx, &format!("DELETE FROM canteiro.project_revision_criteria WHERE tenant_id='{ta}' AND project_id='{project}' AND revision=1")).await.as_deref(),
+        Some("42501")
+    );
+    assert_eq!(
+        attempt(&mut tx, &format!("INSERT INTO canteiro.project_scope_revisions(tenant_id,project_id,number,id,status,scope_text,created_by,updated_by,approved_by,approved_at,approval_grant_id,approval_grant_version) VALUES('{ta}','{project}',2,'{}','approved','Escopo direto','{r}','{r}','{g}',now(),'{ga}',1)", Uuid::new_v4())).await.as_deref(),
+        Some("42501")
+    );
+    drop(tx);
+    let approve = |who: Uuid, grant: Uuid, version: i64| {
+        revision(&format!(
+            "status='approved',approved_by='{who}',approved_at=now(),approval_grant_id='{grant}',approval_grant_version={version},updated_by='{who}'"
+        ))
+    };
+    // g delegou Gerir projeto a quem editou: não aprova, mesmo com vínculo de aprovador.
+    let mut tx = scoped(&store, ta, g).await;
+    assert_eq!(
+        attempt(&mut tx, &approve(g, ga, 1)).await.as_deref(),
+        Some("23514")
+    );
+    drop(tx);
+    // Vínculo sem Aprovar alteração, de outra pessoa ou em versão antiga: recusado.
+    let mut tx = scoped(&store, ta, r).await;
+    assert_eq!(
+        attempt(&mut tx, &approve(r, rv, 1)).await.as_deref(),
+        Some("23514")
+    );
+    assert_eq!(
+        attempt(&mut tx, &approve(r, ga, 1)).await.as_deref(),
+        Some("23514")
+    );
+    assert_eq!(
+        attempt(&mut tx, &approve(r, ra, 2)).await.as_deref(),
+        Some("23514")
+    );
+    let version = tx.project_revisions(ta, project).await.unwrap()[0].version;
+    assert!(
+        tx.project_revision_approve(ta, project, 1, version, (ra, 1), r)
+            .await
+            .unwrap()
+    );
+    tx.project_deliverable_insert(ta, project, "E-01", 1, r)
+        .await
+        .unwrap();
+    let p = tx.project_lock(ta, project).await.unwrap().unwrap();
+    // Revisão aprovada sem o projeto apontar para ela não fecha.
+    assert!(attempt(&mut tx, "SELECT 1").await.is_some());
+    assert!(
+        tx.project_advance(ta, project, p.version, Some("executing"), Some(1), None, r)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+    // Revisão vigente apontada para revisão inexistente ou não aprovada: recusada.
+    let mut tx = scoped(&store, ta, r).await;
+    let sql = format!(
+        "UPDATE canteiro.projects SET current_revision=2,updated_by='{r}',version=version+1 WHERE tenant_id='{ta}' AND id='{project}'"
+    );
+    assert_eq!(attempt(&mut tx, &sql).await.as_deref(), Some("23514"));
+    drop(tx);
+
+    // t registra a entrega.
+    let mut tx = scoped(&store, ta, t).await;
+    let e = tx.project_deliverables(ta, project).await.unwrap()[0].clone();
+    assert!(
+        tx.project_deliverable_set(ta, e.id, e.version, "delivered", t)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+    let delivered_version = e.version + 1;
+    let deliverable = |sql: &str| {
+        format!(
+            "UPDATE canteiro.project_deliverables SET {sql},version=version+1 WHERE tenant_id='{ta}' AND id='{}'",
+            e.id
+        )
+    };
+    // Quem entregou não muda; entrega não é registrada em nome de outra pessoa.
+    let mut tx = scoped(&store, ta, t).await;
+    assert_eq!(
+        attempt(
+            &mut tx,
+            &deliverable(&format!("delivered_by='{r}',updated_by='{t}'"))
+        )
+        .await
+        .as_deref(),
+        Some("42501")
+    );
+    drop(tx);
+    let decision = |by: Uuid, grant: Uuid, kind: &str| {
+        format!(
+            "INSERT INTO canteiro.project_deliverable_decisions(tenant_id,id,project_id,deliverable_id,revision,decision,responsible_member_id,criteria,note,grant_id,grant_version,deliverable_version,created_by) VALUES('{ta}','{}','{project}','{}',1,'{kind}','{t}','[{{\"texto\":\"Critério\",\"atendido\":true}}]','Nota fictícia de decisão','{grant}',1,{delivered_version},'{by}')",
+            Uuid::new_v4(),
+            e.id
+        )
+    };
+    // x recebeu de quem entregou o ato de aceite: não decide.
+    let mut tx = scoped(&store, ta, x).await;
+    assert_eq!(
+        attempt(&mut tx, &decision(x, xt, "accepted"))
+            .await
+            .as_deref(),
+        Some("23514")
+    );
+    drop(tx);
+    let mut tx = scoped(&store, ta, r).await;
+    // Aceite sem decisão; decisão com vínculo de aprovação; decisão sem mudar a situação.
+    assert_eq!(
+        attempt(
+            &mut tx,
+            &deliverable(&format!("status='accepted',updated_by='{r}'"))
+        )
+        .await
+        .as_deref(),
+        Some("23514")
+    );
+    assert_eq!(
+        attempt(
+            &mut tx,
+            &deliverable(&format!(
+                "status='in_progress',delivered_by=NULL,delivered_at=NULL,updated_by='{r}'"
+            ))
+        )
+        .await
+        .as_deref(),
+        Some("23514")
+    );
+    assert_eq!(
+        attempt(&mut tx, &decision(r, ra, "accepted"))
+            .await
+            .as_deref(),
+        Some("23514")
+    );
+    assert_eq!(
+        attempt(&mut tx, &decision(r, rt, "accepted"))
+            .await
+            .as_deref(),
+        Some("23514")
+    );
+    assert_eq!(
+        attempt(&mut tx, &decision(r, rt, "returned"))
+            .await
+            .as_deref(),
+        Some("23514")
+    );
+    // Decisão e mudança de situação juntas: aceitas.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(decision(r, rt, "accepted")))
+        .execute(&mut *tx.tx)
+        .await
+        .unwrap();
+    assert!(
+        tx.project_deliverable_set(ta, e.id, delivered_version, "accepted", r)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+    database.close().await;
 }

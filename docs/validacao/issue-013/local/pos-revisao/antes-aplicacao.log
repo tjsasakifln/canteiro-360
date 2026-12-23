@@ -1,0 +1,34 @@
+   Compiling canteiro-persistence v0.1.0 (/home/user/canteiro-360/crates/persistence)
+   Compiling canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+    Finished `test` profile [unoptimized] target(s) in 12.73s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_application-d0130158ddbeab71)
+
+running 5 tests
+test auth::organizations::tests::access_tests::projects_tests::acceptance_is_segregated_keeps_the_revision_and_has_no_financial_effect ... ok
+test auth::organizations::tests::access_tests::projects_tests::delegation_never_bypasses_segregation_and_replays_recheck_access ... FAILED
+test auth::organizations::tests::access_tests::projects_tests::people_lists_emails_discarded_drafts_and_enterprises_are_restricted ... FAILED
+test auth::organizations::tests::access_tests::projects_tests::projects_are_visible_only_by_exact_grant_and_never_cross_companies ... ok
+test auth::organizations::tests::access_tests::projects_tests::scope_revisions_need_another_approver_and_approved_content_never_changes ... ok
+
+failures:
+
+---- auth::organizations::tests::access_tests::projects_tests::delegation_never_bypasses_segregation_and_replays_recheck_access stdout ----
+
+thread 'auth::organizations::tests::access_tests::projects_tests::delegation_never_bypasses_segregation_and_replays_recheck_access' (14796) panicked at crates/application/src/auth/organizations/projects_tests.rs:1207:5:
+unexpected successful authorization
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- auth::organizations::tests::access_tests::projects_tests::people_lists_emails_discarded_drafts_and_enterprises_are_restricted stdout ----
+
+thread 'auth::organizations::tests::access_tests::projects_tests::people_lists_emails_discarded_drafts_and_enterprises_are_restricted' (14815) panicked at crates/application/src/auth/organizations/projects_tests.rs:1395:5:
+["pjl-admin-2942482c-0c9e-45f0-995b-3629305e10df@example.test", "pjl-approver-a0203f40-3f87-4e0b-8b6b-2d22434f2547@example.test", "pjl-manager-754da13f-3028-4532-b085-464d9421e24e@example.test", "pjl-outsider-21a1d234-dbe2-4ae0-a98d-4e95d62b6553@example.test", "pjl-viewer-25829632-3f34-4950-9f80-402fd5242029@example.test"]
+
+
+failures:
+    auth::organizations::tests::access_tests::projects_tests::delegation_never_bypasses_segregation_and_replays_recheck_access
+    auth::organizations::tests::access_tests::projects_tests::people_lists_emails_discarded_drafts_and_enterprises_are_restricted
+
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 121 filtered out; finished in 25.36s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`
+codigo: 101

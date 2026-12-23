@@ -1,0 +1,14 @@
+fmt: código 0, 2 s
+xtask-check: código 0, 1 s
+clippy-ssr: código 101, 11 s
+clippy-wasm: código 0, 3 s
+native: código 0, 150 s
+persistence: código 0, 18 s
+application: código 0, 590 s
+migrate: código 0, 3 s
+http: código 0, 347 s
+build: código 0, 398 s
+budget: código 0, 0 s
+e2e-projects: código 0, 73 s
+e2e-portfolio: código 0, 24 s
+FIM

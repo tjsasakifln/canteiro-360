@@ -677,7 +677,7 @@ pub(super) fn detail_tab() -> AnyView {
     }
     .into_any();
     let history = view! {
-        <p hidden=move || d().is_some_and(|d| !d.revisions.is_empty())>"Nenhuma revisão aprovada ou descartada ainda."</p>
+        <p hidden=move || d().is_some_and(|d| !d.revisions.is_empty())>"Nenhuma revisão substituída ou descartada."</p>
         <ul id="pj-revisions" class="documents-list">
             {move || d().map(|d| d.revisions).unwrap_or_default().into_iter().map(|r| {
                 let n = r.number;

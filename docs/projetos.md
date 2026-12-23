@@ -20,6 +20,8 @@ A página `/projetos` (issue 13) controla projetos antes e durante a obra. O pro
 ## Proteções
 
 - Banco: isolamento por empresa (RLS), autoria, revisão aprovada imutável, aprovação completa verificada no fim da transação, decisão de aceite só de inserção e única por entrega aceita, identidade do projeto e das revisões sem permissão de alteração para o servidor.
+- Banco, desde a migração 0021 (revisão 013): revisão só nasce como rascunho; editores só são acrescentados e quem grava o rascunho ou suas linhas consta entre eles; a aprovação confere o vínculo usado (da pessoa, no projeto, com Aprovar alteração, vigente e na versão gravada) e recusa quem abriu ou editou o rascunho e quem está ligado a essas pessoas por delegação de Gerir projeto; quem registrou a entrega e quando não mudam; aceite e devolução só com a decisão da mesma pessoa sobre a mesma versão da entrega, e decisão sem a mudança de situação não fecha a transação; o vínculo do aceite é conferido como o da aprovação, com o impedimento por delegação; a revisão vigente do projeto é sempre a revisão aprovada.
+- Listas de escolha restritas conforme a decisão 0010, P8, P12 e P14: quem só gere não recebe o diretório de e-mails da empresa nem os cadastros sem a capacidade de consulta.
 - Projeto de outra empresa ou fora do acesso recebe a mesma resposta de inexistente (`404`).
 - Toda mutação exige chave de operação; repetir a chave devolve o mesmo resultado sem gravar de novo. Versão antiga é recusada com orientação para atualizar.
 - Auditoria na cadeia protegida da issue 9, com rótulos em português no histórico.

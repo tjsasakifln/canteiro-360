@@ -1,0 +1,3 @@
+[2m2026-12-23T16:10:28.447032Z[0m [33m WARN[0m [2mcanteiro_api::auth[0m[2m:[0m Entrega de e-mail não configurada no ambiente de desenvolvimento; mensagens permanecem protegidas na fila.
+[2m2026-12-23T16:10:28.460311Z[0m [32m INFO[0m [2mcanteiro_application::files[0m[2m:[0m leitor isolado de PDF conferido [3mconferencia[0m[2m=[0m"desenvolvimento" [3misolamento[0m[2m=[0musuário 65534 (diferente do servidor), rede própria vazia, não inspecionável por outros processos, filtro de chamadas de sistema ativo
+[2m2026-12-23T16:10:28.460372Z[0m [32m INFO[0m [2mcanteiro_api[0m[2m:[0m Canteiro 360 iniciado [3maddress[0m[2m=[0m127.0.0.1:40591 [3menvironment[0m[2m=[0mDevelopment

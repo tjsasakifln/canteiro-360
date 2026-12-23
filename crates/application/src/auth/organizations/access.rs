@@ -220,6 +220,32 @@ impl Snapshot {
                 .is_ok()
             })
     }
+    /// As pessoas informadas e as ligadas a elas por delegação na referência, nos vínculos
+    /// com algum dos atos: quem concedeu a elas e quem recebeu delas.
+    fn delegation_peers(&self, scope: Uuid, users: Vec<Uuid>, via: &[AccessAction]) -> Vec<Uuid> {
+        let mut out: BTreeSet<Uuid> = users.iter().copied().collect();
+        let names: Vec<&str> = via.iter().map(|a| a.as_str()).collect();
+        let carries = |g: &StoredGrant| g.actions.iter().any(|a| names.contains(&a.as_str()));
+        for g in self
+            .grants
+            .iter()
+            .filter(|g| g.scope_id == scope && carries(g))
+        {
+            let Some(source) = g
+                .source_grant_id
+                .and_then(|id| self.grants.iter().find(|s| s.id == id))
+            else {
+                continue;
+            };
+            if users.contains(&g.user_id) {
+                out.insert(source.user_id);
+            }
+            if users.contains(&source.user_id) {
+                out.insert(g.user_id);
+            }
+        }
+        out.into_iter().collect()
+    }
     fn approval_context(&self, r: &StoredRequest) -> Result<rules::ApprovalContext, AuthError> {
         Ok(rules::ApprovalContext {
             proposal_id: r.id,
@@ -487,6 +513,26 @@ pub(super) async fn permitted(
         .permits(actor, scope, action, zero(), now))
 }
 
+/// Pessoas com Consultar agora na referência exata.
+pub(super) async fn scope_viewers(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    scope: Uuid,
+    now: DateTime<Utc>,
+) -> Result<BTreeSet<Uuid>, AuthError> {
+    let data = Snapshot::load(tx, tenant).await?;
+    let people: BTreeSet<Uuid> = data
+        .grants
+        .iter()
+        .filter(|g| g.scope_id == scope)
+        .map(|g| g.user_id)
+        .collect();
+    Ok(people
+        .into_iter()
+        .filter(|u| data.permits(*u, scope, AccessAction::View, zero(), now))
+        .collect())
+}
+
 /// Atos que a pessoa tem agora na referência exata.
 pub(super) async fn actions_on(
     tx: &mut AuthTransaction,
@@ -513,6 +559,11 @@ pub(super) enum Decision {
 /// Decisão de uma pessoa, sem valor monetário, na referência exata: mesma regra das
 /// alçadas (vínculo vigente, delegação sem ampliar, impedimento de quem propôs e de quem
 /// delegou a quem está impedido), com uma aprovação.
+///
+/// `via` são os atos pelos quais quem está impedido participou (por exemplo, Gerir
+/// projeto para quem editou): quem concedeu a essas pessoas um vínculo com algum desses
+/// atos na referência, ou recebeu delas, também fica impedido. Vínculos revogados ou
+/// vencidos contam, porque a participação já aconteceu. O banco confere a mesma regra.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn decision_grant(
     tx: &mut AuthTransaction,
@@ -523,12 +574,14 @@ pub(super) async fn decision_grant(
     subject: (Uuid, i64),
     proposer: Uuid,
     conflicted: Vec<Uuid>,
+    via: &[AccessAction],
     now: DateTime<Utc>,
 ) -> Result<Decision, AuthError> {
     let data = Snapshot::load(tx, tenant).await?;
     let Ok(target) = data.scope(scope) else {
         return Ok(Decision::Denied);
     };
+    let conflicted = data.delegation_peers(scope, conflicted, via);
     let context = rules::ApprovalContext {
         proposal_id: subject.0,
         scope: target,

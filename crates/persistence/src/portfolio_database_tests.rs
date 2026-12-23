@@ -433,6 +433,17 @@ async fn confirmed_revisions_do_not_accept_new_lines_and_grants_follow_the_rules
     );
     assert_eq!(attempt(&mut tx, &grant(wa, "manager")).await, None);
     tx.tx.rollback().await.unwrap();
+
+    // Revisão nova sem conteúdo (correção N-1 da revisão de cf738ab): o rateio não avança
+    // sem cabeçalho; os trechos avançam vazios só para retirar os trechos existentes.
+    refused(format!("UPDATE canteiro.works SET allocation_revision=allocation_revision+1,version=version+1,updated_by='{oa}' WHERE tenant_id='{ta}' AND id='{wa}'")).await;
+    let mut tx = scoped(&store, ta, oa).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("UPDATE canteiro.works SET segments_revision=segments_revision+1,version=version+1,updated_by='{oa}' WHERE tenant_id='{ta}' AND id='{wa}'")))
+        .execute(&mut *tx.tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    refused(format!("UPDATE canteiro.works SET segments_revision=segments_revision+1,version=version+1,updated_by='{oa}' WHERE tenant_id='{ta}' AND id='{wa}'")).await;
     database.close().await;
 }
 

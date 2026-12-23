@@ -1,0 +1,220 @@
+{
+  "blockedMessage": "O rateio não fecha. Soma: 90% e 1.000 m: faltam 10% e 0,5 m. Ajuste as linhas antes de gravar.",
+  "browser": {
+    "browser": "156.0.8078.80",
+    "driver": "156.0.8078.80 (fb096c0011f9d50f0a264a9376420cdea9c421e3-refs/branch-heads/8078@{#1705})",
+    "platform": "linux"
+  },
+  "closedAllocation": "Soma: 100% e 1.000,5 m. O rateio fecha.",
+  "createdMessage": "Obra cadastrada. Conceda o acesso Consultar à equipe na página de permissões para que ela apareça para outras pessoas.",
+  "environment": {
+    "apiBinaryBytes": 47874640,
+    "architecture": "x86_64",
+    "availableParallelism": 4,
+    "browserCommandVersion": "Google Chrome for Testing 156.0.8078.80",
+    "cpu": "model name\t: Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "driverCommandVersion": "ChromeDriver 156.0.8078.80 (fb096c0011f9d50f0a264a9376420cdea9c421e3-refs/branch-heads/8078@{#1705})",
+    "executorNote": "Shared execution environment; this record does not assert exclusive CPU allocation or physical mobile testing.",
+    "memory": "MemTotal:       16473148 kB",
+    "os": "linux",
+    "startedAtUnixMs": 1798042291612,
+    "wasmBinaryBytes": 4703355
+  },
+  "layout": {
+    "allocation360": {
+      "fields": [
+        {
+          "id": "pf-filter-text",
+          "label": true
+        },
+        {
+          "id": "pf-filter-nature",
+          "label": true
+        },
+        {
+          "id": "pf-filter-uf",
+          "label": true
+        },
+        {
+          "id": "pf-filter-enterprise",
+          "label": true
+        },
+        {
+          "id": "pf-filter-asset",
+          "label": true
+        },
+        {
+          "id": "pf-filter-unlocated",
+          "label": true
+        },
+        {
+          "id": "pf-filter-pending",
+          "label": true
+        },
+        {
+          "id": "pf-line-0-municipality",
+          "label": true
+        },
+        {
+          "id": "pf-line-0-percent",
+          "label": true
+        },
+        {
+          "id": "pf-line-0-dimension",
+          "label": true
+        },
+        {
+          "id": "pf-line-1-municipality",
+          "label": true
+        },
+        {
+          "id": "pf-line-1-percent",
+          "label": true
+        },
+        {
+          "id": "pf-line-1-dimension",
+          "label": true
+        },
+        {
+          "id": "pf-towns-uf",
+          "label": true
+        },
+        {
+          "id": "pf-link-kind",
+          "label": true
+        },
+        {
+          "id": "pf-link-target",
+          "label": true
+        },
+        {
+          "id": "pf-ext-system",
+          "label": true
+        },
+        {
+          "id": "pf-ext-value",
+          "label": true
+        },
+        {
+          "id": "pf-end-reason",
+          "label": true
+        }
+      ],
+      "ids": [],
+      "scroll": 360,
+      "width": 360
+    },
+    "empty360": {
+      "fields": [],
+      "ids": [],
+      "scroll": 360,
+      "width": 360
+    },
+    "panel1280": {
+      "fields": [],
+      "ids": [],
+      "scroll": 1265,
+      "width": 1280
+    },
+    "refused360": {
+      "fields": [
+        {
+          "id": "pf-name",
+          "label": true
+        },
+        {
+          "id": "pf-nature",
+          "label": true
+        },
+        {
+          "id": "pf-code",
+          "label": true
+        },
+        {
+          "id": "pf-description",
+          "label": true
+        },
+        {
+          "id": "pf-road",
+          "label": true
+        },
+        {
+          "id": "pf-dimension",
+          "label": true
+        },
+        {
+          "id": "pf-unit",
+          "label": true
+        },
+        {
+          "id": "pf-enterprise",
+          "label": true
+        },
+        {
+          "id": "pf-cost-center",
+          "label": true
+        },
+        {
+          "id": "pf-uf",
+          "label": true
+        },
+        {
+          "id": "pf-municipality",
+          "label": true
+        },
+        {
+          "id": "pf-cep",
+          "label": true
+        },
+        {
+          "id": "pf-street",
+          "label": true
+        },
+        {
+          "id": "pf-number",
+          "label": true
+        },
+        {
+          "id": "pf-district",
+          "label": true
+        },
+        {
+          "id": "pf-latitude",
+          "label": true
+        },
+        {
+          "id": "pf-longitude",
+          "label": true
+        },
+        {
+          "id": "pf-origin",
+          "label": true
+        },
+        {
+          "id": "pf-outside",
+          "label": true
+        }
+      ],
+      "ids": [],
+      "scroll": 360,
+      "width": 360
+    }
+  },
+  "openAllocation": "Soma: 90% e 1.000 m: faltam 10% e 0,5 m.",
+  "savedMessage": "Rateio gravado na revisão 1: soma 100% e a dimensão total da obra.",
+  "screenshots": [
+    "portfolio-panel-empty-360.png",
+    "portfolio-refused-360.png",
+    "portfolio-allocation-360.png",
+    "portfolio-allocation-1280.png",
+    "portfolio-panel-1280.png",
+    "portfolio-panel-360.png"
+  ],
+  "status": "passed",
+  "suggested": [
+    "59,970015",
+    "40,029985"
+  ],
+  "summary": "2 obras no seu acesso 1 sem localização no mapa 1 com cadastro incompleto 0 com rateio por município pendente 0 contratos vinculados",
+  "swappedMessage": "Latitude e longitude parecem invertidas. No Brasil, a latitude fica entre 5 e -34 e a longitude entre -28 e -74."
+}

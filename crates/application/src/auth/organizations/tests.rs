@@ -267,6 +267,7 @@ fn scope(r: &OrganizationResponse) -> OrganizationScope {
         organization_version: a.version,
     }
 }
+#[track_caller]
 fn error<T>(result: Result<T, AuthError>, code: &str) {
     match result {
         Err(e) => assert_eq!(e.code(), code),
