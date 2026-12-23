@@ -1,0 +1,9 @@
+   Compiling canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Finished `test` profile [unoptimized] target(s) in 2.13s
+     Running tests/organizations.rs (target/debug/deps/organizations-752a85944bf4eb53)
+
+running 1 test
+test organization_membership_context_and_invitations_work_through_the_browser ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.10s
+
