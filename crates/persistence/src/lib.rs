@@ -12,6 +12,7 @@ mod pool;
 pub mod portfolio;
 pub mod projects;
 mod settings;
+pub mod technical;
 mod unit_of_work;
 
 pub use error::{PersistenceError, PersistenceErrorKind};

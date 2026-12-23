@@ -1,0 +1,71 @@
+{
+  "after": "Execução: ART ou RRT\nNão se aplica, por exceção aprovada\nConferida em: Início da execução\nOrigem da regra: Política da empresa: Política técnica fictícia, item 3.1",
+  "approved": {
+    "fields": [
+      {
+        "id": "tc-scope",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 1265,
+    "width": 1280
+  },
+  "blocked": {
+    "fields": [
+      {
+        "id": "tc-scope",
+        "label": true
+      },
+      {
+        "id": "tc-eval-date",
+        "label": true
+      },
+      {
+        "id": "tc-eval-gate",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 360,
+    "width": 360
+  },
+  "empty": {
+    "fields": [
+      {
+        "id": "tc-scope",
+        "label": true
+      },
+      {
+        "id": "tc-eval-date",
+        "label": true
+      },
+      {
+        "id": "tc-eval-gate",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 360,
+    "width": 360
+  },
+  "logs": [
+    {
+      "level": "SEVERE",
+      "message": "http://127.0.0.1:39437/api/obrigacoes-tecnicas/comando?referencia=f848a61c-6525-40b0-9178-95cd5db1c71e - Failed to load resource: the server responded with a status of 400 (Bad Request)",
+      "source": "network",
+      "timestamp": 1798046149873
+    }
+  ],
+  "messages": {
+    "decided": "Exceção aprovada. A exigência fica identificada como não aplicável, com o fundamento e a decisão registrados.",
+    "defined": "Exigência definida: ART ou RRT de execução, conferida em início da execução.",
+    "designated": "Atuação de Engenheira Fictícia Navegador em orçamento a partir de 05/01/2026. Quem digitou não aparece como responsável técnico.",
+    "fictitious": "O número informado parece provisório ou de teste. Informe o número que consta no documento emitido. Nada foi gravado.",
+    "recorded": "Registro gravado: ART SC2026/0012345-6. O registro só comprova exigências depois que o documento for anexado. Anexar o arquivo não é consulta ao conselho; registre a consulta quando ela for feita.",
+    "requested": "Pedido de exceção gravado. Outra pessoa, com o ato Aprovar exceção técnica nesta referência, decide; até lá a exigência continua pendente.",
+    "short": "Explique, com ao menos 40 caracteres, por que a obrigação não se aplica a esta atividade e indique o fundamento.",
+    "summary": "Início da execução em 23/12/2026: bloqueado por 1 exigência(s) pendente(s)."
+  },
+  "pending": "Execução: ART ou RRT\nPendente\nConferida em: Início da execução\nOrigem da regra: Política da empresa: Política técnica fictícia, item 3.1\nO que falta\nO registro existente cobre orçamento. A exigência é de execução; uma atividade não substitui a outra. Cadastre o registro da atividade correta.\nO registro está sem o documento anexado. Anexe o arquivo aceito na página de documentos e vincule-o ao registro.\nNenhum profissional está designado para execução nesta data. Designe a atuação do profissional responsável.\nQuem pode resolver: Quem tem Gerir obrigações técnicas nesta referência: technical-manager-kax2mllscvnp-lbyxsdst1y9cz5ov4yndlpzpieygle@example.invalid. Para não aplicabilidade com fundamento, quem tem Aprovar exceção técnica decide: technical-approver-7rqeq-6wm7p1bh63k5tubhjnu26v4vawvlnftovnf_s@example.invalid."
+}

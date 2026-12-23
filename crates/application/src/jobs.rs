@@ -115,6 +115,7 @@ pub fn topic_title(topic: &str) -> &'static str {
         "document_rejected" => "Seu documento não foi aceito",
         "document_inspection_expired" => "Não foi possível inspecionar seu documento",
         "bank_account_changed" => "Conta bancária de cadastro alterada",
+        "technical_exception_decided" => "Seu pedido de exceção técnica foi decidido",
         _ => "Aviso da empresa",
     }
 }
@@ -150,6 +151,9 @@ fn body(topic: &str, organization: &str) -> Option<String> {
         ),
         "bank_account_changed" => format!(
             "Em {organization}, a conta bancária de um cliente ou fornecedor foi alterada. Confira em Cadastros quem alterou, o motivo e a revisão; se não reconhecer a alteração, avise o administrador antes de qualquer pagamento."
+        ),
+        "technical_exception_decided" => format!(
+            "Em {organization}, um pedido de exceção técnica que você fez foi aprovado ou recusado. Confira a decisão e o motivo em Obrigações técnicas."
         ),
         _ => return None,
     };

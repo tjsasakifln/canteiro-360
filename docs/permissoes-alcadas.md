@@ -21,11 +21,11 @@ O papel delimita tarefas possíveis; cada vínculo concede expressamente um subc
 | Papel | Tarefas que podem ser concedidas |
 |---|---|
 | Leitor e cliente | Consulta |
-| Gestor | Consulta, proposta de alteração, anexar documentos e editar cadastro da obra (só em obra) |
+| Gestor | Consulta, proposta de alteração, anexar documentos, editar cadastro da obra (só em obra), gerir projeto (só em projeto) e gerir obrigações técnicas |
 | Orçamentista | Consulta, edição e conferência de orçamento como atos separados, proposta de alteração e anexar documentos |
 | Fiscal | Consulta, registro de execução, conferência de medição, proposta de alteração e anexar documentos |
-| Responsável técnico | Tarefas do fiscal e aceite técnico |
-| Aprovador | Consulta, aprovação de orçamento, alteração ou autorização de pagamento |
+| Responsável técnico | Tarefas do fiscal, aceite técnico, gerir projeto (só em projeto), gerir obrigações técnicas e aprovar exceção técnica |
+| Aprovador | Consulta, aprovação de orçamento, alteração ou autorização de pagamento, e aprovar exceção técnica |
 | Financeiro | Consulta, registro de pagamento e anexar documentos |
 | Fornecedor | Consulta, registro de execução e proposta de alteração |
 | Suporte | Consulta, obrigatoriamente com término |
@@ -37,6 +37,8 @@ Cadastros da empresa (issue 11) não usam papéis por obra: há permissões por 
 "Editar cadastro da obra" (issue 12) permite alterar natureza, localização, dimensão, trechos, rateio por município, vínculos de contrato e identificações externas na carteira. Só pode ser concedido numa obra, nunca em contrato ou orçamento. A carteira mostra só as obras com consulta, também no mapa, na busca e nos totais. Ver o [guia da carteira](carteira.md) e a [decisão 0009](decisoes/0009-carteira.md).
 
 "Gerir projeto" (issue 13) permite alterar o cadastro do projeto, gravar e descartar rascunho do escopo, iniciar a execução, registrar andamento, partes interessadas e decisões e encerrar o projeto. Só pode ser concedido num projeto, ao gestor ou ao responsável técnico. Projeto tem referência de acesso própria, sem herança da obra vinculada. Aprovar o escopo usa Aprovar alteração com impacto zero, e quem editou não aprova; aceitar entrega usa Dar aceite técnico, e quem registrou ou responde pela entrega não aceita. Ver o [guia de projetos](projetos.md) e a [decisão 0010](decisoes/0010-projetos.md).
+
+"Gerir obrigações técnicas" (issue 14) permite cadastrar ART, RRT, licenças, seguros, garantias e CNO, anexar documento, registrar consulta ao conselho, ligar e substituir registros, designar atuações, definir exigências e pedir exceção. "Aprovar exceção técnica" decide a não aplicabilidade com fundamento; quem pediu não decide, nem por delegação. Escolher profissional exige também consultar cadastros. Ver o [guia de obrigações técnicas](obrigacoes-tecnicas.md) e a [decisão 0011](decisoes/0011-obrigacoes-tecnicas.md).
 
 Administrador configura direitos, mas não recebe função técnica ou aprovação financeira automaticamente. A consulta aos valores dos pedidos exige vínculo no escopo exato da obra, do contrato ou do orçamento. Funções distintas exigem vínculos pertinentes; múltiplos papéis não anulam conflito de interesse.
 

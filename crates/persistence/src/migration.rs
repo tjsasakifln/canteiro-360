@@ -92,6 +92,11 @@ pub async fn migrate(
         GRANT UPDATE (status, scope_text, exclusions, change_reason, editors, version, updated_by, updated_at, approved_by, approved_at, approval_grant_id, approval_grant_version, discarded_by, discarded_at, discard_reason) ON canteiro.project_scope_revisions TO {role}; \
         GRANT UPDATE (status, delivered_by, delivered_at, version, updated_by, updated_at) ON canteiro.project_deliverables TO {role}; \
         GRANT UPDATE (name, role, role_label, party_id, contact, active, version, updated_by, updated_at) ON canteiro.project_stakeholders TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.technical_records, canteiro.technical_record_checks, canteiro.technical_record_relations, canteiro.technical_designations, canteiro.technical_obligations, canteiro.technical_exceptions TO {role}; \
+        GRANT UPDATE (document_version_id, status, ended_on, end_reason, invalidated_reason, version, updated_by, updated_at) ON canteiro.technical_records TO {role}; \
+        GRANT UPDATE (ends_on, end_reason, version, updated_by, updated_at) ON canteiro.technical_designations TO {role}; \
+        GRANT UPDATE (active, retire_reason, version, updated_by, updated_at) ON canteiro.technical_obligations TO {role}; \
+        GRANT UPDATE (status, decided_by, decided_at, decision_grant_id, decision_grant_version, decision_note, revoked_by, revoked_at, revoke_reason, version, updated_by, updated_at) ON canteiro.technical_exceptions TO {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \

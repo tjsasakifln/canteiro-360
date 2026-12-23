@@ -26,3 +26,4 @@ pub mod organizations;
 pub mod parties;
 pub mod portfolio;
 pub mod projects;
+pub mod technical;

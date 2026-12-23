@@ -12,6 +12,7 @@ pub mod documents;
 pub mod parties;
 pub mod portfolio;
 pub mod projects;
+pub mod technical;
 pub mod units;
 
 pub use values::{

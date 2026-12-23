@@ -79,7 +79,11 @@ impl AccessRole {
             Self::Viewer | Self::Client | Self::Support => false,
             Self::Manager => matches!(
                 action,
-                A::ProposeChange | A::AttachDocument | A::EditWork | A::ManageProject
+                A::ProposeChange
+                    | A::AttachDocument
+                    | A::EditWork
+                    | A::ManageProject
+                    | A::ManageTechnical
             ),
             Self::Budgeter => matches!(
                 action,
@@ -97,10 +101,15 @@ impl AccessRole {
                     | A::TechnicalAccept
                     | A::AttachDocument
                     | A::ManageProject
+                    | A::ManageTechnical
+                    | A::ApproveTechnicalException
             ),
             Self::Approver => matches!(
                 action,
-                A::ApproveBudget | A::ApproveChange | A::AuthorizePayment
+                A::ApproveBudget
+                    | A::ApproveChange
+                    | A::AuthorizePayment
+                    | A::ApproveTechnicalException
             ),
             Self::Finance => matches!(action, A::RecordPayment | A::AttachDocument),
             Self::Supplier => matches!(action, A::RecordExecution | A::ProposeChange),
@@ -125,10 +134,14 @@ pub enum AccessAction {
     AttachDocument,
     EditWork,
     ManageProject,
+    /// Issue 14: registros técnicos, atuações e exigências da referência.
+    ManageTechnical,
+    /// Issue 14: decidir a não aplicabilidade de uma exigência técnica.
+    ApproveTechnicalException,
 }
 
 impl AccessAction {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::View,
         Self::EditBudget,
         Self::ReviewBudget,
@@ -143,6 +156,8 @@ impl AccessAction {
         Self::AttachDocument,
         Self::EditWork,
         Self::ManageProject,
+        Self::ManageTechnical,
+        Self::ApproveTechnicalException,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -161,6 +176,8 @@ impl AccessAction {
             Self::AttachDocument => "attach_document",
             Self::EditWork => "edit_work",
             Self::ManageProject => "manage_project",
+            Self::ManageTechnical => "manage_technical",
+            Self::ApproveTechnicalException => "approve_technical_exception",
         }
     }
 
@@ -180,6 +197,8 @@ impl AccessAction {
             Self::AttachDocument => "Anexar documentos",
             Self::EditWork => "Editar cadastro da obra",
             Self::ManageProject => "Gerir projeto",
+            Self::ManageTechnical => "Gerir obrigações técnicas",
+            Self::ApproveTechnicalException => "Aprovar exceção técnica",
         }
     }
 
@@ -190,6 +209,7 @@ impl AccessAction {
                 | Self::ApproveChange
                 | Self::AuthorizePayment
                 | Self::TechnicalAccept
+                | Self::ApproveTechnicalException
         )
     }
 }

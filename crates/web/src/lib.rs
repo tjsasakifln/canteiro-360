@@ -23,6 +23,7 @@ mod parties;
 mod portfolio;
 mod projects;
 mod prototype;
+mod technical;
 pub use prototype::is_supported_prototype_route;
 
 /// Complete document rendered by the server. Only Leptos generates bootstrap JS.
@@ -67,7 +68,7 @@ pub fn App() -> impl IntoView {
                         <span class="brand-symbol" aria-hidden="true">"C"</span>
                         <span>"Canteiro "<strong>"360"</strong></span>
                     </a>
-                    <nav class="site-account-nav" aria-label="Conta"><a class="account-link" href="/organizacoes">"Empresas"</a><a class="account-link" href="/permissoes">"Permissões"</a><a class="account-link" href="/documentos">"Documentos"</a><a class="account-link" href="/cadastros">"Cadastros"</a><a class="account-link" href="/carteira">"Carteira"</a><a class="account-link" href="/projetos">"Projetos"</a><a class="account-link" href="/historico">"Histórico"</a><a class="account-link" href="/acesso">"Entrar"</a><span class="environment-label">"Em desenvolvimento"</span></nav>
+                    <nav class="site-account-nav" aria-label="Conta"><a class="account-link" href="/organizacoes">"Empresas"</a><a class="account-link" href="/permissoes">"Permissões"</a><a class="account-link" href="/documentos">"Documentos"</a><a class="account-link" href="/cadastros">"Cadastros"</a><a class="account-link" href="/carteira">"Carteira"</a><a class="account-link" href="/projetos">"Projetos"</a><a class="account-link" href="/obrigacoes-tecnicas">"Obrigações técnicas"</a><a class="account-link" href="/historico">"Histórico"</a><a class="account-link" href="/acesso">"Entrar"</a><span class="environment-label">"Em desenvolvimento"</span></nav>
                 </div>
             </header>
             <main id="conteudo" class="page-width main-content" tabindex="-1">
@@ -81,6 +82,7 @@ pub fn App() -> impl IntoView {
                     <Route path=path!("/cadastros") view=parties::PartiesPage/>
                     <Route path=path!("/carteira") view=portfolio::PortfolioPage/>
                     <Route path=path!("/projetos") view=projects::ProjectsPage/>
+                    <Route path=path!("/obrigacoes-tecnicas") view=technical::TechnicalPage/>
                     <Route path=path!("/conferencia") view=calculations::CalculationPage/>
                     // Resolve the page on the server before emitting its HTML.
                     // OutOfOrder streaming places suspended rows in an inert

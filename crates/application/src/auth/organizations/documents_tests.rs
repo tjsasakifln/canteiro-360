@@ -2868,3 +2868,6 @@ async fn r6_abandoned_slot_request_is_released_and_held_slot_is_renewed() {
     assert!(later.0.1 > 88.5 && later.1.1 > 88.5, "{later:?}");
     f.close().await;
 }
+
+#[path = "technical_tests.rs"]
+mod technical_tests;

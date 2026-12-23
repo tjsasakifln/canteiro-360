@@ -15,16 +15,16 @@ const TABLES: [&str; 4] = [
     "document_signatures",
 ];
 
-struct Company {
-    tenant: Uuid,
-    owner: Uuid,
-    scope: Uuid,
+pub(super) struct Company {
+    pub(super) tenant: Uuid,
+    pub(super) owner: Uuid,
+    pub(super) scope: Uuid,
 }
 
-struct Accepted {
-    document: Uuid,
-    version: Uuid,
-    sha: Vec<u8>,
+pub(super) struct Accepted {
+    pub(super) document: Uuid,
+    pub(super) version: Uuid,
+    pub(super) sha: Vec<u8>,
 }
 
 async fn person(fixture: &Fixture, label: &str) -> Uuid {
@@ -35,7 +35,7 @@ async fn person(fixture: &Fixture, label: &str) -> Uuid {
     id
 }
 
-async fn company(fixture: &Fixture, label: &str) -> Company {
+pub(super) async fn company(fixture: &Fixture, label: &str) -> Company {
     let owner = person(fixture, label).await;
     let tenant = Uuid::new_v4();
     let scope = Uuid::new_v4();
@@ -114,7 +114,7 @@ fn content(hash: &[u8]) -> ReceivedContent<'_> {
     }
 }
 
-async fn accept_first(store: &AuthStore, company: &Company, seed: u8) -> Accepted {
+pub(super) async fn accept_first(store: &AuthStore, company: &Company, seed: u8) -> Accepted {
     let mut tx = scoped(store, company.tenant, company.owner).await;
     let upload = open_upload(&mut tx, company, None).await;
     let hash = sha(seed);

@@ -533,6 +533,27 @@ pub(super) async fn scope_viewers(
         .collect())
 }
 
+/// Pessoas que têm agora o ato na referência exata.
+pub(super) async fn scope_holders(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    scope: Uuid,
+    action: AccessAction,
+    now: DateTime<Utc>,
+) -> Result<BTreeSet<Uuid>, AuthError> {
+    let data = Snapshot::load(tx, tenant).await?;
+    let people: BTreeSet<Uuid> = data
+        .grants
+        .iter()
+        .filter(|g| g.scope_id == scope)
+        .map(|g| g.user_id)
+        .collect();
+    Ok(people
+        .into_iter()
+        .filter(|u| data.permits(*u, scope, action, zero(), now))
+        .collect())
+}
+
 /// Atos que a pessoa tem agora na referência exata.
 pub(super) async fn actions_on(
     tx: &mut AuthTransaction,

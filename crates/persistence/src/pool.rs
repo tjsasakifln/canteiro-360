@@ -208,6 +208,42 @@ async fn validate_runtime(
          AND NOT has_column_privilege(current_user, 'canteiro.project_deliverables', 'code', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.project_deliverables', 'project_id', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.project_stakeholders', 'project_id', 'UPDATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.technical_records', 'DELETE,TRUNCATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.technical_record_checks', 'DELETE,TRUNCATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.technical_record_relations', 'DELETE,TRUNCATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.technical_designations', 'DELETE,TRUNCATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.technical_obligations', 'DELETE,TRUNCATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.technical_exceptions', 'DELETE,TRUNCATE') \
+         AND NOT has_any_column_privilege(current_user, 'canteiro.technical_record_checks', 'UPDATE') \
+         AND NOT has_any_column_privilege(current_user, 'canteiro.technical_record_relations', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_records', 'number', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_records', 'number_normalized', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_records', 'kind', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_records', 'professional_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_records', 'valid_from', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_records', 'valid_until', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_records', 'activities', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_records', 'scope_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_records', 'created_by', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_designations', 'professional_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_designations', 'activity', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_designations', 'starts_on', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_designations', 'scope_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_designations', 'created_by', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_obligations', 'requirement', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_obligations', 'activity', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_obligations', 'gate', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_obligations', 'origin', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_obligations', 'source_code', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_obligations', 'scope_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_obligations', 'created_by', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_exceptions', 'obligation_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_exceptions', 'obligation_version', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_exceptions', 'basis_kind', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_exceptions', 'justification', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_exceptions', 'valid_until', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_exceptions', 'scope_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.technical_exceptions', 'created_by', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.work_links', 'target_id', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.work_links', 'work_id', 'UPDATE') \
          AND NOT has_any_column_privilege(current_user, 'canteiro.cost_centers', 'UPDATE') \

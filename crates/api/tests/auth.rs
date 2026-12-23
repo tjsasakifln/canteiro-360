@@ -13,6 +13,8 @@ mod parties;
 mod portfolio;
 #[path = "auth/projects.rs"]
 mod projects;
+#[path = "auth/technical.rs"]
+mod technical;
 
 use axum::{
     Extension, Router,

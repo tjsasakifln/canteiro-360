@@ -322,7 +322,7 @@ async fn append(
 }
 
 /// Assuntos de aviso aceitos pelo consumidor. O texto é composto na entrega.
-pub(crate) const NOTICE_TOPICS: [&str; 10] = [
+pub(crate) const NOTICE_TOPICS: [&str; 11] = [
     "member_changed",
     "access_approved",
     "access_granted",
@@ -333,6 +333,7 @@ pub(crate) const NOTICE_TOPICS: [&str; 10] = [
     "document_rejected",
     "document_inspection_expired",
     "bank_account_changed",
+    "technical_exception_decided",
 ];
 
 /// Registra um aviso na saída transacional, deduplicado pelo evento de auditoria.
