@@ -519,18 +519,6 @@ pub fn validate_basis(basis: &Basis<'_>) -> Result<(), TechnicalError> {
     Ok(())
 }
 
-/// Nota informativa do formulário de origem (SIC-012 pp. 1-2): os tipos Projetos,
-/// Manutenção e Serviços não pediam o campo ART/RRT. Não altera a avaliação.
-pub fn sicop_form_note(budget_type: &str) -> Option<&'static str> {
-    matches!(
-        fold(budget_type.trim()).as_str(),
-        "projetos" | "manutencao" | "servicos"
-    )
-    .then_some(
-        "No formulário do SICOP este campo não era pedido para este tipo de orçamento (SIC-012, pp. 1-2). Isso não dispensa a obrigação legal nem a exigência definida para a atividade.",
-    )
-}
-
 /// Registro como gravado, para avaliar um evento.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecordFacts {
@@ -582,6 +570,10 @@ pub struct ExceptionFacts {
     pub obligation_version: i64,
     pub status: ExceptionStatus,
     pub valid_until: Option<CivilDate>,
+    /// Dia da decisão (São Paulo): a exceção não vale para datas anteriores a ele.
+    pub decided_on: Option<CivilDate>,
+    /// Dia da revogação: a exigência volta a valer para datas a partir dele.
+    pub revoked_on: Option<CivilDate>,
 }
 
 /// O que falta para a exigência valer na data do evento.
@@ -665,6 +657,8 @@ pub enum Timeliness {
     Late(CivilDate),
     /// Prazo depende do grupo de atividade da norma do CAU; o sistema não calcula.
     NotComputed(&'static str),
+    /// Registro gravado sem a data de registro (antes da revisão 014, M-3).
+    NotChecked,
 }
 
 pub fn timeliness(record: &RecordFacts, activity: Activity, event_on: CivilDate) -> Timeliness {
@@ -675,6 +669,7 @@ pub fn timeliness(record: &RecordFacts, activity: Activity, event_on: CivilDate)
     }
     match record.registered_on {
         Some(on) if starts && on > event_on => Timeliness::Late(on),
+        None if starts => Timeliness::NotChecked,
         _ => Timeliness::Timely,
     }
 }
@@ -687,6 +682,9 @@ impl Timeliness {
                 "Registrado em {}, depois do início da atividade. O registro continua guardado; confira a regularização com o conselho.",
                 show_date(*on)
             )),
+            Self::NotChecked => Some(
+                "Data de registro não informada; não foi possível conferir a tempestividade. Confira a data no documento do conselho.".into(),
+            ),
             Self::NotComputed(_) => Some(
                 "O prazo do RRT desta atividade segue as condições do art. 2º da Resolução CAU 91 (texto pendente de conferência). Confira na fonte.".into(),
             ),
@@ -800,10 +798,17 @@ fn record_gaps(
 
 fn evaluate_one(facts: &Facts, o: &ObligationFacts, on: CivilDate) -> Outcome {
     let mut expired = None;
+    // A exceção vale do dia da decisão até a véspera da revogação (revisão 014, M-2):
+    // aprovar hoje não muda o que valia ontem; revogar hoje vale para hoje em diante.
     for e in facts.exceptions.iter().filter(|e| {
         e.obligation == o.id
             && e.obligation_version == o.version
-            && e.status == ExceptionStatus::Approved
+            && match e.status {
+                ExceptionStatus::Approved => true,
+                ExceptionStatus::Revoked => e.revoked_on.is_some_and(|r| on < r),
+                _ => false,
+            }
+            && e.decided_on.is_none_or(|d| d <= on)
     }) {
         match e.valid_until {
             Some(until) if until < on => {

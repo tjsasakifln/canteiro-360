@@ -221,10 +221,6 @@ fn sicop_form_absence_is_never_a_legal_exemption() {
             );
         }
     }
-    let note = sicop_form_note("Projetos").unwrap();
-    assert!(note.contains("não dispensa"));
-    assert!(sicop_form_note("Manutenção").is_some() && sicop_form_note("Serviços").is_some());
-    assert!(sicop_form_note("Obras").is_none());
     // Norma exige fonte de norma e localização; contrato exige documento e cláusula.
     assert_eq!(
         validate_basis(&Basis {
@@ -471,6 +467,8 @@ fn approved_exceptions_count_only_for_the_same_version_and_until_their_date() {
         obligation_version: 1,
         status: ExceptionStatus::Approved,
         valid_until: Some(day("2026-05-31")),
+        decided_on: None,
+        revoked_on: None,
     }];
     assert!(
         matches!(evaluate(&f, Gate::TechnicalAccept, day("2026-05-31"))[0].outcome, Outcome::Excepted(e) if e == id(30))
@@ -565,4 +563,61 @@ fn alerts_periods_and_labels() {
     for s in SOURCES {
         assert!(!s.location.contains('—') && !s.location.contains('–'));
     }
+}
+
+/// Revisão 014, M-2: a exceção vale do dia da decisão até a véspera da revogação.
+#[test]
+fn exceptions_apply_from_the_decision_until_the_revocation() {
+    let o = obligation(
+        21,
+        Requirement::Art,
+        Activity::Design,
+        Gate::TechnicalAccept,
+    );
+    let mut f = facts(vec![], vec![], vec![o.clone()]);
+    f.exceptions = vec![ExceptionFacts {
+        id: id(31),
+        obligation: o.id,
+        obligation_version: 1,
+        status: ExceptionStatus::Approved,
+        valid_until: None,
+        decided_on: Some(day("2026-12-20")),
+        revoked_on: None,
+    }];
+    let at = |f: &Facts, on: &str| {
+        evaluate(f, Gate::TechnicalAccept, day(on))[0]
+            .outcome
+            .clone()
+    };
+    assert!(
+        matches!(at(&f, "2026-12-19"), Outcome::Pending(_)),
+        "antes da decisão"
+    );
+    assert!(matches!(at(&f, "2026-12-20"), Outcome::Excepted(_)));
+    f.exceptions[0].status = ExceptionStatus::Revoked;
+    f.exceptions[0].revoked_on = Some(day("2026-12-22"));
+    assert!(
+        matches!(at(&f, "2026-12-21"), Outcome::Excepted(_)),
+        "antes da revogação"
+    );
+    assert!(
+        matches!(at(&f, "2026-12-22"), Outcome::Pending(_)),
+        "a partir da revogação"
+    );
+    assert!(matches!(at(&f, "2026-12-19"), Outcome::Pending(_)));
+}
+
+/// Revisão 014, M-3: sem a data de registro, a tela diz que a tempestividade não foi
+/// conferida em vez de silenciar.
+#[test]
+fn missing_registration_date_is_said_not_hidden() {
+    let mut r = art(2, &[Activity::Execution]);
+    r.registered_on = None;
+    let t = timeliness(&r, Activity::Execution, day("2026-02-01"));
+    assert_eq!(t, Timeliness::NotChecked);
+    assert!(
+        t.text()
+            .unwrap()
+            .contains("não foi possível conferir a tempestividade")
+    );
 }

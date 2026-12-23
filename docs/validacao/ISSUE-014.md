@@ -62,3 +62,56 @@ Também revisado: delegação (as duas direções, por banco e aplicação); ins
 - Avaliação no evento real depende das issues 18, 21, 34 e 39; cenários compostos na issue 70.
 - `cargo deny`: avisos de serde_json, url, chrono e chrono-tz publicados depois da base; atualização não feita, decisão pendente (0011, T13).
 - Não houve verificação com leitor de tela; navegação por teclado coberta pelo teste de navegador (Tab e Enter em todos os botões).
+
+## Correção da revisão independente 014
+
+Objeto: commit de correção sobre `2a72f76` (base da revisão), migração nova `0024_technical_review.sql`; `0022` e `0023` não foram alteradas. Data: 23/12/2026. PostgreSQL local 16.15; a integração contínua usa 17.7, e a diferença não foi exercitada localmente. As decisões novas estão em [0011](../decisoes/0011-obrigacoes-tecnicas.md), T14 a T20, pendentes de confirmação.
+
+### Prova de falha antes da correção
+
+Os testes novos foram escritos primeiro e executados contra `2a72f76` com as migrações 1 a 23:
+
+- Banco: 9 de 9 testes novos falharam, cada um na afirmação pretendida ([registro](issue-014/local/pos-revisao/antes-persistencia.log)).
+- Aplicação: 4 de 4 testes novos falharam no primeiro ponto conferido: plural "exigência(s)", e-mails visíveis a quem só consulta, segunda licença com o mesmo número recusada como duplicada, retirada de exigência de norma aceita ([registro](issue-014/local/pos-revisao/antes-aplicacao.log)). Os pontos seguintes do mesmo teste não foram observados separadamente antes da correção, porque o teste para na primeira falha.
+
+### Achados, correções e testes
+
+| Achado | Correção | Teste |
+|---|---|---|
+| I-1 Retirada dispensava a exigência por uma só pessoa | Motivo com ao menos 40 caracteres, sem frase genérica, em toda retirada. Norma ou contrato: só com exceção aprovada para a versão vigente, sem prazo, com fundamento em norma ou contrato, decidida por outra pessoa fora de delegação com quem retira; a exceção que fundamentou não é revogada. Política própria: recusada para quem tem pedido aberto. Aplicação e banco (T14) | Banco: `review_014_retirement_follows_the_exception_path` (papel de execução); aplicação: `review_014_retirement_follows_the_exception_path` (`technical_retire_basis`, `invalid_input`, `technical_state`) |
+| I-2 Número normalizado livre | Restrição `number_normalized = regexp_replace(number, '[^0-9A-Z]', '', 'g')` | `review_014_normalized_number_is_derived_from_the_number` |
+| I-2 Encerramento retroativo | Fim do registro e da atuação a partir de `canteiro.technical_today()` (São Paulo) | `review_014_record_end_is_not_retroactive`, `review_014_designation_end_is_not_retroactive` |
+| I-2 Prazo de exceção no passado | Prazo não anterior a hoje no pedido | `review_014_exception_deadline_is_not_in_the_past` |
+| M-1 Corrida "um arquivo, um número" | Trava consultiva pelo resumo do arquivo, na aplicação e no gatilho, antes da conferência | Banco: `review_014_same_file_race_is_serialized`; aplicação: `review_014_issuers_and_concurrent_file_and_substitution` (uma gravação, outra `technical_document_reused`) |
+| M-1 Substituições cruzadas | Trava dos dois registros em ordem e recusa de substituição inversa ou de registro já substituído | Aplicação: mesmo teste (uma aceita, outra `technical_duplicate`) |
+| M-2 Efeitos retroativos | Exceção vale do dia da decisão até a véspera da revogação; mensagem de revogação diz isso. Início retroativo de atuação continua permitido e documentado (T16) | Domínio: `exceptions_apply_from_the_decision_until_the_revocation`; aplicação: `review_014_exception_time_registration_date_and_plural` |
+| M-3 Tempestividade sumia sem data | Data de registro obrigatória em ART e RRT (aplicação e banco); registro antigo sem data mostra que não foi conferido; campo marcado como obrigatório na tela | Domínio: `missing_registration_date_is_said_not_hidden`; banco: `review_014_art_and_rrt_need_the_registration_date`; aplicação: teste de M-2; navegador: preenche a data |
+| M-4 E-mails no histórico | Autor dos eventos técnicos mostrado como "Equipe técnica da referência" a quem não gere nem aprova na referência | `review_014_history_hides_technical_authors_from_viewers` |
+| M-5 Número sem emissor | Unicidade de licença, seguro e garantia por emissor normalizado; mensagem diz "do mesmo emissor" ou "no mesmo conselho e UF" | Banco: `review_014_license_number_is_unique_per_issuer`; aplicação: teste de M-1 |
+| M-6 Nota do SICOP sem uso | Função removida (T19); filtro de fontes por campo próprio (`origin_source`) e não pelo rótulo | Domínio (asserções removidas), navegador |
+| M-7 Validação afirmava mais | Esta seção lista só capturas abertas na versão guardada; teclado vale "nos botões percorridos pelo teste"; o 400 do relatório é a recusa proposital do número de teste ("Nada foi gravado"); no teste de corrida da decisão, o perdedor só pode receber `technical_state` ou `version_conflict` | `technical_exceptions_segregation_wrong_company_replay_and_concurrency` |
+| M-8 Plural entre parênteses | "1 exigência pendente" / "N exigências pendentes" | Teste de M-2; captura de pendência bloqueada |
+| N-1 (013) Teste não isolava a regra | Responsável de E-02 sem ligação com quem aceita; a recusa vem só da delegação | `delegation_never_bypasses_segregation_and_replays_recheck_access` |
+| N-2 (013) Delegação no banco | Gatilho `check_grant_delegation`: um salto, outra pessoa, mesma referência, sem ampliar atos, alçada ou período, origem não revogada (T20) | `review_013_delegation_is_one_hop_within_the_source` |
+
+Ficam só na aplicação, como diz [obrigações técnicas](../obrigacoes-tecnicas.md): frase genérica no motivo, data de registro não futura e a escolha entre itens oferecidos. As conferências de autoria do banco usam `canteiro.actor_id`, que o papel de execução também consegue definir; protegem contra erro da aplicação, não contra uso indevido dessa credencial.
+
+### Resultados depois da correção
+
+| Verificação | Resultado |
+|---|---|
+| `cargo fmt --all --check`, `cargo xtask check` | Aprovados (72 issues, 192 regras; política sobre 1183 arquivos) |
+| Clippy SSR com todos os alvos e WASM hidratado | Aprovados com `-D warnings` |
+| Conjunto nativo | 306 aprovados, zero falhas, 195 ignorados |
+| Persistência com PostgreSQL | 72 aprovados, migrações 1 a 24 ([registro](issue-014/local/pos-revisao/persistencia.log)) |
+| Aplicação com PostgreSQL | 89 aprovados em 570,82 s, execução serial ([registro](issue-014/local/pos-revisao/aplicacao.log)) |
+| Migração do banco de desenvolvimento | Aprovada até 0024 |
+| API HTTP | 16 aprovados em 275,82 s ([registro](issue-014/local/pos-revisao/http.log)) |
+| Compilação otimizada e limites | WASM 753.820 de 1.048.576 bytes; JS 9.181 de 81.920; CSS 14.026 de 61.440 ([compilação](issue-014/local/pos-revisao/build.log), [limites](issue-014/local/pos-revisao/budget.log)) |
+| Navegador | Obrigações técnicas 37,63 s e documentos 17,77 s, aprovados ([técnico](issue-014/local/pos-revisao/e2e-technical.log), [documentos](issue-014/local/pos-revisao/e2e-documents.log)); as demais telas não mudaram e não foram executadas de novo |
+
+Limites de taxa do banco de desenvolvimento apagados antes da API e de cada navegador, como no roteiro.
+
+Capturas desta execução abertas e conferidas na versão guardada: [pendência bloqueada 1280 px](issue-014/local/pos-revisao/technical-pending-blocked-1280.png) (mostra "bloqueado por 1 exigência pendente.") e [exceção aprovada 360 px](issue-014/local/pos-revisao/technical-exception-approved-360.png). Guardadas e não abertas: [vazia 360 px](issue-014/local/pos-revisao/technical-empty-360.png), [pendência bloqueada 360 px](issue-014/local/pos-revisao/technical-pending-blocked-360.png), [exceção aprovada 1280 px](issue-014/local/pos-revisao/technical-exception-approved-1280.png). [Relatório da tela](issue-014/local/pos-revisao/technical-interface.json).
+
+Não verificado: a dica nova de retirada e o rótulo "obrigatória em ART e RRT" não aparecem nas capturas; o teclado não percorre Encerrar, Invalidar, Ligar, Revogar nem Retirar; revisão independente desta correção ainda não feita.

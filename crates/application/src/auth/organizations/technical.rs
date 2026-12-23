@@ -346,6 +346,8 @@ impl Loaded {
                         obligation_version: e.obligation_version,
                         status: ExceptionStatus::parse(&e.status)?,
                         valid_until: e.valid_until.as_deref().and_then(stored_date),
+                        decided_on: e.decided_day.as_deref().and_then(stored_date),
+                        revoked_on: e.revoked_day.as_deref().and_then(stored_date),
                     })
                 })
                 .collect(),
@@ -461,10 +463,14 @@ async fn detail(
                 )
             } else {
                 format!(
-                    "{} em {}: bloqueado por {} exigência(s) pendente(s).{warnings}",
+                    "{} em {}: bloqueado por {}.{warnings}",
                     g.label(),
                     rules::show_date(on),
-                    d.blockers
+                    if d.blockers == 1 {
+                        "1 exigência pendente".to_owned()
+                    } else {
+                        format!("{} exigências pendentes", d.blockers)
+                    }
                 )
             }
         }
@@ -947,6 +953,7 @@ fn sources() -> Vec<SourceView> {
             url: s.url.into(),
             verified: s.verified,
             legal_basis: s.nature == rules::SourceNature::LegalNorm,
+            origin_source: s.nature != rules::SourceNature::SicopReference,
         })
         .collect()
 }
@@ -1261,6 +1268,11 @@ impl AuthService {
                     optional_date(&i.valid_until, "Confira a data final da vigência.")?;
                 rules::period(valid_from, valid_until).map_err(rule)?;
                 let registered_on = optional_date(&i.registered_on, "Confira a data de registro.")?;
+                if kind.professional() && registered_on.is_none() {
+                    return Err(input(
+                        "Informe a data de registro que consta na ART ou no RRT. Ela permite conferir se o registro foi feito antes do início da atividade.",
+                    ));
+                }
                 if registered_on.is_some_and(|d| d > today) {
                     return Err(input(
                         "A data de registro não pode ser futura. Informe a data que consta no documento.",
@@ -1322,12 +1334,14 @@ impl AuthService {
                 };
                 let document =
                     offered_document(tx, tenant, scope.id, &i.document_version_id).await?;
-                if let Some(v) = document
-                    && tx
+                if let Some(v) = document {
+                    tx.technical_file_lock(tenant, v).await?;
+                    if tx
                         .technical_file_reused(tenant, v, &number.normalized)
                         .await?
-                {
-                    return Err(file_reused());
+                    {
+                        return Err(file_reused());
+                    }
                 }
                 let fields = TechnicalRecordFields {
                     kind: kind.as_str().into(),
@@ -1356,9 +1370,21 @@ impl AuthService {
                         return Err(conflict(
                             "technical_duplicate",
                             format!(
-                                "Já existe {} com o número {} nesta empresa. Abra o registro existente ou confira o número. Nada foi gravado.",
+                                "Já existe {} com o número {}{} nesta empresa. Abra o registro existente ou confira o número. Nada foi gravado.",
                                 kind.label(),
-                                number.shown
+                                number.shown,
+                                if kind.professional() {
+                                    " no mesmo conselho e UF"
+                                } else if matches!(
+                                    kind,
+                                    RecordKind::License
+                                        | RecordKind::Insurance
+                                        | RecordKind::Guarantee
+                                ) {
+                                    " do mesmo emissor"
+                                } else {
+                                    ""
+                                }
                             ),
                         ));
                     }
@@ -1408,6 +1434,7 @@ impl AuthService {
                 let document = offered_document(tx, tenant, scope.id, document_version_id)
                     .await?
                     .ok_or_else(|| input("Escolha o documento."))?;
+                tx.technical_file_lock(tenant, document).await?;
                 if tx
                     .technical_file_reused(tenant, document, &r.number_normalized)
                     .await?
@@ -1599,10 +1626,39 @@ impl AuthService {
                 reason: why,
                 ..
             } => {
-                let from = record_in_scope(tx, tenant, scope.id, from_record).await?;
-                let to = record_in_scope(tx, tenant, scope.id, to_record).await?;
-                if from.id == to.id {
+                // Trava os dois registros na ordem do identificador: duas ligações cruzadas
+                // ao mesmo tempo esperam uma pela outra em vez de travar o banco (M-1).
+                let (from_id, to_id) = (id(from_record)?, id(to_record)?);
+                if from_id == to_id {
                     return Err(input("Escolha dois registros diferentes."));
+                }
+                let (first, second) = if from_id < to_id {
+                    (from_record, to_record)
+                } else {
+                    (to_record, from_record)
+                };
+                let first = record_in_scope(tx, tenant, scope.id, first).await?;
+                let second = record_in_scope(tx, tenant, scope.id, second).await?;
+                let (from, to) = if first.id == from_id {
+                    (first, second)
+                } else {
+                    (second, first)
+                };
+                if *relation == Relation::Substitutes
+                    && tx
+                        .technical_relations(tenant, scope.id)
+                        .await?
+                        .iter()
+                        .any(|x| {
+                            x.relation == "substitutes"
+                                && ((x.from_record == to.id && x.to_record == from.id)
+                                    || x.to_record == to.id)
+                        })
+                {
+                    return Err(conflict(
+                        "technical_duplicate",
+                        "Este registro já foi substituído, ou o outro registro já o substitui. Atualize a página e confira as ligações. Nada foi gravado.".into(),
+                    ));
                 }
                 if from.status != "active" || to.status == "invalidated" {
                     return Err(state_error(
@@ -1923,11 +1979,63 @@ impl AuthService {
                         "Esta exigência já foi retirada. Nada foi gravado.",
                     ));
                 }
+                // Revisão 014, I-1 (decisão 0011, T14): motivo com conteúdo para toda
+                // retirada; norma e contrato passam pelo caminho da exceção.
                 let why = reason(
                     why,
-                    5,
-                    "Informe o motivo da retirada com 5 a 500 caracteres.",
+                    40,
+                    "Explique a retirada com 40 a 500 caracteres: por que a exigência deixa de valer nesta referência. Nada foi gravado.",
                 )?;
+                rules::justification(&why).map_err(|_| {
+                    input(
+                        "O motivo da retirada precisa dizer por que a exigência deixa de valer, não só uma frase genérica como \"não se aplica\". Nada foi gravado.",
+                    )
+                })?;
+                let origin = Origin::parse(&o.origin).ok_or_else(AuthError::unavailable)?;
+                let exceptions = tx.technical_exceptions(tenant, scope.id).await?;
+                let basis = match origin {
+                    Origin::LegalReference | Origin::Contract => {
+                        let linked = access::delegation_linked(
+                            tx,
+                            tenant,
+                            scope.id,
+                            vec![actor.id],
+                            &[
+                                AccessAction::ManageTechnical,
+                                AccessAction::ApproveTechnicalException,
+                            ],
+                        )
+                        .await?;
+                        let found = exceptions.iter().find(|e| {
+                            e.obligation_id == o.id
+                                && e.obligation_version == o.version
+                                && e.status == "approved"
+                                && e.valid_until.is_none()
+                                && e.basis_kind != "private_exception"
+                                && e.decided_by.is_some_and(|d| !linked.contains(&d))
+                        });
+                        let Some(found) = found else {
+                            return Err(conflict(
+                                "technical_retire_basis",
+                                "Exigência de norma ou de contrato só é retirada depois de uma exceção aprovada, sem prazo, com fundamento na norma ou no contrato, decidida por outra pessoa com Aprovar exceção técnica que não seja você nem esteja ligada a você por delegação. Peça a exceção nesta página; até a decisão, a exigência continua valendo. Nada foi gravado.".into(),
+                            ));
+                        };
+                        Some(found.id)
+                    }
+                    Origin::InternalPolicy => {
+                        if exceptions.iter().any(|e| {
+                            e.obligation_id == o.id
+                                && e.status == "requested"
+                                && e.created_by == actor.id
+                        }) {
+                            return Err(conflict(
+                                "technical_retire_basis",
+                                "Você tem um pedido de exceção aberto para esta exigência e não pode retirá-la enquanto ele aguarda decisão. Aguarde a decisão de outra pessoa, ou peça a outra pessoa com Gerir obrigações técnicas que avalie a retirada. Nada foi gravado.".into(),
+                            ));
+                        }
+                        None
+                    }
+                };
                 match tx
                     .technical_obligation_retire(tenant, scope.id, o.id, o.version, &why, actor.id)
                     .await?
@@ -1941,11 +2049,13 @@ impl AuthService {
                     actor.id,
                     audit("technical_obligation_retired", "technical_obligation", o.id)
                         .versions(Some(o.version), o.version + 1)
-                        .reason(&why),
+                        .reason(&why)
+                        .after("origem", origin.label())
+                        .after("excecao", basis.map(|b| b.to_string()).unwrap_or_default()),
                 )
                 .await?;
                 Ok((
-                    "Exigência retirada. Ela fica guardada com o motivo e deixa de ser conferida nos próximos eventos.".into(),
+                    "Exigência retirada. Ela fica guardada com o motivo e deixa de ser conferida nos próximos eventos; pedidos de exceção abertos para ela ficam sem efeito.".into(),
                     Some(o.id),
                 ))
             }
@@ -2165,6 +2275,23 @@ impl AuthService {
                         "Só uma exceção aprovada pode ser revogada. Nada foi gravado.",
                     ));
                 }
+                if tx
+                    .technical_obligations(tenant, scope.id)
+                    .await?
+                    .iter()
+                    .any(|o| {
+                        o.id == e.obligation_id
+                            && !o.active
+                            && matches!(
+                                Origin::parse(&o.origin),
+                                Some(Origin::LegalReference | Origin::Contract)
+                            )
+                    })
+                {
+                    return Err(state_error(
+                        "Esta exceção fundamentou a retirada da exigência e não é revogada. Para voltar a exigir, defina a exigência de novo. Nada foi gravado.",
+                    ));
+                }
                 let why = reason(
                     why,
                     5,
@@ -2187,7 +2314,7 @@ impl AuthService {
                 )
                 .await?;
                 Ok((
-                    "Exceção revogada. A exigência volta a valer a partir de agora.".into(),
+                    "Exceção revogada. A exigência volta a valer para datas a partir de hoje; as datas anteriores continuam com a exceção que valia.".into(),
                     Some(e.id),
                 ))
             }

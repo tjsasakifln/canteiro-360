@@ -1,0 +1,23 @@
+# Testes novos da correção 014 contra o código de 2a72f76, 23/12/2026
+# Comando: cargo test --locked -p canteiro-application -- --ignored --test-threads=1 review_014
+# Cada teste para no primeiro ponto que falha; mensagens longas cortadas em 300 caracteres
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::review_014_exception_time_registration_date_and_plural ... FAILED
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::review_014_history_hides_technical_authors_from_viewers ... FAILED
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::review_014_issuers_and_concurrent_file_and_substitution ... FAILED
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::review_014_retirement_follows_the_exception_path ... FAILED
+failures:
+--
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::review_014_exception_time_registration_date_and_plural' (29855) panicked at crates/application/src/auth/organizations/technical_tests.rs:1618:5:
+Medição em 23/12/2026: bloqueado por 1 exigência(s) pendente(s).
+--
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::review_014_history_hides_technical_authors_from_viewers' (29878) panicked at crates/application/src/auth/organizations/technical_tests.rs:1718:5:
+["hi14-gestor-ded203d5-bc03-47f1-843b-3dadce0a9977@example.test", "hi14-gestor-ded203d5-bc03-47f1-843b-3dadce0a9977@example.test", "hi14-aprovador-b979a744-d415-4ee4-b331-c743a6b62ce0@example.test"]
+--
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::review_014_issuers_and_concurrent_file_and_substitution' (29901) panicked at crates/application/src/auth/organizations/technical_tests.rs:1768:10:
+called `Result::unwrap()` on an `Err` value: AuthError { kind: Conflict, code: "technical_duplicate", message: "Já existe Licença ou alvará com o número ALV-1234/2026 nesta empresa. Abra o registro existente ou confira o número. Nada foi gravado." }
+--
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::review_014_retirement_follows_the_exception_path' (29928) panicked at crates/application/src/auth/organizations/technical_tests.rs:28:18:
+a operação deveria ser recusada com technical_retire_basis: TechnicalResponse { state: TechnicalState { current_user_email: "rt14-gestor-a79b8c3c-0845-45d2-af35-15f8cff2ec0c@example.test", organization: Some(OrganizationSummary { id: "b213f481-95a3-4b2b-86ee-98f0a50e0f80", name: "Construtora Fict�
+--
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 128 filtered out; finished in 14.97s
+error: test failed, to rerun pass `-p canteiro-application --lib`

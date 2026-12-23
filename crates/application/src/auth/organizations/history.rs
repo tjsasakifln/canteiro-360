@@ -3,6 +3,7 @@
 use super::*;
 use crate::auth::protection::{edit_allocated, edit_lost};
 use canteiro_contracts::history::*;
+use canteiro_domain::access::AccessAction;
 use canteiro_domain::concurrency::{EDIT_LEASE_SECONDS, FieldValue};
 use canteiro_persistence::history::{AuditFilter, StoredAuditEvent, StoredOutbox};
 use serde_json::{Map, Value};
@@ -428,15 +429,35 @@ fn parse(text: Option<&str>) -> Map<String, Value> {
 pub(crate) struct Reader {
     full: bool,
     contracts: BTreeMap<Uuid, String>,
+    /// Referências em que a pessoa gere obrigações técnicas ou aprova exceção técnica:
+    /// só nelas o autor dos atos técnicos aparece com e-mail (revisão 014, M-4; T9).
+    technical: BTreeSet<Uuid>,
 }
 
 impl Reader {
     async fn load(
         tx: &mut AuthTransaction,
         tenant: Uuid,
+        actor: Uuid,
         full: bool,
         filter: &AuditFilter,
     ) -> Result<Self, AuthError> {
+        let technical = if full {
+            BTreeSet::new()
+        } else {
+            let now = tx.now().await?;
+            access::scopes_with_any(
+                tx,
+                tenant,
+                actor,
+                &[
+                    AccessAction::ManageTechnical,
+                    AccessAction::ApproveTechnicalException,
+                ],
+                now,
+            )
+            .await?
+        };
         let readable: Option<BTreeSet<Uuid>> =
             filter.scopes.as_ref().map(|s| s.iter().copied().collect());
         let contracts = tx
@@ -447,7 +468,24 @@ impl Reader {
             .filter(|s| readable.as_ref().is_none_or(|r| r.contains(&s.id)))
             .map(|s| (s.id, s.name))
             .collect();
-        Ok(Self { full, contracts })
+        Ok(Self {
+            full,
+            contracts,
+            technical,
+        })
+    }
+
+    /// Autor do evento conforme o acesso de quem lê.
+    fn author(&self, event: &StoredAuditEvent) -> String {
+        let technical = event.action.starts_with("technical_");
+        if technical
+            && !self.full
+            && event.scope_id.is_none_or(|s| !self.technical.contains(&s))
+            && event.actor_email.is_some()
+        {
+            return "Equipe técnica da referência".into();
+        }
+        author(event)
     }
 
     fn contract(&self, value: Option<&Value>) -> String {
@@ -518,7 +556,7 @@ fn event_view(event: &StoredAuditEvent, reader: &Reader) -> AuditEventView {
         recorded_at: event.recorded_at.to_rfc3339(),
         occurred_at: event.occurred_at.to_rfc3339(),
         late: event.recorded_at - event.occurred_at > Duration::minutes(1),
-        author: author(event),
+        author: reader.author(event),
         origin: match event.origin.as_str() {
             "job" => "Processo automático",
             "migration" => "Registro anterior",
@@ -641,7 +679,7 @@ async fn history_state(
     };
     state.organization = Some(summary(&org, &own)?);
     let (full, filter) = authorized_filter(tx, actor, &own, tenant).await?;
-    let reader = Reader::load(tx, tenant, full, &filter).await?;
+    let reader = Reader::load(tx, tenant, actor.id, full, &filter).await?;
     state.full_history = full;
     state.can_edit = full;
     state.record = Some(snapshot(tx, &org, full).await?);
@@ -760,7 +798,7 @@ impl AuthService {
         let (org, own) = locked_context(&mut tx, &actor, &context).await?;
         let tenant = org.tenant_id;
         let (full, filter) = authorized_filter(&mut tx, &actor, &own, tenant).await?;
-        let reader = Reader::load(&mut tx, tenant, full, &filter).await?;
+        let reader = Reader::load(&mut tx, tenant, actor.id, full, &filter).await?;
         let total = tx.audit_total(tenant, &filter).await?;
         if total > HISTORY_EXPORT_LIMIT {
             return Err(invalid(

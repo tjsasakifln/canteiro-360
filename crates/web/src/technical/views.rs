@@ -133,7 +133,7 @@ fn sources_any(s: &TechnicalState) -> Vec<(String, String)> {
     choose(
         s.sources
             .iter()
-            .filter(|x| x.nature != "Referência SICOP (formulário)")
+            .filter(|x| x.origin_source)
             .map(|x| (x.code.clone(), x.label.clone())),
         "Nenhuma (cite a cláusula ou a regra interna)",
     )
@@ -208,8 +208,8 @@ const RECORD: &[Spec] = &[
     ),
     Spec(
         "tc-rec-registered",
-        "Data de registro (opcional)",
-        "Data em que o documento foi registrado no conselho ou emitido.",
+        "Data de registro (obrigatória em ART e RRT)",
+        "Data em que o documento foi registrado no conselho ou emitido, como consta nele. Na ART e no RRT ela permite conferir se o registro veio antes do início da atividade.",
         Kind::Date,
     ),
     Spec("tc-rec-from", "Início da vigência", "", Kind::Date),
@@ -705,6 +705,9 @@ pub(super) fn act_panel() -> AnyView {
             "Depois do fim, o profissional só compõe eventos com nova atuação."
         }
         Some(Act::Decide) => "Confira o fundamento e a justificativa. Quem pediu não decide.",
+        Some(Act::Retire) => {
+            "Explique com ao menos 40 caracteres por que a exigência deixa de valer. Exigência de norma ou de contrato só é retirada depois de exceção aprovada, sem prazo, decidida por outra pessoa; quem tem pedido de exceção aberto não retira a exigência."
+        }
         _ => "",
     };
     let relation_specs: &'static [Spec] = &[

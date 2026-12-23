@@ -162,6 +162,9 @@ pub struct StoredException {
     pub decided_on: Option<String>,
     pub decision_note: Option<String>,
     pub revoke_reason: Option<String>,
+    /// Dias da decisão e da revogação no fuso de São Paulo, AAAA-MM-DD.
+    pub decided_day: Option<String>,
+    pub revoked_day: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -201,7 +204,7 @@ const DESIGNATIONS: &str = "SELECT t.id,t.professional_id,p.name AS professional
 
 const OBLIGATIONS: &str = "SELECT id,version,requirement,activity,gate,origin,source_code,source_location,note,active,retire_reason FROM canteiro.technical_obligations WHERE tenant_id=$1";
 
-const EXCEPTIONS: &str = "SELECT e.id,e.version,e.obligation_id,e.obligation_version,e.basis_kind,e.basis_source_code,e.basis_location,CASE WHEN v.id IS NULL THEN NULL ELSE d.title||', versão '||v.number END AS basis_document_label,e.justification,to_char(e.valid_until,'YYYY-MM-DD') AS valid_until,e.status,e.created_by,u.email AS requester_email,e.decided_by,a.email AS decider_email,to_char(e.decided_at AT TIME ZONE 'America/Sao_Paulo','DD/MM/YYYY') AS decided_on,e.decision_note,e.revoke_reason FROM canteiro.technical_exceptions e JOIN canteiro_auth.users u ON u.id=e.created_by LEFT JOIN canteiro_auth.users a ON a.id=e.decided_by LEFT JOIN canteiro.document_versions v ON v.tenant_id=e.tenant_id AND v.id=e.basis_document_version_id LEFT JOIN canteiro.documents d ON d.tenant_id=v.tenant_id AND d.id=v.document_id WHERE e.tenant_id=$1";
+const EXCEPTIONS: &str = "SELECT e.id,e.version,e.obligation_id,e.obligation_version,e.basis_kind,e.basis_source_code,e.basis_location,CASE WHEN v.id IS NULL THEN NULL ELSE d.title||', versão '||v.number END AS basis_document_label,e.justification,to_char(e.valid_until,'YYYY-MM-DD') AS valid_until,e.status,e.created_by,u.email AS requester_email,e.decided_by,a.email AS decider_email,to_char(e.decided_at AT TIME ZONE 'America/Sao_Paulo','DD/MM/YYYY') AS decided_on,e.decision_note,e.revoke_reason,to_char(e.decided_at AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD') AS decided_day,to_char(e.revoked_at AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD') AS revoked_day FROM canteiro.technical_exceptions e JOIN canteiro_auth.users u ON u.id=e.created_by LEFT JOIN canteiro_auth.users a ON a.id=e.decided_by LEFT JOIN canteiro.document_versions v ON v.tenant_id=e.tenant_id AND v.id=e.basis_document_version_id LEFT JOIN canteiro.documents d ON d.tenant_id=v.tenant_id AND d.id=v.document_id WHERE e.tenant_id=$1";
 
 impl AuthTransaction {
     pub async fn technical_today(&mut self) -> Result<String, AuthStoreError> {
@@ -247,6 +250,18 @@ impl AuthTransaction {
             .bind(id)
             .fetch_optional(&mut *self.tx)
             .await?)
+    }
+
+    /// Trava pelo resumo do arquivo, a mesma do gatilho do banco (revisão 014, M-1): duas
+    /// transações com o mesmo arquivo conferem "um arquivo, um número" uma depois da outra.
+    pub async fn technical_file_lock(
+        &mut self,
+        tenant: Uuid,
+        version: Uuid,
+    ) -> Result<(), AuthStoreError> {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('technical_file:' || $1::text || ':' || encode(sha256, 'hex'), 0)) FROM canteiro.document_versions WHERE tenant_id=$1 AND id=$2")
+            .bind(tenant).bind(version).execute(&mut *self.tx).await?;
+        Ok(())
     }
 
     /// Há registro com o mesmo arquivo (mesmo resumo) e número diferente na empresa.

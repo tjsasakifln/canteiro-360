@@ -1196,7 +1196,9 @@ async fn delegation_never_bypasses_segregation_and_replays_recheck_access() {
         scope(
             vec![
                 deliverable("E-01", &member(&t), &["Planta conferida"]),
-                deliverable("E-02", &member(&g), &["Memorial conferido"]),
+                // Responsável sem ligação com g, d ou quem decide: a recusa de g no aceite
+                // de E-02 vem só da delegação a quem entregou (revisão 014, N-1 da 013).
+                deliverable("E-02", &member(&r), &["Memorial conferido"]),
             ],
             "",
         ),

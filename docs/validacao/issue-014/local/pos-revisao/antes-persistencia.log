@@ -1,0 +1,39 @@
+# Testes novos da correção 014 contra o código de 2a72f76 (sem a 0024 e sem as mudanças de aplicação), 23/12/2026
+# Comando: cargo test --locked -p canteiro-persistence -- --ignored review_01
+test database_tests::technical::review_013_delegation_is_one_hop_within_the_source ... FAILED
+test database_tests::technical::review_014_exception_deadline_is_not_in_the_past ... FAILED
+test database_tests::technical::review_014_designation_end_is_not_retroactive ... FAILED
+test database_tests::technical::review_014_art_and_rrt_need_the_registration_date ... FAILED
+test database_tests::technical::review_014_normalized_number_is_derived_from_the_number ... FAILED
+test database_tests::technical::review_014_license_number_is_unique_per_issuer ... FAILED
+test database_tests::technical::review_014_record_end_is_not_retroactive ... FAILED
+test database_tests::technical::review_014_retirement_follows_the_exception_path ... FAILED
+test database_tests::technical::review_014_same_file_race_is_serialized ... FAILED
+thread 'database_tests::technical::review_013_delegation_is_one_hop_within_the_source' (29139) panicked at crates/persistence/src/technical_database_tests.rs:1214:9:
+  left: None
+ right: Some("23514")
+thread 'database_tests::technical::review_014_exception_deadline_is_not_in_the_past' (29142) panicked at crates/persistence/src/technical_database_tests.rs:1011:5:
+  left: None
+ right: Some("23514")
+thread 'database_tests::technical::review_014_designation_end_is_not_retroactive' (29141) panicked at crates/persistence/src/technical_database_tests.rs:979:5:
+  left: None
+ right: Some("23514")
+thread 'database_tests::technical::review_014_art_and_rrt_need_the_registration_date' (29140) panicked at crates/persistence/src/technical_database_tests.rs:1029:5:
+  left: None
+ right: Some("23514")
+thread 'database_tests::technical::review_014_normalized_number_is_derived_from_the_number' (29172) panicked at crates/persistence/src/technical_database_tests.rs:944:5:
+  left: None
+ right: Some("23514")
+thread 'database_tests::technical::review_014_license_number_is_unique_per_issuer' (29170) panicked at crates/persistence/src/technical_database_tests.rs:1046:5:
+  left: Some("23505")
+ right: None
+thread 'database_tests::technical::review_014_record_end_is_not_retroactive' (29177) panicked at crates/persistence/src/technical_database_tests.rs:960:5:
+  left: None
+ right: Some("23514")
+thread 'database_tests::technical::review_014_retirement_follows_the_exception_path' (29180) panicked at crates/persistence/src/technical_database_tests.rs:1125:5:
+  left: None
+ right: Some("23514")
+thread 'database_tests::technical::review_014_same_file_race_is_serialized' (29197) panicked at crates/persistence/src/technical_database_tests.rs:1087:5:
+  left: None
+ right: Some("23514")
+test result: FAILED. 0 passed; 9 failed; 0 ignored; 0 measured; 67 filtered out; finished in 2.39s

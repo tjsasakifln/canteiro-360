@@ -472,7 +472,7 @@ impl Documents {
         later(|| super::focus("documents-discard-confirm"));
     }
 
-    /// Desiste do descarte e devolve o foco ao botão do envio.
+    /// Desiste do descarte e devolve o foco ao título da seção de envios.
     pub fn keep_upload(self) {
         self.confirm_discard.set(None);
         later(|| super::focus("documents-uploads-title"));

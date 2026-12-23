@@ -339,6 +339,9 @@ pub struct SourceView {
     pub verified: bool,
     /// Pode fundamentar uma exceção por norma (fontes do SICOP nunca podem).
     pub legal_basis: bool,
+    /// Pode ser citada como origem de exigência (fontes do SICOP nunca podem).
+    #[serde(default)]
+    pub origin_source: bool,
 }
 
 /// Responsável técnico por atividade (ORC24): quem responde não é quem digitou.

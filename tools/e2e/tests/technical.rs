@@ -504,6 +504,7 @@ async fn technical_obligations_work_in_the_browser() -> TestResult {
     browser.fill("#tc-rec-number", "0000000").await?;
     pick(&browser, "#tc-rec-professional", &professional).await?;
     pick(&browser, "#tc-rec-uf", "SC").await?;
+    date(&browser, "#tc-rec-registered", "2026-01-05").await?;
     date(&browser, "#tc-rec-from", "2026-01-05").await?;
     browser.click("#tc-rec-activity-budget").await?;
     press(&browser, "#tc-rec-save").await?;

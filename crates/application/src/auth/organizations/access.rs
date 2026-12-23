@@ -554,6 +554,41 @@ pub(super) async fn scope_holders(
         .collect())
 }
 
+/// As pessoas informadas e as ligadas a elas por delegação na referência, nos vínculos
+/// com algum dos atos (mesma regra de `canteiro.delegation_peers`).
+pub(super) async fn delegation_linked(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    scope: Uuid,
+    users: Vec<Uuid>,
+    via: &[AccessAction],
+) -> Result<Vec<Uuid>, AuthError> {
+    Ok(Snapshot::load(tx, tenant)
+        .await?
+        .delegation_peers(scope, users, via))
+}
+
+/// Referências em que a pessoa tem agora algum dos atos.
+pub(super) async fn scopes_with_any(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    actor: Uuid,
+    actions: &[AccessAction],
+    now: DateTime<Utc>,
+) -> Result<BTreeSet<Uuid>, AuthError> {
+    let data = Snapshot::load(tx, tenant).await?;
+    Ok(data
+        .scopes
+        .iter()
+        .filter(|s| {
+            actions
+                .iter()
+                .any(|a| data.permits(actor, s.id, *a, zero(), now))
+        })
+        .map(|s| s.id)
+        .collect())
+}
+
 /// Atos que a pessoa tem agora na referência exata.
 pub(super) async fn actions_on(
     tx: &mut AuthTransaction,

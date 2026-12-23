@@ -231,6 +231,12 @@ impl Fixture {
                         "Prefeitura Fictícia".into()
                     },
                     activities: activities.to_vec(),
+                    // ART e RRT trazem a data de registro (revisão 014, M-3).
+                    registered_on: if kind.professional() {
+                        from.into()
+                    } else {
+                        String::new()
+                    },
                     valid_from: from.into(),
                     valid_until: until.into(),
                     document_version_id: document.into(),
@@ -1313,12 +1319,8 @@ async fn technical_exceptions_segregation_wrong_company_replay_and_concurrency()
     let failed = if first.is_ok() { second } else { first };
     let code = failed.unwrap_err().code().to_owned();
     assert!(
-        [
-            "technical_state",
-            "version_conflict",
-            "conflict_of_interest"
-        ]
-        .contains(&code.as_str()),
+        // Revisão 014, M-7: r e s não têm ligação; só a decisão já tomada explica a recusa.
+        ["technical_state", "version_conflict"].contains(&code.as_str()),
         "{code}"
     );
     let d1 = f.tc_detail(&g, &work, None, Some(Gate::Measurement)).await;
@@ -1363,7 +1365,7 @@ async fn technical_exceptions_segregation_wrong_company_replay_and_concurrency()
         scope_id: contract.clone(),
         obligation_id: o3.clone(),
         expected_version: 1,
-        reason: "O contrato não prevê o cadastro".into(),
+        reason: LONG_REASON.into(),
     };
     f.tc_keyed(&g, retire.clone(), key).await.unwrap();
     // Versão antiga, depois da retirada.
@@ -1417,5 +1419,480 @@ async fn technical_exceptions_segregation_wrong_company_replay_and_concurrency()
         .state,
         "pending"
     );
+    f.close().await;
+}
+
+const LONG_REASON: &str = "A política técnica da empresa foi revista e esta exigência deixou de constar no manual da obra.";
+
+/// Empresa com gestor (g, Gerir), responsável técnico (t, Gerir e Aprovar exceção),
+/// aprovador (r), quem só consulta (v) e uma obra.
+async fn review_company(
+    f: &Fixture,
+    label: &str,
+) -> (Person, Person, Person, Person, Person, String) {
+    let a = f.person(&format!("{label}-admin"), true).await;
+    let g = f.person(&format!("{label}-gestor"), true).await;
+    let t = f.person(&format!("{label}-tecnico"), true).await;
+    let r = f.person(&format!("{label}-aprovador"), true).await;
+    let v = f.person(&format!("{label}-consulta"), true).await;
+    let (company, _) = f.create(&a, &format!("Construtora Fictícia {label}")).await;
+    f.select(&a, &company).await;
+    for p in [&g, &t, &r, &v] {
+        f.join_access_company(&a, p, &company).await;
+    }
+    let work = f.access_scope(&a, "Obra Fictícia Revisão", None).await;
+    f.grant_tc(
+        &a,
+        &g,
+        &work,
+        Role::Manager,
+        vec![
+            Action::View,
+            Action::AttachDocument,
+            Action::ManageTechnical,
+        ],
+    )
+    .await;
+    f.grant_tc(
+        &a,
+        &t,
+        &work,
+        Role::TechnicalResponsible,
+        vec![
+            Action::View,
+            Action::ManageTechnical,
+            Action::ApproveTechnicalException,
+        ],
+    )
+    .await;
+    f.grant_tc(
+        &a,
+        &r,
+        &work,
+        Role::Approver,
+        vec![Action::View, Action::ApproveTechnicalException],
+    )
+    .await;
+    f.grant_tc(&a, &v, &work, Role::Viewer, vec![Action::View])
+        .await;
+    (a, g, t, r, v, work)
+}
+
+impl Fixture {
+    async fn retire(
+        &self,
+        p: &Person,
+        scope: &str,
+        obligation: &str,
+        reason: &str,
+    ) -> Result<TechnicalResponse, AuthError> {
+        let version = self
+            .tc_detail(p, scope, None, None)
+            .await
+            .obligations
+            .into_iter()
+            .find(|o| o.id == obligation)
+            .unwrap()
+            .version;
+        self.tc(
+            p,
+            TechnicalCommand::RetireObligation {
+                context: self.tcctx(p).await,
+                scope_id: scope.into(),
+                obligation_id: obligation.into(),
+                expected_version: version,
+                reason: reason.into(),
+            },
+        )
+        .await
+    }
+    async fn legal_obligation(&self, p: &Person, scope: &str, requirement: Requirement) -> String {
+        self.tc(
+            p,
+            TechnicalCommand::DefineObligation {
+                context: self.tcctx(p).await,
+                scope_id: scope.into(),
+                obligation: ObligationInput {
+                    requirement: Some(requirement),
+                    activity: Some(Activity::Supervision),
+                    gate: Some(Gate::Measurement),
+                    origin: Some(Origin::LegalReference),
+                    source_code: "CONFEA-1137-2023".into(),
+                    source_location: "art. 27".into(),
+                    ..ObligationInput::default()
+                },
+            },
+        )
+        .await
+        .unwrap()
+        .subject
+        .unwrap()
+    }
+}
+
+/// Revisão 014, I-1: exigência de norma só é retirada com exceção sem prazo, com
+/// fundamento, decidida por outra pessoa; a de política própria pede motivo de 40
+/// caracteres sem frase genérica e é recusada a quem tem pedido aberto para ela.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn review_014_retirement_follows_the_exception_path() {
+    let f = Fixture::new(6).await;
+    let (_a, g, t, r, _v, work) = review_company(&f, "rt14").await;
+    let legal = f.legal_obligation(&g, &work, Requirement::ArtOrRrt).await;
+    // Uma só pessoa não retira a exigência de norma, nem com motivo longo.
+    let refused = refused_tc(
+        f.retire(&g, &work, &legal, LONG_REASON).await,
+        "technical_retire_basis",
+    );
+    assert!(
+        refused.message().contains("exceção"),
+        "{}",
+        refused.message()
+    );
+    // Política própria: motivo curto ou genérico recusado.
+    let policy = f
+        .obligation(
+            &g,
+            &work,
+            Requirement::License,
+            Activity::Supervision,
+            Gate::Measurement,
+        )
+        .await;
+    refused_tc(f.retire(&g, &work, &policy, "teste").await, "invalid_input");
+    refused_tc(
+        f.retire(
+            &g,
+            &work,
+            &policy,
+            "Não se aplica, dispensado, não exigido, sem necessidade, ok.",
+        )
+        .await,
+        "invalid_input",
+    );
+    // Quem pediu exceção para a exigência não a retira enquanto o pedido está aberto.
+    f.ask_exception(&g, &work, &policy, BasisKind::PrivateException, "", GOOD)
+        .await
+        .unwrap();
+    refused_tc(
+        f.retire(&g, &work, &policy, LONG_REASON).await,
+        "technical_retire_basis",
+    );
+    // Outra pessoa, sem pedido, retira a de política própria com motivo suficiente.
+    f.retire(&t, &work, &policy, LONG_REASON).await.unwrap();
+    // Norma: t pede exceção com fundamento, r aprova; t (que pediu) retira.
+    let e = f
+        .ask_exception(
+            &t,
+            &work,
+            &legal,
+            BasisKind::LegalNotApplicable,
+            "CONFEA-1137-2023",
+            GOOD,
+        )
+        .await
+        .unwrap()
+        .subject
+        .unwrap();
+    f.decide_exception(&r, &work, &e, true).await.unwrap();
+    let done = f.retire(&t, &work, &legal, LONG_REASON).await.unwrap();
+    assert!(done.message.contains("retirada"), "{}", done.message);
+    // A exceção que fundamentou a retirada não é revogada.
+    let version = f
+        .tc_detail(&t, &work, None, None)
+        .await
+        .exceptions
+        .into_iter()
+        .find(|x| x.id == e)
+        .unwrap()
+        .version;
+    refused_tc(
+        f.tc(
+            &t,
+            TechnicalCommand::RevokeException {
+                context: f.tcctx(&t).await,
+                scope_id: work.clone(),
+                exception_id: e.clone(),
+                expected_version: version,
+                reason: "Revogação depois da retirada".into(),
+            },
+        )
+        .await,
+        "technical_state",
+    );
+    f.close().await;
+}
+
+/// Revisão 014, M-2, M-3 e M-8: a exceção vale da decisão em diante e deixa de valer a
+/// partir da revogação; ART sem data de registro é recusada; plural sem parênteses.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn review_014_exception_time_registration_date_and_plural() {
+    let f = Fixture::new(6).await;
+    let (a, g, _t, r, _v, work) = review_company(&f, "tm14").await;
+    let today = f.tc_state(&g, Some(&work), None, None).await.unwrap().today;
+    let yesterday = shift(&today, -1);
+    let o = f
+        .obligation(
+            &g,
+            &work,
+            Requirement::License,
+            Activity::Supervision,
+            Gate::Measurement,
+        )
+        .await;
+    // M-8: uma exigência pendente, no singular.
+    let d = f.tc_detail(&g, &work, None, Some(Gate::Measurement)).await;
+    assert!(
+        d.gate_summary
+            .contains("bloqueado por 1 exigência pendente."),
+        "{}",
+        d.gate_summary
+    );
+    let e = f
+        .ask_exception(&g, &work, &o, BasisKind::PrivateException, "", GOOD)
+        .await
+        .unwrap()
+        .subject
+        .unwrap();
+    f.decide_exception(&r, &work, &e, true).await.unwrap();
+    // M-2: aprovada hoje, não vale para ontem.
+    let past = f
+        .tc_detail(&g, &work, Some(&yesterday), Some(Gate::Measurement))
+        .await;
+    assert_eq!(pending_of(&past, &o).state, "pending", "antes da decisão");
+    let now = f.tc_detail(&g, &work, None, Some(Gate::Measurement)).await;
+    assert_eq!(pending_of(&now, &o).state, "excepted");
+    let version = now.exceptions.iter().find(|x| x.id == e).unwrap().version;
+    let revoked = f
+        .tc(
+            &g,
+            TechnicalCommand::RevokeException {
+                context: f.tcctx(&g).await,
+                scope_id: work.clone(),
+                exception_id: e.clone(),
+                expected_version: version,
+                reason: "Equipe própria deixou a obra".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        revoked.message.contains("datas a partir de hoje"),
+        "{}",
+        revoked.message
+    );
+    // M-3: ART sem a data de registro é recusada.
+    f.registry(&a, &g).await;
+    let pro = f
+        .engineer(&a, "Engenheira Fictícia Prado", Council::Crea, "SC135791")
+        .await;
+    let refused = refused_tc(
+        f.tc(
+            &g,
+            TechnicalCommand::CreateRecord {
+                context: f.tcctx(&g).await,
+                scope_id: work.clone(),
+                record: RecordInput {
+                    kind: Some(RecordKind::Art),
+                    number: "SC2026/0005151-5".into(),
+                    council_uf: "SC".into(),
+                    professional_id: pro.clone(),
+                    activities: vec![Activity::Execution],
+                    valid_from: "2026-01-01".into(),
+                    ..RecordInput::default()
+                },
+            },
+        )
+        .await,
+        "invalid_input",
+    );
+    assert!(
+        refused.message().contains("data de registro"),
+        "{}",
+        refused.message()
+    );
+    f.close().await;
+}
+
+/// Revisão 014, M-4: quem só consulta não lê e-mails de quem gravou atos técnicos no
+/// histórico; quem gere a referência lê.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn review_014_history_hides_technical_authors_from_viewers() {
+    let f = Fixture::new(6).await;
+    let (_a, g, _t, r, v, work) = review_company(&f, "hi14").await;
+    let o = f
+        .obligation(
+            &g,
+            &work,
+            Requirement::License,
+            Activity::Supervision,
+            Gate::Measurement,
+        )
+        .await;
+    let e = f
+        .ask_exception(&g, &work, &o, BasisKind::PrivateException, "", GOOD)
+        .await
+        .unwrap()
+        .subject
+        .unwrap();
+    f.decide_exception(&r, &work, &e, true).await.unwrap();
+    let authors = |events: Vec<canteiro_contracts::history::AuditEventView>| -> Vec<String> {
+        events
+            .into_iter()
+            .filter(|e| e.action.starts_with("technical_"))
+            .map(|e| e.author)
+            .collect()
+    };
+    let seen = authors(
+        f.service
+            .history_context(&v.token, None, false)
+            .await
+            .unwrap()
+            .state
+            .events,
+    );
+    assert_eq!(seen.len(), 3, "{seen:?}");
+    assert!(seen.iter().all(|a| !a.contains('@')), "{seen:?}");
+    let managed = authors(
+        f.service
+            .history_context(&g.token, None, false)
+            .await
+            .unwrap()
+            .state
+            .events,
+    );
+    assert!(managed.iter().any(|a| a == &g.email), "{managed:?}");
+    f.close().await;
+}
+
+/// Revisão 014, M-5 e M-1: licença com o mesmo número de emissores diferentes; duas
+/// abas cadastram números diferentes com o mesmo arquivo; substituições cruzadas.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn review_014_issuers_and_concurrent_file_and_substitution() {
+    let f = Fixture::new(8).await;
+    let storage = Storage::new(Scanner::Structural);
+    let files = &storage.files;
+    let (_a, g, t, _r, _v, work) = review_company(&f, "co14").await;
+    let license = |issuer: &str, number: &str, doc: &str| TechnicalCommand::CreateRecord {
+        context: TechnicalContext {
+            organization_id: String::new(),
+            context_version: 0,
+        },
+        scope_id: work.clone(),
+        record: RecordInput {
+            kind: Some(RecordKind::License),
+            number: number.into(),
+            issuer: issuer.into(),
+            activities: vec![Activity::Execution],
+            valid_from: "2026-01-01".into(),
+            document_version_id: doc.into(),
+            ..RecordInput::default()
+        },
+    };
+    let with = |p: TechnicalContext, mut c: TechnicalCommand| {
+        if let TechnicalCommand::CreateRecord { context, .. } = &mut c {
+            *context = p;
+        }
+        c
+    };
+    // M-5: dois municípios emitem o mesmo número.
+    f.tc(
+        &g,
+        with(
+            f.tcctx(&g).await,
+            license("Prefeitura Fictícia de Norte", "ALV-1234/2026", ""),
+        ),
+    )
+    .await
+    .unwrap();
+    f.tc(
+        &g,
+        with(
+            f.tcctx(&g).await,
+            license("Prefeitura Fictícia de Sul", "ALV-1234/2026", ""),
+        ),
+    )
+    .await
+    .unwrap();
+    refused_tc(
+        f.tc(
+            &g,
+            with(
+                f.tcctx(&g).await,
+                license("prefeitura fictícia de  norte", "ALV-1234/2026", ""),
+            ),
+        )
+        .await,
+        "technical_duplicate",
+    );
+    // M-1: o mesmo arquivo, dois números, ao mesmo tempo: um só grava.
+    let doc = f
+        .technical_pdf(&g, files, &work, "Alvara ficticio da corrida")
+        .await;
+    let (cg, ct) = (f.tcctx(&g).await, f.tcctx(&t).await);
+    let (first, second) = tokio::join!(
+        f.tc(
+            &g,
+            with(
+                cg,
+                license("Prefeitura Fictícia de Norte", "ALV-5555/2026", &doc)
+            )
+        ),
+        f.tc(
+            &t,
+            with(
+                ct,
+                license("Prefeitura Fictícia de Norte", "ALV-7777/2026", &doc)
+            )
+        ),
+    );
+    assert_eq!(
+        [first.is_ok(), second.is_ok()]
+            .iter()
+            .filter(|x| **x)
+            .count(),
+        1,
+        "{first:?} {second:?}"
+    );
+    let failed = if first.is_ok() { second } else { first };
+    refused_tc(failed, "technical_document_reused");
+    // Substituições cruzadas ao mesmo tempo: uma grava, a outra recebe a explicação.
+    let ids: Vec<String> = f
+        .tc_detail(&g, &work, None, None)
+        .await
+        .records
+        .into_iter()
+        .filter(|x| x.number == "ALV-1234/2026")
+        .map(|x| x.id)
+        .collect();
+    assert_eq!(ids.len(), 2);
+    let today = f.tc_state(&g, Some(&work), None, None).await.unwrap().today;
+    let relate = |ctx: TechnicalContext, from: &str, to: &str| TechnicalCommand::RelateRecords {
+        context: ctx,
+        scope_id: work.clone(),
+        from_record: from.into(),
+        to_record: to.into(),
+        relation: Relation::Substitutes,
+        effective_on: today.clone(),
+        reason: "Troca fictícia do alvará da obra".into(),
+    };
+    let (cg, ct) = (f.tcctx(&g).await, f.tcctx(&t).await);
+    let (first, second) = tokio::join!(
+        f.tc(&g, relate(cg, &ids[0], &ids[1])),
+        f.tc(&t, relate(ct, &ids[1], &ids[0])),
+    );
+    assert_eq!(
+        [first.is_ok(), second.is_ok()]
+            .iter()
+            .filter(|x| **x)
+            .count(),
+        1,
+        "{first:?} {second:?}"
+    );
+    let failed = if first.is_ok() { second } else { first };
+    refused_tc(failed, "technical_duplicate");
     f.close().await;
 }
