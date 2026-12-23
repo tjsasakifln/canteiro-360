@@ -394,6 +394,19 @@ async fn bank_rows_need_the_capability_and_revisions_are_permanent() {
             .is_none()
     );
     tx.commit().await.unwrap();
+    // Revisão da correção (M-e): contagem administrativa das revisões por chave, sem
+    // números e sem mudar a proteção da tabela.
+    assert_eq!(
+        crate::party_key_usage(&fixture.migrator).await.unwrap(),
+        vec![(1, None, 1), (2, Some(2), 1)]
+    );
+    let forced: bool = sqlx::query_scalar(
+        "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid='canteiro.party_bank_account_revisions'::regclass",
+    )
+    .fetch_one(&fixture.admin)
+    .await
+    .unwrap();
+    assert!(forced, "a proteção por linha continua forçada");
     database.close().await;
     fixture.cleanup().await;
 }
@@ -619,6 +632,19 @@ async fn authors_must_be_the_transaction_actor_and_capability_history_is_kept() 
         attempt(&mut tx, &revoke_forged).await.as_deref(),
         Some("42501")
     );
+    // Revisão da correção (M-c): o histórico só é gravado pelo gatilho. Inserção direta,
+    // com outro autor ou ocupando antes a próxima versão, é recusada pelo banco.
+    for author in [other, a.owner] {
+        let forged_history = format!(
+            "INSERT INTO canteiro.organization_capability_history(tenant_id,user_id,capability,version,event,reason,actor_id) VALUES('{}','{other}','bank_view',4,'granted','Concessão forjada','{author}')",
+            a.tenant
+        );
+        assert_eq!(
+            attempt(&mut tx, &forged_history).await.as_deref(),
+            Some("42501"),
+            "{forged_history}"
+        );
+    }
     tx.commit().await.unwrap();
     let history: Vec<(i64, String, String)> = sqlx::query_as(
         "SELECT version,event,reason FROM canteiro.organization_capability_history WHERE tenant_id=$1 AND user_id=$2 ORDER BY version",
@@ -643,6 +669,106 @@ async fn authors_must_be_the_transaction_actor_and_capability_history_is_kept() 
     );
     assert_eq!(attempt(&mut tx, &rewrite).await.as_deref(), Some("42501"));
     drop(tx);
+    database.close().await;
+    fixture.cleanup().await;
+}
+
+/// Revisão da correção da issue 11 (I-a): concessões gravadas antes da 0011 entram no
+/// histórico. A 0011 lia a tabela sob segurança forçada e não copiava nada; a 0013 copia
+/// sem duplicar a versão que o gatilho da 0011 já registrou.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn capabilities_granted_before_the_history_are_copied_once() {
+    use sqlx::migrate::Migrator;
+    use std::borrow::Cow;
+    let fixture = Fixture::new().await;
+    let partial = |count: usize| Migrator {
+        migrations: Cow::Owned(MIGRATOR.migrations[..count].to_vec()),
+        ignore_missing: MIGRATOR.ignore_missing,
+        locking: MIGRATOR.locking,
+        no_tx: MIGRATOR.no_tx,
+        table_name: MIGRATOR.table_name.clone(),
+        create_schemas: MIGRATOR.create_schemas.clone(),
+    };
+    let mut connection = PgConnection::connect_with(&fixture.migrator.options())
+        .await
+        .unwrap();
+    sqlx::raw_sql("SET search_path = public")
+        .execute(&mut connection)
+        .await
+        .unwrap();
+    initialize_environment(&mut connection, DatabaseEnvironment::Test)
+        .await
+        .unwrap();
+    // Base na versão 0010, com concessões já gravadas (uma vigente e uma retirada).
+    partial(10).run(&mut connection).await.unwrap();
+    let a = company(&fixture, "Anterior").await;
+    let other = person(&fixture, "anterior").await;
+    sqlx::query(
+        "INSERT INTO canteiro.organization_members(tenant_id,user_id,role) VALUES($1,$2,'member')",
+    )
+    .bind(a.tenant)
+    .bind(other)
+    .execute(&fixture.admin)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO canteiro.organization_capabilities(tenant_id,user_id,capability,reason,granted_by) VALUES($1,$2,'bank_view','Concessão antiga',$3),($1,$2,'parties_view','Consulta antiga',$3)")
+        .bind(a.tenant).bind(other).bind(a.owner).execute(&fixture.admin).await.unwrap();
+    sqlx::query("UPDATE canteiro.organization_capabilities SET revoked_at=clock_timestamp(),revoked_by=$3,reason='Retirada antiga',version=2 WHERE tenant_id=$1 AND user_id=$2 AND capability='parties_view'")
+        .bind(a.tenant).bind(other).bind(a.owner).execute(&fixture.admin).await.unwrap();
+    // 0011 e 0012: a nova concessão já entra pelo gatilho.
+    partial(12).run(&mut connection).await.unwrap();
+    sqlx::query("INSERT INTO canteiro.organization_capabilities(tenant_id,user_id,capability,reason,granted_by) VALUES($1,$2,'bank_manage','Concessão nova',$3)")
+        .bind(a.tenant).bind(other).bind(a.owner).execute(&fixture.admin).await.unwrap();
+    connection.close().await.unwrap();
+    // Migração completa, como em produção.
+    migrate(
+        &fixture.migrator,
+        &fixture.runtime,
+        DatabaseEnvironment::Test,
+    )
+    .await
+    .unwrap();
+    let history: Vec<(String, i64, String, String)> = sqlx::query_as(
+        "SELECT capability,version,event,reason FROM canteiro.organization_capability_history WHERE tenant_id=$1 AND user_id=$2 ORDER BY capability,version",
+    )
+    .bind(a.tenant)
+    .bind(other)
+    .fetch_all(&fixture.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        history,
+        vec![
+            (
+                "bank_manage".into(),
+                1,
+                "granted".into(),
+                "Concessão nova".into()
+            ),
+            (
+                "bank_view".into(),
+                1,
+                "granted".into(),
+                "Concessão antiga".into()
+            ),
+            (
+                "parties_view".into(),
+                2,
+                "revoked".into(),
+                "Retirada antiga".into()
+            ),
+        ]
+    );
+    let forced: bool = sqlx::query_scalar(
+        "SELECT bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE oid IN ('canteiro.organization_capabilities'::regclass,'canteiro.organization_capability_history'::regclass)",
+    )
+    .fetch_one(&fixture.admin)
+    .await
+    .unwrap();
+    assert!(forced, "a segurança por linha volta a ser forçada");
+    // O usuário de execução conecta: a verificação ao conectar aceita o novo estado.
+    let database = fixture.database(limits()).await;
     database.close().await;
     fixture.cleanup().await;
 }

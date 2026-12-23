@@ -1,0 +1,81 @@
+# Rodada 2 da correção da issue 11: testes novos executados contra o código SEM a correção
+# correspondente (mutação local desfeita em seguida). Base 283f3e3. PostgreSQL 16.15 local.
+# Saída real resumida (cargo test ... 2>&1 | grep). UUIDs trocados por <uuid>.
+
+## I-a e M-c persistência, mutação: sem a migração 0013 (migration.rs já sem INSERT no histórico)
+test database_tests::parties::capabilities_granted_before_the_history_are_copied_once ... FAILED
+test database_tests::parties::authors_must_be_the_transaction_actor_and_capability_history_is_kept ... FAILED
+thread 'database_tests::parties::capabilities_granted_before_the_history_are_copied_once' (3433) panicked at crates/persistence/src/parties_database_tests.rs:736:5:
+assertion `left == right` failed
+  left: [("bank_manage", 1, "granted", "Concessão nova")]
+ right: [("bank_manage", 1, "granted", "Concessão nova"), ("bank_view", 1, "granted", "Concessão antiga"), ("parties_view", 2, "revoked", "Retirada antiga")]
+thread 'database_tests::parties::authors_must_be_the_transaction_actor_and_capability_history_is_kept' (3432) panicked at crates/persistence/src/parties_database_tests.rs:614:6:
+called `Result::unwrap()` on an `Err` value: AuthStoreError
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 51 filtered out; finished in 0.23s
+## M-c persistência, mutação: usuário de execução com INSERT direto no histórico (como na 0011)
+test database_tests::parties::authors_must_be_the_transaction_actor_and_capability_history_is_kept ... FAILED
+thread 'database_tests::parties::authors_must_be_the_transaction_actor_and_capability_history_is_kept' (3869) panicked at crates/persistence/src/parties_database_tests.rs:642:9:
+assertion `left == right` failed: INSERT INTO canteiro.organization_capability_history(tenant_id,user_id,capability,version,event,reason,actor_id) VALUES('<uuid>','<uuid>','bank_view',4,'granted','Concessão forjada','<uuid>')
+  left: None
+ right: Some("42501")
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 52 filtered out; finished in 0.21s
+
+## B1-R aplicação, mutação: prévia confere o CPF para quem não tem Ver CPF completo (comportamento de 283f3e3)
+test auth::organizations::tests::access_tests::parties_tests::review::import_preview_never_reveals_cpf_and_confirmation_charges_and_audits_each_cpf ... FAILED
+thread 'auth::organizations::tests::access_tests::parties_tests::review::import_preview_never_reveals_cpf_and_confirmation_charges_and_audits_each_cpf' (6594) panicked at crates/application/src/auth/organizations/parties_review_tests.rs:903:9:
+assertion `left == right` failed: prévia revelou o CPF: ImportLine { line: 1, status: "existing", name: "Tentativa", explanation: "Já cadastrado nesta empresa. A linha não altera o cadastro existente." }
+  left: "existing"
+ right: "pending"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 103 filtered out; finished in 2.36s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+
+
+## I-b aplicação, mutação: cota cobrada pelo conjunto de conexões com a transação aberta (como em 283f3e3), conjunto com 1 conexão
+test auth::organizations::tests::access_tests::parties_tests::review::cpf_quota_uses_the_act_connection_and_refused_duplicates_are_audited ... FAILED
+thread 'auth::organizations::tests::access_tests::parties_tests::review::cpf_quota_uses_the_act_connection_and_refused_duplicates_are_audited' (7668) panicked at crates/application/src/auth/organizations/parties_review_tests.rs:1019:13:
+called `Result::unwrap()` on an `Err` value: AuthError { kind: Unavailable, code: "unavailable", message: "Não foi possível concluir agora. Seu formulário foi preservado. Tente novamente." }
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 103 filtered out; finished in 5.37s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+
+## I-c aplicação, mutação: inclusão recusada por duplicidade sem registro (desfaz tudo, como em 283f3e3)
+test auth::organizations::tests::access_tests::parties_tests::review::cpf_quota_uses_the_act_connection_and_refused_duplicates_are_audited ... FAILED
+thread 'auth::organizations::tests::access_tests::parties_tests::review::cpf_quota_uses_the_act_connection_and_refused_duplicates_are_audited' (8202) panicked at crates/application/src/auth/organizations/parties_review_tests.rs:1055:5:
+  left: 0
+ right: 2
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 103 filtered out; finished in 2.38s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+
+
+## M-a aplicação, mutação: retomada sem retirar Cadastrar e alterar (como em 283f3e3)
+test auth::organizations::tests::access_tests::parties_tests::review::sensitive_capabilities_do_not_return_when_membership_is_resumed ... FAILED
+
+--
+thread 'auth::organizations::tests::access_tests::parties_tests::review::sensitive_capabilities_do_not_return_when_membership_is_resumed' (9467) panicked at crates/application/src/auth/organizations/parties_review_tests.rs:307:5:
+convite aceito: cadastrar e as permissões sensíveis exigem nova concessão
+--
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 103 filtered out; finished in 2.39s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`
+
+## M-b aplicação, mutação: aprovação de pedido de acesso sem a retirada (prova que o novo caminho do teste é exercitado)
+test auth::organizations::tests::access_tests::parties_tests::review::sensitive_capabilities_do_not_return_when_membership_is_resumed ... FAILED
+
+--
+thread 'auth::organizations::tests::access_tests::parties_tests::review::sensitive_capabilities_do_not_return_when_membership_is_resumed' (10100) panicked at crates/application/src/auth/organizations/parties_review_tests.rs:307:5:
+pedido de acesso aprovado: cadastrar e as permissões sensíveis exigem nova concessão
+--
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 103 filtered out; finished in 2.52s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`
+
+
+## M-b aplicação, mutação: aceite de convite trata como retomada só o vínculo desativado (vínculo vencido pelo prazo fica de fora)
+test auth::organizations::tests::access_tests::parties_tests::review::sensitive_capabilities_do_not_return_when_membership_is_resumed ... FAILED
+
+--
+thread 'auth::organizations::tests::access_tests::parties_tests::review::sensitive_capabilities_do_not_return_when_membership_is_resumed' (11170) panicked at crates/application/src/auth/organizations/parties_review_tests.rs:307:5:
+vínculo vencido: cadastrar e as permissões sensíveis exigem nova concessão
+--
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 103 filtered out; finished in 2.65s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`

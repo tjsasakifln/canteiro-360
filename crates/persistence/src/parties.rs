@@ -196,9 +196,10 @@ impl AuthTransaction {
             .fetch_one(&mut *self.tx).await?)
     }
 
-    /// Retira as permissões sensíveis ainda registradas para a pessoa (CPF completo e
-    /// contas bancárias). Usado quando um vínculo encerrado ou vencido é retomado: essas
-    /// permissões exigem nova concessão. Devolve a permissão e a versão gravada.
+    /// Retira as permissões sensíveis ainda registradas para a pessoa (cadastrar e alterar,
+    /// que confere CPF, CPF completo e contas bancárias). Usado quando um vínculo encerrado
+    /// ou vencido é retomado: essas permissões exigem nova concessão. Devolve a permissão e
+    /// a versão gravada.
     pub async fn party_capability_revoke_sensitive(
         &mut self,
         tenant: Uuid,
@@ -206,7 +207,7 @@ impl AuthTransaction {
         reason: &str,
         actor: Uuid,
     ) -> Result<Vec<(String, i64)>, AuthStoreError> {
-        Ok(sqlx::query_as("UPDATE canteiro.organization_capabilities SET revoked_at=clock_timestamp(),revoked_by=$4,reason=$3,version=version+1 WHERE tenant_id=$1 AND user_id=$2 AND revoked_at IS NULL AND capability IN ('personal_data_view','bank_view','bank_manage') RETURNING capability,version")
+        Ok(sqlx::query_as("UPDATE canteiro.organization_capabilities SET revoked_at=clock_timestamp(),revoked_by=$4,reason=$3,version=version+1 WHERE tenant_id=$1 AND user_id=$2 AND revoked_at IS NULL AND capability IN ('parties_manage','personal_data_view','bank_view','bank_manage') RETURNING capability,version")
             .bind(tenant).bind(user).bind(reason).bind(actor)
             .fetch_all(&mut *self.tx).await?)
     }

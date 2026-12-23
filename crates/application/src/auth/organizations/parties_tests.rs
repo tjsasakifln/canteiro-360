@@ -950,15 +950,19 @@ async fn permissions_versions_inactivation_and_import_preview_are_enforced() {
         .unwrap()
         .import
         .unwrap();
-    // A prévia não grava cadastros; como o texto tem CPF, a conferência fica registrada
-    // na auditoria (revisão da issue 11, B1).
-    let after = f.party_rows().await;
+    // A prévia não grava cadastros. O administrador sem Ver CPF completo não confere o
+    // CPF na prévia (revisão da correção da issue 11, B1-R): nada a registrar.
     assert_eq!(
-        (after.0, after.1, after.2),
-        (rows.0, rows.1, rows.2),
-        "a prévia não grava"
+        f.party_rows().await,
+        rows,
+        "a prévia não grava nem confere CPF"
     );
-    assert_eq!(after.3, rows.3 + 1, "conferência de CPF na prévia auditada");
+    assert!(
+        preview
+            .lines
+            .iter()
+            .any(|l| l.status == "pending" && l.name == "Pessoa Importada")
+    );
     assert_eq!(
         (
             preview.new_count,

@@ -1,0 +1,10 @@
+Rodada 2 da correção da issue 11. Base 283f3e3 com as alterações desta rodada (árvore de trabalho). PostgreSQL 16.15 local, reiniciado antes da última execução das suítes com banco.
+cargo fmt --all -- --check: aprovado
+cargo xtask check: plano aprovado (72 issues, 192 regras); política aprovada (811 arquivos)
+clippy SSR (--workspace --all-targets) e WASM (hydrate): exit 0, sem avisos (clippy.full.log)
+testes nativos: 239 aprovados, 0 falhas, 132 ignorados (native.full.log)
+persistência com banco: 50 aprovados, 0 falhas (persistence.full.log)
+aplicação com banco: 56 aprovados, 0 falhas, 335,83 s (application.full.log)
+HTTP com banco: 12 aprovados, 0 falhas, 171,54 s (http.full.log; limites de tentativa da base de desenvolvimento limpos antes, http-preparo.log)
+cargo xtask build e budget: aprovados; WASM 1.039.428 de 1.048.576 B (inalterado), JS 9.177, CSS 12.781
+e2e cadastros: aprovado (e2e-parties.log); e2e permissões: aprovado (e2e-permissions.log); e2e acesso de conta e protótipo: aprovados (e2e-access.log)

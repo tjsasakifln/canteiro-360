@@ -303,4 +303,32 @@ impl AuthTransaction {
         self.tx.commit().await?;
         Ok(())
     }
+    /// Mesmo limite de [`AuthStore::attempt`], com peso, gravado na própria transação.
+    /// Não pede outra conexão enquanto esta segura travas. Se a transação for desfeita,
+    /// a tentativa também é: só vale quando nada foi revelado.
+    pub async fn attempt(
+        &mut self,
+        bucket: &[u8],
+        weight: i32,
+        maximum: i32,
+        seconds: i32,
+    ) -> Result<bool, AuthStoreError> {
+        let count: i32 = sqlx::query_scalar("INSERT INTO canteiro_auth.rate_limits (bucket,window_start,attempts) VALUES ($1,clock_timestamp(),LEAST($3,1000000)) ON CONFLICT(bucket) DO UPDATE SET attempts=CASE WHEN canteiro_auth.rate_limits.window_start<=clock_timestamp()-($2::integer * interval '1 second') THEN LEAST($3,1000000) ELSE LEAST(canteiro_auth.rate_limits.attempts+$3,1000000) END, window_start=CASE WHEN canteiro_auth.rate_limits.window_start<=clock_timestamp()-($2::integer * interval '1 second') THEN clock_timestamp() ELSE canteiro_auth.rate_limits.window_start END RETURNING attempts")
+            .bind(bucket).bind(seconds).bind(weight.max(1)).fetch_one(&mut *self.tx).await?;
+        Ok(count <= maximum)
+    }
+    /// Ponto de salvamento único para desfazer um ato recusado e ainda registrar a
+    /// recusa na mesma transação.
+    pub async fn savepoint(&mut self) -> Result<(), AuthStoreError> {
+        sqlx::raw_sql("SAVEPOINT canteiro_refusal")
+            .execute(&mut *self.tx)
+            .await?;
+        Ok(())
+    }
+    pub async fn rollback_to_savepoint(&mut self) -> Result<(), AuthStoreError> {
+        sqlx::raw_sql("ROLLBACK TO SAVEPOINT canteiro_refusal")
+            .execute(&mut *self.tx)
+            .await?;
+        Ok(())
+    }
 }

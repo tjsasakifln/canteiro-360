@@ -170,11 +170,11 @@ impl AuthService {
         max: i32,
         seconds: i32,
     ) -> Result<(), AuthError> {
-        let bucket = crypto::hash(
-            "rate",
-            &crypto::mac(self.key.as_ref().as_ref(), scope, value),
-        );
-        if self.store.attempt(&bucket, max, seconds).await? {
+        if self
+            .store
+            .attempt(&self.rate_bucket(scope, value), max, seconds)
+            .await?
+        {
             Ok(())
         } else {
             Err(AuthError::new(
@@ -183,6 +183,12 @@ impl AuthService {
                 "Foram feitas várias tentativas. Aguarde alguns minutos e tente novamente.",
             ))
         }
+    }
+    fn rate_bucket(&self, scope: &str, value: &str) -> Vec<u8> {
+        crypto::hash(
+            "rate",
+            &crypto::mac(self.key.as_ref().as_ref(), scope, value),
+        )
     }
     async fn hash_password(&self, password: String) -> Result<String, AuthError> {
         crypto::policy_password(&password)?;

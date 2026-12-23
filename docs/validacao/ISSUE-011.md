@@ -123,3 +123,46 @@ Os testes de persistência, aplicação e HTTP rodaram antes do último ajuste d
 - A cota usa o mesmo mecanismo de limites da autenticação, por pessoa e empresa; não há tela de acompanhamento dessas conferências além do histórico de auditoria.
 - Revisões de conta são permanentes e não são recifradas: a chave anterior precisa continuar configurada enquanto houver revisão que dependa dela. Contas gravadas antes desta correção, em bases de desenvolvimento, usam o envelope anterior e aparecem como ilegíveis; não há dado real nesse formato.
 - A versão da 0006 continua aguardando confirmação do responsável pelo produto.
+
+## Correções pós-revisão, rodada 2
+
+Objeto: achados de `reviews/011-fix.md` (1 bloqueante, 3 importantes, 5 menores) sobre os commits `6d1ae75` e `4870455`, corrigidos sobre a base `283f3e3`. As seções anteriores ficam preservadas como registro do que foi testado antes. Evidências em `docs/validacao/issue-011/local/pos-revisao-2/`; os testes novos que falham sem a correção estão em `mutacoes.log`, com a saída real de cada execução.
+
+| Achado | Correção | Teste que exercita |
+| --- | --- | --- |
+| B1-R prévia de importação revelava CPF em lote gastando 1 da cota | Sem Ver CPF completo, a linha de pessoa física fica `pending` ("o CPF é conferido na confirmação") e nada é conferido, cobrado ou registrado na prévia. A confirmação cobra uma conferência por linha de pessoa física antes de consultar, recusa inteira a operação acima da cota (`429`, nada gravado), registra cada CPF mascarado com origem ("Importação, linha N") e resultado, e recusa só a linha cujo CPF já existe, com o número na mensagem. Com Ver CPF completo, a prévia mostra as linhas já cadastradas e também cobra e registra por linha | `import_preview_never_reveals_cpf_and_confirmation_charges_and_audits_each_cpf`: antes, a linha do CPF existente saía `existing` ("Já cadastrado nesta empresa"); depois, `pending`, lote de 31 CPFs sem revelação, confirmação do lote recusada sem cobrança, cota igual ao número de CPFs conferidos |
+| I-a cópia da 0011 lia zero linhas sob RLS forçada | Migração `0013_capability_history_backfill.sql`: `NO FORCE` nas duas tabelas só durante a cópia, `ON CONFLICT DO NOTHING` (não duplica o que o gatilho já gravou), `FORCE` em seguida. Nenhuma migração existente foi editada | `capabilities_granted_before_the_history_are_copied_once`: base migrada até 0010 com concessão vigente e retirada, nova concessão entre 0011 e 0012, migração completa; o histórico tem as três linhas, uma por versão, e a RLS volta forçada. Sem a 0013 só a concessão posterior aparece |
+| I-b cota conferida em segunda conexão com a empresa travada | A cota de CPF é gravada na transação do próprio ato (`AuthTransaction::attempt`, com peso), sem pedir outra conexão. Recusa por cota desfaz a transação inteira e nada foi consultado | `cpf_quota_uses_the_act_connection_and_refused_duplicates_are_audited`, com conjunto de 1 conexão: antes, `unavailable` depois da espera pela conexão; depois, inclusão e consulta concluem |
+| I-c inclusão recusada por duplicidade sem registro; textos divergentes | Ponto de salvamento antes da reserva da chave: na recusa por CPF já cadastrado (pessoa física, profissional com CPF), o ato é desfeito, a conferência é cobrada e registrada ("Inclusão recusada", resultado) e só isso é confirmado. Decisão 0006 (D1, D4, D5, D6), `cadastros.md`, `persistencia.md` e `seguranca-acesso.md` alinhados ao comportamento | Mesmo teste: dois registros "Inclusão recusada" com CPF mascarado, cota 2, nenhum cadastro gravado. Antes, a auditoria e a cota ficavam em 0 |
+| M-a Cadastrar e alterar voltava na retomada | Incluída na retirada automática, com motivo e auditoria | `sensitive_capabilities_do_not_return_when_membership_is_resumed` (falha com a lista antiga) |
+| M-b retomada por pedido de acesso e por vínculo vencido sem teste | O mesmo teste percorre convite aceito, pedido de acesso aprovado e vínculo vencido pelo prazo, cada um com três retiradas registradas | Mutações que tiram a retirada de cada caminho fazem o teste falhar no caminho correspondente |
+| M-c histórico aceitava inserção direta com outro autor | Gatilho do histórico `SECURITY DEFINER` (ainda sob RLS forçada); o papel de execução perde `INSERT` no histórico, conferido ao conectar | `authors_must_be_the_transaction_actor_and_capability_history_is_kept`: inserção direta da próxima versão, com outro autor ou com o próprio, recusada (`42501`); com o privilégio antigo era aceita |
+| M-d espera do teste de corrida não provava a trava | Asserções de espera retiradas; a prova é a recusa depois da confirmação (`organization_unavailable`, `bank_denied`). A frase "o ato esperou a trava da empresa" do `mutacoes.log` anterior descreve o efeito da trava explícita do teste, não da correção | `deactivation_or_revocation_committed_during_an_act_prevails` |
+| M-e sem como saber quantas revisões dependem de cada chave | `canteiro-db party-key-usage` conta revisões por envelope e identificador de chave, com a credencial de migração, numa transação sempre desfeita; não lê números. Decisão de não recifrar registrada na 0006 (D4) | Teste de persistência das contas: contagem `(1, sem chave, 1)` e `(2, chave 2, 1)`, RLS continua forçada. Na base de desenvolvimento: 4 revisões no envelope antigo e 4 na chave 1 |
+
+Revisão própria desta rodada: a cobrança passou a ocorrer depois da detecção de repetição, então a repetição com a mesma chave devolve o resultado guardado sem nova conferência (coberto no teste de I-b, cota inalterada na repetição). Ordem de travas: sessão, empresa em modo compartilhado, linha da cota da pessoa, auditoria; nenhuma transação toma a cota depois da auditoria, e a cota é por pessoa e empresa, então só atos da mesma pessoa se ordenam por ela. Recusa por cota acontece antes de qualquer consulta de CPF, então desfazer a cobrança não esconde revelação. Manutenção direta em `organization_capabilities` fora da aplicação precisa definir `canteiro.tenant_id`, porque o gatilho grava o histórico sob a RLS do dono; o teste de corrida passou a fazer isso.
+
+### Resultados locais da rodada 2
+
+| Verificação | Resultado |
+| --- | --- |
+| `cargo fmt --all -- --check` | Aprovado |
+| `cargo xtask check` | Plano aprovado: 72 issues, 192 regras; política aprovada: 811 arquivos |
+| Clippy SSR e WASM | Sem avisos (`clippy.full.log`) |
+| Testes nativos | 239 aprovados, 0 falhas, 132 ignorados |
+| Persistência com banco | 50 aprovados, 0 falhas |
+| Aplicação com banco | 56 aprovados, 0 falhas (335,83 s) |
+| HTTP com banco | 12 aprovados, 0 falhas (171,54 s) |
+| `cargo xtask build` e orçamento | WASM 1.039.428 de 1.048.576 B (inalterado); JS 9.177; CSS 12.781 |
+| E2E cadastros | Aprovado; prévia com a linha de pessoa física "conferida na confirmação" (`parties-import-360.png`, conferida visualmente) |
+| E2E permissões e acesso de conta | Aprovados |
+
+O PostgreSQL local (16.15; CI usa 17.7) foi reiniciado durante a rodada; todas as suítes com banco foram executadas de novo depois do reinício e os números acima são dessa execução. A primeira execução HTTP depois do reinício falhou com `429 rate_limited` no acesso, porque a base de desenvolvimento acumulava tentativas de execuções seguidas; os limites dessa base descartável foram limpos (`http-preparo.log`) e a suíte passou inteira. O commit testado é registrado logo abaixo.
+
+### Limites que permanecem depois da rodada 2
+
+- Quem cadastra, sem Ver CPF completo, ainda descobre na confirmação se um CPF que testa já existe, ao custo de uma conferência da cota e de um registro por CPF, e o CPF novo vira cadastro. É o uso operacional aceito em D5, agora sem atalho em lote.
+- Importar mais de 30 pessoas físicas por hora exige dividir o texto.
+- Concessões anteriores à 0011 entram no histórico só com a situação em que estavam; versões intermediárias não foram registradas e não são inventadas.
+- Revisões de conta continuam permanentes e não recifradas; a contagem por chave indica quando uma chave anterior pode sair da configuração.
+- A decisão 0006 continua aguardando confirmação do responsável pelo produto.

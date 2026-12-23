@@ -1,0 +1,204 @@
+{
+  "bankMessages": [
+    "Conta bancária registrada como revisão 1.",
+    "Conta bancária alterada para a revisão 2. Pagamentos já registrados continuam com a revisão anterior; os próximos usarão a nova conta."
+  ],
+  "browser": {
+    "browser": "156.0.8078.80",
+    "driver": "156.0.8078.80 (fb096c0011f9d50f0a264a9376420cdea9c421e3-refs/branch-heads/8078@{#1705})",
+    "platform": "linux"
+  },
+  "createdMessage": "Cadastro de Fornecedora Fictícia de Aço Ltda criado.",
+  "designationMessage": "Engenheira Fictícia Silva designado como responsável técnico em Obra Fictícia Horizonte. A designação não dá acesso ao sistema; para acesso, convide a pessoa e conceda permissões.",
+  "environment": {
+    "apiBinaryBytes": 101464864,
+    "architecture": "x86_64",
+    "availableParallelism": 4,
+    "browserCommandVersion": "Google Chrome for Testing 156.0.8078.80",
+    "cpu": "model name\t: Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "driverCommandVersion": "ChromeDriver 156.0.8078.80 (fb096c0011f9d50f0a264a9376420cdea9c421e3-refs/branch-heads/8078@{#1705})",
+    "executorNote": "Shared execution environment; this record does not assert exclusive CPU allocation or physical mobile testing.",
+    "memory": "MemTotal:       16473148 kB",
+    "os": "linux",
+    "startedAtUnixMs": 1797987026742,
+    "wasmBinaryBytes": 5941664
+  },
+  "existingCard": "Já cadastrado nesta empresa: Fornecedora Fictícia de Aço Ltda · Fornecedor\nReutilize este cadastro. Para acrescentar o papel de cliente ou fornecedor, abra e altere os dados.\nAbrir cadastro",
+  "importMessage": "Importação concluída: 1 cadastros criados. Linhas já cadastradas ou com problema não foram gravadas.",
+  "importSummary": "1 novos · 1 já cadastrados · 1 com problema",
+  "invalidMessage": "CNPJ inválido. Os dígitos verificadores não correspondem às demais posições; confira a digitação.",
+  "layout": {
+    "bank360": {
+      "fields": [
+        {
+          "id": "parties-kind",
+          "label": true
+        },
+        {
+          "id": "parties-document",
+          "label": true
+        },
+        {
+          "id": "parties-search",
+          "label": true
+        },
+        {
+          "id": "parties-role",
+          "label": true
+        },
+        {
+          "id": "parties-inactive",
+          "label": true
+        },
+        {
+          "id": "parties-reason",
+          "label": true
+        },
+        {
+          "id": "parties-contact-name",
+          "label": true
+        },
+        {
+          "id": "parties-contact-role",
+          "label": true
+        },
+        {
+          "id": "parties-contact-email",
+          "label": true
+        },
+        {
+          "id": "parties-contact-phone",
+          "label": true
+        },
+        {
+          "id": "parties-bank-code",
+          "label": true
+        },
+        {
+          "id": "parties-bank-branch",
+          "label": true
+        },
+        {
+          "id": "parties-bank-type",
+          "label": true
+        },
+        {
+          "id": "parties-bank-number",
+          "label": true
+        },
+        {
+          "id": "parties-bank-reason",
+          "label": true
+        }
+      ],
+      "ids": [],
+      "scroll": 360,
+      "width": 360
+    },
+    "empty360": {
+      "fields": [
+        {
+          "id": "parties-kind",
+          "label": true
+        },
+        {
+          "id": "parties-document",
+          "label": true
+        },
+        {
+          "id": "parties-search",
+          "label": true
+        },
+        {
+          "id": "parties-role",
+          "label": true
+        },
+        {
+          "id": "parties-inactive",
+          "label": true
+        }
+      ],
+      "ids": [],
+      "scroll": 360,
+      "width": 360
+    },
+    "list1280": {
+      "fields": [
+        {
+          "id": "parties-kind",
+          "label": true
+        },
+        {
+          "id": "parties-document",
+          "label": true
+        },
+        {
+          "id": "parties-search",
+          "label": true
+        },
+        {
+          "id": "parties-role",
+          "label": true
+        },
+        {
+          "id": "parties-inactive",
+          "label": true
+        },
+        {
+          "id": "parties-reason",
+          "label": true
+        },
+        {
+          "id": "parties-contact-name",
+          "label": true
+        },
+        {
+          "id": "parties-contact-role",
+          "label": true
+        },
+        {
+          "id": "parties-contact-email",
+          "label": true
+        },
+        {
+          "id": "parties-contact-phone",
+          "label": true
+        },
+        {
+          "id": "parties-bank-code",
+          "label": true
+        },
+        {
+          "id": "parties-bank-branch",
+          "label": true
+        },
+        {
+          "id": "parties-bank-type",
+          "label": true
+        },
+        {
+          "id": "parties-bank-number",
+          "label": true
+        },
+        {
+          "id": "parties-bank-reason",
+          "label": true
+        }
+      ],
+      "ids": [],
+      "scroll": 1265,
+      "width": 1280
+    }
+  },
+  "screenshots": [
+    "parties-empty-360.png",
+    "parties-existing-1280.png",
+    "parties-bank-360.png",
+    "parties-bank-1280.png",
+    "parties-professionals-360.png",
+    "parties-professionals-1280.png",
+    "parties-import-360.png",
+    "parties-list-1280.png"
+  ],
+  "status": "passed"
+}

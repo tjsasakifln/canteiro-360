@@ -27,8 +27,7 @@ const EXPORT_LIMIT: i64 = 10_000;
 /// pessoa física, profissional com CPF e prévia de importação com CPF).
 const CPF_CHECKS: i32 = 30;
 const CPF_WINDOW: i32 = 3600;
-const SENSITIVE_RESUMED: &str =
-    "Vínculo retomado. Ver CPF completo e as permissões bancárias exigem nova concessão.";
+const SENSITIVE_RESUMED: &str = "Vínculo retomado. Cadastrar e alterar, Ver CPF completo e as permissões bancárias exigem nova concessão.";
 
 fn unavailable_party() -> AuthError {
     AuthError::new(
@@ -914,14 +913,15 @@ fn carries_cpf(command: &PartyCommand) -> bool {
     }
 }
 
-/// Registra a conferência de um CPF (mascarado) e o resultado.
+/// Registra a conferência de um CPF (mascarado), de onde veio e o resultado.
 async fn record_cpf_check(
     tx: &mut AuthTransaction,
     tenant: Uuid,
     actor: Uuid,
     masked: &str,
-    found: bool,
+    result: &str,
     target: &str,
+    origin: &str,
 ) -> Result<(), AuthError> {
     protection::record(
         tx,
@@ -930,27 +930,79 @@ async fn record_cpf_check(
         AuditDraft::new("party_cpf_checked", "party", None)
             .after("cpf", masked)
             .after("cadastro", target)
-            .after(
-                "resultado",
-                if found {
-                    "Já cadastrado"
-                } else {
-                    "Sem cadastro"
-                },
-            ),
+            .after("origem", origin)
+            .after("resultado", result),
     )
     .await?;
     Ok(())
 }
 
-async fn import_preview(
+fn found_label(found: bool) -> &'static str {
+    if found {
+        "Já cadastrado"
+    } else {
+        "Sem cadastro"
+    }
+}
+
+/// Cota esgotada ou operação maior que a cota de conferências de CPF (30 por hora).
+fn cpf_quota(checks: usize) -> AuthError {
+    AuthError::new(
+        AuthErrorKind::RateLimited,
+        "rate_limited",
+        if checks > 1 {
+            "Esta operação confere mais CPFs do que cabe na cota de 30 conferências por hora de cada pessoa nesta empresa. Nada foi gravado. Divida a importação em partes menores ou aguarde até uma hora."
+        } else {
+            "A cota de 30 conferências de CPF por hora acabou. Nada foi gravado. Aguarde até uma hora ou peça a outra pessoa que cadastra."
+        },
+    )
+}
+
+/// Quantas conferências de CPF o ato faz: uma por pessoa física da importação, uma nos
+/// demais comandos com CPF.
+fn cpf_checks(command: &PartyCommand) -> usize {
+    match command {
+        PartyCommand::ImportPreview { text, .. } | PartyCommand::ImportConfirm { text, .. } => {
+            rules::parse_import(text).map_or(0, |(rows, _)| {
+                rows.iter().filter(|r| r.kind == PartyKind::Person).count()
+            })
+        }
+        other => usize::from(carries_cpf(other)),
+    }
+}
+
+/// Situação de cada linha válida da importação: `Some(true)` já cadastrada nesta empresa,
+/// `Some(false)` nova e `None` pessoa física não conferida (prévia sem Ver CPF completo).
+async fn import_check(
     tx: &mut AuthTransaction,
     tenant: Uuid,
-    actor: Uuid,
-    key: &[u8; 32],
-    text: &str,
-) -> Result<(ImportPreview, Vec<rules::ImportRow>), AuthError> {
-    let (rows, problems) = rules::parse_import(text).map_err(input)?;
+    rows: Vec<rules::ImportRow>,
+    check_cpf: bool,
+) -> Result<Vec<(rules::ImportRow, Option<bool>)>, AuthError> {
+    let mut checked = Vec::with_capacity(rows.len());
+    for row in rows {
+        let state = if row.kind == PartyKind::Person && !check_cpf {
+            None
+        } else {
+            Some(
+                tx.party_by_tax_id(tenant, row.tax_id.as_str())
+                    .await?
+                    .is_some(),
+            )
+        };
+        checked.push((row, state));
+    }
+    Ok(checked)
+}
+
+/// Prévia sem efeito. Sem Ver CPF completo, a linha de pessoa física não diz se o CPF já
+/// existe: conhecer a máscara e testar CPFs em lote revelaria o número completo. Ela fica
+/// para a confirmação, que confere cada CPF dentro da cota e com registro.
+fn import_preview(
+    problems: Vec<rules::ImportProblem>,
+    checked: &[(rules::ImportRow, Option<bool>)],
+    preview_hash: String,
+) -> ImportPreview {
     let mut lines: Vec<ImportLine> = problems
         .into_iter()
         .map(|p| ImportLine {
@@ -960,40 +1012,39 @@ async fn import_preview(
             explanation: p.reason,
         })
         .collect();
-    let mut fresh = vec![];
-    for row in rows {
-        let existing = tx.party_by_tax_id(tenant, row.tax_id.as_str()).await?;
+    for (row, state) in checked {
+        let (status, explanation) = match state {
+            Some(true) => (
+                "existing",
+                "Já cadastrado nesta empresa. A linha não altera o cadastro existente.",
+            ),
+            Some(false) => ("new", "Será cadastrado."),
+            None => (
+                "pending",
+                "Pessoa física: o CPF é conferido na confirmação. Se já estiver cadastrado nesta empresa, a linha não é gravada.",
+            ),
+        };
         lines.push(ImportLine {
             line: row.line,
-            status: if existing.is_some() {
-                "existing"
-            } else {
-                "new"
-            }
-            .into(),
+            status: status.into(),
             name: row.name.clone(),
-            explanation: if existing.is_some() {
-                "Já cadastrado nesta empresa. A linha não altera o cadastro existente.".into()
-            } else {
-                "Será cadastrado.".into()
-            },
+            explanation: explanation.into(),
         });
-        if existing.is_none() {
-            fresh.push(row);
-        }
     }
     lines.sort_by_key(|l| l.line);
-    let count = |status: &str| lines.iter().filter(|l| l.status == status).count();
-    Ok((
-        ImportPreview {
-            new_count: count("new"),
-            existing_count: count("existing"),
-            invalid_count: count("invalid"),
-            preview_hash: import_hash(key, tenant, actor, text),
-            lines,
-        },
-        fresh,
-    ))
+    let count = |status: &[&str]| {
+        lines
+            .iter()
+            .filter(|l| status.contains(&l.status.as_str()))
+            .count()
+    };
+    ImportPreview {
+        new_count: count(&["new", "pending"]),
+        existing_count: count(&["existing"]),
+        invalid_count: count(&["invalid"]),
+        preview_hash,
+        lines,
+    }
 }
 
 fn import_fields(row: &rules::ImportRow) -> PartyFields {
@@ -1057,6 +1108,73 @@ fn party_changes(before: &StoredParty, after: &PartyFields) -> AuditDraft {
 }
 
 impl AuthService {
+    /// Recusa por documento já cadastrado depois de conferir um CPF: desfaz o ato e a
+    /// reserva da chave, cobra de novo a conferência (o ponto de salvamento também
+    /// desfez a cobrança), registra a conferência e confirma só isso.
+    #[allow(clippy::too_many_arguments)]
+    async fn refuse_duplicate(
+        &self,
+        mut tx: AuthTransaction,
+        tenant: Uuid,
+        actor: Uuid,
+        masked: &str,
+        result: &str,
+        target: &str,
+        error: AuthError,
+    ) -> Result<PartiesResponse, AuthError> {
+        tx.rollback_to_savepoint().await?;
+        // A conferência já aconteceu: conta mesmo que, nesse intervalo, a cota tenha
+        // acabado por outra operação da mesma pessoa.
+        tx.attempt(
+            &self.rate_bucket("parties-cpf", &format!("{tenant}:{actor}")),
+            1,
+            CPF_CHECKS,
+            CPF_WINDOW,
+        )
+        .await?;
+        record_cpf_check(
+            &mut tx,
+            tenant,
+            actor,
+            masked,
+            result,
+            target,
+            "Inclusão recusada",
+        )
+        .await?;
+        tx.commit().await?;
+        Err(error)
+    }
+
+    /// Cobra `checks` conferências de CPF na cota da pessoa na empresa, na transação do
+    /// ato. Operação maior que a cota ou cota esgotada é recusada sem consultar nada; a
+    /// transação desfeita não deixa a cobrança, e nada foi revelado.
+    async fn charge_cpf(
+        &self,
+        tx: &mut AuthTransaction,
+        tenant: Uuid,
+        actor: Uuid,
+        checks: usize,
+    ) -> Result<(), AuthError> {
+        if checks == 0 {
+            return Ok(());
+        }
+        let weight = i32::try_from(checks).unwrap_or(i32::MAX);
+        if weight > CPF_CHECKS
+            || !tx
+                .attempt(
+                    &self.rate_bucket("parties-cpf", &format!("{tenant}:{actor}")),
+                    weight,
+                    CPF_CHECKS,
+                    CPF_WINDOW,
+                )
+                .await?
+        {
+            return Err(cpf_quota(checks));
+        }
+        Ok(())
+    }
+
     pub async fn parties_context(
         &self,
         token: &str,
@@ -1107,28 +1225,20 @@ impl AuthService {
         let access = checked(&mut tx, &actor, command.context(), mode).await?;
         let tenant = access.tenant;
         let key = self.key.as_ref();
-        // CPF: só quem cadastra confere, com cota por pessoa e empresa. A consulta prévia
-        // e a prévia de importação ficam na auditoria (logo abaixo).
-        if carries_cpf(&command) {
-            if access.manage().is_err() {
-                return Err(
-                    if matches!(
-                        command,
-                        PartyCommand::Lookup { .. } | PartyCommand::LookupProfessional { .. }
-                    ) {
-                        cpf_check_denied()
-                    } else {
-                        manage_denied()
-                    },
-                );
-            }
-            self.limit(
-                "parties-cpf",
-                &format!("{tenant}:{}", actor.id),
-                CPF_CHECKS,
-                CPF_WINDOW,
-            )
-            .await?;
+        // CPF: só quem cadastra confere, com cota por pessoa e empresa cobrada na própria
+        // transação (nenhuma segunda conexão enquanto esta segura a trava da empresa) e
+        // registro de cada CPF conferido, mascarado, com o resultado.
+        if carries_cpf(&command) && access.manage().is_err() {
+            return Err(
+                if matches!(
+                    command,
+                    PartyCommand::Lookup { .. } | PartyCommand::LookupProfessional { .. }
+                ) {
+                    cpf_check_denied()
+                } else {
+                    manage_denied()
+                },
+            );
         }
         let mut subject: Option<Uuid> = None;
         let mut replayed = false;
@@ -1139,6 +1249,9 @@ impl AuthService {
             PartyCommand::Lookup { kind, tax_id, .. } => {
                 access.view()?;
                 let tax = TaxId::parse_for(*kind, tax_id).map_err(identity_error)?;
+                if *kind == PartyKind::Person {
+                    self.charge_cpf(&mut tx, tenant, actor.id, 1).await?;
+                }
                 let existing = tx.party_by_tax_id(tenant, tax.as_str()).await?;
                 if *kind == PartyKind::Person {
                     record_cpf_check(
@@ -1146,8 +1259,9 @@ impl AuthService {
                         tenant,
                         actor.id,
                         &tax.display(false),
-                        existing.is_some(),
+                        found_label(existing.is_some()),
                         "Cliente ou fornecedor",
+                        "Consulta antes de cadastrar",
                     )
                     .await?;
                 }
@@ -1171,6 +1285,9 @@ impl AuthService {
             PartyCommand::LookupProfessional { professional, .. } => {
                 access.view()?;
                 let fields = professional_fields(professional)?;
+                if fields.cpf.is_some() {
+                    self.charge_cpf(&mut tx, tenant, actor.id, 1).await?;
+                }
                 let found = tx
                     .professional_by_identity(
                         tenant,
@@ -1189,8 +1306,9 @@ impl AuthService {
                         tenant,
                         actor.id,
                         &cpf_display(fields.cpf.as_deref(), false),
-                        found.is_some(),
+                        found_label(found.is_some()),
                         "Profissional",
+                        "Consulta antes de cadastrar",
                     )
                     .await?;
                 }
@@ -1210,21 +1328,42 @@ impl AuthService {
             }
             PartyCommand::ImportPreview { text, .. } => {
                 access.manage()?;
-                let (preview, _) = import_preview(&mut tx, tenant, actor.id, key, text).await?;
-                if carries_cpf(&command) {
-                    protection::record(
-                        &mut tx,
-                        tenant,
-                        actor.id,
-                        AuditDraft::new("party_cpf_checked", "party", None)
-                            .after("origem", "Prévia de importação")
-                            .after("linhas", preview.lines.len()),
-                    )
-                    .await?;
+                let (rows, problems) = rules::parse_import(text).map_err(input)?;
+                // Só quem vê o CPF completo sabe na prévia se o CPF já existe; cada CPF
+                // conferido conta na cota e fica na auditoria.
+                let reveal = access.caps.personal_data;
+                if reveal {
+                    self.charge_cpf(&mut tx, tenant, actor.id, cpf_checks(&command))
+                        .await?;
                 }
+                let checked = import_check(&mut tx, tenant, rows, reveal).await?;
+                for (row, state) in &checked {
+                    if let (PartyKind::Person, Some(found)) = (row.kind, state) {
+                        record_cpf_check(
+                            &mut tx,
+                            tenant,
+                            actor.id,
+                            &row.tax_id.display(false),
+                            found_label(*found),
+                            "Cliente ou fornecedor",
+                            "Prévia de importação",
+                        )
+                        .await?;
+                    }
+                }
+                let preview =
+                    import_preview(problems, &checked, import_hash(key, tenant, actor.id, text));
+                let pending = checked.iter().any(|(_, state)| state.is_none());
                 let message = format!(
-                    "Prévia pronta: {} novos, {} já cadastrados e {} com problema. Nada foi gravado ainda.",
-                    preview.new_count, preview.existing_count, preview.invalid_count
+                    "Prévia pronta: {} novos, {} já cadastrados e {} com problema. Nada foi gravado ainda.{}",
+                    preview.new_count,
+                    preview.existing_count,
+                    preview.invalid_count,
+                    if pending {
+                        " Os CPFs de pessoa física são conferidos na confirmação."
+                    } else {
+                        ""
+                    }
                 );
                 return self
                     .respond(
@@ -1295,6 +1434,13 @@ impl AuthService {
             other => other.clone(),
         };
         let hash = protection::request_hash(act, tenant, actor.id, &hashed)?;
+        // Inclusão com CPF e importação: o ponto de salvamento permite desfazer o ato
+        // recusado por duplicidade (inclusive a reserva da chave) e ainda registrar a
+        // conferência, com a cota, na mesma transação.
+        let checks = cpf_checks(&command);
+        if checks > 0 {
+            tx.savepoint().await?;
+        }
         let operation =
             protection::begin_operation(&mut tx, tenant, act, operation_key, actor.id, &hash)
                 .await?;
@@ -1322,6 +1468,9 @@ impl AuthService {
                 )
                 .await;
         }
+        // A repetição devolve o resultado guardado sem conferir de novo; o ato novo cobra
+        // a cota antes de consultar qualquer CPF.
+        self.charge_cpf(&mut tx, tenant, actor.id, checks).await?;
 
         let message: String = match &command {
             PartyCommand::CreateParty {
@@ -1344,6 +1493,19 @@ impl AuthService {
                     )
                     .await?
                 {
+                    if *kind == PartyKind::Person {
+                        return self
+                            .refuse_duplicate(
+                                tx,
+                                tenant,
+                                actor.id,
+                                &tax.display(false),
+                                "Já cadastrado",
+                                "Cliente ou fornecedor",
+                                party_exists(),
+                            )
+                            .await;
+                    }
                     return Err(party_exists());
                 }
                 let stored = tx
@@ -1675,6 +1837,19 @@ impl AuthService {
                     .professional_insert(tenant, new_id, &fields, actor.id)
                     .await?
                 {
+                    if checks > 0 {
+                        return self
+                            .refuse_duplicate(
+                                tx,
+                                tenant,
+                                actor.id,
+                                &cpf_display(fields.cpf.as_deref(), false),
+                                "CPF ou registro já cadastrado",
+                                "Profissional",
+                                professional_exists(),
+                            )
+                            .await;
+                    }
                     return Err(professional_exists());
                 }
                 protection::record(
@@ -1729,6 +1904,19 @@ impl AuthService {
                     )
                     .await?;
                 if other.is_some_and(|o| o.id != target.id) {
+                    if checks > 0 {
+                        return self
+                            .refuse_duplicate(
+                                tx,
+                                tenant,
+                                actor.id,
+                                &cpf_display(fields.cpf.as_deref(), false),
+                                "CPF ou registro já cadastrado",
+                                "Profissional",
+                                professional_exists(),
+                            )
+                            .await;
+                    }
                     return Err(professional_exists());
                 }
                 if !tx
@@ -2020,10 +2208,33 @@ impl AuthService {
                         "O texto mudou desde a prévia. Confira a nova prévia antes de importar. Nada foi gravado.",
                     ));
                 }
-                let (_, fresh) = import_preview(&mut tx, tenant, actor.id, key, text).await?;
+                // Cada CPF é conferido aqui, com a cota já cobrada por linha de pessoa física
+                // e registro mascarado com o resultado. CPF já cadastrado recusa só a linha.
+                let (rows, _) = rules::parse_import(text).map_err(input)?;
+                let checked = import_check(&mut tx, tenant, rows, true).await?;
                 let mut created = 0usize;
                 let mut skipped = 0usize;
-                for row in &fresh {
+                let mut refused: Vec<String> = vec![];
+                for (row, state) in &checked {
+                    let found = *state == Some(true);
+                    if row.kind == PartyKind::Person {
+                        record_cpf_check(
+                            &mut tx,
+                            tenant,
+                            actor.id,
+                            &row.tax_id.display(false),
+                            found_label(found),
+                            "Cliente ou fornecedor",
+                            &format!("Importação, linha {}", row.line),
+                        )
+                        .await?;
+                        if found {
+                            refused.push(row.line.to_string());
+                        }
+                    }
+                    if found {
+                        continue;
+                    }
                     let new_id = Uuid::new_v4();
                     let fields = import_fields(row);
                     if tx
@@ -2061,15 +2272,25 @@ impl AuthService {
                     actor.id,
                     AuditDraft::new("parties_imported", "party", None)
                         .after("criados", created)
-                        .after("ja_existentes", skipped),
+                        .after("ja_existentes", skipped)
+                        .after("cpf_conferidos", checks)
+                        .after("recusadas_cpf", refused.len()),
                 )
                 .await?;
                 format!(
-                    "Importação concluída: {created} cadastros criados. Linhas já cadastradas ou com problema não foram gravadas{}.",
+                    "Importação concluída: {created} cadastros criados. Linhas já cadastradas ou com problema não foram gravadas{}.{}",
                     if skipped > 0 {
                         format!("; {skipped} passaram a existir durante a importação")
                     } else {
                         String::new()
+                    },
+                    if refused.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            " CPF já cadastrado nesta empresa, linha não gravada: {}.",
+                            refused.join(", ")
+                        )
                     }
                 )
             }

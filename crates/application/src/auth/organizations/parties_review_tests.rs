@@ -238,11 +238,9 @@ async fn deactivation_or_revocation_committed_during_an_act_prevails() {
             .parties_execute(&token, update, Some(Uuid::new_v4()), &list())
             .await
     });
+    // A espera vem da trava explícita da empresa em `hold_deactivation` e existiria mesmo
+    // sem a correção; o que prova a correção é a recusa depois da confirmação.
     tokio::time::sleep(StdDuration::from_millis(600)).await;
-    assert!(
-        !act.is_finished(),
-        "o ato precisa esperar a retirada do vínculo"
-    );
     held.commit().await.unwrap();
     let error = act.await.unwrap().unwrap_err();
     assert_eq!(error.code(), "organization_unavailable");
@@ -253,6 +251,13 @@ async fn deactivation_or_revocation_committed_during_an_act_prevails() {
     let context = f.pctx(&treasurer).await;
     let mut held = f.admin.begin().await.unwrap();
     sqlx::query("SELECT 1 FROM canteiro.organizations WHERE tenant_id=$1 FOR UPDATE")
+        .bind(tenant)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    // O histórico é gravado pelo dono da tabela, sob a segurança por linha: a empresa da
+    // transação precisa estar definida, como em toda operação da aplicação.
+    sqlx::query("SELECT set_config('canteiro.tenant_id', $1::text, true)")
         .bind(tenant)
         .execute(&mut *held)
         .await
@@ -278,12 +283,39 @@ async fn deactivation_or_revocation_committed_during_an_act_prevails() {
             .await
     });
     tokio::time::sleep(StdDuration::from_millis(600)).await;
-    assert!(!act.is_finished(), "o ato precisa esperar a revogação");
     held.commit().await.unwrap();
     let error = act.await.unwrap().unwrap_err();
     assert_eq!(error.code(), "bank_denied");
     assert_eq!(banked().await, before);
     f.close().await;
+}
+
+/// Depois da retomada: consultar continua; cadastrar e as permissões sensíveis saem, com
+/// três retiradas registradas e nenhuma concessão vigente.
+async fn assert_dropped(f: &Fixture, tenant: Uuid, p: &Person, revoked: i64, path: &str) {
+    let after = f
+        .service
+        .parties_context(&p.token, &list())
+        .await
+        .unwrap()
+        .state
+        .permissions;
+    assert!(
+        after.view,
+        "{path}: consultar cadastros não é sensível e continua"
+    );
+    assert!(
+        !after.manage && !after.bank_view && !after.bank_manage && !after.personal_data,
+        "{path}: cadastrar e as permissões sensíveis exigem nova concessão"
+    );
+    assert_eq!(
+        f.audit_count("party_capability_revoked").await,
+        revoked + 3,
+        "{path}: a retirada automática fica no histórico"
+    );
+    let dormant: i64 = sqlx::query_scalar("SELECT count(*) FROM canteiro.organization_capabilities WHERE tenant_id=$1 AND user_id=$2 AND capability IN ('parties_manage','bank_manage','bank_view','personal_data_view') AND revoked_at IS NULL")
+        .bind(tenant).bind(p.id).fetch_one(&f.admin).await.unwrap();
+    assert_eq!(dormant, 0, "{path}");
 }
 
 #[tokio::test]
@@ -292,18 +324,24 @@ async fn sensitive_capabilities_do_not_return_when_membership_is_resumed() {
     let f = Fixture::new(4).await;
     let owner = f.person("resume-owner", true).await;
     let treasurer = f.person("resume-treasurer", true).await;
-    let (company, _) = f.create(&owner, "Construtora Fictícia Retorno").await;
+    let (company, code) = f.create(&owner, "Construtora Fictícia Retorno").await;
     let tenant = f.tenant_of(&company).await;
     f.select(&owner, &company).await;
     f.add(&owner, &treasurer, OrganizationRole::Member).await;
     f.select(&treasurer, &company).await;
-    for cap in [
-        Capability::PartiesView,
+    let sensitive = [
+        Capability::PartiesManage,
         Capability::BankManage,
         Capability::PersonalDataView,
-    ] {
-        f.capability(&owner, &treasurer, cap, true).await;
-    }
+    ];
+    let grant_all = || async {
+        f.capability(&owner, &treasurer, Capability::PartiesView, true)
+            .await;
+        for cap in sensitive {
+            f.capability(&owner, &treasurer, cap, true).await;
+        }
+    };
+    grant_all().await;
     let permissions = |p: &Person| {
         let p = p.token.clone();
         let service = f.service.clone();
@@ -317,7 +355,7 @@ async fn sensitive_capabilities_do_not_return_when_membership_is_resumed() {
         }
     };
     let before = permissions(&treasurer).await;
-    assert!(before.bank_manage && before.personal_data);
+    assert!(before.bank_manage && before.personal_data && before.manage);
 
     let member_version: i64 = sqlx::query_scalar(
         "SELECT version FROM canteiro.organization_members WHERE tenant_id=$1 AND user_id=$2",
@@ -341,26 +379,71 @@ async fn sensitive_capabilities_do_not_return_when_membership_is_resumed() {
     // Readmitido meses depois, para outra função.
     f.add(&owner, &treasurer, OrganizationRole::Member).await;
     f.select(&treasurer, &company).await;
-    let after = permissions(&treasurer).await;
-    assert!(after.view, "consultar cadastros não é sensível e continua");
-    assert!(
-        !after.bank_view && !after.bank_manage && !after.personal_data,
-        "permissões sensíveis exigem nova concessão"
-    );
-    assert_eq!(
-        f.audit_count("party_capability_revoked").await,
-        revoked + 2,
-        "a retirada automática fica no histórico"
-    );
-    let dormant: i64 = sqlx::query_scalar("SELECT count(*) FROM canteiro.organization_capabilities WHERE tenant_id=$1 AND user_id=$2 AND capability IN ('bank_manage','personal_data_view') AND revoked_at IS NULL")
-        .bind(tenant).bind(treasurer.id).fetch_one(&f.admin).await.unwrap();
-    assert_eq!(dormant, 0);
+    assert_dropped(&f, tenant, &treasurer, revoked, "convite aceito").await;
     // Nova concessão, com motivo e auditoria, devolve o acesso.
     let granted = f.audit_count("party_capability_granted").await;
     f.capability(&owner, &treasurer, Capability::BankView, true)
         .await;
     assert!(permissions(&treasurer).await.bank_view);
     assert_eq!(f.audit_count("party_capability_granted").await, granted + 1);
+
+    // Retomada por pedido de acesso aprovado (revisão da correção, M-b).
+    f.capability(&owner, &treasurer, Capability::BankView, false)
+        .await;
+    grant_all().await;
+    assert!(permissions(&treasurer).await.manage);
+    let member_version: i64 = sqlx::query_scalar(
+        "SELECT version FROM canteiro.organization_members WHERE tenant_id=$1 AND user_id=$2",
+    )
+    .bind(tenant)
+    .bind(treasurer.id)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    f.execute(
+        &owner,
+        OrganizationCommand::RemoveMember {
+            scope: f.current_scope(&owner).await,
+            user_id: treasurer.id.to_string(),
+            member_version,
+        },
+    )
+    .await
+    .unwrap();
+    f.execute(
+        &treasurer,
+        OrganizationCommand::RequestAccess {
+            code: code.clone(),
+            requested_role: OrganizationRole::Member,
+        },
+    )
+    .await
+    .unwrap();
+    let c = f.context(&owner).await;
+    let request = c.state.active.as_ref().unwrap().access_requests[0].clone();
+    let revoked = f.audit_count("party_capability_revoked").await;
+    f.execute(
+        &owner,
+        OrganizationCommand::DecideAccess {
+            scope: scope(&c),
+            request_id: request.id,
+            request_version: request.version,
+            approve: true,
+        },
+    )
+    .await
+    .unwrap();
+    f.select(&treasurer, &company).await;
+    assert_dropped(&f, tenant, &treasurer, revoked, "pedido de acesso aprovado").await;
+
+    // Retomada de vínculo vencido pelo prazo, sem desativação (revisão da correção, M-b).
+    grant_all().await;
+    sqlx::query("UPDATE canteiro.organization_members SET valid_until=clock_timestamp()-interval '1 day' WHERE tenant_id=$1 AND user_id=$2")
+        .bind(tenant).bind(treasurer.id).execute(&f.admin).await.unwrap();
+    let revoked = f.audit_count("party_capability_revoked").await;
+    f.add(&owner, &treasurer, OrganizationRole::Member).await;
+    f.select(&treasurer, &company).await;
+    assert_dropped(&f, tenant, &treasurer, revoked, "vínculo vencido").await;
     f.close().await;
 }
 
@@ -726,5 +809,307 @@ async fn unreadable_bank_revision_becomes_a_local_notice() {
             .with_party_keys(PartyDataKeys::new(1, [73; 32]).unwrap())
             .is_err()
     );
+    f.close().await;
+}
+
+/// CPF fictício válido derivado de `n` (dígitos verificadores pelo módulo 11).
+fn cpf(n: u32) -> String {
+    let mut digits: Vec<u32> = format!("{:09}", 100_000_000 + n)
+        .chars()
+        .map(|c| c.to_digit(10).unwrap())
+        .collect();
+    for size in [9, 10] {
+        let sum: u32 = digits
+            .iter()
+            .take(size)
+            .enumerate()
+            .map(|(i, d)| d * (size as u32 + 1 - i as u32))
+            .sum();
+        let rest = (sum * 10) % 11;
+        digits.push(if rest == 10 { 0 } else { rest });
+    }
+    digits.iter().map(u32::to_string).collect()
+}
+
+impl Fixture {
+    /// Conferências de CPF já cobradas da pessoa na empresa, na janela atual.
+    async fn cpf_quota_used(&self, tenant: Uuid, p: &Person) -> i32 {
+        sqlx::query_scalar("SELECT attempts FROM canteiro_auth.rate_limits WHERE bucket=$1")
+            .bind(
+                self.service
+                    .rate_bucket("parties-cpf", &format!("{tenant}:{}", p.id)),
+            )
+            .fetch_optional(&self.admin)
+            .await
+            .unwrap()
+            .unwrap_or(0)
+    }
+    /// Registros de conferência de CPF, em ordem: (CPF gravado, origem, resultado).
+    async fn cpf_audit(&self) -> Vec<(String, String, String)> {
+        sqlx::query_as("SELECT after->>'cpf', after->>'origem', after->>'resultado' FROM canteiro.audit_events WHERE action='party_cpf_checked' ORDER BY recorded_at, sequence")
+            .fetch_all(&self.admin)
+            .await
+            .unwrap()
+    }
+    async fn preview(&self, p: &Person, text: &str) -> Result<PartiesResponse, AuthError> {
+        self.service
+            .parties_execute(
+                &p.token,
+                PartyCommand::ImportPreview {
+                    context: self.pctx(p).await,
+                    text: text.into(),
+                },
+                None,
+                &list(),
+            )
+            .await
+    }
+}
+
+/// Revisão da correção da issue 11 (B1-R): sem Ver CPF completo, a prévia de importação
+/// não revela se um CPF já está cadastrado, nem em lote. A confirmação confere cada CPF,
+/// cobra a cota por CPF e registra cada um, mascarado, com o resultado.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn import_preview_never_reveals_cpf_and_confirmation_charges_and_audits_each_cpf() {
+    let f = Fixture::new(4).await;
+    let owner = f.person("lote-owner", true).await;
+    let clerk = f.person("lote-clerk", true).await;
+    let auditor = f.person("lote-auditor", true).await;
+    let (company, _) = f.create(&owner, "Construtora Fictícia Lote").await;
+    let tenant = f.tenant_of(&company).await;
+    f.select(&owner, &company).await;
+    for person in [&clerk, &auditor] {
+        f.add(&owner, person, OrganizationRole::Member).await;
+        f.select(person, &company).await;
+        f.capability(&owner, person, Capability::PartiesView, true)
+            .await;
+        f.capability(&owner, person, Capability::PartiesManage, true)
+            .await;
+    }
+    f.capability(&owner, &auditor, Capability::PersonalDataView, true)
+        .await;
+    f.create_party(
+        &owner,
+        PartyKind::Person,
+        "012.345.678-90",
+        "Pessoa Existente",
+    )
+    .await
+    .unwrap();
+    let audits = f.audit_count("party_cpf_checked").await;
+
+    // Quem cadastra sem Ver CPF completo: a linha do CPF existente e a do CPF novo são
+    // iguais na prévia. Nada é conferido, cobrado nem registrado.
+    let text = "PF;01234567890;Tentativa;;cliente\nPF;529.982.247-25;Pessoa Nova;;cliente\nPJ;11222333000181;Empresa Nova;;fornecedor";
+    let response = f.preview(&clerk, text).await.unwrap();
+    let preview = response.import.unwrap();
+    for line in preview.lines.iter().filter(|l| l.line <= 2) {
+        assert_eq!(line.status, "pending", "prévia revelou o CPF: {line:?}");
+        assert!(!line.explanation.contains("Já cadastrado"), "{line:?}");
+    }
+    assert_eq!(
+        (
+            preview.new_count,
+            preview.existing_count,
+            preview.invalid_count
+        ),
+        (3, 0, 0)
+    );
+    assert!(response.message.contains("conferidos na confirmação"));
+    assert_eq!(f.audit_count("party_cpf_checked").await, audits);
+    assert_eq!(f.cpf_quota_used(tenant, &clerk).await, 0);
+
+    // Lote de 31 CPFs que compartilham a mesma máscara do miolo: a prévia continua sem
+    // revelar nada; a confirmação passa da cota e é recusada sem gravar nem cobrar.
+    let batch: String = (0..31)
+        .map(|n| format!("PF;{};Lote {n};;cliente\n", cpf(n)))
+        .collect();
+    let big = f.preview(&clerk, &batch).await.unwrap().import.unwrap();
+    assert_eq!(big.lines.len(), 31);
+    assert!(big.lines.iter().all(|l| l.status == "pending"));
+    let rows = f.party_rows().await;
+    let error = f
+        .party_command(
+            &clerk,
+            PartyCommand::ImportConfirm {
+                context: f.pctx(&clerk).await,
+                text: batch.clone(),
+                preview_hash: big.preview_hash,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "rate_limited");
+    assert!(error.message().contains("Nada foi gravado"));
+    assert_eq!(f.party_rows().await, rows);
+    assert_eq!(f.cpf_quota_used(tenant, &clerk).await, 0);
+
+    // Confirmação: cada CPF conferido conta na cota e fica na auditoria; o CPF já
+    // cadastrado recusa só a sua linha.
+    let done = f
+        .party_command(
+            &clerk,
+            PartyCommand::ImportConfirm {
+                context: f.pctx(&clerk).await,
+                text: text.into(),
+                preview_hash: preview.preview_hash,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        done.message.contains("2 cadastros criados")
+            && done.message.contains("linha não gravada: 1."),
+        "{}",
+        done.message
+    );
+    assert_eq!(f.cpf_quota_used(tenant, &clerk).await, 2);
+    let checks = f.cpf_audit().await;
+    assert_eq!(
+        checks[checks.len() - 2..],
+        [
+            (
+                "***.345.678-**".to_owned(),
+                "Importação, linha 1".to_owned(),
+                "Já cadastrado".to_owned()
+            ),
+            (
+                "***.982.247-**".to_owned(),
+                "Importação, linha 2".to_owned(),
+                "Sem cadastro".to_owned()
+            ),
+        ]
+    );
+
+    // Com Ver CPF completo, a prévia mostra o CPF já cadastrado e cobra uma conferência
+    // por linha de pessoa física, com registro de cada uma; o lote acima da cota é recusado.
+    let again = "PF;01234567890;Outra tentativa;;cliente\nPF;529.982.247-25;Pessoa Nova;;cliente";
+    let seen = f.preview(&auditor, again).await.unwrap().import.unwrap();
+    assert_eq!(seen.existing_count, 2);
+    assert_eq!(f.cpf_quota_used(tenant, &auditor).await, 2);
+    assert_eq!(f.audit_count("party_cpf_checked").await, audits + 4);
+    let error = f.preview(&auditor, &batch).await.unwrap_err();
+    assert_eq!(error.code(), "rate_limited");
+    assert_eq!(f.cpf_quota_used(tenant, &auditor).await, 2);
+    let leaked: i64 = sqlx::query_scalar("SELECT count(*) FROM canteiro.audit_events WHERE coalesce(after::text,'') ~ '01234567890|52998224725'")
+        .fetch_one(&f.admin).await.unwrap();
+    assert_eq!(leaked, 0, "a auditoria guarda só o CPF mascarado");
+    f.close().await;
+}
+
+/// Revisão da correção da issue 11 (I-b e I-c). Com uma única conexão no conjunto, a
+/// cota de CPF é cobrada na conexão do próprio ato (antes, a cobrança esperava uma
+/// segunda conexão com a empresa travada). A inclusão recusada por CPF já cadastrado
+/// fica na auditoria e consome a cota, embora o ato seja desfeito.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn cpf_quota_uses_the_act_connection_and_refused_duplicates_are_audited() {
+    let f = Fixture::new(1).await;
+    let owner = f.person("dup-owner", true).await;
+    let clerk = f.person("dup-clerk", true).await;
+    let (company, _) = f.create(&owner, "Construtora Fictícia Duplicada").await;
+    let tenant = f.tenant_of(&company).await;
+    f.select(&owner, &company).await;
+    f.add(&owner, &clerk, OrganizationRole::Member).await;
+    f.select(&clerk, &company).await;
+    f.capability(&owner, &clerk, Capability::PartiesManage, true)
+        .await;
+    let created = tokio::time::timeout(
+        StdDuration::from_secs(10),
+        f.create_party(&owner, PartyKind::Person, "012.345.678-90", "Pessoa Única"),
+    )
+    .await
+    .expect("a cota não pode esperar outra conexão");
+    created.unwrap();
+    f.party_command(
+        &owner,
+        PartyCommand::CreateProfessional {
+            context: f.pctx(&owner).await,
+            professional: ProfessionalInput {
+                name: "Mestre Fictício".into(),
+                cpf: "529.982.247-25".into(),
+                ..ProfessionalInput::default()
+            },
+        },
+    )
+    .await
+    .unwrap();
+
+    let rows = f.party_rows().await;
+    let error = f
+        .create_party(&clerk, PartyKind::Person, "01234567890", "Outra Pessoa")
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "party_exists");
+    let error = f
+        .party_command(
+            &clerk,
+            PartyCommand::CreateProfessional {
+                context: f.pctx(&clerk).await,
+                professional: ProfessionalInput {
+                    name: "Outro Mestre".into(),
+                    cpf: "52998224725".into(),
+                    ..ProfessionalInput::default()
+                },
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "professional_exists");
+    assert_eq!(f.cpf_quota_used(tenant, &clerk).await, 2);
+    let checks = f.cpf_audit().await;
+    assert_eq!(
+        checks[checks.len() - 2..],
+        [
+            (
+                "***.345.678-**".to_owned(),
+                "Inclusão recusada".to_owned(),
+                "Já cadastrado".to_owned()
+            ),
+            (
+                "***.982.247-**".to_owned(),
+                "Inclusão recusada".to_owned(),
+                "CPF ou registro já cadastrado".to_owned()
+            ),
+        ]
+    );
+    let after = f.party_rows().await;
+    assert_eq!((after.0, after.3), (rows.0, rows.3 + 2), "só a auditoria");
+    let professionals: i64 = sqlx::query_scalar("SELECT count(*) FROM canteiro.professionals")
+        .fetch_one(&f.admin)
+        .await
+        .unwrap();
+    assert_eq!(professionals, 1);
+    // A consulta prévia também cobra na mesma conexão.
+    tokio::time::timeout(
+        StdDuration::from_secs(10),
+        f.lookup_cpf(&clerk, "529.982.247-25"),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(f.cpf_quota_used(tenant, &clerk).await, 3);
+    // A repetição com a mesma chave devolve o resultado guardado sem nova conferência.
+    let key = Uuid::new_v4();
+    for replay in [false, true] {
+        let done = f
+            .service
+            .parties_execute(
+                &clerk.token,
+                PartyCommand::CreateParty {
+                    context: f.pctx(&clerk).await,
+                    kind: PartyKind::Person,
+                    tax_id: "529.982.247-25".into(),
+                    party: supplier("Pessoa Repetida"),
+                },
+                Some(key),
+                &list(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(done.replayed, replay);
+        assert_eq!(f.cpf_quota_used(tenant, &clerk).await, 4);
+    }
     f.close().await;
 }

@@ -353,7 +353,8 @@ pub struct LookupResult {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ImportLine {
     pub line: usize,
-    /// `new`, `existing` ou `invalid`.
+    /// `new`, `pending` (pessoa física conferida só na confirmação, para quem não tem Ver
+    /// CPF completo; conta em `new_count`), `existing` ou `invalid`.
     pub status: String,
     pub name: String,
     pub explanation: String,

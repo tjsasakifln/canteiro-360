@@ -78,7 +78,8 @@ pub async fn migrate(
         GRANT UPDATE (name, search_key, cpf, council, registration, registration_uf, profession, email, phone, status, status_reason, version, updated_by, updated_at) ON canteiro.professionals TO {role}; \
         GRANT UPDATE (status, ends_on, version) ON canteiro.professional_designations TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.actor_has(text) TO {role}; \
-        GRANT SELECT, INSERT ON canteiro.organization_capability_history TO {role}; \
+        GRANT SELECT ON canteiro.organization_capability_history TO {role}; \
+        REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \
         REVOKE UPDATE, DELETE ON canteiro_auth.audit FROM {role}; \
@@ -92,6 +93,40 @@ pub async fn migrate(
         .await
         .map_err(|e| PersistenceError::from_sql(&e, operation))?;
     Ok(())
+}
+
+/// Revisões de conta bancária por formato do envelope e identificador da chave
+/// (`(envelope, chave, revisões)`), para decidir quando uma chave anterior pode sair da
+/// configuração. Consulta administrativa com o usuário de migração: a segurança por linha
+/// é desligada só dentro de uma transação que é sempre desfeita, então nada muda no banco.
+/// Não lê nem devolve números de conta; o envelope 1 não guarda identificador.
+pub async fn party_key_usage(
+    migrator: &DatabaseSettings,
+) -> Result<Vec<(i32, Option<i32>, i64)>, PersistenceError> {
+    let operation = operation_id();
+    let mut connection = tokio::time::timeout(
+        Duration::from_secs(5),
+        PgConnection::connect_with(&migrator.options()),
+    )
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::Timeout, operation))?
+    .map_err(|e| PersistenceError::from_sql(&e, operation))?;
+    let sql = |e: sqlx::Error| PersistenceError::from_sql(&e, operation);
+    let mut tx = connection.begin().await.map_err(sql)?;
+    sqlx::raw_sql("SET LOCAL search_path = pg_catalog; SET LOCAL lock_timeout = '5s'; SET LOCAL statement_timeout = '60s'; \
+        ALTER TABLE canteiro.party_bank_account_revisions NO FORCE ROW LEVEL SECURITY")
+        .execute(&mut *tx)
+        .await
+        .map_err(sql)?;
+    let rows = sqlx::query_as(
+        "SELECT get_byte(account_sealed, 0), CASE WHEN get_byte(account_sealed, 0) = 2 THEN get_byte(account_sealed, 1) END, count(*) \
+         FROM canteiro.party_bank_account_revisions GROUP BY 1, 2 ORDER BY 1, 2",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(sql)?;
+    tx.rollback().await.map_err(sql)?;
+    Ok(rows)
 }
 
 pub(crate) fn quoted_identifier(value: &str) -> String {
