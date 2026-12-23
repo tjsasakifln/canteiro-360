@@ -4,7 +4,8 @@
 use super::*;
 use crate::auth::organizations::documents::faults;
 use crate::auth::organizations::documents::{
-    INSPECTION_QUEUE_SECONDS, PDF_UPLOADS_PER_COMPANY_HOUR, PDF_UPLOADS_PER_PERSON_HOUR,
+    INSPECTION_QUEUE_SECONDS, PDF_UPLOADS_PER_COMPANY_HOUR, PDF_UPLOADS_PER_PERSON_EVERYWHERE_HOUR,
+    PDF_UPLOADS_PER_PERSON_HOUR, SERVER_RETRIES,
 };
 use crate::files::{DocumentFiles, ObjectStore, Scanner};
 use canteiro_contracts::documents::{
@@ -1563,6 +1564,8 @@ async fn review4_failed_inspection_is_retried_then_refused() {
     let worker = DocumentWorker::new(jobs, storage.files.clone());
 
     // Falha do servidor repetida: não conta contra o arquivo; aceito quando o leitor volta.
+    // Desde a rodada 6 a auditoria registra só a primeira volta (e a suspensão, no teste
+    // `r6_server_failures_are_limited_then_held_and_resumed`).
     let (recovers, outcome) = f
         .send(&owner, &broken, pdf_send(&aurora, "Recupera"))
         .await
@@ -1570,14 +1573,14 @@ async fn review4_failed_inspection_is_retried_then_refused() {
     assert_eq!(outcome.settled, Settled::Quarantined);
     assert_eq!(outcome.receipt.upload.status, "quarantined");
     assert_eq!(attempts(&recovers).await, ("quarantined".into(), 0, 0));
-    for _ in 0..3 {
+    for _ in 0..2 {
         due(&recovers).await;
         assert_eq!(broken_worker.run_once(10).await.unwrap().quarantined, 1);
     }
     assert_eq!(attempts(&recovers).await, ("quarantined".into(), 0, 0));
     assert_eq!(
         reasons(&recovers).await,
-        vec!["leitor isolado de PDF terminou de forma anormal"; 4]
+        vec!["leitor isolado de PDF terminou de forma anormal"]
     );
     due(&recovers).await;
     assert_eq!(worker.run_once(10).await.unwrap().accepted, 1);
@@ -1864,6 +1867,12 @@ async fn r5_one_inspection_per_company_and_other_companies_proceed() {
             .await
             .unwrap();
     assert_eq!(held_slots, 0);
+    let held_people: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM canteiro.document_inspection_person_slots")
+            .fetch_one(&f.admin)
+            .await
+            .unwrap();
+    assert_eq!(held_people, 0);
 
     // Vaga de um processo que caiu: presa por outro identificador, só até vencer.
     let tenant: Uuid = Uuid::parse_str(&alfa).unwrap();
@@ -2238,5 +2247,399 @@ async fn r5_conflict_registration_counts_attempts_and_checks_version_first() {
     assert_eq!(error.code(), "document_inspection_exhausted");
     assert!(error.message().contains("Descarte este envio"));
     std::fs::remove_dir_all(&dir).unwrap();
+    f.close().await;
+}
+
+/// Leitor de teste executável pelo usuário de serviço do filho.
+fn reader_script(name: &str, body: &str) -> (std::path::PathBuf, crate::pdf_sandbox::Sandbox) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("canteiro-{name}-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = dir.join(name);
+    std::fs::write(&program, format!("#!/bin/bash\n{body}\n")).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let sandbox = crate::pdf_sandbox::Sandbox::new(&program).unwrap();
+    (dir, sandbox)
+}
+
+/// Rodada 6 (revisão 010-fix5, I1 e I2): leitor encerrado pelo sistema (SIGKILL sem
+/// pedido do servidor, como o limitador de memória do núcleo) não conta contra o
+/// arquivo. A falha do servidor volta com espera crescente e limite: depois de
+/// `SERVER_RETRIES` voltas o envio fica suspenso para a operação, continua em
+/// quarentena, sai da fila, não ocupa vaga da pessoa, grava só duas linhas de auditoria
+/// e volta para a fila quando o serviço de tarefas inicia com o leitor conferido.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn r6_server_failures_are_limited_then_held_and_resumed() {
+    let f = Fixture::new(4).await;
+    let storage = Storage::new(Scanner::Structural);
+    let (dir, killed) = reader_script("morto", "kill -KILL $$");
+    let killed = DocumentFiles {
+        pdf: killed,
+        ..storage.files.clone()
+    };
+    let owner = f.person("dono", true).await;
+    let (_, aurora, _) = f.document_company(&owner, "Construtora Suspensa").await;
+    let row = |upload: &str| {
+        let upload = upload.to_owned();
+        let admin = f.admin.clone();
+        async move {
+            sqlx::query_as::<_, (String, i32, i32, bool, f64)>(
+                "SELECT status, inspection_attempts, inspection_failures, inspection_held_at IS NOT NULL, CASE WHEN scan_available_at = 'infinity' THEN -1 ELSE COALESCE(extract(epoch FROM scan_available_at - clock_timestamp())::float8, -2) END FROM canteiro.document_uploads WHERE id=$1::uuid",
+            )
+            .bind(upload)
+            .fetch_one(&admin)
+            .await
+            .unwrap()
+        }
+    };
+    let due = |upload: &str| {
+        let upload = upload.to_owned();
+        let admin = f.admin.clone();
+        async move {
+            sqlx::query("UPDATE canteiro.document_uploads SET scan_available_at=clock_timestamp()-interval '1 second' WHERE id=$1::uuid AND scan_available_at <> 'infinity'")
+                .bind(upload).execute(&admin).await.unwrap();
+        }
+    };
+    let audits = |upload: &str| {
+        let upload = upload.to_owned();
+        let admin = f.admin.clone();
+        async move {
+            sqlx::query_as::<_, (String, Option<String>)>(
+                "SELECT action, after->>'motivo' FROM canteiro.audit_events WHERE entity_id=$1::uuid AND action <> 'document_upload_started' ORDER BY sequence",
+            )
+            .bind(upload)
+            .fetch_all(&admin)
+            .await
+            .unwrap()
+        }
+    };
+    let jobs = DocumentJobs::new(f.database.clone());
+    let killed_worker = DocumentWorker::new(jobs.clone(), killed.clone());
+    let worker = DocumentWorker::new(jobs, storage.files.clone());
+    let (upload, outcome) = f
+        .send(&owner, &killed, pdf_send(&aurora, "Encerrado pelo sistema"))
+        .await
+        .unwrap();
+    assert_eq!(outcome.settled, Settled::Quarantined);
+    let (status, tries, failures, held, wait) = row(&upload).await;
+    println!(
+        "primeira falha: {status}, tentativas {tries}, falhas {failures}, nova inspeção em {wait:.0} s"
+    );
+    assert_eq!(
+        (status.as_str(), tries, failures, held),
+        ("quarantined", 0, 1, false)
+    );
+    assert!(wait > 290.0 && wait <= 300.0, "{wait}");
+    // Voltas com espera crescente (15 e 45 minutos), sem contar contra o arquivo.
+    for (n, expected) in [(2, 900.0), (3, 2700.0)] {
+        due(&upload).await;
+        assert_eq!(killed_worker.run_once(10).await.unwrap().quarantined, 1);
+        let (status, tries, failures, held, wait) = row(&upload).await;
+        println!(
+            "volta {n}: {status}, tentativas {tries}, falhas {failures}, nova inspeção em {wait:.0} s"
+        );
+        assert_eq!((tries, failures, held), (0, n, false));
+        assert!(wait > expected - 10.0 && wait <= expected, "{wait}");
+    }
+    // Passado o limite: suspenso, fora da fila, sem recusa.
+    due(&upload).await;
+    assert_eq!(killed_worker.run_once(10).await.unwrap().quarantined, 1);
+    let (status, tries, failures, held, wait) = row(&upload).await;
+    println!(
+        "depois de {SERVER_RETRIES} voltas: {status}, tentativas {tries}, falhas {failures}, suspenso {held}"
+    );
+    assert_eq!(
+        (status.as_str(), tries, failures, held, wait),
+        ("quarantined", 0, SERVER_RETRIES + 1, true, -1.0)
+    );
+    assert_eq!(killed_worker.run_once(10).await.unwrap().quarantined, 0);
+    let recorded = audits(&upload).await;
+    println!("auditoria: {recorded:?}");
+    let reason = canteiro_pdf::sandbox::Failure::Killed.reason().to_owned();
+    assert_eq!(
+        recorded,
+        vec![
+            ("document_quarantined".to_owned(), Some(reason.clone())),
+            ("document_inspection_held".to_owned(), Some(reason)),
+        ]
+    );
+    // A pessoa vê o motivo e o envio suspenso não ocupa vaga de envio em andamento.
+    let state = f.docs(&owner, Some(&aurora), None).await.state;
+    let view = state
+        .uploads
+        .iter()
+        .find(|u| u.id == upload)
+        .expect("envio listado");
+    println!("{}", view.explanation);
+    assert!(
+        view.explanation
+            .contains("suspensa por uma falha do servidor")
+    );
+    let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM canteiro.document_uploads WHERE created_by=(SELECT created_by FROM canteiro.document_uploads WHERE id=$1::uuid) AND status='quarantined' AND inspection_held_at IS NULL")
+        .bind(&upload).fetch_one(&f.admin).await.unwrap();
+    assert_eq!(pending, 0);
+    // Serviço de tarefas iniciado com o leitor conferido: volta para a fila e é aceito.
+    assert_eq!(worker.resume_held().await.unwrap(), 1);
+    assert_eq!(worker.resume_held().await.unwrap(), 0);
+    assert_eq!(worker.run_once(10).await.unwrap().accepted, 1);
+    let recorded = audits(&upload).await;
+    assert_eq!(recorded.len(), 3, "{recorded:?}");
+    assert_eq!(recorded[2].0, "document_inspection_resumed");
+    assert_eq!(row(&upload).await.0, "accepted");
+    std::fs::remove_dir_all(&dir).unwrap();
+    f.close().await;
+}
+
+/// Rodada 6 (revisão 010-fix5, I3): uma pessoa não ocupa mais de uma vaga de inspeção de
+/// PDF ao mesmo tempo, mesmo em empresas diferentes. Outra pessoa não espera.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn r6_one_inspection_per_person_across_companies() {
+    let f = Fixture::new(4).await;
+    let storage = Storage::new(Scanner::Structural);
+    let files = &storage.files;
+    let a = f.person("dono-a", true).await;
+    let c = f.person("dono-c", true).await;
+    let (alfa, aurora_a, _) = f.document_company(&a, "Construtora Alfa da pessoa A").await;
+    let (beta, aurora_b, _) = f.document_company(&a, "Construtora Beta da pessoa A").await;
+    let (_, aurora_c, _) = f.document_company(&c, "Construtora Gama").await;
+    f.select(&a, &alfa).await;
+    let bytes = samples::pdf("Primeiro da pessoa A");
+    let upload = f
+        .start(&a, files, &pdf_send(&aurora_a, "Primeiro da pessoa A"))
+        .await
+        .unwrap()
+        .upload
+        .unwrap()
+        .upload_id;
+    let ticket = written_ticket(&f, &a, files, &upload, &bytes).await;
+    let (reached, proceed) = faults::hold_inspection();
+    let others = async {
+        reached.notified().await;
+        f.select(&a, &beta).await;
+        let started = std::time::Instant::now();
+        let (same_person, outcome) = f
+            .send(
+                &a,
+                files,
+                pdf_send(&aurora_b, "Segundo da pessoa A na Beta"),
+            )
+            .await
+            .unwrap();
+        let waited = started.elapsed();
+        let other = f
+            .send(&c, files, pdf_send(&aurora_c, "Primeiro da pessoa C"))
+            .await
+            .unwrap()
+            .1
+            .settled;
+        proceed.notify_one();
+        (same_person, outcome.settled, waited, other)
+    };
+    let (held, (same_person, outcome, waited, other)) =
+        tokio::join!(f.service.document_receive_finish(*ticket, files), others);
+    println!(
+        "durante a inspeção do PDF da pessoa A na Alfa: dela na Beta {outcome:?} depois de {waited:?}; da pessoa C {other:?}"
+    );
+    assert!(matches!(held.unwrap().settled, Settled::Accepted { .. }));
+    assert_eq!(outcome, Settled::Quarantined);
+    assert!(waited >= std::time::Duration::from_secs(INSPECTION_QUEUE_SECONDS));
+    assert!(matches!(other, Settled::Accepted { .. }));
+    let reason: String = sqlx::query_scalar(
+        "SELECT after->>'motivo' FROM canteiro.audit_events WHERE action='document_quarantined' AND entity_id=$1::uuid",
+    )
+    .bind(&same_person)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(reason, "inspeção adiada: servidor ocupado");
+    // Depois da inspeção, a mesma pessoa volta a ter vaga.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let (_, freed) = f
+        .send(
+            &a,
+            files,
+            pdf_send(&aurora_b, "Terceiro da pessoa A na Beta"),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(freed.settled, Settled::Accepted { .. }));
+    f.close().await;
+}
+
+/// Rodada 6 (revisão 010-fix5, I3 e m6): cota de PDF da pessoa somando todas as empresas,
+/// conferida na abertura com trava; dois envios simultâneos no limite não passam juntos;
+/// a mensagem diz a partir de quando o próximo envio será aceito.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn r6_pdf_quota_per_person_everywhere_with_race_and_real_deadline() {
+    let f = Fixture::new(4).await;
+    let storage = Storage::new(Scanner::Structural);
+    let files = &storage.files;
+    let a = f.person("dono-a", true).await;
+    let mut companies = Vec::new();
+    for name in ["Alfa", "Beta", "Gama"] {
+        companies.push(
+            f.document_company(&a, &format!("Construtora {name} da cota"))
+                .await,
+        );
+    }
+    let fill = |count: i64, company: &str, scope: &str| {
+        let admin = f.admin.clone();
+        let tenant = Uuid::parse_str(company).unwrap();
+        let scope = Uuid::parse_str(scope).unwrap();
+        async move {
+            let owner: Uuid = sqlx::query_scalar(
+                "SELECT created_by FROM canteiro.organizations WHERE tenant_id=$1",
+            )
+            .bind(tenant)
+            .fetch_one(&admin)
+            .await
+            .unwrap();
+            sqlx::query("INSERT INTO canteiro.document_uploads (tenant_id, id, scope_id, title, category, description, created_by, original_name, declared_size, status, expires_at, rejection, finished_at, created_at) SELECT $1, gen_random_uuid(), $2, 'Envio antigo', 'memorial', 'Envio fictício anterior', $3, 'antigo.pdf', 100, 'rejected', clock_timestamp() + interval '1 hour', 'uninspectable', clock_timestamp(), clock_timestamp() - interval '30 minutes' FROM generate_series(1, $4::bigint)")
+                .bind(tenant).bind(scope).bind(owner).bind(count).execute(&admin).await.unwrap();
+        }
+    };
+    // Abaixo da cota por pessoa em cada empresa, mas a um envio da cota somada.
+    let per_company = (PDF_UPLOADS_PER_PERSON_EVERYWHERE_HOUR - 1) / 3;
+    let rest = PDF_UPLOADS_PER_PERSON_EVERYWHERE_HOUR - 1 - 2 * per_company;
+    assert!(rest < PDF_UPLOADS_PER_PERSON_HOUR && per_company < PDF_UPLOADS_PER_PERSON_HOUR);
+    fill(per_company, &companies[0].0, &companies[0].1).await;
+    fill(per_company, &companies[1].0, &companies[1].1).await;
+    fill(rest, &companies[2].0, &companies[2].1).await;
+    f.select(&a, &companies[2].0).await;
+    let aurora = companies[2].1.clone();
+    // Dois envios simultâneos com uma vaga na cota: só um passa.
+    let (first, second) = (
+        pdf_send(&aurora, "Corrida 1"),
+        pdf_send(&aurora, "Corrida 2"),
+    );
+    let (one, two) = tokio::join!(f.start(&a, files, &first), f.start(&a, files, &second));
+    let refused: Vec<_> = [&one, &two].into_iter().filter(|r| r.is_err()).collect();
+    println!(
+        "corrida no limite: {} aceito(s), recusa {:?}",
+        2 - refused.len(),
+        refused.first().map(|r| r.as_ref().unwrap_err().code())
+    );
+    assert_eq!(refused.len(), 1, "um só passa");
+    assert_eq!(
+        refused[0].as_ref().unwrap_err().code(),
+        "document_pdf_quota"
+    );
+    // Em outra empresa da mesma pessoa, ainda abaixo da cota da empresa, a cota somada vale.
+    f.select(&a, &companies[0].0).await;
+    let refused = f
+        .start(&a, files, &pdf_send(&companies[0].1, "Na Alfa"))
+        .await
+        .unwrap_err();
+    println!("cota somada: {} / {}", refused.code(), refused.message());
+    assert_eq!(refused.code(), "document_pdf_quota");
+    assert!(refused.message().contains("somando todas as empresas"));
+    assert!(refused.message().contains("a partir de"));
+    assert!(refused.message().contains("horário de Brasília"));
+    assert!(!refused.message().contains('\u{2014}') && !refused.message().contains('\u{2013}'));
+    // O momento dito é o real: os envios mais antigos entraram há 30 minutos.
+    let expected = (chrono::Utc::now() + chrono::Duration::minutes(30))
+        .with_timezone(&chrono_tz::America::Sao_Paulo)
+        .format("%H:")
+        .to_string();
+    assert!(
+        refused.message().contains(&expected),
+        "{}",
+        refused.message()
+    );
+    // Outra pessoa não é afetada.
+    let b = f.person("dono-b", true).await;
+    let (_, aurora_b, _) = f.document_company(&b, "Construtora Livre da cota").await;
+    f.start(&b, files, &pdf_send(&aurora_b, "Livre"))
+        .await
+        .unwrap();
+    f.close().await;
+}
+
+/// Rodada 6 (revisão 010-fix5, m4): o pedido de vaga abandonado depois de o banco
+/// conceder a vaga (pedido HTTP interrompido) devolve a vaga em vez de prendê-la até
+/// vencer, e a vaga em uso é renovada enquanto a inspeção corre.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn r6_abandoned_slot_request_is_released_and_held_slot_is_renewed() {
+    let f = Fixture::new(4).await;
+    let storage = Storage::new(Scanner::Structural);
+    let files = &storage.files;
+    let a = f.person("dono-a", true).await;
+    let (company, aurora, _) = f.document_company(&a, "Construtora Abandono").await;
+    let tenant = Uuid::parse_str(&company).unwrap();
+    let slots = |table: &'static str| {
+        let admin = f.admin.clone();
+        async move {
+            sqlx::query_as::<_, (i64, f64)>(sqlx::AssertSqlSafe(format!(
+                "SELECT count(*), COALESCE(max(extract(epoch FROM held_until - clock_timestamp()))::float8, 0) FROM canteiro.{table} WHERE tenant_id=$1"
+            )))
+            .bind(tenant)
+            .fetch_one(&admin)
+            .await
+            .unwrap()
+        }
+    };
+    let bytes = samples::pdf("Abandonado");
+    let upload = f
+        .start(&a, files, &pdf_send(&aurora, "Abandonado"))
+        .await
+        .unwrap()
+        .upload
+        .unwrap()
+        .upload_id;
+    let ticket = written_ticket(&f, &a, files, &upload, &bytes).await;
+    let (reached, _proceed) = faults::hold_slot();
+    tokio::select! {
+        _ = f.service.document_receive_finish(*ticket, files) => panic!("a inspeção deveria parar na vaga"),
+        _ = reached.notified() => {}
+    }
+    let granted = slots("document_inspection_slots").await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let after = (
+        slots("document_inspection_slots").await,
+        slots("document_inspection_person_slots").await,
+    );
+    println!("vaga concedida e pedido abandonado: antes {granted:?}, depois {after:?}");
+    assert_eq!(granted.0, 1);
+    assert_eq!(
+        (after.0.0, after.1.0),
+        (0, 0),
+        "vaga presa depois do abandono"
+    );
+
+    // Vaga em uso renovada durante a inspeção.
+    let bytes = samples::pdf("Renovado");
+    let upload = f
+        .start(&a, files, &pdf_send(&aurora, "Renovado"))
+        .await
+        .unwrap()
+        .upload
+        .unwrap()
+        .upload_id;
+    let ticket = written_ticket(&f, &a, files, &upload, &bytes).await;
+    let (reached, proceed) = faults::hold_inspection();
+    let observe = async {
+        reached.notified().await;
+        let first = slots("document_inspection_slots").await;
+        tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+        let later = (
+            slots("document_inspection_slots").await,
+            slots("document_inspection_person_slots").await,
+        );
+        proceed.notify_one();
+        (first, later)
+    };
+    let (finished, (first, later)) =
+        tokio::join!(f.service.document_receive_finish(*ticket, files), observe);
+    println!("vaga em uso: no início {first:?}, 2,5 s depois {later:?}");
+    assert!(matches!(
+        finished.unwrap().settled,
+        Settled::Accepted { .. }
+    ));
+    assert!(later.0.1 > 88.5 && later.1.1 > 88.5, "{later:?}");
     f.close().await;
 }

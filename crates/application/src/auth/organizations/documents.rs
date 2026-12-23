@@ -24,8 +24,8 @@ use canteiro_domain::{
 use canteiro_pdf::copy::Removed;
 use canteiro_pdf::sandbox::Failure;
 use canteiro_persistence::documents::{
-    DocumentJobs, InspectionSlots, NewDocument, NewSignature, NewUpload, NewVersion,
-    ReceivedContent, StoredDocument, StoredSignature, StoredUpload, StoredVersion,
+    DocumentJobs, InspectionSlots, NewDocument, NewSignature, NewUpload, NewVersion, PdfQuotas,
+    PdfUsage, ReceivedContent, StoredDocument, StoredSignature, StoredUpload, StoredVersion,
 };
 use chrono::Datelike;
 use sha2::{Digest, Sha256};
@@ -62,12 +62,21 @@ pub const INSPECTION_QUEUE_SECONDS: u64 = 5;
 /// Espera por vaga no serviço de tarefas, que inspeciona um envio de cada vez: vaga da
 /// empresa ocupada adia este envio e passa ao próximo, de outra empresa.
 pub const JOB_QUEUE_SECONDS: u64 = 1;
-/// Prazo da vaga de inspeção da empresa (espera, inspeção e folga). Processo que cai no
-/// meio da inspeção não prende a empresa além disso.
-const SLOT_SECONDS: i32 = 90;
-/// Nova inspeção depois de falha do servidor (leitor isolado indisponível): sem contar
-/// tentativa contra o arquivo.
+/// Renovação das vagas de inspeção da empresa e da pessoa enquanto a inspeção corre. O
+/// prazo de cada vaga é fixo no banco (90 s): processo que cai no meio da inspeção não
+/// prende a empresa nem a pessoa além disso (revisão 010-fix5, m4).
+#[cfg(not(test))]
+const SLOT_RENEW_SECONDS: u64 = 30;
+/// Nos testes, renovação a cada segundo, para observar sem esperar.
+#[cfg(test)]
+const SLOT_RENEW_SECONDS: u64 = 1;
+/// Primeira espera depois de falha do servidor ou do leitor isolado (sem contar tentativa
+/// contra o arquivo); triplica a cada volta: 5, 15 e 45 minutos.
 const SERVER_RETRY_SECONDS: i32 = 300;
+/// Voltas por falha do servidor antes de suspender o envio para a operação (revisão
+/// 010-fix5, I1). Suspenso, o envio continua em quarentena, sai da fila, não ocupa vaga
+/// da pessoa e volta quando o serviço de tarefas inicia com o leitor conferido.
+pub const SERVER_RETRIES: i32 = 3;
 /// Inspeções que não terminaram no prazo antes de recusar o envio como impossível de
 /// verificar. Só prazo (e memória, que recusa na hora) contam contra o arquivo.
 pub const INSPECTION_ATTEMPTS: i32 = 3;
@@ -76,6 +85,15 @@ pub const INSPECTION_ATTEMPTS: i32 = 3;
 pub const PDF_UPLOADS_PER_PERSON_HOUR: i64 = 30;
 /// Envios de PDF iniciados pela empresa em uma hora.
 pub const PDF_UPLOADS_PER_COMPANY_HOUR: i64 = 120;
+/// Envios de PDF iniciados pela pessoa em uma hora, somando todas as empresas (revisão
+/// 010-fix5, I3). Valor do produto a confirmar.
+pub const PDF_UPLOADS_PER_PERSON_EVERYWHERE_HOUR: i64 = 60;
+
+/// Espera antes da volta `failures` (a partir de 1) depois de falha do servidor.
+fn server_retry_seconds(failures: i32) -> i32 {
+    let exponent = failures.saturating_sub(1).clamp(0, 4) as u32;
+    SERVER_RETRY_SECONDS.saturating_mul(3_i32.pow(exponent))
+}
 
 fn storage_unavailable() -> AuthError {
     AuthError::new(
@@ -189,6 +207,7 @@ fn upload_view(upload: &StoredUpload) -> UploadView {
     let explanation = match status {
         UploadStatus::Open => "Aguardando o arquivo. Se a transferência foi interrompida, envie o arquivo novamente por este envio.".to_owned(),
         UploadStatus::Receiving => "Recebendo o arquivo.".to_owned(),
+        UploadStatus::Quarantined if upload.inspection_held => "A inspeção deste arquivo está suspensa por uma falha do servidor, não por defeito do arquivo. Ele continua em quarentena e não pode ser aberto nem baixado; a equipe de operação foi avisada e a inspeção recomeça sozinha quando o problema for resolvido. Este envio não conta no seu limite de envios em andamento; se precisar do documento antes, envie o arquivo de novo em outro envio.".to_owned(),
         UploadStatus::Quarantined => "Arquivo em quarentena aguardando a verificação de segurança. Ele não pode ser aberto nem baixado até ser aprovado; uma nova verificação é feita automaticamente.".to_owned(),
         UploadStatus::Accepted => {
             let mut text = format!(
@@ -554,6 +573,24 @@ pub(crate) mod faults {
             proceed.notified().await;
         }
     }
+    fn slot_hold() -> &'static Mutex<Option<Pause>> {
+        static H: OnceLock<Mutex<Option<Pause>>> = OnceLock::new();
+        H.get_or_init(Default::default)
+    }
+    /// Próximo pedido de vaga para logo depois de o banco conceder a vaga, ainda dentro
+    /// do pedido (revisão 010-fix5, m4): simula o pedido HTTP abandonado nesse ponto.
+    pub(crate) fn hold_slot() -> Pause {
+        let pair = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        *slot_hold().lock().unwrap() = Some(pair.clone());
+        pair
+    }
+    pub(crate) async fn slot_wait() {
+        let pair = slot_hold().lock().unwrap().take();
+        if let Some((reached, proceed)) = pair {
+            reached.notify_one();
+            proceed.notified().await;
+        }
+    }
 }
 
 /// Decide o envio dentro da transação: recusa, quarentena, conflito ou nova versão.
@@ -580,11 +617,19 @@ async fn settle(
     if faults::fails(upload.id, "settle") {
         return Err(AuthError::unavailable());
     }
-    // Inspeção que não terminou: nova tentativa, com limite (revisão 010-fix3, m6).
+    // Inspeção que não terminou: nova tentativa, com limite (revisão 010-fix3, m6). Prazo
+    // conta contra o arquivo; falha do servidor tem limite de voltas próprio e, passado o
+    // limite, o envio fica suspenso para a operação (revisão 010-fix5, I1).
     if let Some(why) = postponed {
         let attempts = upload
             .inspection_attempts
             .saturating_add(i32::from(why == Postponed::Deadline));
+        let failures = match why {
+            Postponed::Server(_) => upload.inspection_failures.saturating_add(1),
+            // O leitor rodou até o prazo: o servidor responde; as falhas não são seguidas.
+            Postponed::Deadline => 0,
+            Postponed::Busy => upload.inspection_failures,
+        };
         if attempts >= INSPECTION_ATTEMPTS {
             inspected = Err(Rejection::Uninspectable);
         } else {
@@ -593,28 +638,52 @@ async fn settle(
                 sha256: &received.sha256,
                 media_type: inspected.ok().map(MediaFormat::mime),
             };
+            let hold = matches!(why, Postponed::Server(_)) && failures > SERVER_RETRIES;
             let retry = match why {
-                Postponed::Server(_) => SERVER_RETRY_SECONDS,
+                Postponed::Server(_) => server_retry_seconds(failures),
                 Postponed::Busy | Postponed::Deadline => backoff_seconds(attempts.max(1)),
             };
             if !tx
-                .document_upload_postpone(tenant, upload.id, content, retry, attempts)
+                .document_upload_postpone(
+                    tenant, upload.id, content, retry, attempts, failures, hold,
+                )
                 .await?
             {
                 return Err(not_waiting());
             }
-            audit(
-                tx,
-                tenant,
-                decider,
-                AuditDraft::new("document_quarantined", UPLOAD, Some(upload.id))
-                    .scope(Some(upload.scope_id))
-                    .after("arquivo", upload.original_name.clone())
-                    .after("hash", rules::hex(&received.sha256))
-                    .after("motivo", why.reason())
-                    .after("tentativas_inspecao", attempts),
-            )
-            .await?;
+            // Falha do servidor grava auditoria só na primeira volta e na suspensão, não a
+            // cada volta; o alerta operacional é agregado ([`alert`]).
+            let recorded = match why {
+                Postponed::Server(_) => failures == 1 || hold,
+                Postponed::Busy | Postponed::Deadline => true,
+            };
+            if recorded {
+                let action = if hold {
+                    "document_inspection_held"
+                } else {
+                    "document_quarantined"
+                };
+                audit(
+                    tx,
+                    tenant,
+                    decider,
+                    AuditDraft::new(action, UPLOAD, Some(upload.id))
+                        .scope(Some(upload.scope_id))
+                        .after("arquivo", upload.original_name.clone())
+                        .after("hash", rules::hex(&received.sha256))
+                        .after("motivo", why.reason())
+                        .after("tentativas_inspecao", attempts)
+                        .after("falhas_servidor", failures),
+                )
+                .await?;
+            }
+            if hold {
+                alert::raise(
+                    "envio suspenso",
+                    "Alerta operacional: um envio de PDF foi suspenso depois de falhas seguidas do leitor isolado. Ele volta para a fila quando o serviço de tarefas iniciar com o leitor conferido.",
+                    why.reason(),
+                );
+            }
             return Ok(Settled::Quarantined);
         }
     }
@@ -1005,10 +1074,10 @@ fn inspect_blocking(
         let why = if failure.counts_against_file() {
             Postponed::Deadline
         } else {
-            tracing::error!(
-                target: "canteiro::alerta",
-                motivo = failure.reason(),
-                "Alerta operacional: o leitor isolado de PDF falhou por causa do servidor. O envio fica em quarentena sem contar tentativa contra o arquivo; confira a instalação do leitor."
+            alert::raise(
+                failure.reason(),
+                "Alerta operacional: o leitor isolado de PDF falhou por causa do servidor. O envio fica em quarentena sem contar tentativa contra o arquivo, com limite de voltas; confira a instalação do leitor e a memória da máquina.",
+                failure.reason(),
             );
             Postponed::Server(failure)
         };
@@ -1078,20 +1147,23 @@ fn inspection_permits() -> Arc<tokio::sync::Semaphore> {
         .clone()
 }
 
-/// Vaga de inspeção de PDF da empresa (revisão 010-fix4, I1): no máximo uma inspeção de
-/// PDF por empresa de cada vez, em todos os processos. Sem banco (testes sem base), só
+/// Vagas de inspeção de PDF da empresa e da autora do envio (revisões 010-fix4, I1, e
+/// 010-fix5, I3): no máximo uma inspeção de PDF por empresa e uma por pessoa, somando
+/// todas as empresas, de cada vez, em todos os processos. Sem banco (testes sem base), só
 /// as vagas do processo valem.
 pub(crate) struct Gate<'a> {
     slots: Option<&'a InspectionSlots>,
     tenant: Uuid,
+    upload: Uuid,
     queue: StdDuration,
 }
 
 impl<'a> Gate<'a> {
-    fn company(slots: &'a InspectionSlots, tenant: Uuid, queue_seconds: u64) -> Self {
+    fn company(slots: &'a InspectionSlots, tenant: Uuid, upload: Uuid, queue_seconds: u64) -> Self {
         Self {
             slots: Some(slots),
             tenant,
+            upload,
             queue: StdDuration::from_secs(queue_seconds),
         }
     }
@@ -1101,26 +1173,139 @@ impl<'a> Gate<'a> {
         Self {
             slots: None,
             tenant: Uuid::nil(),
+            upload: Uuid::nil(),
             queue,
         }
     }
 }
 
-/// Vaga da empresa em uso; devolvida quando a inspeção termina de fato (inclusive se o
-/// chamador desistir antes). Se a devolução falhar, o prazo da vaga a libera.
+/// Vagas da empresa e da pessoa, pedidas ou em uso. Enquanto o pedido está em curso, a
+/// guarda fica armada: se o chamador desistir no meio (pedido HTTP abandonado), a vaga que
+/// o banco possa ter gravado é devolvida (revisão 010-fix5, m4). Em uso, a vaga é renovada
+/// a cada [`SLOT_RENEW_SECONDS`] e devolvida quando a inspeção termina de fato. Se a
+/// devolução falhar, o prazo fixo da vaga (90 s) a libera.
 struct HeldSlot {
     slots: InspectionSlots,
     tenant: Uuid,
     holder: Uuid,
     runtime: tokio::runtime::Handle,
+    armed: bool,
+    renewal: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl HeldSlot {
+    fn pending(slots: &InspectionSlots, tenant: Uuid) -> Self {
+        Self {
+            slots: slots.clone(),
+            tenant,
+            holder: Uuid::new_v4(),
+            runtime: tokio::runtime::Handle::current(),
+            armed: false,
+            renewal: None,
+        }
+    }
+
+    /// Vaga obtida: começa a renovação.
+    fn held(mut self) -> Self {
+        let (slots, tenant, holder) = (self.slots.clone(), self.tenant, self.holder);
+        self.renewal = Some(self.runtime.spawn(async move {
+            loop {
+                tokio::time::sleep(StdDuration::from_secs(SLOT_RENEW_SECONDS)).await;
+                if !matches!(slots.renew(tenant, holder).await, Ok(true)) {
+                    tracing::warn!(
+                        "vaga de inspeção de PDF não pôde ser renovada; ela vence no prazo fixo"
+                    );
+                }
+            }
+        }));
+        self
+    }
 }
 
 impl Drop for HeldSlot {
     fn drop(&mut self) {
+        if let Some(renewal) = self.renewal.take() {
+            renewal.abort();
+        }
+        if !self.armed {
+            return;
+        }
         let (slots, tenant, holder) = (self.slots.clone(), self.tenant, self.holder);
         self.runtime.spawn(async move {
             let _ = slots.release(tenant, holder).await;
         });
+    }
+}
+
+/// Alerta operacional agregado (revisão 010-fix5, I1): a primeira ocorrência de cada
+/// motivo é registrada na hora; as seguintes, dentro de [`alert::WINDOW`], só são
+/// contadas e saem num único registro, com a contagem, na primeira ocorrência depois do
+/// intervalo. Uma falha do servidor que afeta muitos envios não gera um alerta por envio.
+pub(crate) mod alert {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    pub(crate) const WINDOW: Duration = Duration::from_secs(600);
+
+    #[derive(Default)]
+    pub(crate) struct Aggregator {
+        seen: HashMap<&'static str, (Instant, u64)>,
+    }
+
+    impl Aggregator {
+        /// Quantas ocorrências o registro desta vez resume, ou vazio para só contar.
+        pub(crate) fn note(&mut self, key: &'static str, now: Instant) -> Option<u64> {
+            match self.seen.get_mut(key) {
+                Some((since, suppressed)) if now.duration_since(*since) < WINDOW => {
+                    *suppressed += 1;
+                    None
+                }
+                Some(entry) => {
+                    let total = entry.1 + 1;
+                    *entry = (now, 0);
+                    Some(total)
+                }
+                None => {
+                    self.seen.insert(key, (now, 0));
+                    Some(1)
+                }
+            }
+        }
+    }
+
+    pub(crate) fn raise(key: &'static str, message: &'static str, reason: &'static str) {
+        static STATE: Mutex<Option<Aggregator>> = Mutex::new(None);
+        let count = {
+            let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+            state
+                .get_or_insert_with(Aggregator::default)
+                .note(key, Instant::now())
+        };
+        if let Some(count) = count {
+            tracing::error!(
+                target: "canteiro::alerta",
+                motivo = reason,
+                ocorrencias = count,
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_alerts_are_aggregated_per_reason() {
+        let mut alerts = Aggregator::default();
+        let start = Instant::now();
+        assert_eq!(alerts.note("a", start), Some(1));
+        for n in 1..=287 {
+            assert_eq!(alerts.note("a", start + Duration::from_secs(n)), None);
+        }
+        assert_eq!(alerts.note("b", start), Some(1), "outro motivo sai na hora");
+        assert_eq!(alerts.note("a", start + WINDOW), Some(288));
+        assert_eq!(
+            alerts.note("a", start + WINDOW + Duration::from_secs(1)),
+            None
+        );
     }
 }
 
@@ -1156,24 +1341,24 @@ async fn inspect_within(
     let bytes = Arc::new(bytes);
     let started = tokio::time::Instant::now();
     let sniffed = rules::sniff(&bytes);
-    // Vaga da empresa, só para PDF (imagens não passam pelo leitor isolado).
+    // Vagas da empresa e da pessoa, só para PDF (imagens não passam pelo leitor isolado).
     let mut slot = None;
     if let (Some(slots), Some(MediaFormat::Pdf)) = (gate.slots, sniffed) {
-        let holder = Uuid::new_v4();
+        let mut pending = HeldSlot::pending(slots, gate.tenant);
         loop {
+            // Armada durante o pedido: desistência no meio devolve a vaga.
+            pending.armed = true;
             if slots
-                .acquire(gate.tenant, holder, SLOT_SECONDS)
+                .acquire(gate.tenant, gate.upload, pending.holder)
                 .await
                 .map_err(|_| AuthError::unavailable())?
             {
-                slot = Some(HeldSlot {
-                    slots: slots.clone(),
-                    tenant: gate.tenant,
-                    holder,
-                    runtime: tokio::runtime::Handle::current(),
-                });
+                #[cfg(test)]
+                faults::slot_wait().await;
+                slot = Some(pending.held());
                 break;
             }
+            pending.armed = false;
             if started.elapsed() >= gate.queue {
                 return Ok(Inspection::postponed(
                     bytes,
@@ -1299,6 +1484,37 @@ fn inspection_exhausted() -> AuthError {
 
 fn pdf_quota(message: String) -> AuthError {
     AuthError::new(AuthErrorKind::RateLimited, "document_pdf_quota", message)
+}
+
+/// Recusa pela cota de PDF, com o momento real em que a próxima abertura será aceita
+/// (revisão 010-fix5, m6), ou nada quando cabe.
+fn pdf_quota_refusal(usage: &PdfUsage) -> Option<AuthError> {
+    let when = |reopens: Option<DateTime<Utc>>| {
+        reopens.map_or_else(
+            || "em até uma hora".to_owned(),
+            |at| format!("a partir de {} (horário de Brasília)", brasilia(at)),
+        )
+    };
+    let tail = "Nada foi registrado agora. Os envios já feitos continuam sendo analisados.";
+    if usage.person.0 >= PDF_UPLOADS_PER_PERSON_HOUR {
+        return Some(pdf_quota(format!(
+            "Você iniciou {PDF_UPLOADS_PER_PERSON_HOUR} envios de PDF na última hora nesta empresa, o limite por pessoa. Um novo envio de PDF será aceito {}. {tail}",
+            when(usage.person.1)
+        )));
+    }
+    if usage.everywhere.0 >= PDF_UPLOADS_PER_PERSON_EVERYWHERE_HOUR {
+        return Some(pdf_quota(format!(
+            "Você iniciou {PDF_UPLOADS_PER_PERSON_EVERYWHERE_HOUR} envios de PDF na última hora, somando todas as empresas em que trabalha, o limite por pessoa. Um novo envio de PDF será aceito {}. {tail}",
+            when(usage.everywhere.1)
+        )));
+    }
+    if usage.company.0 >= PDF_UPLOADS_PER_COMPANY_HOUR {
+        return Some(pdf_quota(format!(
+            "A empresa iniciou {PDF_UPLOADS_PER_COMPANY_HOUR} envios de PDF na última hora, o limite da empresa. Um novo envio de PDF será aceito {}. {tail}",
+            when(usage.company.1)
+        )));
+    }
+    None
 }
 
 fn scan_pending() -> AuthError {
@@ -1555,17 +1771,19 @@ impl AuthService {
                         }
                     }
                     if name.extension() == Some("pdf") {
-                        let (person, company) =
-                            tx.document_pdf_uploads_last_hour(tenant, actor.id).await?;
-                        if person >= PDF_UPLOADS_PER_PERSON_HOUR {
-                            return Err(pdf_quota(format!(
-                                "Você iniciou {PDF_UPLOADS_PER_PERSON_HOUR} envios de PDF na última hora nesta empresa, o limite por pessoa. Nada foi registrado agora; aguarde alguns minutos e envie de novo. Os envios já feitos continuam sendo analisados."
-                            )));
-                        }
-                        if company >= PDF_UPLOADS_PER_COMPANY_HOUR {
-                            return Err(pdf_quota(format!(
-                                "A empresa iniciou {PDF_UPLOADS_PER_COMPANY_HOUR} envios de PDF na última hora, o limite da empresa. Nada foi registrado agora; aguarde alguns minutos e envie de novo. Os envios já feitos continuam sendo analisados."
-                            )));
+                        let usage = tx
+                            .document_pdf_uploads_last_hour(
+                                tenant,
+                                actor.id,
+                                PdfQuotas {
+                                    person: PDF_UPLOADS_PER_PERSON_HOUR,
+                                    company: PDF_UPLOADS_PER_COMPANY_HOUR,
+                                    everywhere: PDF_UPLOADS_PER_PERSON_EVERYWHERE_HOUR,
+                                },
+                            )
+                            .await?;
+                        if let Some(refusal) = pdf_quota_refusal(&usage) {
+                            return Err(refusal);
                         }
                     }
                     if tx.document_uploads_pending(tenant, actor.id).await? >= MAX_OPEN_UPLOADS {
@@ -2277,7 +2495,7 @@ impl AuthService {
                         .await
                         .map_err(|_| storage_unavailable())?;
                     let slots = self.store.inspection_slots();
-                    let gate = Gate::company(&slots, tenant, INSPECTION_QUEUE_SECONDS);
+                    let gate = Gate::company(&slots, tenant, upload_id, INSPECTION_QUEUE_SECONDS);
                     Ok(inspect_async(upload.original_name.clone(), bytes, files, gate).await?)
                 }
             };
@@ -2438,7 +2656,7 @@ impl AuthService {
             .await
             .map_err(|_| storage_unavailable())?;
         let slots = self.store.inspection_slots();
-        let gate = Gate::company(&slots, tenant, INSPECTION_QUEUE_SECONDS);
+        let gate = Gate::company(&slots, tenant, upload.id, INSPECTION_QUEUE_SECONDS);
         let inspection = inspect_async(upload.original_name.clone(), bytes, files, gate).await?;
         // Prazo vencido conta contra o arquivo também aqui (revisão 010-fix4, m7), em
         // transação própria: o comando falha, mas a tentativa fica registrada.
@@ -2628,6 +2846,47 @@ impl DocumentWorker {
         Self { jobs, files }
     }
 
+    /// Devolve à fila os envios suspensos por falha do servidor (revisão 010-fix5, I1).
+    /// Chamado pelo serviço de tarefas ao iniciar, depois de o leitor isolado passar pela
+    /// conferência: a falha que suspendeu os envios foi corrigida ou é do arquivo, e nesse
+    /// caso o envio volta a ter só as mesmas voltas limitadas. Grava a retomada na
+    /// auditoria de cada empresa e devolve quantos voltaram.
+    pub async fn resume_held(&self) -> Result<u64, AuthError> {
+        let mut resumed = 0;
+        loop {
+            let held = self.jobs.held(200).await?;
+            if held.is_empty() {
+                break;
+            }
+            let mut progressed = false;
+            for (tenant, id) in held {
+                let mut tx = self.jobs.begin(tenant).await?;
+                if let Some(upload) = tx.document_upload_resume(tenant, id).await? {
+                    audit(
+                        &mut tx,
+                        tenant,
+                        Decider::Job,
+                        AuditDraft::new("document_inspection_resumed", UPLOAD, Some(id))
+                            .scope(Some(upload.scope_id))
+                            .after("arquivo", upload.original_name.clone())
+                            .after(
+                                "motivo",
+                                "serviço de tarefas iniciado com o leitor isolado de PDF conferido",
+                            ),
+                    )
+                    .await?;
+                    resumed += 1;
+                    progressed = true;
+                }
+                tx.commit().await?;
+            }
+            if !progressed {
+                break;
+            }
+        }
+        Ok(resumed)
+    }
+
     pub async fn run_once(&self, batch: i32) -> Result<ScanSummary, AuthError> {
         let mut summary = ScanSummary {
             expired: self.jobs.expire(1000).await?,
@@ -2690,7 +2949,7 @@ impl DocumentWorker {
         {
             Ok(bytes) => {
                 let slots = self.jobs.inspection_slots();
-                let gate = Gate::company(&slots, tenant, JOB_QUEUE_SECONDS);
+                let gate = Gate::company(&slots, tenant, upload_id, JOB_QUEUE_SECONDS);
                 Some(inspect_async(upload.original_name.clone(), bytes, &self.files, gate).await?)
             }
             Err(_) => None,
@@ -2789,7 +3048,8 @@ mod unit {
 
     #[test]
     fn every_upload_status_explains_what_to_do() {
-        for status in UploadStatus::ALL {
+        let held = [(UploadStatus::Quarantined, true)];
+        for (status, held) in UploadStatus::ALL.iter().map(|s| (*s, false)).chain(held) {
             let upload = StoredUpload {
                 id: Uuid::nil(),
                 scope_id: Uuid::nil(),
@@ -2810,6 +3070,8 @@ mod unit {
                 scanner: None,
                 scan_attempts: 0,
                 inspection_attempts: 0,
+                inspection_failures: 0,
+                inspection_held: held,
                 scan_lease: None,
                 content_lease: None,
                 version_id: None,
@@ -2824,6 +3086,11 @@ mod unit {
             let view = upload_view(&upload);
             assert!(view.explanation.ends_with('.'), "{status:?}");
             assert!(!view.explanation.contains('\u{2014}'));
+            assert!(!view.explanation.contains('\u{2013}'));
+            if held {
+                assert!(view.explanation.contains("falha do servidor"));
+                assert!(view.explanation.contains("não conta no seu limite"));
+            }
         }
     }
 
@@ -2977,14 +3244,22 @@ mod unit {
         assert_eq!((png.inspected, png.postponed), (Ok(MediaFormat::Png), None));
     }
 
-    /// Leitor isolado de teste que responde `answer` como o filho verdadeiro, executável
-    /// pelo usuário de serviço do filho.
+    /// Leitor isolado de teste que responde `answer` como o primeiro filho verdadeiro,
+    /// executável pelo usuário de serviço do filho. Simula o primeiro filho comprometido
+    /// pelo arquivo: o segundo filho, que confere a cópia, é o programa verdadeiro (um
+    /// processo novo, que o primeiro não alcança).
     fn forged_reader(answer: &[u8]) -> (std::path::PathBuf, DocumentFiles) {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("canteiro-forjado-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut script = b"#!/bin/bash\nprintf '".to_vec();
+        let real = crate::pdf_sandbox::built_for_tests();
+        let mut script = format!(
+            "#!/bin/bash\nif [ \"$1\" = {} ]; then exec {} \"$@\"; fi\nprintf '",
+            crate::pdf_sandbox::CONFORM_ARG,
+            real.program().display()
+        )
+        .into_bytes();
         for b in answer {
             script.extend_from_slice(format!("\\x{b:02x}").as_bytes());
         }
@@ -3011,7 +3286,7 @@ mod unit {
         let forged = samples::pdf_from(&objects, "");
         let body = |head: Vec<u8>| {
             let mut answer = head;
-            answer.extend_from_slice(b"isolamento 65534 1\n");
+            answer.extend_from_slice(b"isolamento 65534 1 0\n");
             answer.extend_from_slice(format!("copia {} 0 0\n", forged.len()).as_bytes());
             answer.extend_from_slice(&forged);
             answer

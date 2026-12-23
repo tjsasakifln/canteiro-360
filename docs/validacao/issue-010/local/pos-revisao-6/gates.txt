@@ -1,0 +1,19 @@
+fmt: código 0, 1 s
+xtask-check: código 0, 2 s
+clippy-ssr: código 0, 19 s (pacotes alterados reconferidos: arquivos tocados antes)
+clippy-wasm: código 0, 0 s (resultado reaproveitado: a execução anterior desta rodada, 11 s, conferiu canteiro-web; nenhum arquivo de crates/web, contracts ou domain mudou depois)
+native: código 0, 130 s (inclui compilação)
+persistence: código 0, 11,6 s de testes (duração total não medida)
+application: código 0, 476,9 s de testes (duração total não medida)
+migrate: código 0, 2 s
+http: código 0, 213 s (inclui compilação)
+build: código 0, 192 s
+budget: código 0, 1 s
+deny: código 1, 1 s
+e2e-documents: código 0, 33 s
+e2e-parties: código 0, 30 s
+e2e-access: código 0, 68 s
+e2e-history: código 0, 60 s
+e2e-organizations: código 0, 50 s
+e2e-portfolio: código 0, 27 s
+FIM

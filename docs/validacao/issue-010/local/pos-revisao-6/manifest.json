@@ -1,0 +1,36 @@
+{
+ "objeto": "correções da revisão da issue 10, rodada 6 (limites de falha e de memória da inspeção de PDF)",
+ "base": "f30bdb2",
+ "commit_testado": "árvore de trabalho sobre f30bdb2, registrada no commit desta rodada (ver histórico do ramo)",
+ "data": "2026-12-23",
+ "ambiente": {
+  "execucao": "root (uid 0) em contêiner, 4 processadores",
+  "postgresql": "16.15 local (CI usa 17.7)",
+  "navegador": "Chrome for Testing 156.0.8078.80 completo"
+ },
+ "migracao_nova": "0017_document_inspection_limits.sql",
+ "arquivos": {
+  "antes/codigo_anterior_adaptado.diff": "7676f164e49c3a917a10529b85edffa2adf189a330c6fe5e5face3fcc0196b98",
+  "antes/rodada6_antes.rs": "105fe179299ba51abffffa0ac8ac31ed6b2b4370779b606d73a9b991a5e61e96",
+  "application.log": "f0e87ce74584ba24c18436f6321dae6a0cde4098238d5669cd49f4963c0a3635",
+  "budget.log": "ceed1b57877b4b11b2f761bafd8c39a8ec349d4e93a864c8df7df4a8d53e111e",
+  "build.log": "777c5b3de55dc173c1a0a6d6c8d3d01fd76eabdadce8b67b22d8d7702ca9d0ef",
+  "check.log": "47a6e184d6492903b3c8fd77d47e0e6cc107ee2d6befe46e10eecbbe01581066",
+  "clippy-wasm.log": "59e339d2aa27cd2222fead9549dbc67b0a6e0d10e368fb0ddf49b9c9ba0ac0a3",
+  "clippy.log": "52c8047343f20f22cea5ccd31b97a54ec7d1f4e9a6c4db01f269da56caf3f08e",
+  "deny.log": "67b71c55f2a723a16758ae37c45351370f9c49337a80a8c2f9ddb872b2cb9bd0",
+  "e2e-access.log": "df60c45925fa9f6d835e5dca75d9ce971cb638689b06aa22a2eca42aff36ccfe",
+  "e2e-documents.log": "805947dd321c724be2d516dcdf3930ce41bd5486e284a540b2550e2ce6bc4b5a",
+  "e2e-history.log": "42f7ff270f30afd4013a9c32af54c68c0a8ccce1fe507510e4b5b2b637c25318",
+  "e2e-organizations.log": "31d6eab9df03648003d2d525779be0a0d9ffe493cd81a24804b11d1f947669fc",
+  "e2e-parties.log": "abca7f58e01f5dcc457f5e43a9e5cf7d4776fe86cb933eb0aff0595cb392c4ad",
+  "e2e-portfolio.log": "0443ff280093f6a14fc7f23294f83da62a2c4b0eb8467bdc97bfe26d10a1d910",
+  "fmt.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "gates.txt": "a74e10a71151cff4fb00dd12ae8d3049cc784c81b3b10dc9f37384e7a59e8d32",
+  "http.log": "47e89ce4854429b902306ab7f32b2547002f5a3bc0f604e85481808b736210a8",
+  "migrate.log": "9b7ce6c84b42943a08e67a452443e72ad3bf159f58e3a945bce865bf164681ec",
+  "mutacoes.log": "2f853f4c4c2bb9c21758344b748fa503c01d581755580382924ed3692f8bcfb1",
+  "native.log": "365a3b79fc7db9e23b30f71f91f0351cd49e4bf942d19cf7078fcdfef9390e79",
+  "persistence.log": "72fd6dc4563851113a9624a53b881816d93e5af72980026ce4a23b236611a551"
+ }
+}

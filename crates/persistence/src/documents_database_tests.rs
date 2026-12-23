@@ -812,7 +812,7 @@ async fn postponed_inspection_keeps_the_upload_quarantined_with_its_attempts() {
     let upload = open_upload(&mut tx, &a, None).await;
     let hash = sha(80);
     assert!(
-        tx.document_upload_postpone(a.tenant, upload, content(&hash), 30, 1)
+        tx.document_upload_postpone(a.tenant, upload, content(&hash), 30, 1, 0, false)
             .await
             .unwrap()
     );
@@ -841,7 +841,7 @@ async fn postponed_inspection_keeps_the_upload_quarantined_with_its_attempts() {
     // Nova inspeção adiada a partir da quarentena; contador limitado a 10.
     let mut tx = scoped(&store, a.tenant, a.owner).await;
     assert!(
-        tx.document_upload_postpone(a.tenant, upload, content(&hash), 0, 99)
+        tx.document_upload_postpone(a.tenant, upload, content(&hash), 0, 99, 0, false)
             .await
             .unwrap()
     );
@@ -866,59 +866,258 @@ async fn postponed_inspection_keeps_the_upload_quarantined_with_its_attempts() {
     fixture.cleanup().await;
 }
 
-/// Rodada 5 da issue 10 (revisão 010-fix4, I1): vaga de inspeção de PDF por empresa.
-/// Uma por empresa, comum a todos os processos; outra empresa não espera; a vaga vencida
-/// pode ser tomada; só quem a pegou a devolve; o servidor não toca a tabela diretamente.
+/// Outra empresa da mesma pessoa.
+async fn company_of(fixture: &Fixture, owner: Uuid, label: &str) -> Company {
+    let tenant = Uuid::new_v4();
+    let scope = Uuid::new_v4();
+    sqlx::query("INSERT INTO canteiro.organizations(tenant_id,name,created_by) VALUES($1,$2,$3)")
+        .bind(tenant)
+        .bind(format!("Empresa fictícia {label}"))
+        .bind(owner)
+        .execute(&fixture.admin)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO canteiro.access_scopes(tenant_id,id,kind,name,created_by) VALUES($1,$2,'work',$3,$4)")
+        .bind(tenant).bind(scope).bind(format!("Obra {label}")).bind(owner)
+        .execute(&fixture.admin).await.unwrap();
+    Company {
+        tenant,
+        owner,
+        scope,
+    }
+}
+
+async fn upload_in(store: &AuthStore, company: &Company) -> Uuid {
+    let mut tx = scoped(store, company.tenant, company.owner).await;
+    let upload = open_upload(&mut tx, company, None).await;
+    tx.commit().await.unwrap();
+    upload
+}
+
+/// Rodadas 5 e 6 da issue 10 (revisões 010-fix4, I1, e 010-fix5, I3 e m5): vagas de
+/// inspeção de PDF por empresa e por pessoa, somando todas as empresas. Uma por empresa
+/// e uma por pessoa, comuns a todos os processos; as duas ou nenhuma; outra empresa de
+/// outra pessoa não espera; a vaga vencida pode ser tomada; só quem a pegou a renova e a
+/// devolve, e só na empresa da sessão; prazo fixo de 90 s; o servidor não toca as
+/// tabelas diretamente.
 #[tokio::test]
 #[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
-async fn inspection_slots_are_one_per_company_and_expire() {
+async fn inspection_slots_are_one_per_company_and_person_and_expire() {
     let fixture = Fixture::ready().await;
     let a = company(&fixture, "Alfa").await;
-    let b = company(&fixture, "Beta").await;
+    // Mesma pessoa dona de outra empresa.
+    let b = company_of(&fixture, a.owner, "Beta da mesma pessoa").await;
+    let c = company(&fixture, "Gama").await;
     let database = fixture.database(limits()).await;
-    let jobs = DocumentJobs::new(database.clone());
-    let api = AuthStore::new(database.clone()).inspection_slots();
-    let worker = jobs.inspection_slots();
-    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
-    assert!(api.acquire(a.tenant, first, 60).await.unwrap());
-    // Mesmo identificador renova; outro processo da mesma empresa espera.
-    assert!(api.acquire(a.tenant, first, 60).await.unwrap());
-    assert!(!worker.acquire(a.tenant, second, 60).await.unwrap());
-    assert!(worker.acquire(b.tenant, second, 60).await.unwrap());
-    // Só quem pegou devolve.
-    assert!(!worker.release(a.tenant, second).await.unwrap());
-    assert!(api.release(a.tenant, first).await.unwrap());
-    assert!(worker.acquire(a.tenant, second, 60).await.unwrap());
-    // Vaga vencida (processo que caiu) é tomada por outro.
-    sqlx::query("UPDATE canteiro.document_inspection_slots SET held_until=clock_timestamp()-interval '1 second' WHERE tenant_id=$1")
-        .bind(a.tenant).execute(&fixture.admin).await.unwrap();
-    assert!(api.acquire(a.tenant, first, 60).await.unwrap());
-    // Prazo limitado a 600 s mesmo se pedirem mais.
-    let until: f64 = sqlx::query_scalar("SELECT extract(epoch FROM held_until - clock_timestamp())::float8 FROM canteiro.document_inspection_slots WHERE tenant_id=$1")
-        .bind(b.tenant).fetch_one(&fixture.admin).await.unwrap();
-    assert!(until <= 60.0);
-    assert!(worker.acquire(b.tenant, second, 100_000).await.unwrap());
-    let until: f64 = sqlx::query_scalar("SELECT extract(epoch FROM held_until - clock_timestamp())::float8 FROM canteiro.document_inspection_slots WHERE tenant_id=$1")
-        .bind(b.tenant).fetch_one(&fixture.admin).await.unwrap();
-    assert!(until <= 600.0);
-    // O servidor não lê nem altera a tabela diretamente, mesmo no contexto da empresa.
     let store = AuthStore::new(database.clone());
+    let jobs = DocumentJobs::new(database.clone());
+    let api = store.inspection_slots();
+    let worker = jobs.inspection_slots();
+    let (a1, a2) = (upload_in(&store, &a).await, upload_in(&store, &a).await);
+    let b1 = upload_in(&store, &b).await;
+    let c1 = upload_in(&store, &c).await;
+    let (first, second, third) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let held = |table: &'static str, tenant: Uuid| {
+        let admin = fixture.admin.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
+                "SELECT count(*) FROM canteiro.{table} WHERE tenant_id=$1"
+            )))
+            .bind(tenant)
+            .fetch_one(&admin)
+            .await
+            .unwrap()
+        }
+    };
+    assert!(api.acquire(a.tenant, a1, first).await.unwrap());
+    // Mesmo identificador continua com as vagas; outro envio da mesma empresa espera.
+    assert!(api.acquire(a.tenant, a1, first).await.unwrap());
+    assert!(!worker.acquire(a.tenant, a2, second).await.unwrap());
+    // Mesma pessoa em outra empresa espera, e a vaga da outra empresa não fica presa.
+    assert!(!worker.acquire(b.tenant, b1, second).await.unwrap());
+    assert_eq!(held("document_inspection_slots", b.tenant).await, 0);
+    // Outra pessoa em outra empresa não espera.
+    assert!(worker.acquire(c.tenant, c1, third).await.unwrap());
+    // Envio de outra empresa não pega vaga nenhuma na empresa da sessão.
+    assert!(!worker.acquire(a.tenant, b1, Uuid::new_v4()).await.unwrap());
+    // Só quem pegou devolve, e só na empresa da sessão.
+    assert!(!worker.release(a.tenant, second).await.unwrap());
+    assert!(!worker.release(b.tenant, first).await.unwrap());
+    assert_eq!(held("document_inspection_person_slots", a.tenant).await, 1);
+    // Renovação só por quem pegou; prazo fixo de 90 s.
+    assert!(api.renew(a.tenant, first).await.unwrap());
+    assert!(!api.renew(a.tenant, second).await.unwrap());
+    let until: f64 = sqlx::query_scalar("SELECT max(extract(epoch FROM held_until - clock_timestamp()))::float8 FROM canteiro.document_inspection_person_slots")
+        .fetch_one(&fixture.admin).await.unwrap();
+    assert!(until > 80.0 && until <= 90.0, "{until}");
+    assert!(api.release(a.tenant, first).await.unwrap());
+    assert_eq!(held("document_inspection_person_slots", a.tenant).await, 0);
+    assert!(worker.acquire(b.tenant, b1, second).await.unwrap());
+    // Vaga vencida da pessoa (processo que caiu) é tomada em outra empresa.
+    sqlx::query("UPDATE canteiro.document_inspection_person_slots SET held_until=clock_timestamp()-interval '1 second'")
+        .execute(&fixture.admin).await.unwrap();
+    assert!(api.acquire(a.tenant, a1, first).await.unwrap());
+    let until: f64 = sqlx::query_scalar("SELECT max(extract(epoch FROM held_until - clock_timestamp()))::float8 FROM canteiro.document_inspection_slots")
+        .fetch_one(&fixture.admin).await.unwrap();
+    assert!(until <= 90.0, "{until}");
+    // O servidor não lê nem altera as tabelas diretamente, mesmo no contexto da empresa.
+    for sql in [
+        "SELECT count(*) FROM canteiro.document_inspection_slots",
+        "DELETE FROM canteiro.document_inspection_slots",
+        "SELECT count(*) FROM canteiro.document_inspection_person_slots",
+        "DELETE FROM canteiro.document_inspection_person_slots",
+    ] {
+        let mut tx = scoped(&store, a.tenant, a.owner).await;
+        assert!(
+            sqlx::query(sql).execute(&mut *tx.tx).await.is_err(),
+            "{sql}"
+        );
+        drop(tx);
+    }
+    // As funções antigas, que aceitavam qualquer empresa e prazo de até 600 s, não
+    // existem mais.
     let mut tx = scoped(&store, a.tenant, a.owner).await;
     assert!(
-        sqlx::query("SELECT count(*) FROM canteiro.document_inspection_slots")
+        sqlx::query("SELECT canteiro.document_inspection_acquire($1,$2,600)")
+            .bind(a.tenant)
+            .bind(Uuid::new_v4())
             .execute(&mut *tx.tx)
             .await
             .is_err()
     );
     drop(tx);
+    database.close().await;
+    fixture.cleanup().await;
+}
+
+/// Rodada 6 da issue 10 (revisão 010-fix5, I1): envio suspenso por falhas do servidor
+/// sai da fila, não ocupa vaga da pessoa e volta para a fila sem falhas acumuladas.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn held_uploads_leave_the_queue_and_the_person_limit() {
+    let fixture = Fixture::ready().await;
+    let a = company(&fixture, "Suspensa").await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let jobs = DocumentJobs::new(database.clone());
     let mut tx = scoped(&store, a.tenant, a.owner).await;
-    assert!(
-        sqlx::query("DELETE FROM canteiro.document_inspection_slots")
-            .execute(&mut *tx.tx)
+    let upload = open_upload(&mut tx, &a, None).await;
+    let hash = sha(90);
+    assert_eq!(
+        tx.document_uploads_pending(a.tenant, a.owner)
             .await
-            .is_err()
+            .unwrap(),
+        1
+    );
+    assert!(
+        tx.document_upload_postpone(a.tenant, upload, content(&hash), 0, 0, 4, true)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        tx.document_uploads_pending(a.tenant, a.owner)
+            .await
+            .unwrap(),
+        0
+    );
+    tx.commit().await.unwrap();
+    assert!(jobs.ready(10).await.unwrap().is_empty());
+    assert_eq!(jobs.held(10).await.unwrap(), vec![(a.tenant, upload)]);
+    let row = || {
+        sqlx::query_as::<_, (String, i32, bool, bool)>(
+            "SELECT status, inspection_failures, inspection_held_at IS NOT NULL, scan_available_at = 'infinity' FROM canteiro.document_uploads WHERE id=$1",
+        )
+        .bind(upload)
+        .fetch_one(&fixture.admin)
+    };
+    assert_eq!(row().await.unwrap(), ("quarantined".into(), 4, true, true));
+    // Suspensão só em quarentena: o banco recusa outra situação com a marca.
+    let mut tx = scoped(&store, a.tenant, a.owner).await;
+    assert_eq!(
+        attempt(
+            &mut tx,
+            &format!(
+                "UPDATE canteiro.document_uploads SET status='rejected', rejection='uninspectable', finished_at=clock_timestamp(), scan_available_at=NULL WHERE id='{upload}'"
+            ),
+        )
+        .await
+        .as_deref(),
+        Some("23514")
     );
     drop(tx);
+    let mut tx = jobs.begin(a.tenant).await.unwrap();
+    let resumed = tx.document_upload_resume(a.tenant, upload).await.unwrap();
+    assert!(resumed.is_some_and(|u| !u.inspection_held && u.inspection_failures == 0));
+    assert!(
+        tx.document_upload_resume(a.tenant, upload)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(
+        row().await.unwrap(),
+        ("quarantined".into(), 0, false, false)
+    );
+    assert_eq!(jobs.ready(10).await.unwrap(), vec![(a.tenant, upload)]);
+    assert!(jobs.held(10).await.unwrap().is_empty());
+    database.close().await;
+    fixture.cleanup().await;
+}
+
+/// Rodada 6 da issue 10 (revisão 010-fix5, I3 e m6): cota de PDF da pessoa somando todas
+/// as empresas, só da pessoa da sessão, e o momento real em que a próxima abertura cabe.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn pdf_quota_counts_the_person_in_every_company_and_tells_when() {
+    let fixture = Fixture::ready().await;
+    let a = company(&fixture, "Cota A").await;
+    let b = company_of(&fixture, a.owner, "Cota B").await;
+    let other = company(&fixture, "Cota de outra pessoa").await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let fill = |c: &Company, minutes_ago: i64| {
+        let admin = fixture.admin.clone();
+        let (tenant, scope, owner) = (c.tenant, c.scope, c.owner);
+        async move {
+            sqlx::query("INSERT INTO canteiro.document_uploads (tenant_id, id, scope_id, title, category, description, created_by, original_name, declared_size, status, expires_at, rejection, finished_at, created_at) VALUES ($1, gen_random_uuid(), $2, 'Envio antigo', 'memorial', 'Envio fictício anterior', $3, 'antigo.pdf', 100, 'rejected', clock_timestamp() + interval '1 hour', 'uninspectable', clock_timestamp(), clock_timestamp() - ($4::bigint * interval '1 minute'))")
+                .bind(tenant).bind(scope).bind(owner).bind(minutes_ago).execute(&admin).await.unwrap();
+        }
+    };
+    fill(&a, 50).await;
+    fill(&a, 40).await;
+    fill(&b, 30).await;
+    fill(&b, 90).await; // fora da janela
+    fill(&other, 10).await;
+    let quotas = crate::documents::PdfQuotas {
+        person: 10,
+        company: 10,
+        everywhere: 2,
+    };
+    let mut tx = scoped(&store, b.tenant, b.owner).await;
+    let usage = tx
+        .document_pdf_uploads_last_hour(b.tenant, b.owner, quotas)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(usage.person.0, 1, "na empresa B");
+    assert_eq!(usage.company.0, 1);
+    assert_eq!(usage.everywhere.0, 3, "A e B somadas, sem a outra pessoa");
+    // Com cota 2 e 3 envios, a abertura volta quando o segundo mais antigo (40 min)
+    // sair da janela: daqui a uns 20 minutos.
+    let wait = usage.everywhere.1.unwrap() - chrono::Utc::now();
+    assert!(
+        (19 * 60..=20 * 60).contains(&wait.num_seconds()),
+        "{wait:?}"
+    );
+    // A função conta só a pessoa da sessão: outra pessoa não vê a contagem desta.
+    let mut tx = scoped(&store, other.tenant, other.owner).await;
+    let theirs = tx
+        .document_pdf_uploads_last_hour(other.tenant, other.owner, quotas)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(theirs.everywhere.0, 1);
     database.close().await;
     fixture.cleanup().await;
 }

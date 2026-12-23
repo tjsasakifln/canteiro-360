@@ -28,8 +28,13 @@ pub struct StoredUpload {
     pub rejection: Option<String>,
     pub scanner: Option<String>,
     pub scan_attempts: i32,
-    /// Inspeções que não terminaram (prazo ou falha do leitor isolado de PDF).
+    /// Inspeções que não terminaram no prazo (contam contra o arquivo).
     pub inspection_attempts: i32,
+    /// Inspeções seguidas com falha do servidor ou do leitor isolado de PDF (não contam
+    /// contra o arquivo; têm limite próprio, revisão 010-fix5, I1).
+    pub inspection_failures: i32,
+    /// Envio suspenso para a operação depois do limite de falhas do servidor.
+    pub inspection_held: bool,
     pub scan_lease: Option<Uuid>,
     /// Transferência cujo arquivo ficou guardado; vazio em envios anteriores à migração 9.
     pub content_lease: Option<Uuid>,
@@ -174,7 +179,7 @@ pub struct NewSignature<'a> {
     pub recorded_by: Uuid,
 }
 
-const UPLOAD_SELECT: &str = "SELECT u.id,u.scope_id,u.document_id,u.expected_document_version,u.title,u.category,u.description,u.original_name,u.declared_size,u.status,u.receive_lease,u.receive_attempts,u.received_size,u.sha256,u.media_type,u.rejection,u.scanner,u.scan_attempts,u.inspection_attempts,u.scan_lease,u.content_lease,u.version_id,v.number AS version_number,u.created_by,u.created_at,u.expires_at,u.finished_at,(u.receive_until IS NOT NULL AND u.receive_until>clock_timestamp()) AS receive_live,(u.expires_at<=clock_timestamp()) AS past_deadline FROM canteiro.document_uploads u LEFT JOIN canteiro.document_versions v ON v.tenant_id=u.tenant_id AND v.id=u.version_id";
+const UPLOAD_SELECT: &str = "SELECT u.id,u.scope_id,u.document_id,u.expected_document_version,u.title,u.category,u.description,u.original_name,u.declared_size,u.status,u.receive_lease,u.receive_attempts,u.received_size,u.sha256,u.media_type,u.rejection,u.scanner,u.scan_attempts,u.inspection_attempts,u.inspection_failures,(u.inspection_held_at IS NOT NULL) AS inspection_held,u.scan_lease,u.content_lease,u.version_id,v.number AS version_number,u.created_by,u.created_at,u.expires_at,u.finished_at,(u.receive_until IS NOT NULL AND u.receive_until>clock_timestamp()) AS receive_live,(u.expires_at<=clock_timestamp()) AS past_deadline FROM canteiro.document_uploads u LEFT JOIN canteiro.document_versions v ON v.tenant_id=u.tenant_id AND v.id=u.version_id";
 const DOCUMENT_SELECT: &str = "SELECT d.id,d.scope_id,d.title,d.category,d.current_version_id,d.current_number,d.status,d.withdrawn_reason,d.version,d.created_by,a.email AS author_email,d.created_at,d.updated_at,v.sha256 AS current_sha256,v.media_type AS current_media_type,v.size_bytes AS current_size FROM canteiro.documents d JOIN canteiro.document_versions v ON v.tenant_id=d.tenant_id AND v.id=d.current_version_id LEFT JOIN canteiro_auth.users a ON a.id=d.created_by";
 const VERSION_SELECT: &str = "SELECT v.id,v.document_id,v.number,v.sha256,v.size_bytes,v.media_type,v.original_name,v.description,v.storage_key,v.served_sha256,v.served_size,v.served_storage_key,v.scanner,v.created_by,a.email AS author_email,v.received_at,v.accepted_at,d.scope_id,d.status AS document_status,d.current_version_id FROM canteiro.document_versions v JOIN canteiro.documents d ON d.tenant_id=v.tenant_id AND d.id=v.document_id LEFT JOIN canteiro_auth.users a ON a.id=v.created_by";
 
@@ -239,13 +244,14 @@ impl AuthTransaction {
             .await?)
     }
 
-    /// Envios em andamento da pessoa, para o limite por pessoa e empresa.
+    /// Envios em andamento da pessoa, para o limite por pessoa e empresa. Envio suspenso
+    /// por falha do servidor não ocupa vaga da pessoa (revisão 010-fix5, I1).
     pub async fn document_uploads_pending(
         &mut self,
         tenant: Uuid,
         author: Uuid,
     ) -> Result<i64, AuthStoreError> {
-        Ok(sqlx::query_scalar("SELECT count(*) FROM canteiro.document_uploads WHERE tenant_id=$1 AND created_by=$2 AND status IN ('open','receiving','quarantined','conflict') AND (status<>'open' OR expires_at>clock_timestamp())")
+        Ok(sqlx::query_scalar("SELECT count(*) FROM canteiro.document_uploads WHERE tenant_id=$1 AND created_by=$2 AND status IN ('open','receiving','quarantined','conflict') AND (status<>'open' OR expires_at>clock_timestamp()) AND inspection_held_at IS NULL")
             .bind(tenant).bind(author).fetch_one(&mut *self.tx).await?)
     }
 
@@ -306,7 +312,9 @@ impl AuthTransaction {
 
     /// Inspeção que não terminou (prazo, falha do leitor isolado ou todas as vagas de
     /// inspeção ocupadas): o envio fica em quarentena para nova inspeção. O formato só é
-    /// gravado quando já conhecido; o contador de verificação não muda.
+    /// gravado quando já conhecido; o contador de verificação não muda. Com `hold`, o
+    /// envio sai da fila e fica suspenso para a operação (revisão 010-fix5, I1).
+    #[allow(clippy::too_many_arguments)]
     pub async fn document_upload_postpone(
         &mut self,
         tenant: Uuid,
@@ -314,11 +322,29 @@ impl AuthTransaction {
         content: ReceivedContent<'_>,
         retry_seconds: i32,
         inspection_attempts: i32,
+        inspection_failures: i32,
+        hold: bool,
     ) -> Result<bool, AuthStoreError> {
-        Ok(sqlx::query("UPDATE canteiro.document_uploads SET status='quarantined',content_lease=COALESCE(content_lease,receive_lease),received_size=$3,sha256=$4,media_type=COALESCE(media_type,$5),scan_available_at=clock_timestamp()+($6::integer * interval '1 second'),inspection_attempts=$7,scan_lease=NULL,scan_until=NULL,receive_lease=NULL,receive_until=NULL WHERE tenant_id=$1 AND id=$2 AND status IN ('receiving','quarantined')")
+        Ok(sqlx::query("UPDATE canteiro.document_uploads SET status='quarantined',content_lease=COALESCE(content_lease,receive_lease),received_size=$3,sha256=$4,media_type=COALESCE(media_type,$5),scan_available_at=CASE WHEN $9 THEN 'infinity'::timestamptz ELSE clock_timestamp()+($6::integer * interval '1 second') END,inspection_attempts=$7,inspection_failures=$8,inspection_held_at=CASE WHEN $9 THEN clock_timestamp() END,scan_lease=NULL,scan_until=NULL,receive_lease=NULL,receive_until=NULL WHERE tenant_id=$1 AND id=$2 AND status IN ('receiving','quarantined')")
             .bind(tenant).bind(id).bind(content.size).bind(content.sha256.to_vec())
             .bind(content.media_type).bind(retry_seconds.clamp(0, 86_400)).bind(inspection_attempts.clamp(0, 10))
+            .bind(inspection_failures.clamp(0, 10)).bind(hold)
             .execute(&mut *self.tx).await?.rows_affected() == 1)
+    }
+
+    /// Envio suspenso de volta à fila, sem falhas acumuladas, quando o serviço de tarefas
+    /// inicia com o leitor isolado conferido (revisão 010-fix5, I1).
+    pub async fn document_upload_resume(
+        &mut self,
+        tenant: Uuid,
+        id: Uuid,
+    ) -> Result<Option<StoredUpload>, AuthStoreError> {
+        let resumed = sqlx::query("UPDATE canteiro.document_uploads SET inspection_held_at=NULL,inspection_failures=0,scan_available_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2 AND status='quarantined' AND inspection_held_at IS NOT NULL")
+            .bind(tenant).bind(id).execute(&mut *self.tx).await?.rows_affected() == 1;
+        if !resumed {
+            return Ok(None);
+        }
+        self.document_upload(tenant, id, false).await
     }
 
     /// Verificado, mas outra versão foi registrada antes: aguarda decisão da pessoa.
@@ -528,6 +554,24 @@ impl AuthTransaction {
     }
 }
 
+/// Cotas de envio de PDF por hora: pessoa na empresa, empresa e pessoa em todas as
+/// empresas.
+#[derive(Clone, Copy, Debug)]
+pub struct PdfQuotas {
+    pub person: i64,
+    pub company: i64,
+    pub everywhere: i64,
+}
+
+/// Envios de PDF na última hora e, para cada cota, quando a próxima abertura volta a
+/// caber nela (só tem sentido com a cota cheia; vazio sem nenhum envio na janela).
+#[derive(Clone, Copy, Debug)]
+pub struct PdfUsage {
+    pub person: (i64, Option<DateTime<Utc>>),
+    pub company: (i64, Option<DateTime<Utc>>),
+    pub everywhere: (i64, Option<DateTime<Utc>>),
+}
+
 /// Acesso do processo de trabalhos à fila de verificação. Cada envio é tratado no
 /// contexto da sua empresa, sem autor pessoal.
 #[derive(Clone)]
@@ -553,6 +597,16 @@ impl DocumentJobs {
     pub async fn ready(&self, limit: i32) -> Result<Vec<(Uuid, Uuid)>, AuthStoreError> {
         Ok(
             sqlx::query_as("SELECT tenant_id,id FROM canteiro.document_scans_ready($1)")
+                .bind(limit)
+                .fetch_all(&self.database.pool)
+                .await?,
+        )
+    }
+
+    /// Envios suspensos para a operação, de todas as empresas, sem conteúdo.
+    pub async fn held(&self, limit: i32) -> Result<Vec<(Uuid, Uuid)>, AuthStoreError> {
+        Ok(
+            sqlx::query_as("SELECT tenant_id,id FROM canteiro.document_inspections_held($1)")
                 .bind(limit)
                 .fetch_all(&self.database.pool)
                 .await?,
@@ -586,42 +640,72 @@ impl DocumentJobs {
     }
 }
 
-/// Vaga de inspeção de PDF por empresa, comum a todos os processos (revisão 010-fix4,
-/// I1). Pegar e devolver são comandos curtos: nenhuma conexão fica emprestada durante a
-/// inspeção.
+/// Vagas de inspeção de PDF da empresa e da autora do envio, comuns a todos os
+/// processos (revisões 010-fix4, I1, e 010-fix5, I3 e m5). Pegar, renovar e devolver
+/// são transações curtas na empresa do envio: nenhuma conexão fica emprestada durante a
+/// inspeção, e as funções do banco só alcançam a empresa da transação, com prazo fixo.
 #[derive(Clone)]
 pub struct InspectionSlots {
     database: Database,
 }
 
 impl InspectionSlots {
-    /// Pega a vaga da empresa por até `seconds` segundos. Falso quando outra inspeção da
-    /// mesma empresa está com a vaga dentro do prazo.
+    async fn call(
+        &self,
+        tenant: Uuid,
+        sql: &'static str,
+        args: (Uuid, Option<Uuid>),
+    ) -> Result<bool, AuthStoreError> {
+        let mut tx = self.database.pool.begin().await?;
+        sqlx::query("SELECT set_config('canteiro.tenant_id',$1,true), set_config('canteiro.actor_id','',true)")
+            .bind(tenant.to_string())
+            .execute(&mut *tx)
+            .await?;
+        let query = sqlx::query_scalar(sql).bind(args.0);
+        let query = match args.1 {
+            Some(second) => query.bind(second),
+            None => query,
+        };
+        let done: bool = query.fetch_one(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(done)
+    }
+
+    /// Pega as vagas da empresa e da autora do envio `upload`, por 90 s. Falso quando
+    /// outra inspeção da mesma empresa ou da mesma pessoa (em qualquer empresa) está com
+    /// a vaga dentro do prazo.
     pub async fn acquire(
         &self,
         tenant: Uuid,
+        upload: Uuid,
         holder: Uuid,
-        seconds: i32,
     ) -> Result<bool, AuthStoreError> {
-        Ok(
-            sqlx::query_scalar("SELECT canteiro.document_inspection_acquire($1,$2,$3)")
-                .bind(tenant)
-                .bind(holder)
-                .bind(seconds)
-                .fetch_one(&self.database.pool)
-                .await?,
+        self.call(
+            tenant,
+            "SELECT canteiro.document_inspection_acquire($1,$2)",
+            (upload, Some(holder)),
         )
+        .await
     }
 
-    /// Devolve a vaga, se ainda for deste identificador.
-    pub async fn release(&self, tenant: Uuid, holder: Uuid) -> Result<bool, AuthStoreError> {
-        Ok(
-            sqlx::query_scalar("SELECT canteiro.document_inspection_release($1,$2)")
-                .bind(tenant)
-                .bind(holder)
-                .fetch_one(&self.database.pool)
-                .await?,
+    /// Estende as vagas por mais 90 s, se ainda forem deste identificador.
+    pub async fn renew(&self, tenant: Uuid, holder: Uuid) -> Result<bool, AuthStoreError> {
+        self.call(
+            tenant,
+            "SELECT canteiro.document_inspection_renew($1)",
+            (holder, None),
         )
+        .await
+    }
+
+    /// Devolve as vagas, se ainda forem deste identificador.
+    pub async fn release(&self, tenant: Uuid, holder: Uuid) -> Result<bool, AuthStoreError> {
+        self.call(
+            tenant,
+            "SELECT canteiro.document_inspection_release($1)",
+            (holder, None),
+        )
+        .await
     }
 }
 
@@ -642,20 +726,48 @@ impl crate::auth::AuthStore {
 }
 
 impl AuthTransaction {
-    /// PDFs que a pessoa e a empresa começaram a enviar na última hora (revisão
-    /// 010-fix4, I1). Trava curta por empresa na transação: dois envios simultâneos não
-    /// passam juntos do limite.
+    /// PDFs que a pessoa e a empresa começaram a enviar na última hora, e a pessoa em
+    /// todas as empresas (revisões 010-fix4, I1, e 010-fix5, I3), cada um com o momento
+    /// em que a próxima abertura volta a caber na cota informada. Travas curtas na
+    /// transação, sempre na mesma ordem (pessoa, depois empresa): dois envios simultâneos
+    /// não passam juntos do limite.
     pub async fn document_pdf_uploads_last_hour(
         &mut self,
         tenant: Uuid,
         author: Uuid,
-    ) -> Result<(i64, i64), AuthStoreError> {
+        quotas: PdfQuotas,
+    ) -> Result<PdfUsage, AuthStoreError> {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('canteiro.document_pdf_quota_person:' || $1::text, 0))")
+            .bind(author)
+            .execute(&mut *self.tx)
+            .await?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('canteiro.document_pdf_quota:' || $1::text, 0))")
             .bind(tenant)
             .execute(&mut *self.tx)
             .await?;
-        Ok(sqlx::query_as("SELECT count(*) FILTER (WHERE created_by=$2), count(*) FROM canteiro.document_uploads WHERE tenant_id=$1 AND created_at>clock_timestamp()-interval '1 hour' AND lower(original_name) LIKE '%.pdf'")
-            .bind(tenant).bind(author).fetch_one(&mut *self.tx).await?)
+        // Momento em que a contagem fica abaixo da cota: o registro de posição
+        // (contagem - cota) na ordem de chegada sai da janela de uma hora.
+        let (person, person_reopens, company, company_reopens): (i64, Option<DateTime<Utc>>, i64, Option<DateTime<Utc>>) = sqlx::query_as(
+            "WITH recent AS (SELECT created_by, created_at FROM canteiro.document_uploads WHERE tenant_id=$1 AND created_at>clock_timestamp()-interval '1 hour' AND lower(original_name) LIKE '%.pdf'), \
+             mine AS (SELECT created_at FROM recent WHERE created_by=$2) \
+             SELECT (SELECT count(*) FROM mine), \
+                    (SELECT created_at + interval '1 hour' FROM mine ORDER BY created_at OFFSET greatest((SELECT count(*) FROM mine) - greatest($3::bigint, 1), 0) LIMIT 1), \
+                    (SELECT count(*) FROM recent), \
+                    (SELECT created_at + interval '1 hour' FROM recent ORDER BY created_at OFFSET greatest((SELECT count(*) FROM recent) - greatest($4::bigint, 1), 0) LIMIT 1)",
+        )
+        .bind(tenant).bind(author).bind(quotas.person).bind(quotas.company)
+        .fetch_one(&mut *self.tx).await?;
+        let (everywhere, everywhere_reopens): (i64, Option<DateTime<Utc>>) = sqlx::query_as(
+            "SELECT used, reopens_at FROM canteiro.document_pdf_uploads_by_actor($1)",
+        )
+        .bind(i32::try_from(quotas.everywhere).unwrap_or(i32::MAX))
+        .fetch_one(&mut *self.tx)
+        .await?;
+        Ok(PdfUsage {
+            person: (person, person_reopens),
+            company: (company, company_reopens),
+            everywhere: (everywhere, everywhere_reopens),
+        })
     }
 
     /// Tentativa de inspeção que não terminou no prazo num envio em conflito (revisão

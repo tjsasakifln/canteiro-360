@@ -43,9 +43,10 @@
 //! servidor ela roda só no processo filho limitado de [`crate::sandbox`].
 //!
 //! A mesma regravação confere a cópia ([`conforms`]): a cópia lida pela leitura estrita
-//! de [`crate::canonical`] e regravada tem de dar exatamente os mesmos bytes. O filho
-//! confere a própria cópia e o pai confere de novo a cópia recebida (revisão 010-fix4,
-//! I4), sem o leitor completo.
+//! de [`crate::canonical`] e regravada tem de dar exatamente os mesmos bytes, sem o leitor
+//! completo. A cópia recebida do filho que leu o original é conferida por um segundo
+//! filho, novo e com os mesmos limites (revisões 010-fix4, I4, e 010-fix5, I4): o
+//! servidor não monta o documento da cópia na própria memória.
 #![forbid(unsafe_code)]
 use canteiro_domain::documents::{
     MAX_EXPANDED_BYTES, MAX_PDF_STREAMS, MAX_SERVED_BYTES, Rejection, pdf,
@@ -1579,7 +1580,7 @@ fn copy_document(
 /// leitor completo) e regravada, tem de dar exatamente os mesmos bytes. Qualquer chave
 /// fora da lista, valor de outro tipo, nome fora do conjunto, objeto que não é alcançado
 /// a partir do catálogo ou forma diferente da escrita canônica muda os bytes e recusa.
-/// Usada pelo filho sobre a própria cópia e pelo pai sobre a cópia recebida.
+/// No servidor, roda só no segundo processo filho, sobre a cópia recebida do primeiro.
 pub fn conforms(copy: &[u8], cancel: &AtomicBool) -> Result<(), Rejection> {
     let doc = crate::canonical::read(copy)?;
     let again = copy_document(&doc, cancel, MAX_STEPS)?;

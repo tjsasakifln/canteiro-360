@@ -45,7 +45,7 @@ fn root() -> bool {
 /// forjadas pelos programas de teste.
 fn printf_header() -> String {
     let header = String::from_utf8(canteiro_pdf::sandbox::header()).unwrap();
-    format!("{}isolamento 65534 1\\n", header.replace('\n', "\\n"))
+    format!("{}isolamento 65534 1 0\\n", header.replace('\n', "\\n"))
 }
 
 /// Pico de memória residente do processo pai, em KiB.
@@ -229,6 +229,31 @@ fn missing_program_and_foreign_answers_are_failures() {
     // Término anormal.
     let crashed = script(&dir, "queda", "kill -SEGV $$");
     assert_eq!(crashed.copy(&pdf, &free), Outcome::Failed(Failure::Crashed));
+    // Revisão 010-fix5 (I2): encerrado pelo sistema (SIGKILL sem pedido do pai) e
+    // memória negada pelo sistema abaixo do teto próprio são falhas do servidor, nunca
+    // recusa do arquivo nem tentativa contra ele. Só o teto próprio recusa.
+    let killed = script(&dir, "morto", "kill -KILL $$");
+    let denied = script(
+        &dir,
+        "sem-memoria",
+        &format!("exit {}", canteiro_pdf::sandbox::SYSTEM_MEMORY_EXIT),
+    );
+    let exceeded = script(
+        &dir,
+        "teto",
+        &format!("exit {}", canteiro_pdf::sandbox::MEMORY_EXIT),
+    );
+    let outcomes = [
+        killed.copy(&pdf, &free),
+        denied.copy(&pdf, &free),
+        exceeded.copy(&pdf, &free),
+    ];
+    println!("SIGKILL, memória negada pelo sistema e teto próprio: {outcomes:?}");
+    assert_eq!(outcomes[0], Outcome::Failed(Failure::Killed));
+    assert_eq!(outcomes[1], Outcome::Failed(Failure::SystemMemory));
+    assert_eq!(outcomes[2], Outcome::MemoryExceeded);
+    assert!(!Failure::Killed.counts_against_file());
+    assert!(!Failure::SystemMemory.counts_against_file());
     // Leitor de outra versão (protocolo da rodada 4, sem versão do programa).
     let older = script(
         &dir,
@@ -392,6 +417,54 @@ fn libc_sigsys() -> i32 {
     31
 }
 
+/// Revisão 010-fix5 (I1): com o filtro, `abort` e pilha esgotada terminam com `SIGABRT`
+/// (o filtro libera `tgkill` só com `SIGABRT` para o próprio processo), distintos do
+/// encerramento pelo filtro (`SIGSYS`). Antes, os dois apareciam como `SIGSYS`.
+#[test]
+fn abort_and_stack_overflow_are_told_apart_from_the_filter() {
+    use std::os::unix::process::ExitStatusExt;
+    let served = Sandbox::new(probe()).unwrap();
+    for operation in ["aborta", "pilha"] {
+        let (status, _) = served
+            .exchange(format!("{operation}\n").as_bytes(), &AtomicBool::new(false))
+            .unwrap();
+        println!("{operation}: {status:?}");
+        assert_eq!(status.signal(), Some(6), "{operation}: {status:?}");
+    }
+    let (status, _) = served
+        .exchange(b"arquivo /etc/hostname\n", &AtomicBool::new(false))
+        .unwrap();
+    assert_eq!(status.signal(), Some(libc_sigsys()));
+}
+
+/// Revisão 010-fix5 (m3): em homologação e produção, com o servidor como root, o filho
+/// precisa ter rede própria. Programa de teste que informa a rede do servidor.
+#[test]
+fn strict_check_requires_own_network_as_root() {
+    if !root() {
+        println!("limite: sem root não há rede própria para conferir");
+        return;
+    }
+    use std::os::unix::fs::MetadataExt;
+    let network = std::fs::metadata("/proc/self/ns/net").unwrap().ino();
+    let header = String::from_utf8(canteiro_pdf::sandbox::header()).unwrap();
+    let dir = scratch("rede-do-servidor");
+    let shared = script(
+        &dir,
+        "rede",
+        &format!(
+            "printf '{}isolamento 65534 {network} 0\\nrecusa uninspectable\\n'",
+            header.replace('\n', "\\n")
+        ),
+    );
+    let lenient = shared.check(false);
+    let strict = shared.check(true);
+    println!("rede do servidor: desenvolvimento {lenient:?}, estrita {strict:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(lenient.is_ok_and(|i| !i.own_network));
+    assert!(strict.is_err());
+}
+
 /// Revisão 010-fix4 (m2): um processo neto que segura a saída padrão não prende o pai.
 /// O usuário de serviço do filho não pode criar processos (com o servidor como root o
 /// limite passou a valer, porque o filho deixa de ser root): o interpretador fica tentando
@@ -420,6 +493,9 @@ fn startup_check_reports_effective_isolation() {
     let isolation = sandbox().check(false).unwrap();
     println!("{}", isolation.describe());
     assert!(isolation.filter);
+    // Revisão 010-fix5 (m1): o filho não fica inspecionável por outros processos do
+    // mesmo usuário de serviço.
+    assert!(!isolation.dumpable);
     if root() {
         assert!(isolation.other_user);
         assert_eq!(isolation.user, 65534);
@@ -511,4 +587,50 @@ fn in_process_reading_aborts_the_whole_process() {
         result.map(|c| c.len()),
         started.elapsed()
     );
+}
+
+/// Revisão 010-fix5 (I2): memória negada pelo sistema abaixo do teto próprio do filho
+/// (aqui, espaço de endereçamento de 160 MiB) é falha do servidor, que não conta contra o
+/// arquivo; antes virava recusa imediata por memória. Uma lista de 1 milhão de larguras
+/// cabe no teto próprio e é aceita com os limites normais.
+#[test]
+fn memory_denied_by_the_system_is_not_a_refusal() {
+    let _heavy = HEAVY.lock().unwrap_or_else(|e| e.into_inner());
+    let mut objects = samples::page_objects_for_tests();
+    let mut font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 0 /LastChar 999999 /Widths [".to_vec();
+    font.extend(std::iter::repeat_n(b"0 ".as_slice(), 1_000_000).flatten());
+    font.extend_from_slice(b"] >>");
+    objects[4] = font;
+    let original = samples::pdf_from(&objects, "");
+    let tight = sandbox().with_limits(Limits {
+        address_space: 160 * 1024 * 1024,
+        ..Limits::default()
+    });
+    let outcome = tight.copy(&original, &AtomicBool::new(false));
+    println!("espaço de endereçamento de 160 MiB, teto próprio de 768 MiB: {outcome:?}");
+    assert_eq!(outcome, Outcome::Failed(Failure::SystemMemory));
+    assert!(!Failure::SystemMemory.counts_against_file());
+    let normal = sandbox().copy(&original, &AtomicBool::new(false));
+    assert!(matches!(normal, Outcome::Copied(..)), "{normal:?}");
+}
+
+/// Revisão 010-fix5 (m1): filho que continua inspecionável por outros processos do mesmo
+/// usuário impede a inicialização em qualquer modo, inclusive em desenvolvimento.
+#[test]
+fn inspectable_child_is_refused_in_every_mode() {
+    let header = String::from_utf8(canteiro_pdf::sandbox::header()).unwrap();
+    let dir = scratch("inspecionavel");
+    let dumpable = script(
+        &dir,
+        "inspecionavel",
+        &format!(
+            "printf '{}isolamento 65534 1 1\\nrecusa uninspectable\\n'",
+            header.replace('\n', "\\n")
+        ),
+    );
+    let lenient = dumpable.check(false);
+    let strict = dumpable.check(true);
+    println!("filho inspecionável: desenvolvimento {lenient:?}, estrita {strict:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(lenient.is_err() && strict.is_err());
 }

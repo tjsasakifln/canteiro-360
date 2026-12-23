@@ -4,27 +4,34 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Alocador do sistema com teto de memória viva. Ao passar do teto, ou quando o sistema
-/// nega memória (limite de espaço de endereçamento), o processo termina na hora com o
-/// código combinado, sem desenrolar a pilha: o pai distingue falta de memória de outras
-/// falhas.
+/// Alocador do sistema com teto de memória viva. Ao passar do teto próprio, o processo
+/// termina na hora com [`MEMORY_EXIT`](canteiro_pdf::sandbox::MEMORY_EXIT), atribuído ao
+/// arquivo. Quando o sistema nega memória abaixo do teto (máquina sem memória,
+/// contabilidade estrita, espaço de endereçamento fragmentado), termina com
+/// [`SYSTEM_MEMORY_EXIT`](canteiro_pdf::sandbox::SYSTEM_MEMORY_EXIT), falha do servidor
+/// (revisão 010-fix5, I2). Em ambos os casos sem desenrolar a pilha.
 struct Bounded;
 
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 
-fn exhausted() -> ! {
+fn exit(code: i32) -> ! {
     // SAFETY: `_exit` encerra o processo sem rodar código do programa nem alocar; é a
     // única saída segura de dentro do alocador.
     #[allow(unsafe_code)]
     unsafe {
-        libc::_exit(canteiro_pdf::sandbox::MEMORY_EXIT)
+        libc::_exit(code)
     }
+}
+
+/// O sistema negou memória: a conta viva já foi conferida abaixo do teto em `reserve`.
+fn exhausted() -> ! {
+    exit(canteiro_pdf::sandbox::SYSTEM_MEMORY_EXIT)
 }
 
 fn reserve(size: usize) {
     let before = LIVE.fetch_add(size, Ordering::Relaxed);
     if before.saturating_add(size) > canteiro_pdf::sandbox::HEAP_BYTES {
-        exhausted();
+        exit(canteiro_pdf::sandbox::MEMORY_EXIT);
     }
 }
 

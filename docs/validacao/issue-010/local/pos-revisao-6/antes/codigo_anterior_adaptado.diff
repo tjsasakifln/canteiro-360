@@ -1,0 +1,334 @@
+diff --git a/crates/application/src/auth/organizations/documents.rs b/crates/application/src/auth/organizations/documents.rs
+index b3de7be..72c4134 100644
+--- a/crates/application/src/auth/organizations/documents.rs
++++ b/crates/application/src/auth/organizations/documents.rs
+@@ -554,6 +554,23 @@ pub(crate) mod faults {
+             proceed.notified().await;
+         }
+     }
++    // Ponto de teste da rodada 6, acrescentado só para o ensaio do código anterior.
++    fn slot_hold() -> &'static Mutex<Option<Pause>> {
++        static H: OnceLock<Mutex<Option<Pause>>> = OnceLock::new();
++        H.get_or_init(Default::default)
++    }
++    pub(crate) fn hold_slot() -> Pause {
++        let pair = (Arc::new(Notify::new()), Arc::new(Notify::new()));
++        *slot_hold().lock().unwrap() = Some(pair.clone());
++        pair
++    }
++    pub(crate) async fn slot_wait() {
++        let pair = slot_hold().lock().unwrap().take();
++        if let Some((reached, proceed)) = pair {
++            reached.notify_one();
++            proceed.notified().await;
++        }
++    }
+ }
+ 
+ /// Decide o envio dentro da transação: recusa, quarentena, conflito ou nova versão.
+@@ -1166,6 +1183,8 @@ async fn inspect_within(
+                 .await
+                 .map_err(|_| AuthError::unavailable())?
+             {
++                #[cfg(test)]
++                faults::slot_wait().await;
+                 slot = Some(HeldSlot {
+                     slots: slots.clone(),
+                     tenant: gate.tenant,
+diff --git a/crates/application/src/auth/organizations/documents_tests.rs b/crates/application/src/auth/organizations/documents_tests.rs
+index ea37d9b..ca93508 100644
+--- a/crates/application/src/auth/organizations/documents_tests.rs
++++ b/crates/application/src/auth/organizations/documents_tests.rs
+@@ -2240,3 +2240,200 @@ async fn r5_conflict_registration_counts_attempts_and_checks_version_first() {
+     std::fs::remove_dir_all(&dir).unwrap();
+     f.close().await;
+ }
++
++// Rodada 6 da issue 10: cenários da revisão 010-fix5 contra o código anterior (f30bdb2),
++// adaptados à API de então. Dados fictícios.
++
++fn r6_reader(name: &str, body: &str) -> (std::path::PathBuf, crate::pdf_sandbox::Sandbox) {
++    use std::os::unix::fs::PermissionsExt;
++    let dir = std::env::temp_dir().join(format!("canteiro-{name}-{}", Uuid::new_v4()));
++    std::fs::create_dir_all(&dir).unwrap();
++    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
++    let program = dir.join(name);
++    std::fs::write(&program, format!("#!/bin/bash\n{body}\n")).unwrap();
++    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
++    (dir.clone(), crate::pdf_sandbox::Sandbox::new(&program).unwrap())
++}
++
++/// I1 e I2: leitor encerrado pelo sistema (SIGKILL) não pode recusar o arquivo; falha do
++/// servidor repetida precisa ter limite de voltas, espera crescente e auditoria agregada.
++#[tokio::test]
++#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
++async fn r6_antes_server_failures() {
++    let f = Fixture::new(4).await;
++    let storage = Storage::new(Scanner::Structural);
++    let owner = f.person("dono", true).await;
++    let (_, aurora, _) = f.document_company(&owner, "Construtora Suspensa").await;
++    let jobs = DocumentJobs::new(f.database.clone());
++    let row = |upload: &str| {
++        let upload = upload.to_owned();
++        let admin = f.admin.clone();
++        async move {
++            sqlx::query_as::<_, (String, i32, Option<f64>, i64)>(
++                "SELECT status, inspection_attempts, extract(epoch FROM scan_available_at - clock_timestamp())::float8, (SELECT count(*) FROM canteiro.audit_events a WHERE a.entity_id=u.id AND a.action='document_quarantined') FROM canteiro.document_uploads u WHERE id=$1::uuid",
++            )
++            .bind(upload)
++            .fetch_one(&admin)
++            .await
++            .unwrap()
++        }
++    };
++    let due = |upload: &str| {
++        let upload = upload.to_owned();
++        let admin = f.admin.clone();
++        async move {
++            sqlx::query("UPDATE canteiro.document_uploads SET scan_available_at=clock_timestamp()-interval '1 second' WHERE id=$1::uuid")
++                .bind(upload).execute(&admin).await.unwrap();
++        }
++    };
++    let mut problems = Vec::new();
++    // I2: SIGKILL.
++    let (dir_k, killed) = r6_reader("morto", "kill -KILL $$");
++    let killed = DocumentFiles { pdf: killed, ..storage.files.clone() };
++    let killed_worker = DocumentWorker::new(jobs.clone(), killed.clone());
++    let (upload, _) = f
++        .send(&owner, &killed, pdf_send(&aurora, "Encerrado pelo sistema"))
++        .await
++        .unwrap();
++    println!("SIGKILL, envio: {:?}", row(&upload).await);
++    for n in 2..=3 {
++        due(&upload).await;
++        killed_worker.run_once(10).await.unwrap();
++        println!("SIGKILL, volta {n}: {:?}", row(&upload).await);
++    }
++    let (status, ..) = row(&upload).await;
++    if status == "rejected" {
++        let reason: Option<String> = sqlx::query_scalar("SELECT rejection FROM canteiro.document_uploads WHERE id=$1::uuid")
++            .bind(&upload).fetch_one(&f.admin).await.unwrap();
++        problems.push(format!("SIGKILL recusou o arquivo depois de 3 voltas: {reason:?}"));
++    }
++    // I1: falha do servidor (término anormal) repetida.
++    let (dir_c, crashed) = r6_reader("quebrado", "exit 3");
++    let crashed = DocumentFiles { pdf: crashed, ..storage.files.clone() };
++    let crashed_worker = DocumentWorker::new(jobs, crashed.clone());
++    let (upload, _) = f
++        .send(&owner, &crashed, pdf_send(&aurora, "Servidor com falha"))
++        .await
++        .unwrap();
++    let mut waits = Vec::new();
++    for n in 2..=8 {
++        due(&upload).await;
++        crashed_worker.run_once(10).await.unwrap();
++        let r = row(&upload).await;
++        println!("falha do servidor, volta {n}: {r:?}");
++        waits.push(r.2.unwrap_or(-1.0).round());
++    }
++    let (status, _, _, audits) = row(&upload).await;
++    println!("depois de 8 voltas: situação {status}, linhas de auditoria {audits}, esperas {waits:?}");
++    if audits > 2 {
++        problems.push(format!("{audits} linhas de auditoria em 8 voltas"));
++    }
++    if waits.windows(2).all(|w| w[0] == w[1]) {
++        problems.push(format!("espera fixa: {waits:?}"));
++    }
++    std::fs::remove_dir_all(dir_k).unwrap();
++    std::fs::remove_dir_all(dir_c).unwrap();
++    f.close().await;
++    assert!(problems.is_empty(), "{problems:#?}");
++}
++
++/// I3: uma inspeção de PDF por pessoa somando as empresas dela.
++#[tokio::test]
++#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
++async fn r6_antes_one_inspection_per_person_across_companies() {
++    let f = Fixture::new(4).await;
++    let storage = Storage::new(Scanner::Structural);
++    let files = &storage.files;
++    let a = f.person("dono-a", true).await;
++    let (alfa, aurora_a, _) = f.document_company(&a, "Construtora Alfa da pessoa A").await;
++    let (beta, aurora_b, _) = f.document_company(&a, "Construtora Beta da pessoa A").await;
++    f.select(&a, &alfa).await;
++    let bytes = samples::pdf("Primeiro da pessoa A");
++    let upload = f
++        .start(&a, files, &pdf_send(&aurora_a, "Primeiro da pessoa A"))
++        .await
++        .unwrap()
++        .upload
++        .unwrap()
++        .upload_id;
++    let ticket = written_ticket(&f, &a, files, &upload, &bytes).await;
++    let (reached, proceed) = faults::hold_inspection();
++    let others = async {
++        reached.notified().await;
++        f.select(&a, &beta).await;
++        let outcome = f
++            .send(&a, files, pdf_send(&aurora_b, "Segundo da pessoa A na Beta"))
++            .await
++            .unwrap()
++            .1
++            .settled;
++        proceed.notify_one();
++        outcome
++    };
++    let (held, same_person) =
++        tokio::join!(f.service.document_receive_finish(*ticket, files), others);
++    println!("durante a inspeção do PDF da pessoa A na Alfa, o dela na Beta: {same_person:?}");
++    assert!(matches!(held.unwrap().settled, Settled::Accepted { .. }));
++    assert_eq!(same_person, Settled::Quarantined, "a mesma pessoa inspecionou em paralelo");
++    f.close().await;
++}
++
++/// I3: cota de PDF da pessoa somando todas as empresas (60 por hora na correção).
++#[tokio::test]
++#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
++async fn r6_antes_quota_per_person_everywhere() {
++    let f = Fixture::new(4).await;
++    let storage = Storage::new(Scanner::Structural);
++    let files = &storage.files;
++    let a = f.person("dono-a", true).await;
++    let mut companies = Vec::new();
++    for name in ["Alfa", "Beta", "Gama"] {
++        companies.push(f.document_company(&a, &format!("Construtora {name} da cota")).await);
++    }
++    for (company, scope, _) in &companies {
++        sqlx::query("INSERT INTO canteiro.document_uploads (tenant_id, id, scope_id, title, category, description, created_by, original_name, declared_size, status, expires_at, rejection, finished_at, created_at) SELECT $1::uuid, gen_random_uuid(), $2::uuid, 'Envio antigo', 'memorial', 'Envio fictício anterior', o.created_by, 'antigo.pdf', 100, 'rejected', clock_timestamp() + interval '1 hour', 'uninspectable', clock_timestamp(), clock_timestamp() - interval '30 minutes' FROM canteiro.organizations o, generate_series(1, 20) WHERE o.tenant_id=$1::uuid")
++            .bind(company).bind(scope).execute(&f.admin).await.unwrap();
++    }
++    f.select(&a, &companies[0].0).await;
++    let result = f.start(&a, files, &pdf_send(&companies[0].1, "Na Alfa")).await;
++    println!(
++        "60 envios de PDF na última hora em 3 empresas, novo envio na Alfa: {}",
++        match &result {
++            Ok(_) => "aceito".to_owned(),
++            Err(e) => format!("{} / {}", e.code(), e.message()),
++        }
++    );
++    assert!(result.is_err(), "cota somada não existe");
++    f.close().await;
++}
++
++/// m4: pedido de vaga abandonado logo depois de o banco conceder a vaga.
++#[tokio::test]
++#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
++async fn r6_antes_abandoned_slot_request() {
++    let f = Fixture::new(4).await;
++    let storage = Storage::new(Scanner::Structural);
++    let files = &storage.files;
++    let a = f.person("dono-a", true).await;
++    let (company, aurora, _) = f.document_company(&a, "Construtora Abandono").await;
++    let bytes = samples::pdf("Abandonado");
++    let upload = f
++        .start(&a, files, &pdf_send(&aurora, "Abandonado"))
++        .await
++        .unwrap()
++        .upload
++        .unwrap()
++        .upload_id;
++    let ticket = written_ticket(&f, &a, files, &upload, &bytes).await;
++    let (reached, _proceed) = faults::hold_slot();
++    tokio::select! {
++        _ = f.service.document_receive_finish(*ticket, files) => panic!("deveria parar na vaga"),
++        _ = reached.notified() => {}
++    }
++    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
++    let held: (i64, Option<f64>) = sqlx::query_as("SELECT count(*), max(extract(epoch FROM held_until - clock_timestamp()))::float8 FROM canteiro.document_inspection_slots WHERE tenant_id=$1::uuid")
++        .bind(&company).fetch_one(&f.admin).await.unwrap();
++    println!("vaga concedida e pedido abandonado, 0,5 s depois: {held:?}");
++    f.close().await;
++    assert_eq!(held.0, 0, "vaga presa depois do abandono");
++}
+diff --git a/crates/pdf/examples/sandbox_probe.rs b/crates/pdf/examples/sandbox_probe.rs
+index 7d93b2a..f3d1865 100644
+--- a/crates/pdf/examples/sandbox_probe.rs
++++ b/crates/pdf/examples/sandbox_probe.rs
+@@ -2,9 +2,42 @@
+ //! parte do servidor: os testes o compilam e o executam como o servidor executa o
+ //! leitor. Instala o mesmo isolamento do leitor ([`canteiro_pdf::sandbox::confine`]) e
+ //! tenta a operação pedida na entrada padrão. Com o filtro, a tentativa termina o
+-//! processo com `SIGSYS`; `nenhuma` só responde.
++//! processo com `SIGSYS`; `nenhuma` só responde. `descritor N` tenta mapear o descritor
++//! `N` herdado (o filtro permite `mmap` com descritor; o isolamento precisa tê-lo
++//! fechado), `aborta` chama `abort` e `pilha` esgota a pilha (revisão 010-fix5, I1 e m2).
+ use std::io::{BufRead, Write};
+ 
++/// Mapeia uma página do descritor: consegue só se ele estiver aberto.
++fn mapped(fd: i32) -> std::io::Result<usize> {
++    // SAFETY: `mmap` sem endereço fixo, de uma página, só leitura; o resultado é desfeito
++    // na hora e nunca lido.
++    #[allow(unsafe_code)]
++    unsafe {
++        let page = libc::mmap(
++            std::ptr::null_mut(),
++            4096,
++            libc::PROT_READ,
++            libc::MAP_PRIVATE,
++            fd,
++            0,
++        );
++        if page == libc::MAP_FAILED {
++            return Err(std::io::Error::last_os_error());
++        }
++        libc::munmap(page, 4096);
++    }
++    Ok(0)
++}
++
++/// Recursão sem fim que o otimizador não elimina.
++fn deep(n: usize) -> usize {
++    let buffer = std::hint::black_box([n as u8; 1024]);
++    if std::hint::black_box(n) == usize::MAX {
++        return 0;
++    }
++    deep(n + 1) + usize::from(buffer[0])
++}
++
+ fn main() {
+     let filtered = std::env::args().nth(1).as_deref() != Some("sem-filtro");
+     if filtered && canteiro_pdf::sandbox::confine().is_err() {
+@@ -19,6 +52,9 @@ fn main() {
+             std::net::TcpStream::connect(("127.0.0.1", argument.parse().unwrap_or(1))).map(|_| 0)
+         }
+         "arquivo" => std::fs::read(argument).map(|b| b.len()),
++        "descritor" => mapped(argument.parse().unwrap_or(-1)),
++        "aborta" => std::process::abort(),
++        "pilha" => Ok(deep(1)),
+         _ => Ok(0),
+     };
+     let mut out = std::io::stdout().lock();
+diff --git a/crates/persistence/src/documents_database_tests.rs b/crates/persistence/src/documents_database_tests.rs
+index 0ed57d0..cf1de6e 100644
+--- a/crates/persistence/src/documents_database_tests.rs
++++ b/crates/persistence/src/documents_database_tests.rs
+@@ -922,3 +922,29 @@ async fn inspection_slots_are_one_per_company_and_expire() {
+     database.close().await;
+     fixture.cleanup().await;
+ }
++
++/// Rodada 6 (m5), contra o código anterior: a função de vaga aceita empresa diferente da
++/// sessão e prazo de 600 s.
++#[tokio::test]
++#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
++async fn r6_antes_slot_function_accepts_other_company() {
++    let fixture = Fixture::ready().await;
++    let a = company(&fixture, "Alfa").await;
++    let b = company(&fixture, "Beta").await;
++    let database = fixture.database(limits()).await;
++    let store = AuthStore::new(database.clone());
++    let mut tx = scoped(&store, a.tenant, a.owner).await;
++    let granted: bool = sqlx::query_scalar("SELECT canteiro.document_inspection_acquire($1,$2,600)")
++        .bind(b.tenant)
++        .bind(Uuid::new_v4())
++        .fetch_one(&mut *tx.tx)
++        .await
++        .unwrap();
++    tx.commit().await.unwrap();
++    let until: Option<f64> = sqlx::query_scalar("SELECT max(extract(epoch FROM held_until - clock_timestamp()))::float8 FROM canteiro.document_inspection_slots WHERE tenant_id=$1")
++        .bind(b.tenant).fetch_one(&fixture.admin).await.unwrap();
++    println!("sessão da empresa A pegou a vaga da empresa B: {granted}, prazo {until:?} s");
++    database.close().await;
++    fixture.cleanup().await;
++    assert!(!granted, "vaga de outra empresa, prazo {until:?}");
++}

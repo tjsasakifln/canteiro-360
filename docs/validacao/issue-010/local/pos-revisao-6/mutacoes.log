@@ -1,0 +1,292 @@
+Rodada 6 da issue 10: testes novos contra o código anterior (f30bdb2) e contra o código corrigido.
+Código anterior: worktree destacada em f30bdb2 com os testes novos adaptados à API de então
+(antes/rodada6_antes.rs, antes/codigo_anterior_adaptado.diff; descriptors.rs, conformance_peak.rs e os exemplos sandbox_probe.rs e conformance_peak.rs copiados sem mudança do código corrigido).
+No código anterior foi acrescentado só um ponto de teste (faults::slot_wait, cfg(test)) para o ensaio de m4.
+Dados fictícios. Execução como root (uid 0), 4 processadores, núcleo 6.18.44-fc-v5705, PostgreSQL local 16.15. Data UTC: 2026-12-23 11:34:39
+
+=== Código anterior f30bdb2: leitor isolado (I1, I2, I4, m2, m3) ===
+[código anterior f30bdb2] $ cargo test --locked -p canteiro-pdf --test rodada6_antes --test descriptors --test conformance_peak -- --nocapture --test-threads=1
+  === rodada6_antes
+  
+  running 4 tests
+  test r6_abort_is_told_apart_from_the_filter ... aborta: ExitStatus(unix_wait_status(31))
+  pilha: ExitStatus(unix_wait_status(31))
+  arquivo /etc/hostname: ExitStatus(unix_wait_status(31))
+  
+  thread 'r6_abort_is_told_apart_from_the_filter' (2669) panicked at crates/pdf/tests/rodada6_antes.rs:85:5:
+  assertion `left == right` failed: abort: ("aborta", Some(31))
+    left: Some(31)
+   right: Some(6)
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  FAILED
+  test r6_memory_denied_by_the_system_is_not_a_refusal ... espaço de endereçamento de 160 MiB, teto próprio de 768 MiB: MemoryExceeded
+  
+  thread 'r6_memory_denied_by_the_system_is_not_a_refusal' (2696) panicked at crates/pdf/tests/rodada6_antes.rs:66:5:
+  memória negada pelo sistema virou recusa do arquivo
+  FAILED
+  test r6_sigkill_from_the_system_does_not_count_against_the_file ... leitor encerrado com SIGKILL: Failed(Deadline)
+  conta contra o arquivo: true
+  
+  thread 'r6_sigkill_from_the_system_does_not_count_against_the_file' (2702) panicked at crates/pdf/tests/rodada6_antes.rs:45:5:
+  SIGKILL contado contra o arquivo
+  FAILED
+  test r6_strict_check_requires_own_network_as_root ... rede do servidor, conferência estrita: Ok(Isolation { user: 65534, other_user: true, own_network: false, filter: true })
+  
+  thread 'r6_strict_check_requires_own_network_as_root' (2706) panicked at crates/pdf/tests/rodada6_antes.rs:112:5:
+  aceito sem rede própria
+  FAILED
+  
+  failures:
+  
+  failures:
+      r6_abort_is_told_apart_from_the_filter
+      r6_memory_denied_by_the_system_is_not_a_refusal
+      r6_sigkill_from_the_system_does_not_count_against_the_file
+      r6_strict_check_requires_own_network_as_root
+  
+  test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.55s
+  
+  error: test failed, to rerun pass `-p canteiro-pdf --test rodada6_antes`
+  === descriptors
+  
+  running 1 test
+  test inherited_descriptors_of_any_number_are_closed ... descritor herdado 40: descritor: falhou
+  descritor herdado 300: descritor: conseguiu
+  descritor herdado 1000: descritor: conseguiu
+  
+  thread 'inherited_descriptors_of_any_number_are_closed' (2720) panicked at crates/pdf/tests/descriptors.rs:64:9:
+  300: descritor: conseguiu
+  
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  FAILED
+  
+  failures:
+  
+  failures:
+      inherited_descriptors_of_any_number_are_closed
+  
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+  
+  error: test failed, to rerun pass `-p canteiro-pdf --test descriptors`
+  === conformance_peak
+  
+  running 1 test
+  test server_peak_does_not_grow_with_the_values_of_the_copy ... original de 2000677 bytes, cópia de 2000669 bytes com 1 milhão de larguras
+  referência, conferência no próprio processo: conferencia-no-pai: Ok(()) em 700.693446ms, pico cresceu 352228 KiB
+  servidor: servidor: cópia de 2000669 bytes aceita em 4.283711666s, pico cresceu 355988 KiB
+  
+  thread 'server_peak_does_not_grow_with_the_values_of_the_copy' (2749) panicked at crates/pdf/tests/conformance_peak.rs:85:5:
+  355988 KiB
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  FAILED
+  
+  failures:
+  
+  failures:
+      server_peak_does_not_grow_with_the_values_of_the_copy
+  
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.01s
+  
+  error: test failed, to rerun pass `-p canteiro-pdf --test conformance_peak`
+
+=== Código anterior f30bdb2: aplicação (I1, I2, I3, m4) ===
+[código anterior f30bdb2] $ CANTEIRO_TEST_DATABASE_URL=... cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 --nocapture r6_antes
+  
+  running 4 tests
+  test auth::organizations::tests::access_tests::documents_tests::r6_antes_abandoned_slot_request ... vaga concedida e pedido abandonado, 0,5 s depois: (1, Some(89.495317))
+  
+  thread 'auth::organizations::tests::access_tests::documents_tests::r6_antes_abandoned_slot_request' (5979) panicked at crates/application/src/auth/organizations/documents_tests.rs:2438:5:
+  assertion `left == right` failed: vaga presa depois do abandono
+    left: 1
+   right: 0
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  FAILED
+  test auth::organizations::tests::access_tests::documents_tests::r6_antes_one_inspection_per_person_across_companies ... durante a inspeção do PDF da pessoa A na Alfa, o dela na Beta: Accepted { number: 1, copied: true }
+  
+  thread 'auth::organizations::tests::access_tests::documents_tests::r6_antes_one_inspection_per_person_across_companies' (5994) panicked at crates/application/src/auth/organizations/documents_tests.rs:2377:5:
+  assertion `left == right` failed: a mesma pessoa inspecionou em paralelo
+    left: Accepted { number: 1, copied: true }
+   right: Quarantined
+  FAILED
+  test auth::organizations::tests::access_tests::documents_tests::r6_antes_quota_per_person_everywhere ... 60 envios de PDF na última hora em 3 empresas, novo envio na Alfa: aceito
+  
+  thread 'auth::organizations::tests::access_tests::documents_tests::r6_antes_quota_per_person_everywhere' (6011) panicked at crates/application/src/auth/organizations/documents_tests.rs:2406:5:
+  cota somada não existe
+  FAILED
+  test auth::organizations::tests::access_tests::documents_tests::r6_antes_server_failures ... SIGKILL, envio: ("quarantined", 1, Some(29.989704), 1)
+  SIGKILL, volta 2: ("quarantined", 2, Some(59.996284), 2)
+  SIGKILL, volta 3: ("rejected", 2, None, 2)
+  falha do servidor, volta 2: ("quarantined", 0, Some(299.996584), 2)
+  falha do servidor, volta 3: ("quarantined", 0, Some(299.995611), 3)
+  falha do servidor, volta 4: ("quarantined", 0, Some(299.99646), 4)
+  falha do servidor, volta 5: ("quarantined", 0, Some(299.996402), 5)
+  falha do servidor, volta 6: ("quarantined", 0, Some(299.996775), 6)
+  falha do servidor, volta 7: ("quarantined", 0, Some(299.996949), 7)
+  falha do servidor, volta 8: ("quarantined", 0, Some(299.997084), 8)
+  depois de 8 voltas: situação quarantined, linhas de auditoria 8, esperas [300.0, 300.0, 300.0, 300.0, 300.0, 300.0, 300.0]
+  
+  thread 'auth::organizations::tests::access_tests::documents_tests::r6_antes_server_failures' (6023) panicked at crates/application/src/auth/organizations/documents_tests.rs:2337:5:
+  [
+      "SIGKILL recusou o arquivo depois de 3 voltas: Some(\"uninspectable\")",
+      "8 linhas de auditoria em 8 voltas",
+      "espera fixa: [300.0, 300.0, 300.0, 300.0, 300.0, 300.0, 300.0]",
+  ]
+  FAILED
+  
+  failures:
+  
+  failures:
+      auth::organizations::tests::access_tests::documents_tests::r6_antes_abandoned_slot_request
+      auth::organizations::tests::access_tests::documents_tests::r6_antes_one_inspection_per_person_across_companies
+      auth::organizations::tests::access_tests::documents_tests::r6_antes_quota_per_person_everywhere
+      auth::organizations::tests::access_tests::documents_tests::r6_antes_server_failures
+  
+  test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 112 filtered out; finished in 15.99s
+  
+  error: test failed, to rerun pass `-p canteiro-application --lib`
+
+=== Código anterior f30bdb2: persistência (m5) ===
+[código anterior f30bdb2] $ CANTEIRO_TEST_DATABASE_URL=... cargo test --locked -p canteiro-persistence --lib -- --ignored --nocapture r6_antes
+  
+  running 1 test
+  sessão da empresa A pegou a vaga da empresa B: true, prazo Some(599.997398) s
+  
+  thread 'database_tests::documents::r6_antes_slot_function_accepts_other_company' (5928) panicked at crates/persistence/src/documents_database_tests.rs:949:5:
+  vaga de outra empresa, prazo Some(599.997398)
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  test database_tests::documents::r6_antes_slot_function_accepts_other_company ... FAILED
+  
+  failures:
+  
+  failures:
+      database_tests::documents::r6_antes_slot_function_accepts_other_company
+  
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.39s
+  
+  error: test failed, to rerun pass `-p canteiro-persistence --lib`
+
+=== Código corrigido (árvore de trabalho sobre f30bdb2): leitor isolado ===
+$ cargo test --locked -p canteiro-pdf --test sandbox --test descriptors --test conformance_peak -- --nocapture --test-threads=1
+       Running tests/conformance_peak.rs (target/debug/deps/conformance_peak-245dd2a25b5900d4)
+  
+  running 1 test
+  test server_peak_does_not_grow_with_the_values_of_the_copy ... original de 2000677 bytes, cópia de 2000669 bytes com 1 milhão de larguras
+  referência, conferência no próprio processo: conferencia-no-pai: Ok(()) em 668.631746ms, pico cresceu 352204 KiB
+  servidor: servidor: cópia de 2000669 bytes aceita em 4.027612617s, pico cresceu 4792 KiB
+  ok
+  
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.83s
+  
+       Running tests/descriptors.rs (target/debug/deps/descriptors-0f14ff51aa63500d)
+  
+  running 1 test
+  test inherited_descriptors_of_any_number_are_closed ... descritor herdado 40: descritor: falhou
+  descritor herdado 300: descritor: falhou
+  descritor herdado 1000: descritor: falhou
+  ok
+  
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.62s
+  
+       Running tests/sandbox.rs (target/debug/deps/sandbox-fb871da72629f253)
+  
+  running 14 tests
+  test abort_and_stack_overflow_are_told_apart_from_the_filter ... aborta: ExitStatus(unix_wait_status(6))
+  pilha: ExitStatus(unix_wait_status(6))
+  ok
+  test child_cannot_read_parent_environment_network_or_storage ... environ=negado
+  rede=negada
+  arquivo=negado
+  uid=65534
+  
+  isolamento conferido: usuário 65534 (diferente do servidor), rede própria vazia, não inspecionável por outros processos, filtro de chamadas de sistema ativo
+  ok
+  test child_has_empty_environment_and_system_limits ... ExitStatus(unix_wait_status(0))
+  pwd=/
+  declare -x OLDPWD
+  declare -x PWD="/"
+  declare -x SHLVL="1"
+  fds= /proc/self/fd/0 /proc/self/fd/1 /proc/self/fd/15 /proc/self/fd/2 /proc/self/fd/3
+  as=1572864
+  cpu=20
+  fsize=0
+  nofile=16
+  core=0
+  nproc=0
+  
+  ok
+  test grandchild_holding_output_does_not_hold_the_parent ... neto com a saída aberta: Failed(Deadline) em 3.002380562s
+  ok
+  test in_process_reading_aborts_the_whole_process ... ignored, demonstração manual: rodar sob prlimit --as
+  test memory_bombs_are_refused_quickly_without_touching_the_parent ... fluxo de objetos: 64 pares no deslocamento 0, lista de 30 milhões de inteiros (59202 bytes): MemoryExceeded em 10.254664736s
+  objeto direto: lista de 12 milhões de inteiros (24000675 bytes): MemoryExceeded em 9.636534843s
+  pico de memória do processo pai cresceu 0 KiB
+  ok
+  test memory_denied_by_the_system_is_not_a_refusal ... espaço de endereçamento de 160 MiB, teto próprio de 768 MiB: Failed(SystemMemory)
+  ok
+  test missing_program_and_foreign_answers_are_failures ... saída sem fim interrompida em 15.900133181s
+  SIGKILL, memória negada pelo sistema e teto próprio: [Failed(Killed), Failed(SystemMemory), MemoryExceeded]
+  ok
+  test ordinary_files_are_copied_and_refusals_come_back ... ok
+  test program_removed_after_configuration_is_unavailable ... programa apagado: Failed(Unavailable)
+  ok
+  test slow_files_are_killed_at_the_deadline_and_cancellation_kills_too ... lista sem fim, 400 mil pares (956045 bytes): Failed(Deadline) em 3.016677849s
+  limite de processador de 1 s: Failed(Deadline) em 1.881424963s
+  ok
+  test startup_check_reports_effective_isolation ... usuário 65534 (diferente do servidor), rede própria vazia, não inspecionável por outros processos, filtro de chamadas de sistema ativo
+  conferência estrita: Ok(Isolation { user: 65534, other_user: true, own_network: true, dumpable: false, filter: true })
+  programa gravável por todos: Err("O leitor isolado de PDF em /home/user/canteiro-360/target/tmp/sandbox-gravavel-6210/canteiro-pdf-sandbox pode ser alterado pelo usuário do servidor ou por outros usuários. Instale-o com dono root e permissão 0755.")
+  filho como root: Err("O leitor isolado de PDF rodou como root. Configure CANTEIRO_PDF_SANDBOX_USER com um usuário de serviço sem acesso ao armazenamento.")
+  ok
+  test strict_check_requires_own_network_as_root ... rede do servidor: desenvolvimento Ok(Isolation { user: 65534, other_user: true, own_network: false, dumpable: false, filter: true }), estrita Err("O leitor isolado de PDF rodou na rede do servidor. Em homologação e produção o servidor como root precisa poder criar uma rede própria para o leitor (unshare com CLONE_NEWNET); confira as permissões do contêiner.")
+  ok
+  test system_call_filter_blocks_environment_network_and_files ... ambiente 6210: sem filtro ExitStatus(unix_wait_status(0)) ambiente: conseguiu, com filtro ExitStatus(unix_wait_status(31))
+  rede 34353: sem filtro ExitStatus(unix_wait_status(0)) rede: conseguiu, com filtro ExitStatus(unix_wait_status(31))
+  arquivo /home/user/canteiro-360/target/tmp/sandbox-filtro-6210/objeto: sem filtro ExitStatus(unix_wait_status(0)) arquivo: conseguiu, com filtro ExitStatus(unix_wait_status(31))
+  ok
+  
+  test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 57.35s
+  
+
+=== Código corrigido: aplicação ===
+$ CANTEIRO_TEST_DATABASE_URL=... cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 --nocapture r6_
+  
+  running 4 tests
+  test auth::organizations::tests::access_tests::documents_tests::r6_abandoned_slot_request_is_released_and_held_slot_is_renewed ... vaga concedida e pedido abandonado: antes (1, 89.996624), depois ((0, 0.0), (0, 0.0))
+  vaga em uso: no início (1, 89.99798), 2,5 s depois ((1, 89.511786), (1, 89.510793))
+  ok
+  test auth::organizations::tests::access_tests::documents_tests::r6_one_inspection_per_person_across_companies ... durante a inspeção do PDF da pessoa A na Alfa: dela na Beta Quarantined depois de 5.225494612s; da pessoa C Accepted { number: 1, copied: true }
+  ok
+  test auth::organizations::tests::access_tests::documents_tests::r6_pdf_quota_per_person_everywhere_with_race_and_real_deadline ... corrida no limite: 1 aceito(s), recusa Some("document_pdf_quota")
+  cota somada: document_pdf_quota / Você iniciou 60 envios de PDF na última hora, somando todas as empresas em que trabalha, o limite por pessoa. Um novo envio de PDF será aceito a partir de 23/12/2026 09:06 (horário de Brasília). Nada foi registrado agora. Os envios já feitos continuam sendo analisados.
+  ok
+  test auth::organizations::tests::access_tests::documents_tests::r6_server_failures_are_limited_then_held_and_resumed ... primeira falha: quarantined, tentativas 0, falhas 1, nova inspeção em 300 s
+  volta 2: quarantined, tentativas 0, falhas 2, nova inspeção em 900 s
+  volta 3: quarantined, tentativas 0, falhas 3, nova inspeção em 2700 s
+  depois de 3 voltas: quarantined, tentativas 0, falhas 4, suspenso true
+  auditoria: [("document_quarantined", Some("leitor isolado de PDF encerrado pelo sistema (falta de memória na máquina ou operador)")), ("document_inspection_held", Some("leitor isolado de PDF encerrado pelo sistema (falta de memória na máquina ou operador)"))]
+  A inspeção deste arquivo está suspensa por uma falha do servidor, não por defeito do arquivo. Ele continua em quarentena e não pode ser aberto nem baixado; a equipe de operação foi avisada e a inspeção recomeça sozinha quando o problema for resolvido. Este envio não conta no seu limite de envios em andamento; se precisar do documento antes, envie o arquivo de novo em outro envio.
+  ok
+  
+  test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 113 filtered out; finished in 22.90s
+  
+
+=== Código corrigido: persistência ===
+$ CANTEIRO_TEST_DATABASE_URL=... cargo test --locked -p canteiro-persistence --lib -- --ignored --nocapture inspection_slots held_uploads pdf_quota
+  
+  running 1 test
+  test database_tests::documents::inspection_slots_are_one_per_company_and_person_and_expire ... ok
+  
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 0.45s
+  
+  
+  running 1 test
+  test database_tests::documents::held_uploads_leave_the_queue_and_the_person_limit ... ok
+  
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 0.41s
+  
+  
+  running 1 test
+  test database_tests::documents::pdf_quota_counts_the_person_in_every_company_and_tells_when ... ok
+  
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 0.43s
+  

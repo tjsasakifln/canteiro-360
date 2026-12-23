@@ -447,12 +447,28 @@ impl DocumentFiles {
         // Fora do desenvolvimento (homologação e produção) o servidor não inicia sem o
         // isolamento efetivo do leitor de PDF (revisão 010-fix4, I2). Sem `CANTEIRO_ENV`
         // a API assume desenvolvimento, e aqui vale o mesmo.
-        let strict = std::env::var("CANTEIRO_ENV").is_ok_and(|env| env != "development");
+        let environment = std::env::var("CANTEIRO_ENV").ok();
+        let strict = environment
+            .as_deref()
+            .is_some_and(|env| env != "development");
         let isolation = pdf.check(strict)?;
+        // O modo da conferência vai para o registro (revisão 010-fix5, m3): uma
+        // homologação que esqueça CANTEIRO_ENV aparece como desenvolvimento.
+        let mode = match environment.as_deref() {
+            None => "desenvolvimento (CANTEIRO_ENV ausente)",
+            Some("development") => "desenvolvimento",
+            Some(_) => "estrita",
+        };
+        if environment.is_none() {
+            tracing::warn!(
+                "CANTEIRO_ENV ausente: a conferência do leitor isolado de PDF foi a de desenvolvimento, sem conferir permissões do programa nem a rede própria"
+            );
+        }
         if isolation.other_user && isolation.own_network {
-            tracing::info!(isolamento = %isolation.describe(), "leitor isolado de PDF conferido");
+            tracing::info!(conferencia = mode, isolamento = %isolation.describe(), "leitor isolado de PDF conferido");
         } else {
             tracing::warn!(
+                conferencia = mode,
                 isolamento = %isolation.describe(),
                 "leitor isolado de PDF com isolamento parcial: aceito só em desenvolvimento ou sem root; veja docs/documentos.md"
             );

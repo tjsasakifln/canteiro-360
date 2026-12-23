@@ -146,6 +146,14 @@ Leituras com bloqueio de documento ou envio travam primeiro a linha sem junção
 
 A migração `0015_document_inspection_slots.sql` (rodada 5 da revisão da issue 10) cria `document_inspection_slots`, uma linha por empresa com o identificador de quem inspeciona e o fim do prazo, com RLS forçada pela empresa da transação. O papel de execução não tem privilégio na tabela: usa só `document_inspection_acquire` e `document_inspection_release` (`SECURITY DEFINER`, cada uma define a empresa na própria instrução), que limitam a uma inspeção de PDF por empresa em todos os processos; a vaga vencida pode ser tomada. A mesma migração refaz `document_scans_ready` para alternar entre empresas: a primeira da fila de cada empresa vem antes da segunda de qualquer empresa. A cota de envios de PDF conta `document_uploads` da última hora com trava consultiva da empresa na transação de abertura do envio.
 
+A migração `0017_document_inspection_limits.sql` (rodada 6 da revisão da issue 10, 010-fix5) acrescenta:
+
+- em `document_uploads`, `inspection_failures` (falhas seguidas do servidor, de 0 a 10) e `inspection_held_at` (suspensão para a operação, só com o envio em quarentena; o envio suspenso tem `scan_available_at` infinito e sai da fila e da contagem de envios em andamento);
+- `document_inspection_person_slots`, uma vaga de inspeção de PDF por pessoa somando todas as empresas, com RLS forçada e sem privilégio para o papel de execução;
+- novas `document_inspection_acquire(envio, identificador)`, `document_inspection_renew(identificador)` e `document_inspection_release(identificador)` (`SECURITY DEFINER`): usam a empresa da sessão (`canteiro.tenant_id`), tomam a pessoa do próprio envio, pegam a vaga da empresa e a da pessoa juntas ou nenhuma e têm prazo fixo de 90 segundos; as versões antigas, que recebiam empresa e prazo de até 600 segundos, foram removidas;
+- `document_pdf_uploads_by_actor(cota)`, que conta os envios de PDF da última hora da pessoa da sessão em todas as empresas e diz quando o próximo cabe na cota, e `document_inspections_held(máximo)`, que lista os envios suspensos para o `canteiro-jobs`;
+- índices `(tenant_id, created_at)` e `(created_by, created_at)` em `document_uploads` para as cotas. A conferência da cota toma a trava consultiva da pessoa e depois a da empresa, nessa ordem, na transação de abertura do envio.
+
 ## Cadastros (issue 11)
 
 A migração `0010_parties_professionals.sql` cria `organization_capabilities`, `parties`, `party_contacts`, `party_bank_accounts`, `party_bank_account_revisions`, `professionals` e `professional_designations`, com `tenant_id`, chaves compostas e RLS forçada. O documento da parte é texto com formato conferido por `CHECK` e único por `(tenant_id, tax_id)`; não há índice global. A inclusão usa `ON CONFLICT DO NOTHING`, de modo que duas inclusões simultâneas do mesmo documento gravam uma vez e a segunda recebe a orientação de reutilizar.

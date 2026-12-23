@@ -1,20 +1,21 @@
 //! Leitura estrita da cópia canônica (revisão 010-fix4, I4).
 //!
-//! A cópia que o processo filho devolve não é confiável: o pai a confere de novo com a
-//! mesma lista de permissão e a mesma tipagem usadas para produzi-la
+//! A cópia que o processo filho devolve não é confiável: um segundo filho, novo e com os
+//! mesmos limites, a confere de novo com a mesma lista de permissão e a mesma tipagem
+//! usadas para produzi-la
 //! ([`crate::copy::conforms`]). Para isso a cópia é lida aqui, sem o [`lopdf`]: só a
 //! forma que a escrita canônica produz é aceita (cabeçalho, objetos numerados em
 //! sequência, cadeias em hexadecimal, `/Length` direto, uma tabela de referências e o
 //! trailer com `/Size` e `/Root`). Qualquer outra forma é recusa. A leitura não é
-//! recursiva além do aninhamento permitido e conta valores, objetos e bytes: memória e
-//! tempo ficam limitados pelo tamanho máximo da cópia.
+//! recursiva além do aninhamento permitido e conta valores, objetos e bytes. O custo de
+//! memória cresce com os valores (por volta de 350 MiB para 1 milhão de valores, medido
+//! na rodada 6), por isso a leitura roda no segundo filho, sob o teto de memória dele.
 #![forbid(unsafe_code)]
 use canteiro_domain::documents::{MAX_SERVED_BYTES, Rejection};
 use lopdf::{Dictionary, Document, Object, Stream, StringFormat};
 
 /// Valores (números, nomes, cadeias, listas, dicionários e referências) na cópia no
-/// máximo. Uma cópia com mais valores é recusada também no filho, que faz a mesma
-/// conferência.
+/// máximo. Conferida no segundo filho, que tem o mesmo teto de memória do primeiro.
 pub const MAX_VALUES: usize = 2_000_000;
 /// Aninhamento de listas e dicionários, como na escrita.
 const MAX_NESTING: usize = 40;

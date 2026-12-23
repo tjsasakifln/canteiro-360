@@ -101,10 +101,19 @@ async fn run(mode: Mode) -> Result<(), Box<dyn Error + Send + Sync>> {
         DispatcherConfig::default(),
     );
     let documents = match DocumentFiles::from_env()? {
-        Some(files) => Some(DocumentWorker::new(
-            DocumentJobs::new(database.clone()),
-            files,
-        )),
+        Some(files) => {
+            let worker = DocumentWorker::new(DocumentJobs::new(database.clone()), files);
+            // O leitor isolado acabou de passar pela conferência: envios suspensos por
+            // falha do servidor voltam para a fila (revisão 010-fix5, I1).
+            let resumed = worker.resume_held().await?;
+            if resumed > 0 {
+                tracing::warn!(
+                    retomados = resumed,
+                    "envios de PDF suspensos por falha do servidor voltaram para a fila de inspeção"
+                );
+            }
+            Some(worker)
+        }
         None => {
             tracing::warn!(
                 "CANTEIRO_OBJECT_ROOT ausente: arquivos em quarentena não serão verificados"
