@@ -4,6 +4,7 @@
 @import url("history.css");
 @import url("documents.css");
 @import url("parties.css");
+@import url("portfolio.css");
 
 :root {
   color-scheme: light;

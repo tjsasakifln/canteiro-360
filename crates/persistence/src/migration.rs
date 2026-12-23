@@ -79,6 +79,13 @@ pub async fn migrate(
         GRANT UPDATE (status, ends_on, version) ON canteiro.professional_designations TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.actor_has(text) TO {role}; \
         GRANT SELECT ON canteiro.organization_capability_history TO {role}; \
+        GRANT USAGE ON SCHEMA canteiro_ref TO {role}; \
+        GRANT SELECT ON canteiro_ref.municipalities TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.cost_centers, canteiro.enterprises, canteiro.assets, canteiro.works, canteiro.work_links, canteiro.work_external_ids, canteiro.work_segments, canteiro.work_allocations, canteiro.work_allocation_lines TO {role}; \
+        GRANT UPDATE (title, code, client_party_id, cost_center_id, description, version, updated_by, updated_at) ON canteiro.enterprises TO {role}; \
+        GRANT UPDATE (name, kind, tenure, holder_party_id, municipality_code, cep, street, number, district, latitude, longitude, coordinate_origin, version, updated_by, updated_at) ON canteiro.assets TO {role}; \
+        GRANT UPDATE (nature, code, enterprise_id, cost_center_id, description, road, dimension, dimension_unit, municipality_code, cep, street, number, district, latitude, longitude, coordinate_origin, segments_revision, allocation_revision, version, updated_by, updated_at) ON canteiro.works TO {role}; \
+        GRANT UPDATE (ended_at, ended_by, end_reason) ON canteiro.work_links, canteiro.work_external_ids TO {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \
@@ -202,4 +209,109 @@ mod tests {
     fn administrative_identifiers_are_quoted() {
         assert_eq!(quoted_identifier("a\"b"), "\"a\"\"b\"");
     }
+}
+
+/// Resultado da carga da tabela de municípios.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MunicipalityLoad {
+    pub inserted: u64,
+    pub updated: u64,
+    pub unchanged: u64,
+}
+
+/// Linha `código;nome;UF` (ponto e vírgula ou vírgula). Cabeçalho é ignorado.
+pub fn parse_municipalities(text: &str) -> Result<Vec<(String, String, String)>, String> {
+    let mut rows = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (index, raw) in text.lines().enumerate() {
+        let line = raw.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() {
+            continue;
+        }
+        let separator = if line.contains(';') { ';' } else { ',' };
+        let fields: Vec<&str> = line.split(separator).map(str::trim).collect();
+        if index == 0
+            && fields
+                .first()
+                .is_some_and(|f| !f.bytes().all(|b| b.is_ascii_digit()))
+        {
+            continue;
+        }
+        let [code, name, uf] = fields.as_slice() else {
+            return Err(format!("Linha {}: use código;nome;UF.", index + 1));
+        };
+        let code = canteiro_domain::portfolio::municipality_code(code)
+            .map_err(|_| format!("Linha {}: código de município inválido.", index + 1))?;
+        let uf = uf.to_uppercase();
+        if canteiro_domain::portfolio::uf_of(&code) != Some(uf.as_str()) {
+            return Err(format!(
+                "Linha {}: a UF não corresponde ao código.",
+                index + 1
+            ));
+        }
+        let name = name.trim_matches('"').trim();
+        if !(2..=120).contains(&name.chars().count()) || name.chars().any(char::is_control) {
+            return Err(format!("Linha {}: nome do município inválido.", index + 1));
+        }
+        if !seen.insert(code.clone()) {
+            return Err(format!("Linha {}: código repetido no arquivo.", index + 1));
+        }
+        rows.push((code, name.to_owned(), uf));
+    }
+    if rows.is_empty() || rows.len() > 10_000 {
+        return Err("O arquivo deve ter de 1 a 10.000 municípios.".into());
+    }
+    Ok(rows)
+}
+
+/// Carga ou atualização da tabela de municípios pelo usuário de migração, numa única
+/// transação. Nenhum município é excluído: obras gravadas continuam apontando para o código.
+pub async fn load_municipalities(
+    migrator: &DatabaseSettings,
+    rows: &[(String, String, String)],
+    source: &str,
+) -> Result<MunicipalityLoad, PersistenceError> {
+    let operation = operation_id();
+    if !(3..=200).contains(&source.trim().chars().count()) {
+        return Err(PersistenceError::new(
+            PersistenceErrorKind::InvalidInput,
+            operation,
+        ));
+    }
+    let mut connection = tokio::time::timeout(
+        Duration::from_secs(5),
+        PgConnection::connect_with(&migrator.options()),
+    )
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::Timeout, operation))?
+    .map_err(|e| PersistenceError::from_sql(&e, operation))?;
+    let sql = |e: sqlx::Error| PersistenceError::from_sql(&e, operation);
+    let mut tx = connection.begin().await.map_err(sql)?;
+    sqlx::raw_sql("SET LOCAL search_path = pg_catalog; SET LOCAL lock_timeout = '5s'; SET LOCAL statement_timeout = '120s'")
+        .execute(&mut *tx)
+        .await
+        .map_err(sql)?;
+    let mut load = MunicipalityLoad::default();
+    for (code, name, uf) in rows {
+        let outcome: Option<bool> = sqlx::query_scalar(
+            "INSERT INTO canteiro_ref.municipalities(code,name,uf,source) VALUES($1,$2,$3,$4) \
+             ON CONFLICT (code) DO UPDATE SET name=EXCLUDED.name, uf=EXCLUDED.uf, source=EXCLUDED.source \
+             WHERE (municipalities.name, municipalities.uf) IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.uf) \
+             RETURNING (xmax = 0)",
+        )
+        .bind(code)
+        .bind(name)
+        .bind(uf)
+        .bind(source.trim())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(sql)?;
+        match outcome {
+            Some(true) => load.inserted += 1,
+            Some(false) => load.updated += 1,
+            None => load.unchanged += 1,
+        }
+    }
+    tx.commit().await.map_err(sql)?;
+    Ok(load)
 }

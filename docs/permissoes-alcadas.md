@@ -21,7 +21,7 @@ O papel delimita tarefas possíveis; cada vínculo concede expressamente um subc
 | Papel | Tarefas que podem ser concedidas |
 |---|---|
 | Leitor e cliente | Consulta |
-| Gestor | Consulta, proposta de alteração e anexar documentos |
+| Gestor | Consulta, proposta de alteração, anexar documentos e editar cadastro da obra (só em obra) |
 | Orçamentista | Consulta, edição e conferência de orçamento como atos separados, proposta de alteração e anexar documentos |
 | Fiscal | Consulta, registro de execução, conferência de medição, proposta de alteração e anexar documentos |
 | Responsável técnico | Tarefas do fiscal e aceite técnico |
@@ -33,6 +33,8 @@ O papel delimita tarefas possíveis; cada vínculo concede expressamente um subc
 "Anexar documentos" (issue 10) permite enviar arquivos e novas versões, registrar assinatura externa e retirar documento na referência; baixar e ver prévia exigem consulta na referência exata. Detalhes no [guia de documentos](documentos.md) e na [decisão 0003](decisoes/0003-documentos.md).
 
 Cadastros da empresa (issue 11) não usam papéis por obra: há permissões por pessoa na empresa (Consultar cadastros, Cadastrar e alterar, Ver CPF completo, Consultar e Alterar contas bancárias). Administrador consulta e, com verificação em duas etapas, cadastra; CPF completo e contas bancárias nunca são implícitos. Ao retomar um vínculo encerrado ou vencido, essas permissões sensíveis são retiradas e exigem nova concessão. Designar profissional numa obra não concede acesso. Ver o [guia de cadastros](cadastros.md) e a [decisão 0006](decisoes/0006-cadastros.md).
+
+"Editar cadastro da obra" (issue 12) permite alterar natureza, localização, dimensão, trechos, rateio por município, vínculos de contrato e identificações externas na carteira. Só pode ser concedido numa obra, nunca em contrato ou orçamento. A carteira mostra só as obras com consulta, também no mapa, na busca e nos totais. Ver o [guia da carteira](carteira.md) e a [decisão 0009](decisoes/0009-carteira.md).
 
 Administrador configura direitos, mas não recebe função técnica ou aprovação financeira automaticamente. A consulta aos valores dos pedidos exige vínculo no escopo exato da obra, do contrato ou do orçamento. Funções distintas exigem vínculos pertinentes; múltiplos papéis não anulam conflito de interesse.
 

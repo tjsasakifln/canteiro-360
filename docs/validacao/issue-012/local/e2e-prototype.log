@@ -1,0 +1,10 @@
+   Compiling canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Finished `test` profile [unoptimized] target(s) in 2.05s
+     Running tests/prototype.rs (target/debug/deps/prototype-6f75f5998a2336bd)
+
+running 1 test
+Prototype acceptance passed; evidence: /home/user/canteiro-360/target/evidence
+test prototype_accessibility_context_and_recovery ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 20.59s
+

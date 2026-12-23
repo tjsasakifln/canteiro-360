@@ -9,11 +9,15 @@ mod migration;
 pub mod organizations;
 pub mod parties;
 mod pool;
+pub mod portfolio;
 mod settings;
 mod unit_of_work;
 
 pub use error::{PersistenceError, PersistenceErrorKind};
-pub use migration::{MIGRATOR, PartyKeyAccount, PartyKeyUsage, migrate, party_key_usage};
+pub use migration::{
+    MIGRATOR, MunicipalityLoad, PartyKeyAccount, PartyKeyUsage, load_municipalities, migrate,
+    parse_municipalities, party_key_usage,
+};
 pub use pool::Database;
 pub use settings::{
     DatabaseEnvironment, DatabaseSettings, InvalidDatabaseSettings, TransactionLimits,

@@ -77,7 +77,7 @@ impl AccessRole {
         }
         match self {
             Self::Viewer | Self::Client | Self::Support => false,
-            Self::Manager => matches!(action, A::ProposeChange | A::AttachDocument),
+            Self::Manager => matches!(action, A::ProposeChange | A::AttachDocument | A::EditWork),
             Self::Budgeter => matches!(
                 action,
                 A::EditBudget | A::ReviewBudget | A::ProposeChange | A::AttachDocument
@@ -119,10 +119,11 @@ pub enum AccessAction {
     RecordPayment,
     TechnicalAccept,
     AttachDocument,
+    EditWork,
 }
 
 impl AccessAction {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::View,
         Self::EditBudget,
         Self::ReviewBudget,
@@ -135,6 +136,7 @@ impl AccessAction {
         Self::RecordPayment,
         Self::TechnicalAccept,
         Self::AttachDocument,
+        Self::EditWork,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -151,6 +153,7 @@ impl AccessAction {
             Self::RecordPayment => "record_payment",
             Self::TechnicalAccept => "technical_accept",
             Self::AttachDocument => "attach_document",
+            Self::EditWork => "edit_work",
         }
     }
 
@@ -168,6 +171,7 @@ impl AccessAction {
             Self::RecordPayment => "Registrar pagamento",
             Self::TechnicalAccept => "Dar aceite técnico",
             Self::AttachDocument => "Anexar documentos",
+            Self::EditWork => "Editar cadastro da obra",
         }
     }
 
@@ -240,6 +244,10 @@ pub enum AccessError {
     WrongIdentity,
     #[error("O vínculo não permite operar este escopo.")]
     WrongScope,
+    #[error(
+        "Editar cadastro da obra só pode ser concedido numa obra, não em contrato ou orçamento."
+    )]
+    WorkActionScope,
     #[error("Este ato não foi concedido ao vínculo.")]
     ActionNotGranted,
     #[error("O valor da operação ultrapassa a alçada concedida.")]
@@ -395,6 +403,10 @@ pub fn validate_grant(grant: &AccessGrant) -> Result<(), AccessError> {
             .any(|action| !grant.role.permits(*action))
     {
         return Err(AccessError::InvalidGrant);
+    }
+    // Editar cadastro da obra só existe na referência de obra (issue 12).
+    if distinct.contains(&AccessAction::EditWork) && grant.scope.kind != ScopeKind::Work {
+        return Err(AccessError::WorkActionScope);
     }
     if let Some(source) = grant.source_grant_id {
         valid_id(source)?;

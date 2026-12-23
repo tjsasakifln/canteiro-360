@@ -1,0 +1,7 @@
+fmt: ok
+     Running `target/debug/xtask check`
+Plano aprovado: 72 issues, 192 regras, dependências, fontes e documentos coerentes.
+Política aprovada: 938 arquivos, sem lógica JS/TS própria ou credenciais embutidas detectadas.
+    Checking canteiro-api v0.1.0 (/home/user/canteiro-360/crates/api)
+    Finished `dev` profile [unoptimized] target(s) in 3.38s
+    Finished `dev` profile [unoptimized] target(s) in 0.16s

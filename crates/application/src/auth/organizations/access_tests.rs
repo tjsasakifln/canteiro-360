@@ -15,6 +15,9 @@ mod documents_tests;
 #[path = "parties_tests.rs"]
 mod parties_tests;
 
+#[path = "portfolio_tests.rs"]
+mod portfolio_tests;
+
 const DELEGATION_REASON: &str = "Ausência temporária do titular";
 
 fn money(value: &str) -> Money {
@@ -106,9 +109,10 @@ impl Fixture {
                     scope_id: scope_id.into(),
                     user_email: person.email.clone(),
                     role,
+                    // Editar cadastro da obra fica para os testes da carteira.
                     actions: Action::ALL
                         .into_iter()
-                        .filter(|action| role.permits(*action))
+                        .filter(|action| role.permits(*action) && *action != Action::EditWork)
                         .collect(),
                     max_amount: money(maximum),
                     valid_from: "2000-01-01T00:00:00Z".into(),

@@ -1,0 +1,18 @@
+   Compiling canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Finished `test` profile [unoptimized] target(s) in 1.12s
+     Running tests/browser.rs (target/debug/deps/browser-715da6348997a5ef)
+
+running 2 tests
+Lab result: {"cache":"cold","clsP75":0.0,"controlledInteractionP75Ms":23.300000000745055,"hydrationP75Ms":1849.5999999977648,"lcpP75Ms":716.0,"n":20,"profile":"desktop"}
+test initial_route_performance_desktop_and_mobile has been running for over 60 seconds
+test rendered_page_hydrates_and_recovers_with_keyboard has been running for over 60 seconds
+Lab result: {"cache":"warm","clsP75":0.0,"controlledInteractionP75Ms":25.5,"hydrationP75Ms":1860.79999999702,"lcpP75Ms":712.0,"n":20,"profile":"desktop"}
+Lab result: {"cache":"cold","clsP75":0.0,"controlledInteractionP75Ms":21.0,"hydrationP75Ms":1867.60000000149,"lcpP75Ms":708.0,"n":20,"profile":"mobile"}
+Lab result: {"cache":"warm","clsP75":0.0,"controlledInteractionP75Ms":21.399999998509884,"hydrationP75Ms":1849.800000000745,"lcpP75Ms":704.0,"n":20,"profile":"mobile"}
+Performance acceptance passed; evidence: /home/user/canteiro-360/target/evidence
+test initial_route_performance_desktop_and_mobile ... ok
+Functional browser acceptance passed; evidence: /home/user/canteiro-360/target/evidence
+test rendered_page_hydrates_and_recovers_with_keyboard ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 200.08s
+

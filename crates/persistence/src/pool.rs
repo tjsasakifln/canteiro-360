@@ -172,6 +172,20 @@ async fn validate_runtime(
          AND NOT has_column_privilege(current_user, 'canteiro.professional_designations', 'professional_id', 'UPDATE') \
          AND NOT has_table_privilege(current_user, 'canteiro.organization_capabilities', 'DELETE,TRUNCATE') \
          AND NOT has_table_privilege(current_user, 'canteiro.organization_capability_history', 'INSERT,UPDATE,DELETE,TRUNCATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro_ref.municipalities', 'INSERT,UPDATE,DELETE,TRUNCATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.work_segments', 'UPDATE,DELETE,TRUNCATE') \
+         AND NOT has_any_column_privilege(current_user, 'canteiro.work_segments', 'UPDATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.work_allocations', 'UPDATE,DELETE,TRUNCATE') \
+         AND NOT has_any_column_privilege(current_user, 'canteiro.work_allocations', 'UPDATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.work_allocation_lines', 'UPDATE,DELETE,TRUNCATE') \
+         AND NOT has_any_column_privilege(current_user, 'canteiro.work_allocation_lines', 'UPDATE') \
+         AND NOT has_table_privilege(current_user, 'canteiro.works', 'DELETE,TRUNCATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.works', 'id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.works', 'tenant_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.works', 'created_by', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.work_links', 'target_id', 'UPDATE') \
+         AND NOT has_column_privilege(current_user, 'canteiro.work_links', 'work_id', 'UPDATE') \
+         AND NOT has_any_column_privilege(current_user, 'canteiro.cost_centers', 'UPDATE') \
          AND NOT has_any_column_privilege(current_user, 'canteiro.organization_capability_history', 'INSERT,UPDATE') \
          AND NOT EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'canteiro_auth'::regnamespace \
              AND relkind = 'r' AND has_table_privilege(current_user, oid, 'TRUNCATE')) \

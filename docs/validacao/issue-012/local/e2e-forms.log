@@ -1,0 +1,12 @@
+   Compiling canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Finished `test` profile [unoptimized] target(s) in 2.85s
+     Running tests/forms.rs (target/debug/deps/forms-0fc1c59578a0c000)
+
+running 3 tests
+test forms_local_selection_and_expansion_feedback ... ok
+test forms_http_ssr_and_presentation ... ok
+Forms acceptance passed; evidence: /home/user/canteiro-360/target/evidence
+test forms_drafts_tables_and_context ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 59.63s
+

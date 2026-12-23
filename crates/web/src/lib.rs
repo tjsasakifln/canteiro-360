@@ -20,6 +20,7 @@ pub mod form_components;
 mod history;
 mod organizations;
 mod parties;
+mod portfolio;
 mod prototype;
 pub use prototype::is_supported_prototype_route;
 
@@ -65,7 +66,7 @@ pub fn App() -> impl IntoView {
                         <span class="brand-symbol" aria-hidden="true">"C"</span>
                         <span>"Canteiro "<strong>"360"</strong></span>
                     </a>
-                    <nav class="site-account-nav" aria-label="Conta"><a class="account-link" href="/organizacoes">"Empresas"</a><a class="account-link" href="/permissoes">"Permissões"</a><a class="account-link" href="/documentos">"Documentos"</a><a class="account-link" href="/cadastros">"Cadastros"</a><a class="account-link" href="/historico">"Histórico"</a><a class="account-link" href="/acesso">"Entrar"</a><span class="environment-label">"Em desenvolvimento"</span></nav>
+                    <nav class="site-account-nav" aria-label="Conta"><a class="account-link" href="/organizacoes">"Empresas"</a><a class="account-link" href="/permissoes">"Permissões"</a><a class="account-link" href="/documentos">"Documentos"</a><a class="account-link" href="/cadastros">"Cadastros"</a><a class="account-link" href="/carteira">"Carteira"</a><a class="account-link" href="/historico">"Histórico"</a><a class="account-link" href="/acesso">"Entrar"</a><span class="environment-label">"Em desenvolvimento"</span></nav>
                 </div>
             </header>
             <main id="conteudo" class="page-width main-content" tabindex="-1">
@@ -77,6 +78,7 @@ pub fn App() -> impl IntoView {
                     <Route path=path!("/historico") view=history::HistoryPage/>
                     <Route path=path!("/documentos") view=documents::DocumentsPage/>
                     <Route path=path!("/cadastros") view=parties::PartiesPage/>
+                    <Route path=path!("/carteira") view=portfolio::PortfolioPage/>
                     <Route path=path!("/conferencia") view=calculations::CalculationPage/>
                     // Resolve the page on the server before emitting its HTML.
                     // OutOfOrder streaming places suspended rows in an inert

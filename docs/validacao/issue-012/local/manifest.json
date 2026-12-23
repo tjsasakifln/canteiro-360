@@ -1,0 +1,34 @@
+{
+  "objeto": "issue 12: carteira de empreendimentos, obras e ativos",
+  "base": "2b1cde4bb27536119136df8616e2e3fb9f2bbe95",
+  "ambiente": {
+    "postgresql": "16.15 local (CI usa 17.7)",
+    "navegador": "Chrome for Testing 156.0.8078.80 completo"
+  },
+  "arquivos": {
+    "application.full.log": "81dfce524ee901db95486152c0170a07dba66c62efd12154684d6b12ce25a2e7",
+    "build.json": "8cb85a4ac9e79532ee0c5a4815ec4bb6bb4a7247eae935c71c9102d7a0826d2a",
+    "build.log": "f2ef80c31cd2052afdfefcc2e8229367d84ef374eff0296e3268983a4771c244",
+    "e2e-access.log": "2d107e90fe322edcdacc6aa6674ffd8cf4669391d45dad3a9ac3c3a299fe7511",
+    "e2e-auth.log": "6736a1a9351662ac91b1c4b0de315744bdcf56c80b2cf1c401beee3fa0722f36",
+    "e2e-browser.log": "49b8eed896228cd5e4bd33a5f9d7e876d2b850ed4cc67ba37e078b456ed298ca",
+    "e2e-documents.log": "f5ab6719ee3b885a6eee20fb031ba8382e0efb177eaa42baffb05d17192b9b97",
+    "e2e-forms.log": "e2d82640bdf62da58d09a26c94fff2b814e08da340c89e67b0e9570c63702923",
+    "e2e-history.log": "2246468d8c6b5b17c19f5f96e9a369b59ecf96a348e506fa382c38056a53ec11",
+    "e2e-organizations.log": "705788844069842fdf6d6f92f86ff217756fcbf174b6c5e635a5969c7355d702",
+    "e2e-parties.log": "e3748e937ded5eae53da9d37e4bbb011567ceb307c9328f2b35abdc8021a7579",
+    "e2e-portfolio.log": "459c195f507746725bca549d88093d8ce272fc718e1629a70331b549d4c956af",
+    "e2e-prototype.log": "5281ad0456e6f8878a467ff2843afaa1b80afcdcfb62eae17360c51475e81ccd",
+    "gates.txt": "5d030c37e0df1695fb36d65890ec9362dfa4d58210a0fe9a9e5dc9c10d73cb83",
+    "http.full.log": "da08da4a09770c531fa2eac13096a3843d21f33fba793fb433452e5c6a54a35c",
+    "native.full.log": "4a4cc9a0d1e7f000af82507c36ecd9cee2111c0bebda052f74227c5fa485987b",
+    "persistence.full.log": "7502394f8468e3f31d26a7c775166b4cf917ec93133304d8aaee1410a6b75bf9",
+    "portfolio-allocation-1280.png": "ffd5b6f6fb057d14b573d871a4c6ebd8c768c2de473f02543f3c4bf2f0756b19",
+    "portfolio-allocation-360.png": "374b5b807471272128cb7e379785b28350eba7f2f2bdb05df55aa91aaa9c88d0",
+    "portfolio-interface.json": "9e770dd634e9510639deb3376ee38332a3e5e72161d144bd7d12617a3789fedc",
+    "portfolio-panel-1280.png": "5878c6a02e3263ccc427a9379e86c2f1943ec4a06eee2cb4fb4b37186e57e7ee",
+    "portfolio-panel-360.png": "78fea91122b0f2eb4d2aa6473e623ad0b4c3538a0c924b72ed205115facb19ab",
+    "portfolio-panel-empty-360.png": "26266c07882995a3bd3140fe75e4abfc402ac29deb9723413c3ae302ea8e2b92",
+    "portfolio-refused-360.png": "00ad3a6f5db9e15f8a53c3898c59f490e713c9439ff62368832b3689ab5b5c4b"
+  }
+}

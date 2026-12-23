@@ -24,3 +24,4 @@ pub mod documents;
 pub mod history;
 pub mod organizations;
 pub mod parties;
+pub mod portfolio;

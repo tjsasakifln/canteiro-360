@@ -33,6 +33,9 @@ mod documents;
 #[path = "parties_database_tests.rs"]
 mod parties;
 
+#[path = "portfolio_database_tests.rs"]
+mod portfolio;
+
 fn tenant() -> TenantId {
     TenantId::from_uuid(Uuid::new_v4()).unwrap()
 }
@@ -274,7 +277,7 @@ async fn blank_database_migrates_reproducibly_and_runtime_has_no_ddl_privileges(
             .unwrap();
     assert_eq!(
         versions,
-        vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     );
     let database = fixture.database(limits()).await;
     let mut connection = database.pool.acquire().await.unwrap();

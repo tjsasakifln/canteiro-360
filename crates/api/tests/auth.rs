@@ -9,6 +9,8 @@ mod history;
 mod organizations;
 #[path = "auth/parties.rs"]
 mod parties;
+#[path = "auth/portfolio.rs"]
+mod portfolio;
 
 use axum::{
     Extension, Router,

@@ -310,6 +310,13 @@ impl Access {
             })
             .unwrap_or_default()
     }
+    /// A referência escolhida é uma obra.
+    pub fn selected_is_work(self) -> bool {
+        let id = self.draft.get().selected_scope;
+        self.scopes()
+            .into_iter()
+            .any(|s| s.id == id && s.kind == ScopeKind::Work)
+    }
     pub fn scope_name(self) -> String {
         let id = self.draft.get().selected_scope;
         self.scopes()
@@ -586,7 +593,11 @@ impl Access {
         let Some(context) = self.context() else {
             return;
         };
-        let d = self.draft.get_untracked();
+        let mut d = self.draft.get_untracked();
+        // Editar cadastro da obra só é concedido numa obra.
+        if !self.selected_is_work() {
+            d.grant_actions.retain(|a| *a != AccessAction::EditWork);
+        }
         let Some(max_amount) = self.amount(&d.grant_limit, "perm-grant-limit") else {
             return;
         };

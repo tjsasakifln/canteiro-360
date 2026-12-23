@@ -1,21 +1,36 @@
 //! Migração administrativa explícita. O servidor HTTP nunca recebe esta credencial.
 use canteiro_persistence::{
-    Database, DatabaseEnvironment, DatabaseSettings, TransactionLimits, migrate, party_key_usage,
+    Database, DatabaseEnvironment, DatabaseSettings, TransactionLimits, load_municipalities,
+    migrate, parse_municipalities, party_key_usage,
 };
 
-const USAGE: &str = "Use canteiro-db migrate ou canteiro-db party-key-usage, com as configurações externas do ambiente.";
+const USAGE: &str = "Use canteiro-db migrate, canteiro-db party-key-usage ou canteiro-db load-municipalities <arquivo> <fonte e versão>, com as configurações externas do ambiente.";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let command = match args.as_slice() {
         [command] if command == "migrate" || command == "party-key-usage" => command.as_str(),
+        [command, _, _] if command == "load-municipalities" => command.as_str(),
         _ => return Err(USAGE.into()),
     };
     let migrator = DatabaseSettings::from_external_url(
         &std::env::var("CANTEIRO_MIGRATION_DATABASE_URL")
             .map_err(|_| "Injete a configuração externa do usuário de migração.")?,
     )?;
+    if command == "load-municipalities" {
+        // Tabela oficial de municípios fornecida pelo operador (arquivo `código;nome;UF`,
+        // por exemplo exportado da DTB do IBGE). A fonte e a versão ficam em cada linha.
+        let text = std::fs::read_to_string(&args[1])
+            .map_err(|_| "Não foi possível ler o arquivo de municípios.")?;
+        let rows = parse_municipalities(&text)?;
+        let load = load_municipalities(&migrator, &rows, &args[2]).await?;
+        println!(
+            "Municípios: {} incluídos, {} atualizados, {} sem alteração.",
+            load.inserted, load.updated, load.unchanged
+        );
+        return Ok(());
+    }
     if command == "party-key-usage" {
         // Contagem para decidir quando uma chave anterior pode sair da configuração.
         // Nenhum número de conta é lido; nada é alterado no banco. A consulta trava as

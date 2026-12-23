@@ -48,6 +48,9 @@ fn rule_error(error: rules::AccessError) -> AuthError {
         E::DelegationExceedsAuthority | E::InvalidDelegation | E::MissingSource => invalid(
             "A delegação exige outra pessoa e não pode ampliar os atos, o valor, a obra, o contrato ou a validade da concessão original. Não é permitido delegar uma delegação.",
         ),
+        E::WorkActionScope => invalid(
+            "Editar cadastro da obra só pode ser concedido numa obra, não em contrato ou orçamento.",
+        ),
         E::InvalidGrant => invalid(
             "Selecione os atos permitidos ao papel, sem repetição, e mantenha o direito de consulta.",
         ),

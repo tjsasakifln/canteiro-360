@@ -37,9 +37,10 @@ fn grant(number: u128, user: u128, role: Role) -> AccessGrant {
         user_id: id(user),
         scope: scope(),
         role,
+        // Editar cadastro da obra só vale em referência de obra.
         actions: Action::ALL
             .into_iter()
-            .filter(|action| role.permits(*action))
+            .filter(|action| role.permits(*action) && *action != Action::EditWork)
             .collect(),
         valid_from: time("2026-01-01T00:00:00Z"),
         valid_until: Some(time("2027-01-01T00:00:00Z")),
@@ -114,6 +115,20 @@ fn wire_names_remain_stable_and_distinguish_technical_and_financial_roles() {
     assert!(!Role::Finance.permits(Action::AuthorizePayment));
     assert!(!Role::Approver.permits(Action::RecordPayment));
     assert!(!Role::Manager.permits(Action::ApproveBudget));
+    // Issue 12: só o gestor recebe Editar cadastro da obra, e só numa obra.
+    assert_eq!(Action::EditWork.as_str(), "edit_work");
+    assert!(Role::Manager.permits(Action::EditWork));
+    for role in Role::ALL {
+        assert_eq!(role.permits(Action::EditWork), role == Role::Manager);
+    }
+    let mut on_contract = grant(90, 20, Role::Manager);
+    on_contract.actions = vec![Action::View, Action::EditWork];
+    assert_eq!(
+        validate_grant(&on_contract),
+        Err(AccessError::WorkActionScope)
+    );
+    on_contract.scope.kind = ScopeKind::Work;
+    assert_eq!(validate_grant(&on_contract), Ok(()));
     for role in [Role::Support, Role::Viewer, Role::Client] {
         for action in Action::ALL {
             assert_eq!(role.permits(action), action == Action::View);
