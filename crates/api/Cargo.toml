@@ -37,6 +37,8 @@ uuid = { workspace = true, features = ["v4"] }
 data-encoding = "=2.9.0"
 hmac = "=0.12.1"
 sha1 = "=0.10.7"
+sqlx.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

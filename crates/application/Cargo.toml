@@ -28,8 +28,7 @@ chrono.workspace = true
 chrono-tz.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 thiserror.workspace = true
-lopdf.workspace = true
-miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
+canteiro-pdf = { path = "../pdf" }
 
 [dev-dependencies]
 canteiro-domain = { path = "../domain", features = ["samples"] }

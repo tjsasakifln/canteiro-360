@@ -399,17 +399,23 @@ impl Scanner {
     }
 }
 
-/// Armazenamento e verificador usados pelos casos de uso de documentos.
+/// Armazenamento, verificador e leitor isolado de PDF usados pelos casos de uso de
+/// documentos.
 #[derive(Clone, Debug)]
 pub struct DocumentFiles {
     pub store: ObjectStore,
     pub scanner: Scanner,
+    /// Processo filho limitado que lê o PDF enviado e produz a cópia segura.
+    pub pdf: canteiro_pdf::sandbox::Sandbox,
 }
 
 impl DocumentFiles {
-    /// Configuração externa: `CANTEIRO_OBJECT_ROOT` (caminho absoluto) e, opcionalmente,
-    /// `CANTEIRO_DOCUMENT_SCAN` (`structural`, padrão, ou `unavailable`). Sem raiz, os
-    /// documentos ficam indisponíveis e nenhum arquivo é aceito.
+    /// Configuração externa: `CANTEIRO_OBJECT_ROOT` (caminho absoluto), opcionalmente
+    /// `CANTEIRO_DOCUMENT_SCAN` (`structural`, padrão, ou `unavailable`) e
+    /// `CANTEIRO_PDF_SANDBOX` (caminho absoluto do leitor isolado de PDF; sem ela, o
+    /// executável `canteiro-pdf-sandbox` ao lado do servidor). Sem raiz, os documentos
+    /// ficam indisponíveis e nenhum arquivo é aceito. Sem leitor isolado o processo não
+    /// inicia: nenhum PDF é lido no próprio processo.
     pub fn from_env() -> Result<Option<Self>, String> {
         let Some(root) = std::env::var_os("CANTEIRO_OBJECT_ROOT") else {
             return Ok(None);
@@ -423,7 +429,15 @@ impl DocumentFiles {
         let store = ObjectStore::open(PathBuf::from(root)).map_err(|_| {
             "CANTEIRO_OBJECT_ROOT precisa ser um caminho absoluto, gravável e sem acesso de outros usuários (0700).".to_owned()
         })?;
-        Ok(Some(Self { store, scanner }))
+        let pdf = match std::env::var_os("CANTEIRO_PDF_SANDBOX") {
+            Some(path) => canteiro_pdf::sandbox::Sandbox::new(PathBuf::from(path))?,
+            None => canteiro_pdf::sandbox::Sandbox::beside_current_executable()?,
+        };
+        Ok(Some(Self {
+            store,
+            scanner,
+            pdf,
+        }))
     }
 }
 

@@ -66,7 +66,7 @@ pub async fn migrate(
         GRANT UPDATE (threshold, approvals_above_threshold, segregate_proposer, version) ON canteiro.access_policies TO {role}; \
         GRANT UPDATE (current_version, status, valid_approvals, updated_at) ON canteiro.access_requests TO {role}; \
         GRANT SELECT, INSERT ON canteiro.document_uploads, canteiro.documents, canteiro.document_versions, canteiro.document_signatures TO {role}; \
-        GRANT UPDATE (status, receive_lease, receive_until, receive_attempts, received_size, sha256, media_type, rejection, scanner, scan_attempts, scan_lease, scan_until, scan_available_at, version_id, finished_at, expected_document_version, content_lease) ON canteiro.document_uploads TO {role}; \
+        GRANT UPDATE (status, receive_lease, receive_until, receive_attempts, received_size, sha256, media_type, rejection, scanner, scan_attempts, scan_lease, scan_until, scan_available_at, version_id, finished_at, expected_document_version, content_lease, inspection_attempts) ON canteiro.document_uploads TO {role}; \
         GRANT UPDATE (current_version_id, current_number, status, withdrawn_reason, version, updated_at) ON canteiro.documents TO {role}; \
         REVOKE UPDATE (title, category) ON canteiro.documents FROM {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.document_scans_ready(integer), canteiro.document_uploads_expire(integer) TO {role}; \

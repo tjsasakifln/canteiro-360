@@ -537,3 +537,192 @@ fn hostile_files_finish_quickly_with_refusal() {
     }
     assert!(elapsed < Duration::from_secs(20), "{elapsed:?}");
 }
+
+/// Revisão 010-fix3 (I2): carga do CVE-2024-4367 (pdf.js anterior a 4.2.67), cadeia
+/// dentro de `/FontMatrix`, em fonte Type 1 e em fonte Type 3. A cadeia não chega à
+/// cópia; valores de tipo errado em outras chaves também ficam fora.
+#[test]
+fn typed_values_drop_the_font_matrix_payload_and_wrong_types() {
+    let payload = "(0\\); alert\\('canteiro'\\))";
+    let mut objects = samples::page_objects_for_tests();
+    objects[2] = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F3 6 0 R >> /ProcSet [/PDF (texto)] >> >>".to_vec();
+    objects[4] = format!(
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FontMatrix [1 2 3 4 5 {payload}] /Widths [500 (larga) 600] /FirstChar (a) >>"
+    )
+    .into_bytes();
+    objects.push(
+        format!(
+            "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] /FontMatrix [0.001 0 0 0.001 0 {payload}] /CharProcs << /a 7 0 R >> /Encoding << /Differences [97 /a (b)] >> /FirstChar 97 /LastChar 97 /Widths [1000] >>"
+        )
+        .into_bytes(),
+    );
+    objects.push(samples::stream_object("", b"1000 0 d0"));
+    let out = copy(&samples::pdf_from(&objects, "")).unwrap();
+    assert_clean("CVE-2024-4367", &out);
+    let all = everything(&out);
+    for absent in [
+        &b"alert"[..],
+        b"canteiro",
+        b"larga",
+        b"texto",
+        b"FontMatrix",
+    ] {
+        assert!(
+            !contains(&all, absent),
+            "sobrou {}",
+            String::from_utf8_lossy(absent)
+        );
+    }
+    let text = String::from_utf8_lossy(&out);
+    // Valores do tipo certo continuam: largura da Type 3, caixa da Type 3 e nome base.
+    for kept in [
+        "/Widths [1000]",
+        "/FontBBox [0 0 1 1]",
+        "/BaseFont /Helvetica",
+        "/CharProcs",
+    ] {
+        assert!(text.contains(kept), "falta {kept}: {text}");
+    }
+    // Matriz correta de fonte Type 3 continua; em fonte Type 1, nem a correta.
+    objects[5] = b"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a 7 0 R >> /Encoding << /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [1000] >>".to_vec();
+    objects[4] =
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FontMatrix [0.001 0 0 0.001 0 0] >>"
+            .to_vec();
+    let out = copy(&samples::pdf_from(&objects, "")).unwrap();
+    let text = String::from_utf8_lossy(&out);
+    assert_eq!(
+        text.matches("/FontMatrix [0.001 0 0 0.001 0 0]").count(),
+        1,
+        "{text}"
+    );
+    assert!(text.contains("/Differences [97 /a]"), "{text}");
+}
+
+/// Revisão 010-fix3 (B2): cópia que ampliaria a memória (cadeia longa referida muitas
+/// vezes, lista grande referida muitas vezes) é recusada pelo limite de bytes da cópia,
+/// com memória e tempo limitados.
+#[test]
+fn amplification_by_references_is_refused_by_the_copy_size_limit() {
+    let mut big = b"<".to_vec();
+    big.extend(std::iter::repeat_n(b'4', 2 * 11 * 1024 * 1024));
+    big.push(b'>');
+    let mut list = b"[".to_vec();
+    list.extend(std::iter::repeat_n(b"0 ".as_slice(), 1_000_000).flatten());
+    list.push(b']');
+    // Tipo errado: a referência a cadeia ou lista em `/Widths` (números) e `/FontName`
+    // (nome) não é copiada; nada é ampliado.
+    for (label, target, times) in [
+        (
+            "cadeia de 11 MiB referida 10 mil vezes",
+            big.clone(),
+            10_000,
+        ),
+        (
+            "lista de 1 milhão de inteiros referida 39 vezes",
+            list.clone(),
+            39,
+        ),
+    ] {
+        let mut objects = samples::page_objects_for_tests();
+        let references = vec!["6 0 R"; times].join(" ");
+        objects[4] = format!(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 0 /Widths [{references}] /FontName 6 0 R >>"
+        )
+        .into_bytes();
+        objects.push(target);
+        let bytes = samples::pdf_from(&objects, "");
+        let started = Instant::now();
+        let out = copy(&bytes).unwrap();
+        println!(
+            "{label} em chave de outro tipo ({} bytes): cópia de {} bytes em {:?}",
+            bytes.len(),
+            out.len(),
+            started.elapsed()
+        );
+        assert!(out.len() < 64 * 1024, "{label}: {}", out.len());
+        assert!(started.elapsed() < Duration::from_secs(20));
+    }
+    // Tipo certo: a mesma cadeia como `/FontFamily` (texto) de 10 mil fontes diretas, e a
+    // mesma lista como larguras de fonte CID (`/W`) referida 39 vezes. O limite de bytes
+    // da cópia recusa antes de ampliar.
+    let fonts: String = (0..10_000)
+        .map(|n| format!("/F{n} << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FontDescriptor << /Type /FontDescriptor /FontName /Helvetica /FontFamily 6 0 R >> >> "))
+        .collect();
+    let references = vec!["6 0 R"; 39].join(" ");
+    for (label, page, font, target) in [
+        (
+            "cadeia de 11 MiB como texto de 10 mil fontes",
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << {fonts}>> >> >>"),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+            big,
+        ),
+        (
+            "lista de 1 milhão de números como larguras CID referida 39 vezes",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_owned(),
+            format!("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Fic /W [0 {references}] >>"),
+            list,
+        ),
+    ] {
+        let mut objects = samples::page_objects_for_tests();
+        objects[2] = page.into_bytes();
+        objects[4] = font.into_bytes();
+        objects.push(target);
+        let bytes = samples::pdf_from(&objects, "");
+        let started = Instant::now();
+        let result = copy(&bytes);
+        let elapsed = started.elapsed();
+        println!(
+            "{label} ({} bytes): {:?} em {elapsed:?}",
+            bytes.len(),
+            result.as_ref().map(Vec::len)
+        );
+        assert_eq!(result, Err(Rejection::Uninspectable), "{label}");
+        assert!(elapsed < Duration::from_secs(20), "{label}: {elapsed:?}");
+    }
+}
+
+/// Revisão 010-fix3 (I3): texto de página com palavras de estrutura é aceito no caminho
+/// completo (cópia e verificação da cópia).
+#[test]
+fn page_text_with_structure_words_is_accepted() {
+    for text in ["trailer de obra", "xref", "endobj endstream", "stream"] {
+        let prepared = pipeline(&samples::pdf(text)).unwrap_or_else(|r| panic!("{text}: {r:?}"));
+        assert_clean(text, &prepared.served.unwrap());
+    }
+    let mut objects = samples::page_objects_for_tests();
+    objects[3] = samples::stream_object(
+        "",
+        b"BT /F1 12 Tf 72 720 Td [(trailer)] TJ (trailer de obra) Tj ET",
+    );
+    assert!(pipeline(&samples::pdf_from(&objects, "")).is_ok());
+}
+
+/// Revisão 010-fix3 (I3): dados de imagem copiados como estão que formariam palavra de
+/// estrutura ou nome ativo nos bytes da cópia vão em hexadecimal; a cópia é aceita e
+/// copiar a cópia dá a mesma cópia.
+#[test]
+fn image_bytes_that_look_like_structure_are_shielded() {
+    let mut objects = samples::page_objects_for_tests();
+    objects[2] = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /XObject << /Im1 6 0 R >> >> >>".to_vec();
+    objects.push(samples::stream_object(
+        "/Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode",
+        b"\xff\xd8 1 0 obj /JavaScript trailer \xff\xd9",
+    ));
+    let prepared = pipeline(&samples::pdf_from(&objects, "")).unwrap();
+    let served = prepared.served.unwrap();
+    let text = String::from_utf8_lossy(&served);
+    assert!(
+        text.contains("/Filter [/ASCIIHexDecode /DCTDecode]"),
+        "{text}"
+    );
+    assert!(!contains(&served, b"JavaScript") && !contains(&served, b"trailer <"));
+    let again = copy(&served).unwrap();
+    assert_eq!(again, served);
+}
+
+/// Revisão 010-fix3 (m3): o limite de fluxos da verificação comporta a maior cópia
+/// aceita (10.000 páginas com conteúdo, imagem, máscara e fonte próprias).
+#[test]
+fn stream_limit_matches_the_page_limit() {
+    const { assert!(MAX_PDF_STREAMS >= 4 * MAX_PAGES) };
+}

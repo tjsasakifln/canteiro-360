@@ -21,6 +21,7 @@ use canteiro_domain::{
         UploadStatus,
     },
 };
+use canteiro_pdf::copy::Removed;
 use canteiro_persistence::documents::{
     DocumentJobs, NewDocument, NewSignature, NewUpload, NewVersion, ReceivedContent,
     StoredDocument, StoredSignature, StoredUpload, StoredVersion,
@@ -48,9 +49,15 @@ const UPLOAD: &str = "document_upload";
 const SIGNATURE: &str = "document_signature";
 const LINK_DOMAIN: &str = "document-link-v1";
 /// Prazo de uma inspeção (cópia segura, verificação da cópia e verificação de
-/// segurança). Passado o prazo, o envio é recusado e o trabalho recebe pedido de
-/// cancelamento cooperativo.
+/// segurança). Passado o prazo, a inspeção é adiada (quarentena com nova tentativa) e o
+/// leitor isolado de PDF, que tem prazo próprio menor, é morto.
 pub const INSPECTION_SECONDS: u64 = 30;
+/// Espera máxima por uma vaga de inspeção. Sem vaga, a inspeção é adiada sem contar
+/// como tentativa.
+pub const INSPECTION_QUEUE_SECONDS: u64 = 5;
+/// Inspeções que não terminaram (prazo ou falha do leitor isolado) antes de recusar o
+/// envio como impossível de verificar.
+pub const INSPECTION_ATTEMPTS: i32 = 3;
 
 fn storage_unavailable() -> AuthError {
     AuthError::new(
@@ -512,6 +519,23 @@ pub(crate) mod faults {
             proceed.notified().await;
         }
     }
+    fn inspection_hold() -> &'static Mutex<Option<Pause>> {
+        static H: OnceLock<Mutex<Option<Pause>>> = OnceLock::new();
+        H.get_or_init(Default::default)
+    }
+    /// Próxima inspeção, de qualquer envio, para no início até `proceed`.
+    pub(crate) fn hold_inspection() -> Pause {
+        let pair = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        *inspection_hold().lock().unwrap() = Some(pair.clone());
+        pair
+    }
+    pub(crate) async fn inspection_wait() {
+        let pair = inspection_hold().lock().unwrap().take();
+        if let Some((reached, proceed)) = pair {
+            reached.notify_one();
+            proceed.notified().await;
+        }
+    }
 }
 
 /// Decide o envio dentro da transação: recusa, quarentena, conflito ou nova versão.
@@ -528,13 +552,56 @@ async fn settle(
     received: &Received,
     bytes: Option<&[u8]>,
     served: Option<&[u8]>,
-    inspected: Result<MediaFormat, Rejection>,
+    mut inspected: Result<MediaFormat, Rejection>,
     scan: ScanOutcome,
+    postponed: Option<Postponed>,
+    removed: Removed,
     decider: Decider,
 ) -> Result<Settled, AuthError> {
     #[cfg(test)]
     if faults::fails(upload.id, "settle") {
         return Err(AuthError::unavailable());
+    }
+    // Inspeção que não terminou: nova tentativa, com limite (revisão 010-fix3, m6).
+    if let Some(why) = postponed {
+        let attempts = upload
+            .inspection_attempts
+            .saturating_add(i32::from(why == Postponed::Failed));
+        if attempts >= INSPECTION_ATTEMPTS {
+            inspected = Err(Rejection::Uninspectable);
+        } else {
+            let content = ReceivedContent {
+                size: i64::try_from(received.size).map_err(|_| AuthError::unavailable())?,
+                sha256: &received.sha256,
+                media_type: inspected.ok().map(MediaFormat::mime),
+            };
+            let retry = backoff_seconds(attempts.max(1));
+            if !tx
+                .document_upload_postpone(tenant, upload.id, content, retry, attempts)
+                .await?
+            {
+                return Err(not_waiting());
+            }
+            audit(
+                tx,
+                tenant,
+                decider,
+                AuditDraft::new("document_quarantined", UPLOAD, Some(upload.id))
+                    .scope(Some(upload.scope_id))
+                    .after("arquivo", upload.original_name.clone())
+                    .after("hash", rules::hex(&received.sha256))
+                    .after(
+                        "motivo",
+                        match why {
+                            Postponed::Busy => "inspeção adiada: servidor ocupado",
+                            Postponed::Failed => "inspeção não terminou no prazo",
+                        },
+                    )
+                    .after("tentativas_inspecao", attempts),
+            )
+            .await?;
+            return Ok(Settled::Quarantined);
+        }
     }
     let media = inspected.ok().map(MediaFormat::mime);
     let content = ReceivedContent {
@@ -796,11 +863,25 @@ async fn settle(
                 "hash_copia_segura",
                 served.as_ref().map(|(sha, _, _)| rules::hex(sha)),
             )
-            .after("verificador", scanner),
+            .after("verificador", scanner)
+            .after(
+                "marcacoes_retiradas",
+                served.is_some().then_some(removed.markups),
+            )
+            .after(
+                "assinaturas_retiradas",
+                served.is_some().then_some(removed.signatures),
+            ),
     )
     .await?;
     if matches!(decider, Decider::Job) {
-        protection::notify(tx, tenant, upload.created_by, "document_accepted", sequence).await?;
+        // O aviso de cópia segura só vale para PDF (revisão 010-fix3, m5).
+        let topic = if served.is_some() {
+            "document_pdf_accepted"
+        } else {
+            "document_accepted"
+        };
+        protection::notify(tx, tenant, upload.created_by, topic, sequence).await?;
     }
     Ok(Settled::Accepted {
         number,
@@ -808,33 +889,98 @@ async fn settle(
     })
 }
 
+/// Inspeção que não terminou: o envio volta para a quarentena e é inspecionado de novo
+/// pelo serviço de tarefas (revisão 010-fix3, m6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Postponed {
+    /// Todas as vagas de inspeção ocupadas durante a espera: não conta como tentativa.
+    Busy,
+    /// Prazo vencido ou falha do leitor isolado de PDF: conta como tentativa. Depois de
+    /// [`INSPECTION_ATTEMPTS`] tentativas o envio é recusado.
+    Failed,
+}
+
 /// Inspeção, cópia segura e verificação de segurança fora do executor assíncrono.
 /// Devolve os bytes recebidos (o original, gravado sem rota de entrega se aprovado), o
-/// formato ou o motivo da recusa, a verificação de segurança e, para PDF, a cópia segura
-/// que passa a ser o arquivo entregue.
+/// formato ou o motivo da recusa, a verificação de segurança, para PDF a cópia segura
+/// que passa a ser o arquivo entregue e, se a inspeção não terminou, o motivo.
 struct Inspection {
     bytes: Arc<Vec<u8>>,
     inspected: Result<MediaFormat, Rejection>,
     scan: ScanOutcome,
     served: Option<Vec<u8>>,
+    postponed: Option<Postponed>,
+    /// Marcações e assinaturas do PDF original que a cópia não tem.
+    removed: Removed,
 }
+
+impl Inspection {
+    /// Inspeção adiada de um arquivo de formato já identificado: `inspected` guarda o
+    /// formato, gravado com a quarentena.
+    fn postponed(bytes: Arc<Vec<u8>>, media: MediaFormat, why: Postponed) -> Self {
+        Self {
+            bytes,
+            inspected: Ok(media),
+            scan: ScanOutcome::Unavailable,
+            served: None,
+            postponed: Some(why),
+            removed: Removed::default(),
+        }
+    }
+}
+
+type Inspected = (
+    Result<MediaFormat, Rejection>,
+    ScanOutcome,
+    Option<Vec<u8>>,
+    Option<Postponed>,
+    Removed,
+);
 
 fn inspect_blocking(
     name: &str,
     bytes: &[u8],
-    scanner: crate::files::Scanner,
+    files: &DocumentFiles,
     cancel: &AtomicBool,
-) -> (Result<MediaFormat, Rejection>, ScanOutcome, Option<Vec<u8>>) {
+) -> Inspected {
+    use crate::pdf_sandbox::Outcome;
+    // O PDF enviado só é lido no processo filho limitado; a cópia que ele devolve é
+    // conferida de novo aqui pela verificação estrutural (a resposta do filho também
+    // não é confiável).
+    let mut failed = false;
+    let mut removed = Removed::default();
     let prepared = DocumentName::parse(name)
         .map_err(|_| Rejection::UnsupportedFormat)
         .and_then(|n| {
             rules::prepare(
                 &n,
                 bytes,
-                |original| crate::pdf_copy::rewrite(original, cancel),
+                |original| match files.pdf.copy(original, cancel) {
+                    Outcome::Copied(copy, found) => {
+                        removed = found;
+                        Ok(copy)
+                    }
+                    Outcome::Refused(rejection) => Err(rejection),
+                    // Memória acima do limite: nenhum PDF aceito precisa disso.
+                    Outcome::MemoryExceeded => Err(Rejection::Uninspectable),
+                    Outcome::Failed(_) => {
+                        failed = true;
+                        Err(Rejection::Uninspectable)
+                    }
+                },
                 cancel,
             )
         });
+    if failed {
+        // O leitor isolado só é chamado para PDF de formato conferido.
+        return (
+            Ok(MediaFormat::Pdf),
+            ScanOutcome::Unavailable,
+            None,
+            Some(Postponed::Failed),
+            Removed::default(),
+        );
+    }
     let (inspected, served) = match prepared {
         Ok(prepared) => (Ok(prepared.format), prepared.served),
         Err(rejection) => (Err(rejection), None),
@@ -842,21 +988,21 @@ fn inspect_blocking(
     // Arquivo estruturalmente recusado não precisa ser verificado. O original e a cópia
     // passam pelo verificador: conteúdo malicioso descartado na cópia ainda recusa o envio.
     let scan = if inspected.is_ok() {
-        match scanner.scan(bytes) {
+        match files.scanner.scan(bytes) {
             ScanOutcome::Clean { .. } if served.is_some() => {
-                scanner.scan(served.as_deref().unwrap_or_default())
+                files.scanner.scan(served.as_deref().unwrap_or_default())
             }
             outcome => outcome,
         }
     } else {
         ScanOutcome::Unavailable
     };
-    (inspected, scan, served)
+    (inspected, scan, served, None, removed)
 }
 
 /// Inspeções que correm ao mesmo tempo no processo. A permissão só é devolvida quando o
-/// trabalho termina de fato, inclusive depois do prazo: leituras presas nunca se acumulam
-/// além deste número.
+/// trabalho termina de fato; o leitor isolado de PDF é morto no prazo, então a permissão
+/// volta no prazo.
 fn inspection_permits() -> Arc<tokio::sync::Semaphore> {
     static PERMITS: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
     PERMITS
@@ -869,59 +1015,123 @@ fn inspection_permits() -> Arc<tokio::sync::Semaphore> {
         .clone()
 }
 
+/// Inspeção sem conexão com o banco: o chamador lê e confere o envio numa transação
+/// curta, libera a conexão, inspeciona e só então abre a transação da decisão
+/// (revisão 010-fix3, I1).
 async fn inspect_async(
     name: String,
     bytes: Vec<u8>,
-    scanner: crate::files::Scanner,
+    files: &DocumentFiles,
 ) -> Result<Inspection, AuthError> {
     inspect_within(
         name,
         bytes,
-        scanner,
+        files,
         StdDuration::from_secs(INSPECTION_SECONDS),
+        StdDuration::from_secs(INSPECTION_QUEUE_SECONDS),
     )
     .await
 }
 
-/// Inspeção com prazo. Passado o prazo, o envio é recusado como impossível de verificar
-/// com segurança e o trabalho recebe pedido de cancelamento.
+/// Inspeção com prazo de espera por vaga e prazo de execução. Sem vaga no prazo, ou
+/// passado o prazo de execução, a inspeção é adiada ([`Postponed`]); o leitor isolado de
+/// PDF recebe pedido de cancelamento e é morto.
 async fn inspect_within(
     name: String,
     bytes: Vec<u8>,
-    scanner: crate::files::Scanner,
+    files: &DocumentFiles,
     deadline: StdDuration,
+    queue: StdDuration,
 ) -> Result<Inspection, AuthError> {
     let bytes = Arc::new(bytes);
-    let permit = inspection_permits()
-        .acquire_owned()
-        .await
-        .map_err(|_| AuthError::unavailable())?;
+    #[cfg(test)]
+    faults::inspection_wait().await;
+    let permit = match tokio::time::timeout(queue, inspection_permits().acquire_owned()).await {
+        Ok(Ok(permit)) => Some(permit),
+        Ok(Err(_)) => return Err(AuthError::unavailable()),
+        Err(_) => match rules::sniff(&bytes) {
+            Some(media) => return Ok(Inspection::postponed(bytes, media, Postponed::Busy)),
+            // Formato não aceito: a recusa vem da conferência dos primeiros bytes, sem
+            // leitura do conteúdo, e não precisa de vaga.
+            None => None,
+        },
+    };
     let cancel = Arc::new(AtomicBool::new(false));
     let task = {
-        let (bytes, cancel) = (bytes.clone(), cancel.clone());
+        let (bytes, cancel, files) = (bytes.clone(), cancel.clone(), files.clone());
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            inspect_blocking(&name, &bytes, scanner, &cancel)
+            inspect_blocking(&name, &bytes, &files, &cancel)
         })
     };
     match tokio::time::timeout(deadline, task).await {
-        Ok(Ok((inspected, scan, served))) => Ok(Inspection {
+        Ok(Ok((inspected, scan, served, postponed, removed))) => Ok(Inspection {
             bytes,
             inspected,
             scan,
             served,
+            postponed,
+            removed,
         }),
         Ok(Err(_)) => Err(AuthError::unavailable()),
         Err(_) => {
             cancel.store(true, Ordering::Relaxed);
-            Ok(Inspection {
-                bytes,
-                inspected: Err(Rejection::Uninspectable),
-                scan: ScanOutcome::Unavailable,
-                served: None,
-            })
+            let media = rules::sniff(&bytes).ok_or_else(AuthError::unavailable)?;
+            Ok(Inspection::postponed(bytes, media, Postponed::Failed))
         }
     }
+}
+
+/// Aviso específico deste arquivo: marcações e assinaturas do original que a cópia não
+/// tem (revisão 010-fix3, I4).
+fn removed_notice(removed: Removed) -> Option<String> {
+    let markups = match removed.markups {
+        0 => None,
+        1 => Some("1 marcação de revisão (comentário, nuvem, carimbo ou destaque), que não aparece na cópia baixada".to_owned()),
+        n => Some(format!("{n} marcações de revisão (comentários, nuvens, carimbos ou destaques), que não aparecem na cópia baixada")),
+    };
+    let signatures = match removed.signatures {
+        0 => None,
+        1 => Some("1 assinatura digital embutida, que não vale na cópia baixada".to_owned()),
+        n => Some(format!(
+            "{n} assinaturas digitais embutidas, que não valem na cópia baixada"
+        )),
+    };
+    let found = match (markups, signatures) {
+        (None, None) => return None,
+        (Some(one), None) | (None, Some(one)) => one,
+        (Some(m), Some(s)) => format!("{m}, e {s}"),
+    };
+    Some(format!(
+        "Este PDF tinha {found}. Guarde o original com você se precisar delas; para que as marcações façam parte do documento, envie o arquivo com elas impressas no desenho."
+    ))
+}
+
+#[cfg(test)]
+#[test]
+fn removed_notice_names_what_this_file_lost() {
+    assert_eq!(removed_notice(Removed::default()), None);
+    let one = removed_notice(Removed {
+        markups: 1,
+        signatures: 0,
+    })
+    .unwrap();
+    assert!(one.contains("1 marcação de revisão") && one.contains("não aparece na cópia"));
+    let both = removed_notice(Removed {
+        markups: 3,
+        signatures: 2,
+    })
+    .unwrap();
+    assert!(both.contains("3 marcações") && both.contains("2 assinaturas digitais embutidas"));
+    assert!(!both.contains('\u{2014}') && !both.contains('\u{2013}'));
+}
+
+fn inspection_pending() -> AuthError {
+    AuthError::new(
+        AuthErrorKind::Unavailable,
+        "document_inspection_pending",
+        "A inspeção do arquivo não terminou agora porque o servidor está ocupado. Nenhuma versão foi criada e o envio continua aguardando sua decisão; tente registrar novamente em instantes.",
+    )
 }
 
 fn scan_pending() -> AuthError {
@@ -1052,6 +1262,20 @@ impl AuthService {
         files: Option<&DocumentFiles>,
     ) -> Result<DocumentsResponse, AuthError> {
         self.limit("documents-command", token, 120, 60).await?;
+        let mut preinspected = match (&command, files) {
+            (
+                DocumentCommand::ResolveConflict {
+                    upload_id,
+                    decision: ConflictDecision::Register,
+                    ..
+                },
+                Some(files),
+            ) => {
+                self.conflict_preinspection(token, &command, upload_id, files)
+                    .await?
+            }
+            _ => None,
+        };
         let (mut tx, actor) = self.organization_transaction(token).await?;
         let (org, _) = checked_context(&mut tx, &actor, command.context()).await?;
         let tenant = org.tenant_id;
@@ -1312,20 +1536,28 @@ impl AuthService {
                                 .clone()
                                 .and_then(|s| s.try_into().ok())
                                 .ok_or_else(AuthError::unavailable)?;
-                            let bytes = files
-                                .store
-                                .quarantined(tenant, upload.id, upload.content_lease, &sha)
-                                .await
-                                .map_err(|_| storage_unavailable())?;
                             // Nova inspeção e nova verificação com o verificador configurado
-                            // agora; a decisão anterior não é reaproveitada.
+                            // agora, feitas antes desta transação e sem conexão emprestada
+                            // (revisão 010-fix3, I1); a decisão anterior não é reaproveitada.
+                            // O conteúdo de um envio não muda depois de registrado: a
+                            // inspeção vale se o hash for o mesmo.
+                            let Some((inspected_sha, inspection)) = preinspected.take() else {
+                                return Err(inspection_pending());
+                            };
+                            if inspected_sha != sha {
+                                return Err(not_waiting());
+                            }
                             let Inspection {
                                 bytes,
                                 inspected,
                                 scan,
                                 served,
-                            } = inspect_async(upload.original_name.clone(), bytes, files.scanner)
-                                .await?;
+                                postponed,
+                                removed,
+                            } = inspection;
+                            if postponed.is_some() {
+                                return Err(inspection_pending());
+                            }
                             if inspected.is_ok() && scan == ScanOutcome::Unavailable {
                                 return Err(scan_pending());
                             }
@@ -1354,6 +1586,8 @@ impl AuthService {
                                 served.as_deref(),
                                 inspected,
                                 scan,
+                                None,
+                                removed,
                                 Decider::Person(actor.id),
                             )
                             .await?
@@ -1366,6 +1600,10 @@ impl AuthService {
                                     if copied {
                                         text.push(' ');
                                         text.push_str(rules::PDF_COPY_NOTICE);
+                                        if let Some(notice) = removed_notice(removed) {
+                                            text.push(' ');
+                                            text.push_str(&notice);
+                                        }
                                     }
                                     text
                                 }
@@ -1785,12 +2023,15 @@ impl AuthService {
         interrupted()
     }
 
-    /// Arquivo completo: inspeção, verificação e decisão na mesma transação.
+    /// Arquivo completo: conferência da reserva, inspeção sem conexão com o banco e
+    /// decisão numa transação nova (revisão 010-fix3, I1).
     ///
-    /// A reserva é conferida com o envio travado antes de o arquivo entrar na
-    /// quarentena desta transferência; uma transferência vencida nunca toca o arquivo
-    /// de outra. Em qualquer falha a tentativa é desfeita: a reserva é liberada para
-    /// nova transferência e o arquivo, se não ficou registrado, é apagado.
+    /// A reserva é conferida antes de o arquivo entrar na quarentena desta transferência
+    /// (o lugar do arquivo é próprio da reserva; uma transferência vencida nunca toca o
+    /// arquivo de outra). A transação da conferência termina antes da inspeção; a da
+    /// decisão trava o envio e confere de novo situação e reserva antes de gravar. Em
+    /// qualquer falha a tentativa é desfeita: a reserva é liberada para nova transferência
+    /// e o arquivo, se não ficou registrado, é apagado.
     pub async fn document_receive_finish(
         &self,
         ticket: ReceiveTicket,
@@ -1811,66 +2052,106 @@ impl AuthService {
                 return Err(storage_unavailable());
             }
         };
-        let mut tx = self.store.begin().await?;
-        tx.org_set_actor(actor).await?;
-        tx.org_set_tenant(tenant).await?;
-        let upload = tx
-            .document_upload(tenant, upload_id, true)
-            .await?
-            .ok_or_else(AuthError::unavailable)?;
+        let reserved = async {
+            let mut tx = self.store.begin().await?;
+            tx.org_set_actor(actor).await?;
+            tx.org_set_tenant(tenant).await?;
+            let upload = tx.document_upload(tenant, upload_id, false).await?;
+            tx.commit().await?;
+            Ok::<_, AuthError>(upload)
+        }
+        .await;
+        let upload = match reserved {
+            Ok(Some(upload)) => upload,
+            Ok(None) => return Err(AuthError::unavailable()),
+            Err(error) => {
+                drop(finished);
+                self.release_receive(tenant, actor, upload_id, lease).await;
+                return Err(error);
+            }
+        };
         if upload.status != "receiving" || upload.receive_lease != Some(lease) {
             // Reserva perdida: o arquivo desta transferência é apagado sem tocar outro.
-            drop(tx);
             drop(finished);
             return Err(not_waiting());
         }
         let received = match finished.place().await {
             Ok(r) => r,
             Err(_) => {
-                drop(tx);
                 self.release_receive(tenant, actor, upload_id, lease).await;
                 return Err(storage_unavailable());
             }
         };
         let decided = async {
-            let (bytes, inspected, scan, served) = match rules::ensure_size(declared, received.size)
-            {
-                Err(rejection) => (None, Err(rejection), ScanOutcome::Unavailable, None),
+            // Inspeção sem transação aberta nem conexão emprestada.
+            let found = match rules::ensure_size(declared, received.size) {
+                Err(rejection) => Err(rejection),
                 Ok(()) => {
                     let bytes = files
                         .store
                         .quarantined(tenant, upload_id, Some(lease), &received.sha256)
                         .await
                         .map_err(|_| storage_unavailable())?;
-                    let found =
-                        inspect_async(upload.original_name.clone(), bytes, files.scanner).await?;
-                    (Some(found.bytes), found.inspected, found.scan, found.served)
+                    Ok(inspect_async(upload.original_name.clone(), bytes, files).await?)
                 }
             };
-            let settled = settle(
-                &mut tx,
-                files,
-                &upload,
-                tenant,
-                &received,
-                bytes.as_deref().map(Vec::as_slice),
-                served.as_deref(),
-                inspected,
-                scan,
-                Decider::Person(actor),
-            )
-            .await?;
+            let mut tx = self.store.begin().await?;
+            tx.org_set_actor(actor).await?;
+            tx.org_set_tenant(tenant).await?;
+            let upload = tx
+                .document_upload(tenant, upload_id, true)
+                .await?
+                .ok_or_else(AuthError::unavailable)?;
+            if upload.status != "receiving" || upload.receive_lease != Some(lease) {
+                return Err(not_waiting());
+            }
+            let settled = match &found {
+                Err(rejection) => {
+                    settle(
+                        &mut tx,
+                        files,
+                        &upload,
+                        tenant,
+                        &received,
+                        None,
+                        None,
+                        Err(*rejection),
+                        ScanOutcome::Unavailable,
+                        None,
+                        Removed::default(),
+                        Decider::Person(actor),
+                    )
+                    .await?
+                }
+                Ok(found) => {
+                    settle(
+                        &mut tx,
+                        files,
+                        &upload,
+                        tenant,
+                        &received,
+                        Some(found.bytes.as_slice()),
+                        found.served.as_deref(),
+                        found.inspected,
+                        found.scan,
+                        found.postponed,
+                        found.removed,
+                        Decider::Person(actor),
+                    )
+                    .await?
+                }
+            };
             let current = tx
                 .document_upload(tenant, upload_id, false)
                 .await?
                 .ok_or_else(AuthError::unavailable)?;
-            Ok::<_, AuthError>((settled, current))
+            let removed = found.as_ref().map_or(Removed::default(), |f| f.removed);
+            Ok::<_, AuthError>((tx, settled, current, removed))
         }
         .await;
-        let (settled, current) = match decided {
+        let (tx, settled, current, removed) = match decided {
             Ok(v) => v,
             Err(error) => {
-                drop(tx);
                 self.abandon_attempt(files, tenant, actor, upload_id, lease)
                     .await;
                 return Err(error);
@@ -1885,13 +2166,74 @@ impl AuthService {
             files.store.discard(tenant, upload_id, Some(lease)).await;
         }
         let view = upload_view(&current);
+        let mut message = view.explanation.clone();
+        if let (Settled::Accepted { copied: true, .. }, Some(notice)) =
+            (settled, removed_notice(removed))
+        {
+            message.push(' ');
+            message.push_str(&notice);
+        }
         Ok(ReceiveOutcome {
             settled,
             receipt: UploadReceipt {
-                message: view.explanation.clone(),
+                message,
                 upload: view,
             },
         })
+    }
+
+    /// Inspeção do arquivo de um envio em conflito antes da transação da decisão: leitura
+    /// e conferência numa transação curta (dono, situação, direito de anexar), conexão
+    /// devolvida, inspeção. `None` quando a conferência falha: a transação da decisão
+    /// devolve o erro correspondente.
+    async fn conflict_preinspection(
+        &self,
+        token: &str,
+        command: &DocumentCommand,
+        upload_id: &str,
+        files: &DocumentFiles,
+    ) -> Result<Option<([u8; 32], Inspection)>, AuthError> {
+        let Ok(upload_id) = id(upload_id) else {
+            return Ok(None);
+        };
+        let (mut tx, actor) = self.organization_transaction(token).await?;
+        let (org, _) = checked_context(&mut tx, &actor, command.context()).await?;
+        let tenant = org.tenant_id;
+        let Some(upload) = tx
+            .document_upload(tenant, upload_id, false)
+            .await?
+            .filter(|u| u.created_by == actor.id && u.status == "conflict")
+        else {
+            return Ok(None);
+        };
+        let now = tx.now().await?;
+        let allowed = access::permitted(
+            &mut tx,
+            tenant,
+            actor.id,
+            upload.scope_id,
+            AccessAction::AttachDocument,
+            now,
+        )
+        .await?;
+        tx.commit().await?;
+        let Some(sha) = upload
+            .sha256
+            .clone()
+            .and_then(|s| <[u8; 32]>::try_from(s).ok())
+        else {
+            return Ok(None);
+        };
+        if !allowed {
+            return Ok(None);
+        }
+        let bytes = files
+            .store
+            .quarantined(tenant, upload.id, upload.content_lease, &sha)
+            .await
+            .map_err(|_| storage_unavailable())?;
+        let inspection = inspect_async(upload.original_name.clone(), bytes, files).await?;
+        Ok(Some((sha, inspection)))
     }
 
     /// Desfaz uma tentativa que falhou depois de colocar o arquivo na quarentena: libera
@@ -2092,19 +2434,27 @@ impl DocumentWorker {
         Ok(summary)
     }
 
+    /// Inspeção de um envio em quarentena. A leitura e a conferência do envio usam uma
+    /// transação curta; a inspeção roda sem conexão; a decisão trava o envio e confere
+    /// de novo situação, reserva do trabalho e hash antes de gravar (revisão 010-fix3, I1).
     async fn process(
         &self,
         tenant: Uuid,
         upload_id: Uuid,
         lease: Uuid,
     ) -> Result<Option<Settled>, AuthError> {
-        let mut tx = self.jobs.begin(tenant).await?;
-        let Some(upload) = tx.document_upload(tenant, upload_id, true).await? else {
-            return Ok(None);
+        let claimed = |upload: &StoredUpload| {
+            upload.status == "quarantined" && upload.scan_lease == Some(lease)
         };
-        if upload.status != "quarantined" || upload.scan_lease != Some(lease) {
-            return Ok(None);
-        }
+        let upload = {
+            let mut tx = self.jobs.begin(tenant).await?;
+            let upload = tx.document_upload(tenant, upload_id, false).await?;
+            tx.commit().await?;
+            match upload {
+                Some(upload) if claimed(&upload) => upload,
+                _ => return Ok(None),
+            }
+        };
         let (Some(sha), Some(size)) = (upload.sha256.clone(), upload.received_size) else {
             return Ok(None);
         };
@@ -2114,44 +2464,70 @@ impl DocumentWorker {
             sha256: sha,
         };
         let content_lease = upload.content_lease;
-        let (bytes, inspected, scan, served) = match self
+        let found = match self
             .files
             .store
             .quarantined(tenant, upload_id, content_lease, &sha)
             .await
         {
             Ok(bytes) => {
-                let found =
-                    inspect_async(upload.original_name.clone(), bytes, self.files.scanner).await?;
-                (Some(found.bytes), found.inspected, found.scan, found.served)
+                Some(inspect_async(upload.original_name.clone(), bytes, &self.files).await?)
+            }
+            Err(_) => None,
+        };
+        let mut tx = self.jobs.begin(tenant).await?;
+        let Some(upload) = tx.document_upload(tenant, upload_id, true).await? else {
+            return Ok(None);
+        };
+        if !claimed(&upload)
+            || upload.sha256.as_deref() != Some(sha.as_slice())
+            || upload.content_lease != content_lease
+        {
+            return Ok(None);
+        }
+        let settled = match &found {
+            Some(found) => {
+                settle(
+                    &mut tx,
+                    &self.files,
+                    &upload,
+                    tenant,
+                    &received,
+                    Some(found.bytes.as_slice()),
+                    found.served.as_deref(),
+                    found.inspected,
+                    found.scan,
+                    found.postponed,
+                    found.removed,
+                    Decider::Job,
+                )
+                .await?
             }
             // Arquivo ilegível agora (ausente, alterado ou armazenamento fora do ar): nunca
             // é liberado e conta como verificação não concluída. Depois do limite de
             // tentativas o envio é recusado pedindo novo envio, sem atribuir ao arquivo
             // um defeito que ele não tem.
-            Err(_) => (
-                None,
-                Ok(
-                    MediaFormat::from_mime(upload.media_type.as_deref().unwrap_or_default())
-                        .unwrap_or(MediaFormat::Pdf),
-                ),
-                ScanOutcome::Unavailable,
-                None,
-            ),
+            None => {
+                settle(
+                    &mut tx,
+                    &self.files,
+                    &upload,
+                    tenant,
+                    &received,
+                    None,
+                    None,
+                    Ok(
+                        MediaFormat::from_mime(upload.media_type.as_deref().unwrap_or_default())
+                            .unwrap_or(MediaFormat::Pdf),
+                    ),
+                    ScanOutcome::Unavailable,
+                    None,
+                    Removed::default(),
+                    Decider::Job,
+                )
+                .await?
+            }
         };
-        let settled = settle(
-            &mut tx,
-            &self.files,
-            &upload,
-            tenant,
-            &received,
-            bytes.as_deref().map(Vec::as_slice),
-            served.as_deref(),
-            inspected,
-            scan,
-            Decider::Job,
-        )
-        .await?;
         tx.commit().await?;
         if matches!(settled, Settled::Rejected(_) | Settled::Accepted { .. }) {
             self.files
@@ -2213,6 +2589,7 @@ mod unit {
                 rejection: (status == UploadStatus::Rejected).then(|| "malware".into()),
                 scanner: None,
                 scan_attempts: 0,
+                inspection_attempts: 0,
                 scan_lease: None,
                 content_lease: None,
                 version_id: None,
@@ -2278,29 +2655,71 @@ mod unit {
         );
     }
 
-    /// Prazo da inspeção: passado o prazo, o envio é recusado e o trabalho recebe pedido
-    /// de cancelamento; dentro do prazo, o PDF sai com a cópia segura.
+    fn files_for_tests() -> DocumentFiles {
+        let root = std::env::temp_dir().join(format!("canteiro-inspect-{}", Uuid::new_v4()));
+        DocumentFiles {
+            store: crate::files::ObjectStore::open(&root).unwrap(),
+            scanner: crate::files::Scanner::Structural,
+            pdf: crate::pdf_sandbox::built_for_tests(),
+        }
+    }
+
+    /// Prazo da inspeção e vagas ocupadas adiam a inspeção (revisão 010-fix3, m6 e I1):
+    /// o leitor isolado é morto e nada é recusado de vez. Dentro do prazo, o PDF sai com
+    /// a cópia segura.
     #[tokio::test]
-    async fn inspection_deadline_refuses_and_copy_is_produced_in_time() {
+    async fn inspection_deadline_and_busy_queue_postpone_and_copy_is_produced_in_time() {
         use canteiro_domain::documents::samples;
+        let files = files_for_tests();
         // Arquivo que leva segundos para ser lido (trailer com 300 mil chaves).
+        let started = std::time::Instant::now();
         let late = inspect_within(
             "a.pdf".into(),
             samples::pdf_huge_trailer(300_000),
-            crate::files::Scanner::Structural,
+            &files,
             StdDuration::from_millis(1),
+            StdDuration::from_secs(5),
         )
         .await
         .unwrap();
-        assert_eq!(late.inspected, Err(Rejection::Uninspectable));
+        assert_eq!(late.postponed, Some(Postponed::Failed));
         assert_eq!(late.served, None);
+        assert!(started.elapsed() < StdDuration::from_secs(5));
+        // Leitor isolado ausente ou quebrado: adiado, não recusado.
+        let broken = DocumentFiles {
+            pdf: crate::pdf_sandbox::Sandbox::new("/bin/false").unwrap(),
+            ..files.clone()
+        };
+        let failed = inspect_async("a.pdf".into(), samples::pdf("x"), &broken)
+            .await
+            .unwrap();
+        assert_eq!(failed.postponed, Some(Postponed::Failed));
+        // Todas as vagas ocupadas: espera limitada e adiamento sem contar tentativa.
+        let permits = inspection_permits();
+        let held = permits
+            .clone()
+            .acquire_many_owned(u32::try_from(permits.available_permits()).unwrap())
+            .await
+            .unwrap();
+        let busy = inspect_within(
+            "a.pdf".into(),
+            samples::pdf("x"),
+            &files,
+            StdDuration::from_secs(30),
+            StdDuration::from_millis(50),
+        )
+        .await
+        .unwrap();
+        assert_eq!(busy.postponed, Some(Postponed::Busy));
+        drop(held);
         let found = inspect_async(
             "a.pdf".into(),
             samples::pdf_generator_style(samples::Generator::Quartz, "x"),
-            crate::files::Scanner::Structural,
+            &files,
         )
         .await
         .unwrap();
+        assert_eq!(found.postponed, None);
         assert_eq!(found.inspected, Ok(MediaFormat::Pdf));
         assert!(matches!(found.scan, ScanOutcome::Clean { .. }));
         assert!(
@@ -2309,13 +2728,14 @@ mod unit {
                 .is_some_and(|copy| copy.starts_with(b"%PDF-1.7\n1 0 obj"))
         );
         // Conteúdo malicioso no original recusa o envio mesmo que a cópia o descarte.
-        let infected = inspect_async(
-            "a.pdf".into(),
-            samples::pdf_with_eicar(),
-            crate::files::Scanner::Structural,
-        )
-        .await
-        .unwrap();
+        let infected = inspect_async("a.pdf".into(), samples::pdf_with_eicar(), &files)
+            .await
+            .unwrap();
         assert_eq!(infected.scan, ScanOutcome::Infected);
+        // PNG e JPEG não passam pelo leitor isolado.
+        let png = inspect_async("a.png".into(), samples::png(4, 4), &broken)
+            .await
+            .unwrap();
+        assert_eq!((png.inspected, png.postponed), (Ok(MediaFormat::Png), None));
     }
 }

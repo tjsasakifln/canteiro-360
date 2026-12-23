@@ -417,4 +417,72 @@ async fn document_http_serves_files_without_execution_and_never_exposes_rejected
         .unwrap_or(0);
     assert_eq!(leftover, 0, "recusados não ficam guardados");
     assert_eq!(state(&f, &session).await.state.documents.len(), 2);
+
+    // Revisão 010-fix3 (m4): PDF gravado antes da cópia segura (migração 0012). O estado
+    // dessas linhas é reproduzido com o usuário de migração, numa única transação: a
+    // versão perde a cópia e a restrição volta como `NOT VALID`, como a 0012 a deixa.
+    let migrator = sqlx::PgPool::connect(
+        &std::env::var("CANTEIRO_MIGRATION_DATABASE_URL").expect(
+            "informe CANTEIRO_MIGRATION_DATABASE_URL (usuário de migração da base de desenvolvimento) para reproduzir versão anterior à cópia segura",
+        ),
+    )
+    .await
+    .unwrap();
+    let mut tx = migrator.begin().await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(LEGACY_PDF_SQL.replace(
+        "{version}",
+        &uuid::Uuid::parse_str(&version).unwrap().to_string(),
+    )))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    migrator.close().await;
+    // Endereço emitido antes: recusado, sem bytes.
+    let (status, _, body) = call(&f, Some(&session), get(address.clone())).await;
+    let text = String::from_utf8_lossy(&body);
+    assert_eq!(status, StatusCode::CONFLICT, "{text}");
+    assert!(text.contains("document_copy_missing") && !text.contains("%PDF"));
+    // Endereço novo: recusado com orientação para enviar de novo.
+    let (status, body) = link(&f, &session, &version, false).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::CONFLICT, Some("document_copy_missing"))
+    );
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .contains("Envie o arquivo de novo")
+    );
+    // A tela não oferece download dessa versão.
+    let listed = state(&f, &session).await;
+    let pdf_document = listed
+        .state
+        .documents
+        .iter()
+        .find(|d| d.current_version_id == version)
+        .unwrap()
+        .id
+        .clone();
+    let (status, _, body) = call(
+        &f,
+        Some(&session),
+        get(format!("/api/documentos/contexto?documento={pdf_document}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let detail: DocumentsResponse = serde_json::from_slice(&body).unwrap();
+    let detail = detail.state.detail.unwrap();
+    assert!(!detail.versions[0].downloadable);
+    assert_eq!(detail.versions[0].served_sha256, None);
 }
+
+/// Mesmo texto do teste de aplicação (`documents_tests.rs`): versão em PDF sem cópia.
+const LEGACY_PDF_SQL: &str = "ALTER TABLE canteiro.document_versions NO FORCE ROW LEVEL SECURITY; \
+    ALTER TABLE canteiro.document_versions DISABLE TRIGGER USER; \
+    ALTER TABLE canteiro.document_versions DROP CONSTRAINT document_versions_pdf_copy_check; \
+    UPDATE canteiro.document_versions SET served_sha256=NULL, served_size=NULL, served_storage_key=NULL WHERE id='{version}'; \
+    ALTER TABLE canteiro.document_versions ADD CONSTRAINT document_versions_pdf_copy_check CHECK (media_type <> 'application/pdf' OR served_sha256 IS NOT NULL) NOT VALID; \
+    ALTER TABLE canteiro.document_versions ENABLE TRIGGER USER; \
+    ALTER TABLE canteiro.document_versions FORCE ROW LEVEL SECURITY";

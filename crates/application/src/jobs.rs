@@ -111,7 +111,7 @@ pub fn topic_title(topic: &str) -> &'static str {
         "access_granted" => "Você recebeu um novo acesso",
         "access_delegated" => "Você recebeu um acesso delegado",
         "access_revoked" => "Um acesso seu foi encerrado",
-        "document_accepted" => "Seu documento foi registrado",
+        "document_accepted" | "document_pdf_accepted" => "Seu documento foi registrado",
         "document_rejected" => "Seu documento não foi aceito",
         "bank_account_changed" => "Conta bancária de cadastro alterada",
         _ => "Aviso da empresa",
@@ -136,7 +136,10 @@ fn body(topic: &str, organization: &str) -> Option<String> {
             "Em {organization}, um acesso seu foi encerrado. Se precisar dele, fale com o administrador da empresa."
         ),
         "document_accepted" => format!(
-            "Em {organization}, um arquivo que você enviou passou pela verificação de segurança e foi registrado. PDF é guardado como cópia segura, sem scripts, anexos nem assinaturas digitais embutidas. Confira em Documentos."
+            "Em {organization}, um arquivo que você enviou passou pela verificação de segurança e foi registrado. Confira em Documentos."
+        ),
+        "document_pdf_accepted" => format!(
+            "Em {organization}, um PDF que você enviou passou pela verificação de segurança e foi registrado como cópia segura, sem scripts, anexos, marcações nem assinaturas digitais embutidas. Confira em Documentos."
         ),
         "document_rejected" => format!(
             "Em {organization}, um arquivo que você enviou não foi aceito na verificação de segurança. Confira o motivo em Documentos e envie outro arquivo."
@@ -305,5 +308,12 @@ mod tests {
             assert!(!text.contains('—') && !text.contains('–'));
         }
         assert!(body("other", "X").is_none());
+        // Revisão 010-fix3 (m5): o aviso de cópia segura de PDF não aparece para imagens.
+        assert!(!body("document_accepted", "X").unwrap().contains("PDF"));
+        assert!(
+            body("document_pdf_accepted", "X")
+                .unwrap()
+                .contains("cópia segura")
+        );
     }
 }

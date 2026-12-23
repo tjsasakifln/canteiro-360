@@ -90,6 +90,7 @@ target/release/canteiro-jobs
 | `CANTEIRO_MIGRATION_DATABASE_URL` | Somente no processo de migração | Somente no processo de migração da homologação |
 | `CANTEIRO_OBJECT_ROOT` | Diretório privado (0700, caminho absoluto) dos documentos enviados; sem ele, envios e downloads ficam suspensos | Volume privado e com cópia de segurança, compartilhado somente entre API e `canteiro-jobs` |
 | `CANTEIRO_DOCUMENT_SCAN` | `structural` (padrão) ou `unavailable` para ensaiar quarentena | Registrar o verificador usado; liberação comercial exige antivírus real ([decisão 0003](decisoes/0003-documentos.md)) |
+| `CANTEIRO_PDF_SANDBOX` | Opcional: caminho absoluto do leitor isolado de PDF; padrão `canteiro-pdf-sandbox` ao lado do executável (gerado por `cargo xtask build`). Sem o programa, API e `canteiro-jobs` não iniciam | Mesmo artefato da versão, sem permissão de escrita para o usuário do serviço ([documentos](documentos.md#processo-isolado)) |
 
 As bases públicas estão em `config/development.toml` e `config/homologation.toml`. Ambientes não reconhecidos são recusados. A fundação ainda não habilita o ambiente de produção.
 
@@ -112,9 +113,11 @@ O adaptador recebe uma URL externa por `DatabaseSettings::from_external_url`, n�
 | `cargo xtask plan` | Sequência das 72 etapas, dependências, fontes e correspondência das regras entre plano, matriz e registros |
 | `cargo xtask policy` | Ausência de lógica JS/TS própria, scripts inline próprios e credenciais embutidas detectáveis |
 | `cargo xtask check` | Plano e política |
-| `cargo xtask build` | Servidor, migrador, processamento, WASM, interoperabilidade, Brotli e orçamento |
+| `cargo xtask build` | Servidor, migrador, processamento, leitor isolado de PDF, WASM, interoperabilidade, Brotli e orçamento |
 | `cargo xtask budget` | Integridade das versões Brotli e soma do conjunto inicial, incluindo arquivos adicionais |
 | `cargo test --locked -p canteiro-persistence -- --ignored --nocapture` | Migrações, isolamento, falhas e concorrência contra PostgreSQL real |
+| `cargo test --locked -p canteiro-pdf` | Cópia segura de PDF e limites do processo isolado (compila o programa `canteiro-pdf-sandbox` antes) |
+| `cargo test --locked -p canteiro-api --test auth -- --ignored --test-threads=1` | Fronteira HTTP contra a base de desenvolvimento; além de `CANTEIRO_DATABASE_URL`, `CANTEIRO_AUTH_KEY` e `CANTEIRO_PARTY_DATA_KEY`, exige `CANTEIRO_MIGRATION_DATABASE_URL` para reproduzir uma versão em PDF anterior à cópia segura |
 | `cargo xtask ci` | Formatação, análise, testes unitários e de banco real, dependências, compilação e navegador; requer instância de teste, banco da API migrado, ferramentas, Chrome e driver previamente configurados |
 
 As verificações de segredos são uma barreira automatizada de formatos e padrões conhecidos, complementada pela revisão do código. A única exceção de manutenção de dependências está justificada na [decisão técnica da fundação](decisoes/0001-fundacao.md); outras advertências de segurança não recebem exceção automática.

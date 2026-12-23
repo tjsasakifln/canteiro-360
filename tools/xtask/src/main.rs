@@ -276,6 +276,9 @@ fn build(root: &Path) -> Result<()> {
             "canteiro-jobs",
             "-p",
             "canteiro-persistence",
+            // Leitor isolado de PDF, procurado ao lado do servidor e do serviço de tarefas.
+            "-p",
+            "canteiro-pdf",
             "--release",
         ],
     )?;

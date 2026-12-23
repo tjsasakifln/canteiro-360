@@ -65,9 +65,14 @@ fn main() -> ExitCode {
         );
         return ExitCode::SUCCESS;
     }
+    // A biblioteca de leitura de PDF registra trechos do arquivo recebido em suas
+    // mensagens; ela fica fora do registro mesmo com RUST_LOG (revisão 010-fix3, m1).
+    // Desde a rodada 4 ela só roda no processo isolado, que não tem registro.
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "info".into())
+                .add_directive("lopdf=off".parse().expect("diretiva fixa válida")),
         )
         .init();
     let runtime = match tokio::runtime::Builder::new_multi_thread()

@@ -113,6 +113,7 @@ impl Fixture {
         let files = canteiro_application::files::DocumentFiles {
             store: canteiro_application::files::ObjectStore::open(&object_root).unwrap(),
             scanner: canteiro_application::files::Scanner::Structural,
+            pdf: canteiro_application::pdf_sandbox::built_for_tests(),
         };
         let app = router(&config)
             .layer(Extension(files))

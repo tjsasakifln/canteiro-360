@@ -704,10 +704,12 @@ fn modern_pdf_with_object_and_cross_reference_streams_is_accepted() {
     );
 }
 
-/// Dados decodificados de fluxo que não é de objetos não podem conter palavras de
-/// estrutura; texto comum com a palavra `stream` sem fim de linha continua aceito.
+/// Revisão 010-fix3 (I3): dados decodificados de fluxo que não é de objetos nunca são
+/// lidos como estrutura; palavras como `trailer` ou `xref` no texto de uma página não
+/// recusam o arquivo. A mesma palavra nos bytes do arquivo, fora da estrutura
+/// reconhecida, continua recusada (ver os testes de reconstrução).
 #[test]
-fn structure_words_inside_decoded_streams_are_refused() {
+fn structure_words_inside_decoded_streams_are_not_structure() {
     let with = |content: &[u8]| {
         let mut objects = samples::page_objects_for_tests();
         objects.push(samples::stream_object(
@@ -716,25 +718,30 @@ fn structure_words_inside_decoded_streams_are_refused() {
         ));
         samples::pdf_from(&objects, "")
     };
-    let mut wrong = Vec::new();
     for content in [
-        &b"BT (a) Tj ET\n9 0 obj\n<< /A 1 >>"[..],
-        b"BT ET endobj",
-        b"<< /Length 3 >> stream\nabc",
+        &b"BT (trailer de obra) Tj ET"[..],
+        b"BT [(trailer)] TJ ET",
+        b"BT (xref) Tj (endobj) Tj ET",
+        b"BT (stream\n) Tj ET",
         b"BT ET\nendstream",
-        b"BT ET xref",
-        b"BT ET trailer << >>",
+        b"BT (stream de obra 3 2) Tj ET",
     ] {
-        refused(
-            &format!("{:?}", String::from_utf8_lossy(content)),
-            &with(content),
-            &mut wrong,
+        assert_eq!(
+            pdf::verify(&with(content), &std::sync::atomic::AtomicBool::new(false)),
+            Ok(()),
+            "{:?}",
+            String::from_utf8_lossy(content)
         );
     }
-    assert!(wrong.is_empty(), "aceitos: {wrong:#?}");
+    // Sem compactação, a palavra está nos bytes do arquivo e continua recusada.
+    let mut objects = samples::page_objects_for_tests();
+    objects.push(samples::stream_object("", b"BT ET trailer << >>"));
     assert_eq!(
-        inspect(&named("x.pdf"), &with(b"BT (stream de obra 3 2) Tj ET")).map(|i| i.format),
-        Ok(MediaFormat::Pdf)
+        pdf::verify(
+            &samples::pdf_from(&objects, ""),
+            &std::sync::atomic::AtomicBool::new(false)
+        ),
+        Err(Rejection::Uninspectable)
     );
 }
 

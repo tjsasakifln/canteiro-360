@@ -1,0 +1,30 @@
+[package]
+name = "canteiro-pdf"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# Cópia segura de PDF (decisão 0007). A leitura do arquivo enviado roda num processo
+# filho limitado (`canteiro-pdf-sandbox`), sem banco, sem chaves e sem variáveis de
+# ambiente do servidor.
+[[bin]]
+name = "canteiro-pdf-sandbox"
+path = "src/bin/canteiro-pdf-sandbox.rs"
+test = false
+
+[dependencies]
+canteiro-domain = { path = "../domain" }
+lopdf.workspace = true
+miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
+libc = "=0.2.191"
+
+[dev-dependencies]
+canteiro-domain = { path = "../domain", features = ["samples"] }
+
+# Única exceção à proibição de código inseguro do espaço de trabalho: limites do processo
+# filho (setrlimit antes de exec) e o alocador do filho, que encerra o processo com código
+# próprio quando a memória acaba. Cada bloco `unsafe` é documentado no lugar.
+[lints.rust]
+unsafe_code = "deny"

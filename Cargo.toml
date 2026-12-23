@@ -2,9 +2,9 @@
 resolver = "3"
 members = [
   "crates/domain", "crates/application", "crates/persistence", "crates/contracts",
-  "crates/web", "crates/api", "crates/jobs", "tools/xtask", "tools/e2e", "tools/calculation-verification",
+  "crates/web", "crates/pdf", "crates/api", "crates/jobs", "tools/xtask", "tools/e2e", "tools/calculation-verification",
 ]
-default-members = ["crates/api", "crates/jobs", "tools/xtask"]
+default-members = ["crates/api", "crates/jobs", "crates/pdf", "tools/xtask"]
 
 [workspace.package]
 version = "0.1.0"

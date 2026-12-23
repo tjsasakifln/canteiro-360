@@ -9,8 +9,10 @@ use serde::{Deserialize, Serialize};
 pub const MAX_DOCUMENT_BYTES: u64 = 26_214_400;
 /// Soma máxima de bytes expandidos ao abrir fluxos compactados de um PDF.
 pub const MAX_EXPANDED_BYTES: usize = 64 * 1024 * 1024;
-/// Quantidade máxima de fluxos inspecionados em um PDF.
-pub const MAX_PDF_STREAMS: usize = 20_000;
+/// Quantidade máxima de fluxos inspecionados em um PDF. Alinhada ao limite de páginas da
+/// cópia segura (10.000 páginas): até quatro fluxos por página (conteúdo, imagem,
+/// máscara e fonte), conferidos também durante a cópia (revisão 010-fix3, m3).
+pub const MAX_PDF_STREAMS: usize = 40_000;
 /// Maior lado aceito para imagens e área máxima em pixels.
 pub const MAX_IMAGE_SIDE: u32 = 20_000;
 pub const MAX_IMAGE_PIXELS: u64 = 100_000_000;
@@ -471,6 +473,12 @@ pub fn prepare(
             served: None,
         }),
     }
+}
+
+/// Formato aceito identificado pelos primeiros bytes, sem nenhuma outra conferência
+/// (usado para guardar o formato de um envio cuja inspeção foi adiada).
+pub fn sniff(bytes: &[u8]) -> Option<MediaFormat> {
+    detect(bytes).ok()
 }
 
 /// Identifica o formato pelos primeiros bytes. Executáveis e marcações são proibidos.
@@ -1123,6 +1131,15 @@ pub mod pdf {
             return Err(Rejection::Uninspectable);
         }
         Ok(dictionary)
+    }
+
+    /// Dados de fluxo que, gravados como estão entre `stream` e `endstream`, teriam
+    /// palavra de estrutura ou nome ativo nos bytes do arquivo, e a verificação recusaria
+    /// a cópia (revisão 010-fix3, I3: bloco não compactado com `(trailer de obra) Tj`).
+    /// A cópia grava esses dados em hexadecimal, que não forma nenhuma das palavras.
+    pub fn exposes_structure(data: &[u8]) -> bool {
+        structure_words(data, false, |_| Err(Rejection::Uninspectable)).is_err()
+            || check_names(data, Scope::Objects).is_err()
     }
 
     pub(super) fn inspect(bytes: &[u8]) -> Result<(), Rejection> {
@@ -1789,7 +1806,10 @@ pub mod pdf {
                 _ => Ok(Kind::Objects(None)),
             };
         }
-        structure_words(&current, true, |_| Err(Rejection::Uninspectable))?;
+        // Dados decodificados de conteúdo, fonte, perfil ou imagem nunca são lidos como
+        // estrutura por um leitor: a verificação não procura palavras de estrutura neles
+        // (revisão 010-fix3, I3). Texto de página como `(trailer de obra) Tj` é legítimo.
+        // As palavras continuam conferidas nos bytes do arquivo.
         if dictionary.name(b"Type") == Some(b"XRef") {
             return xref_stream(dictionary, &current);
         }

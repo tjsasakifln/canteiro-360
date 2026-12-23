@@ -19,7 +19,10 @@
 //! - Fontes (inclusive Type 3 e CID), descritores e programas de fonte; imagens e
 //!   formulários XObject (sem `/Ref`, que aponta outro arquivo, e sem `/OC`); estados
 //!   gráficos, espaços de cor, padrões, sombreamentos e funções: só as chaves que a norma
-//!   usa para desenhar.
+//!   usa para desenhar, cada uma com o tipo de valor que a norma define ([`Kind`]):
+//!   matriz só com seis números, retângulo com quatro, larguras só números, nomes só onde
+//!   a norma pede nome e cadeia só onde pede texto. Valor de outro tipo não é copiado.
+//!   `/FontMatrix`, `/FontBBox`, `/CharProcs` e `/Resources` de fonte só em fonte Type 3.
 //! - Tudo o mais não é copiado: anotações (inclusive ligações e aparência de campos),
 //!   `/AA`, `/OpenAction`, `/Names`, `/AcroForm`, `/XFA`, JavaScript, arquivos
 //!   incorporados, mídia, 3D, `/Outlines`, metadados XMP, `/Info`, estrutura de
@@ -33,11 +36,14 @@
 //! decodificada e gravada de novo. Combinação de filtro geral com filtro de imagem e
 //! dados externos (`/F`) tornam o arquivo impossível de copiar com segurança.
 //!
-//! Limites: orçamento de passos, cancelamento cooperativo, limite de páginas, de objetos
-//! copiados, de aninhamento e de expansão. A leitura do arquivo pelo [`lopdf`] não é
-//! interrompível; o chamador limita quantas leituras correm ao mesmo tempo e o prazo de
-//! espera pela resposta.
-use canteiro_domain::documents::{MAX_EXPANDED_BYTES, Rejection};
+//! Limites: orçamento de passos (cobrados também por byte copiado), cancelamento
+//! cooperativo, limite de páginas, de objetos copiados, de bytes da cópia (conferido
+//! durante a cópia e durante a escrita), de aninhamento e de expansão. A leitura do
+//! arquivo pelo [`lopdf`] não tem limite total de memória nem é interrompível: no
+//! servidor ela roda só no processo filho limitado de [`crate::sandbox`].
+use canteiro_domain::documents::{
+    MAX_EXPANDED_BYTES, MAX_PDF_STREAMS, MAX_SERVED_BYTES, Rejection, pdf,
+};
 use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId, Stream};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -53,11 +59,42 @@ const MAX_DEPTH: usize = 32;
 /// Intervalo, em passos, entre consultas ao pedido de cancelamento.
 const CANCEL_EVERY: u64 = 4_096;
 
+/// Tipo de um valor simples, conforme a norma define para a chave. Cadeia só onde a
+/// norma pede texto; matriz só de números, com tamanho fixo quando a norma fixa.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum Kind {
+    Number,
+    Integer,
+    Boolean,
+    Name,
+    /// Cadeia de bytes (`/FontFamily`, `/CharSet`, `/Registry`, `/Ordering`).
+    Text,
+    Numbers,
+    Integers,
+    Booleans,
+    Names,
+    NameOrNames,
+    NumberOrNumbers,
+    /// Seis números (`/Matrix`, `/FontMatrix`).
+    Matrix,
+    /// Quatro números (`/BBox`, `/FontBBox`).
+    Rect,
+    /// Nove números (`/Matrix` de espaço de cor calibrado).
+    Matrix3,
+    /// `/Differences`: inteiros e nomes.
+    Differences,
+    /// `/W` e `/W2` de fonte CID: números e listas de números.
+    CidWidths,
+    /// `/D` do estado gráfico: `[[números] número]`.
+    Dash,
+}
+
 /// Papel de um valor na exibição da página: decide quais chaves são copiadas.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum Role {
-    /// Número, booleano, nome, cadeia ou lista deles; referências são resolvidas em linha.
-    Plain,
+    /// Valor simples do tipo indicado; referências são resolvidas em linha. Valor de
+    /// outro tipo não é copiado (revisão 010-fix3, I2).
+    Value(Kind),
     Resources,
     /// Dicionário de nome para o papel indicado (fontes, imagens, estados...).
     Map(Inner),
@@ -131,117 +168,121 @@ const RESOURCES: Keys = &[
     (b"ColorSpace", Role::Map(Inner::ColorSpace)),
     (b"Pattern", Role::Map(Inner::Pattern)),
     (b"Shading", Role::Map(Inner::Shading)),
-    (b"ProcSet", Role::Plain),
+    (b"ProcSet", Role::Value(Kind::Names)),
 ];
 const FONT: Keys = &[
-    (b"Type", Role::Plain),
-    (b"Subtype", Role::Plain),
-    (b"BaseFont", Role::Plain),
-    (b"FirstChar", Role::Plain),
-    (b"LastChar", Role::Plain),
-    (b"Widths", Role::Plain),
+    (b"Type", Role::Value(Kind::Name)),
+    (b"Subtype", Role::Value(Kind::Name)),
+    (b"BaseFont", Role::Value(Kind::Name)),
+    (b"FirstChar", Role::Value(Kind::Integer)),
+    (b"LastChar", Role::Value(Kind::Integer)),
+    (b"Widths", Role::Value(Kind::Numbers)),
     (b"FontDescriptor", Role::FontDescriptor),
     (b"Encoding", Role::Encoding),
     (b"ToUnicode", Role::Data),
     (b"DescendantFonts", Role::FontList),
     (b"CIDSystemInfo", Role::CidSystemInfo),
-    (b"DW", Role::Plain),
-    (b"W", Role::Plain),
-    (b"DW2", Role::Plain),
-    (b"W2", Role::Plain),
+    (b"DW", Role::Value(Kind::Number)),
+    (b"W", Role::Value(Kind::CidWidths)),
+    (b"DW2", Role::Value(Kind::Numbers)),
+    (b"W2", Role::Value(Kind::CidWidths)),
     (b"CIDToGIDMap", Role::Encoding),
-    // Fonte Type 3: glifos desenhados por fluxos de conteúdo.
-    (b"FontBBox", Role::Plain),
-    (b"FontMatrix", Role::Plain),
+];
+/// Chaves que a norma usa só em fonte Type 3 (glifos desenhados por fluxos de conteúdo).
+/// Em outras fontes não são copiadas: `/FontMatrix` em fonte Type 1 foi o vetor do
+/// CVE-2024-4367 no pdf.js.
+const FONT_TYPE3: Keys = &[
+    (b"FontBBox", Role::Value(Kind::Rect)),
+    (b"FontMatrix", Role::Value(Kind::Matrix)),
     (b"CharProcs", Role::Map(Inner::Content)),
     (b"Resources", Role::Resources),
 ];
 const FONT_DESCRIPTOR: Keys = &[
-    (b"Type", Role::Plain),
-    (b"FontName", Role::Plain),
-    (b"FontFamily", Role::Plain),
-    (b"FontStretch", Role::Plain),
-    (b"FontWeight", Role::Plain),
-    (b"Flags", Role::Plain),
-    (b"FontBBox", Role::Plain),
-    (b"ItalicAngle", Role::Plain),
-    (b"Ascent", Role::Plain),
-    (b"Descent", Role::Plain),
-    (b"Leading", Role::Plain),
-    (b"CapHeight", Role::Plain),
-    (b"XHeight", Role::Plain),
-    (b"StemV", Role::Plain),
-    (b"StemH", Role::Plain),
-    (b"AvgWidth", Role::Plain),
-    (b"MaxWidth", Role::Plain),
-    (b"MissingWidth", Role::Plain),
-    (b"CharSet", Role::Plain),
+    (b"Type", Role::Value(Kind::Name)),
+    (b"FontName", Role::Value(Kind::Name)),
+    (b"FontFamily", Role::Value(Kind::Text)),
+    (b"FontStretch", Role::Value(Kind::Name)),
+    (b"FontWeight", Role::Value(Kind::Number)),
+    (b"Flags", Role::Value(Kind::Integer)),
+    (b"FontBBox", Role::Value(Kind::Rect)),
+    (b"ItalicAngle", Role::Value(Kind::Number)),
+    (b"Ascent", Role::Value(Kind::Number)),
+    (b"Descent", Role::Value(Kind::Number)),
+    (b"Leading", Role::Value(Kind::Number)),
+    (b"CapHeight", Role::Value(Kind::Number)),
+    (b"XHeight", Role::Value(Kind::Number)),
+    (b"StemV", Role::Value(Kind::Number)),
+    (b"StemH", Role::Value(Kind::Number)),
+    (b"AvgWidth", Role::Value(Kind::Number)),
+    (b"MaxWidth", Role::Value(Kind::Number)),
+    (b"MissingWidth", Role::Value(Kind::Number)),
+    (b"CharSet", Role::Value(Kind::Text)),
     (b"FontFile", Role::FontProgram),
     (b"FontFile2", Role::FontProgram),
     (b"FontFile3", Role::FontProgram),
     (b"CIDSet", Role::Data),
 ];
 const FONT_PROGRAM: Keys = &[
-    (b"Length1", Role::Plain),
-    (b"Length2", Role::Plain),
-    (b"Length3", Role::Plain),
-    (b"Subtype", Role::Plain),
+    (b"Length1", Role::Value(Kind::Integer)),
+    (b"Length2", Role::Value(Kind::Integer)),
+    (b"Length3", Role::Value(Kind::Integer)),
+    (b"Subtype", Role::Value(Kind::Name)),
 ];
 const ENCODING: Keys = &[
-    (b"Type", Role::Plain),
-    (b"BaseEncoding", Role::Plain),
-    (b"Differences", Role::Plain),
+    (b"Type", Role::Value(Kind::Name)),
+    (b"BaseEncoding", Role::Value(Kind::Name)),
+    (b"Differences", Role::Value(Kind::Differences)),
 ];
 const CMAP_STREAM: Keys = &[
-    (b"Type", Role::Plain),
-    (b"CMapName", Role::Plain),
+    (b"Type", Role::Value(Kind::Name)),
+    (b"CMapName", Role::Value(Kind::Name)),
     (b"CIDSystemInfo", Role::CidSystemInfo),
-    (b"WMode", Role::Plain),
+    (b"WMode", Role::Value(Kind::Integer)),
 ];
 const CID_SYSTEM_INFO: Keys = &[
-    (b"Registry", Role::Plain),
-    (b"Ordering", Role::Plain),
-    (b"Supplement", Role::Plain),
+    (b"Registry", Role::Value(Kind::Text)),
+    (b"Ordering", Role::Value(Kind::Text)),
+    (b"Supplement", Role::Value(Kind::Integer)),
 ];
 const IMAGE: Keys = &[
-    (b"Width", Role::Plain),
-    (b"Height", Role::Plain),
+    (b"Width", Role::Value(Kind::Integer)),
+    (b"Height", Role::Value(Kind::Integer)),
     (b"ColorSpace", Role::ColorSpace),
-    (b"BitsPerComponent", Role::Plain),
-    (b"Intent", Role::Plain),
-    (b"ImageMask", Role::Plain),
+    (b"BitsPerComponent", Role::Value(Kind::Integer)),
+    (b"Intent", Role::Value(Kind::Name)),
+    (b"ImageMask", Role::Value(Kind::Boolean)),
     (b"Mask", Role::Mask),
     (b"SMask", Role::Image),
-    (b"Decode", Role::Plain),
-    (b"Interpolate", Role::Plain),
-    (b"SMaskInData", Role::Plain),
-    (b"Matte", Role::Plain),
+    (b"Decode", Role::Value(Kind::Numbers)),
+    (b"Interpolate", Role::Value(Kind::Boolean)),
+    (b"SMaskInData", Role::Value(Kind::Integer)),
+    (b"Matte", Role::Value(Kind::Numbers)),
 ];
 const FORM: Keys = &[
-    (b"FormType", Role::Plain),
-    (b"BBox", Role::Plain),
-    (b"Matrix", Role::Plain),
+    (b"FormType", Role::Value(Kind::Integer)),
+    (b"BBox", Role::Value(Kind::Rect)),
+    (b"Matrix", Role::Value(Kind::Matrix)),
     (b"Resources", Role::Resources),
     (b"Group", Role::Group),
 ];
 const GROUP: Keys = &[
-    (b"Type", Role::Plain),
-    (b"S", Role::Plain),
+    (b"Type", Role::Value(Kind::Name)),
+    (b"S", Role::Value(Kind::Name)),
     (b"CS", Role::ColorSpace),
-    (b"I", Role::Plain),
-    (b"K", Role::Plain),
+    (b"I", Role::Value(Kind::Boolean)),
+    (b"K", Role::Value(Kind::Boolean)),
 ];
 const EXT_G_STATE: Keys = &[
-    (b"Type", Role::Plain),
-    (b"LW", Role::Plain),
-    (b"LC", Role::Plain),
-    (b"LJ", Role::Plain),
-    (b"ML", Role::Plain),
-    (b"D", Role::Plain),
-    (b"RI", Role::Plain),
-    (b"OP", Role::Plain),
-    (b"op", Role::Plain),
-    (b"OPM", Role::Plain),
+    (b"Type", Role::Value(Kind::Name)),
+    (b"LW", Role::Value(Kind::Number)),
+    (b"LC", Role::Value(Kind::Integer)),
+    (b"LJ", Role::Value(Kind::Integer)),
+    (b"ML", Role::Value(Kind::Number)),
+    (b"D", Role::Value(Kind::Dash)),
+    (b"RI", Role::Value(Kind::Name)),
+    (b"OP", Role::Value(Kind::Boolean)),
+    (b"op", Role::Value(Kind::Boolean)),
+    (b"OPM", Role::Value(Kind::Integer)),
     (b"Font", Role::FontSetting),
     (b"BG", Role::NameOrFunction),
     (b"BG2", Role::NameOrFunction),
@@ -249,88 +290,88 @@ const EXT_G_STATE: Keys = &[
     (b"UCR2", Role::NameOrFunction),
     (b"TR", Role::NameOrFunction),
     (b"TR2", Role::NameOrFunction),
-    (b"FL", Role::Plain),
-    (b"SM", Role::Plain),
-    (b"SA", Role::Plain),
-    (b"BM", Role::Plain),
+    (b"FL", Role::Value(Kind::Number)),
+    (b"SM", Role::Value(Kind::Number)),
+    (b"SA", Role::Value(Kind::Boolean)),
+    (b"BM", Role::Value(Kind::NameOrNames)),
     (b"SMask", Role::SoftMask),
-    (b"CA", Role::Plain),
-    (b"ca", Role::Plain),
-    (b"AIS", Role::Plain),
-    (b"TK", Role::Plain),
+    (b"CA", Role::Value(Kind::Number)),
+    (b"ca", Role::Value(Kind::Number)),
+    (b"AIS", Role::Value(Kind::Boolean)),
+    (b"TK", Role::Value(Kind::Boolean)),
 ];
 const SOFT_MASK: Keys = &[
-    (b"Type", Role::Plain),
-    (b"S", Role::Plain),
+    (b"Type", Role::Value(Kind::Name)),
+    (b"S", Role::Value(Kind::Name)),
     (b"G", Role::Form),
-    (b"BC", Role::Plain),
+    (b"BC", Role::Value(Kind::Numbers)),
     (b"TR", Role::NameOrFunction),
 ];
 const ICC: Keys = &[
-    (b"N", Role::Plain),
+    (b"N", Role::Value(Kind::Integer)),
     (b"Alternate", Role::ColorSpace),
-    (b"Range", Role::Plain),
+    (b"Range", Role::Value(Kind::Numbers)),
 ];
 const CAL: Keys = &[
-    (b"WhitePoint", Role::Plain),
-    (b"BlackPoint", Role::Plain),
-    (b"Gamma", Role::Plain),
-    (b"Matrix", Role::Plain),
-    (b"Range", Role::Plain),
+    (b"WhitePoint", Role::Value(Kind::Numbers)),
+    (b"BlackPoint", Role::Value(Kind::Numbers)),
+    (b"Gamma", Role::Value(Kind::NumberOrNumbers)),
+    (b"Matrix", Role::Value(Kind::Matrix3)),
+    (b"Range", Role::Value(Kind::Numbers)),
 ];
 const DEVICE_N_ATTRIBUTES: Keys = &[
-    (b"Subtype", Role::Plain),
+    (b"Subtype", Role::Value(Kind::Name)),
     (b"Colorants", Role::Map(Inner::ColorSpace)),
 ];
 const TILING_PATTERN: Keys = &[
-    (b"Type", Role::Plain),
-    (b"PatternType", Role::Plain),
-    (b"PaintType", Role::Plain),
-    (b"TilingType", Role::Plain),
-    (b"BBox", Role::Plain),
-    (b"XStep", Role::Plain),
-    (b"YStep", Role::Plain),
+    (b"Type", Role::Value(Kind::Name)),
+    (b"PatternType", Role::Value(Kind::Integer)),
+    (b"PaintType", Role::Value(Kind::Integer)),
+    (b"TilingType", Role::Value(Kind::Integer)),
+    (b"BBox", Role::Value(Kind::Rect)),
+    (b"XStep", Role::Value(Kind::Number)),
+    (b"YStep", Role::Value(Kind::Number)),
     (b"Resources", Role::Resources),
-    (b"Matrix", Role::Plain),
+    (b"Matrix", Role::Value(Kind::Matrix)),
 ];
 const SHADING_PATTERN: Keys = &[
-    (b"Type", Role::Plain),
-    (b"PatternType", Role::Plain),
+    (b"Type", Role::Value(Kind::Name)),
+    (b"PatternType", Role::Value(Kind::Integer)),
     (b"Shading", Role::Shading),
-    (b"Matrix", Role::Plain),
+    (b"Matrix", Role::Value(Kind::Matrix)),
     (b"ExtGState", Role::ExtGState),
 ];
 const SHADING: Keys = &[
-    (b"ShadingType", Role::Plain),
+    (b"ShadingType", Role::Value(Kind::Integer)),
     (b"ColorSpace", Role::ColorSpace),
-    (b"Background", Role::Plain),
-    (b"BBox", Role::Plain),
-    (b"AntiAlias", Role::Plain),
-    (b"Domain", Role::Plain),
-    (b"Coords", Role::Plain),
-    (b"Matrix", Role::Plain),
+    (b"Background", Role::Value(Kind::Numbers)),
+    (b"BBox", Role::Value(Kind::Rect)),
+    (b"AntiAlias", Role::Value(Kind::Boolean)),
+    (b"Domain", Role::Value(Kind::Numbers)),
+    (b"Coords", Role::Value(Kind::Numbers)),
+    (b"Matrix", Role::Value(Kind::Matrix)),
     (b"Function", Role::Functions),
-    (b"Extend", Role::Plain),
-    (b"BitsPerCoordinate", Role::Plain),
-    (b"BitsPerComponent", Role::Plain),
-    (b"BitsPerFlag", Role::Plain),
-    (b"Decode", Role::Plain),
-    (b"VerticesPerRow", Role::Plain),
+    (b"Extend", Role::Value(Kind::Booleans)),
+    (b"BitsPerCoordinate", Role::Value(Kind::Integer)),
+    (b"BitsPerComponent", Role::Value(Kind::Integer)),
+    (b"BitsPerFlag", Role::Value(Kind::Integer)),
+    (b"Decode", Role::Value(Kind::Numbers)),
+    (b"VerticesPerRow", Role::Value(Kind::Integer)),
 ];
 const FUNCTION: Keys = &[
-    (b"FunctionType", Role::Plain),
-    (b"Domain", Role::Plain),
-    (b"Range", Role::Plain),
-    (b"Size", Role::Plain),
-    (b"BitsPerSample", Role::Plain),
-    (b"Order", Role::Plain),
-    (b"Encode", Role::Plain),
-    (b"Decode", Role::Plain),
-    (b"C0", Role::Plain),
-    (b"C1", Role::Plain),
-    (b"N", Role::Plain),
+    (b"FunctionType", Role::Value(Kind::Integer)),
+    (b"Domain", Role::Value(Kind::Numbers)),
+    (b"Range", Role::Value(Kind::Numbers)),
+    (b"Size", Role::Value(Kind::Integers)),
+    (b"BitsPerSample", Role::Value(Kind::Integer)),
+    (b"Order", Role::Value(Kind::Integer)),
+    (b"Encode", Role::Value(Kind::Numbers)),
+    (b"Decode", Role::Value(Kind::Numbers)),
+    (b"C0", Role::Value(Kind::Numbers)),
+    (b"C1", Role::Value(Kind::Numbers)),
+    (b"N", Role::Value(Kind::Number)),
     (b"Functions", Role::Functions),
-    (b"Bounds", Role::Plain),
+    (b"Bounds", Role::Value(Kind::Numbers)),
 ];
 
 /// Atributos de página herdados de nós intermediários da árvore.
@@ -354,6 +395,10 @@ struct Copier<'a> {
     steps: u64,
     max_steps: u64,
     expanded: usize,
+    /// Bytes estimados da cópia (ver [`Copier::charge`]).
+    bytes: usize,
+    /// Fluxos na cópia.
+    streams: usize,
     /// Objeto de origem e papel -> número na cópia.
     numbers: HashMap<(ObjectId, Role), u32>,
     slots: Vec<Slot>,
@@ -392,23 +437,23 @@ fn general_filter(name: &[u8]) -> bool {
 
 fn image_filter_keys(name: &[u8]) -> Keys {
     match name {
-        b"DCTDecode" => &[(b"ColorTransform", Role::Plain)],
+        b"DCTDecode" => &[(b"ColorTransform", Role::Value(Kind::Integer))],
         b"CCITTFaxDecode" => &[
-            (b"K", Role::Plain),
-            (b"EndOfLine", Role::Plain),
-            (b"EncodedByteAlign", Role::Plain),
-            (b"Columns", Role::Plain),
-            (b"Rows", Role::Plain),
-            (b"EndOfBlock", Role::Plain),
-            (b"BlackIs1", Role::Plain),
-            (b"DamagedRowsBeforeError", Role::Plain),
+            (b"K", Role::Value(Kind::Integer)),
+            (b"EndOfLine", Role::Value(Kind::Boolean)),
+            (b"EncodedByteAlign", Role::Value(Kind::Boolean)),
+            (b"Columns", Role::Value(Kind::Integer)),
+            (b"Rows", Role::Value(Kind::Integer)),
+            (b"EndOfBlock", Role::Value(Kind::Boolean)),
+            (b"BlackIs1", Role::Value(Kind::Boolean)),
+            (b"DamagedRowsBeforeError", Role::Value(Kind::Integer)),
         ],
         b"JBIG2Decode" => &[(b"JBIG2Globals", Role::Data)],
         b"FlateDecode" => &[
-            (b"Predictor", Role::Plain),
-            (b"Colors", Role::Plain),
-            (b"BitsPerComponent", Role::Plain),
-            (b"Columns", Role::Plain),
+            (b"Predictor", Role::Value(Kind::Integer)),
+            (b"Colors", Role::Value(Kind::Integer)),
+            (b"BitsPerComponent", Role::Value(Kind::Integer)),
+            (b"Columns", Role::Value(Kind::Integer)),
         ],
         _ => &[],
     }
@@ -482,7 +527,7 @@ impl<'a> Copier<'a> {
         if depth > MAX_DEPTH {
             return Err(refuse());
         }
-        if let (Object::Reference(id), true) = (value, role != Role::Plain) {
+        if let (Object::Reference(id), true) = (value, !matches!(role, Role::Value(_))) {
             let (_, target) = self.resolve(value)?;
             if !admissible(role, target) {
                 return Ok(None);
@@ -506,12 +551,13 @@ impl<'a> Copier<'a> {
         }
         let (_, value) = self.resolve(value)?;
         Ok(match role {
-            Role::Plain => self.plain(value, depth)?,
+            Role::Value(kind) => self.plain(value, kind, depth)?,
             Role::Resources => self.keyed(value, RESOURCES, depth)?,
             Role::Map(inner) => match value {
                 Object::Dictionary(d) => {
                     let mut out = Dictionary::new();
                     for (key, item) in d.iter() {
+                        self.charge(3 * key.len() + 2)?;
                         if let Some(item) = self.child(item, inner.role(), depth + 1)? {
                             out.set(key.clone(), item);
                         }
@@ -528,7 +574,7 @@ impl<'a> Copier<'a> {
                 Object::Stream(s) => self.stream(s, FONT_PROGRAM, false, depth)?,
                 _ => None,
             },
-            Role::Font => self.typed(value, b"Font", FONT, depth)?,
+            Role::Font => self.font(value, depth)?,
             Role::FontDescriptor => self.typed(value, b"FontDescriptor", FONT_DESCRIPTOR, depth)?,
             Role::Encoding => match value {
                 Object::Name(_) => Some(value.clone()),
@@ -608,7 +654,7 @@ impl<'a> Copier<'a> {
                 Object::Array(items) if items.len() == 2 => {
                     match (
                         self.child(&items[0], Role::Font, depth + 1)?,
-                        self.plain(&items[1], depth + 1)?,
+                        self.plain(&items[1], Kind::Number, depth + 1)?,
                     ) {
                         (Some(font), Some(size)) => Some(Object::Array(vec![font, size])),
                         _ => None,
@@ -617,7 +663,7 @@ impl<'a> Copier<'a> {
                 _ => None,
             },
             Role::Mask => match value {
-                Object::Array(_) => self.plain(value, depth)?,
+                Object::Array(_) => self.plain(value, Kind::Integers, depth)?,
                 Object::Stream(s) => self.image(s, depth)?,
                 _ => None,
             },
@@ -641,32 +687,108 @@ impl<'a> Copier<'a> {
         Ok(Some(Object::Array(out)))
     }
 
-    /// Valores simples, resolvidos em linha. Dicionário e fluxo não são valores simples.
-    fn plain(&mut self, value: &'a Object, depth: usize) -> Result<Option<Object>, Rejection> {
+    /// Conta bytes da cópia e passos proporcionais a eles (revisão 010-fix3, B2): uma
+    /// cadeia longa referida muitas vezes não é clonada sem limite, e a cópia inteira
+    /// nunca passa do tamanho máximo entregue.
+    fn charge(&mut self, bytes: usize) -> Result<(), Rejection> {
+        self.bytes = self.bytes.saturating_add(bytes);
+        if self.bytes as u64 > MAX_SERVED_BYTES {
+            return Err(refuse());
+        }
+        self.steps = self.steps.saturating_add(bytes as u64 / 256);
+        self.step()
+    }
+
+    /// Valor simples do tipo pedido, resolvido em linha. Valor de outro tipo, dicionário
+    /// ou fluxo não serve: a chave fica fora da cópia.
+    fn plain(
+        &mut self,
+        value: &'a Object,
+        kind: Kind,
+        depth: usize,
+    ) -> Result<Option<Object>, Rejection> {
         self.step()?;
         if depth > MAX_DEPTH {
             return Err(refuse());
         }
         let (_, value) = self.resolve(value)?;
-        Ok(match value {
-            Object::Null
-            | Object::Boolean(_)
-            | Object::Integer(_)
-            | Object::Name(_)
-            | Object::String(..) => Some(value.clone()),
-            Object::Real(r) if r.is_finite() => Some(value.clone()),
-            Object::Array(items) => {
-                let mut out = Vec::with_capacity(items.len());
-                for item in items {
-                    match self.plain(item, depth + 1)? {
-                        Some(item) => out.push(item),
+        let number = |v: &Object| match v {
+            Object::Integer(_) => true,
+            Object::Real(r) => r.is_finite(),
+            _ => false,
+        };
+        // Lista em que todo item tem o tipo do item; `size` fixa o tamanho.
+        let list = |this: &mut Self, item: Kind, size: Option<usize>| {
+            let Object::Array(items) = value else {
+                return Ok(None);
+            };
+            if size.is_some_and(|n| n != items.len()) {
+                return Ok(None);
+            }
+            this.charge(2)?;
+            let mut out = Vec::with_capacity(items.len().min(4_096));
+            for entry in items {
+                match this.plain(entry, item, depth + 1)? {
+                    Some(entry) => out.push(entry),
+                    None => return Ok(None),
+                }
+            }
+            Ok(Some(Object::Array(out)))
+        };
+        let scalar = match (kind, value) {
+            (Kind::Number, v) if number(v) => true,
+            (Kind::Integer, Object::Integer(_))
+            | (Kind::Boolean, Object::Boolean(_))
+            | (Kind::Name | Kind::NameOrNames, Object::Name(_))
+            | (Kind::Text, Object::String(..)) => true,
+            (Kind::NumberOrNumbers, v) if number(v) => true,
+            _ => false,
+        };
+        if scalar {
+            let size = match value {
+                Object::Name(n) => 3 * n.len() + 1,
+                Object::String(t, _) => 2 * t.len() + 2,
+                _ => 16,
+            };
+            self.charge(size)?;
+            return Ok(Some(value.clone()));
+        }
+        match kind {
+            Kind::Numbers | Kind::NumberOrNumbers => list(self, Kind::Number, None),
+            Kind::Integers => list(self, Kind::Integer, None),
+            Kind::Booleans => list(self, Kind::Boolean, None),
+            Kind::Names | Kind::NameOrNames => list(self, Kind::Name, None),
+            Kind::Matrix => list(self, Kind::Number, Some(6)),
+            Kind::Rect => list(self, Kind::Number, Some(4)),
+            Kind::Matrix3 => list(self, Kind::Number, Some(9)),
+            Kind::Differences | Kind::CidWidths | Kind::Dash => {
+                let Object::Array(items) = value else {
+                    return Ok(None);
+                };
+                if kind == Kind::Dash && items.len() != 2 {
+                    return Ok(None);
+                }
+                self.charge(2)?;
+                let mut out = Vec::with_capacity(items.len().min(4_096));
+                for (index, entry) in items.iter().enumerate() {
+                    let (_, resolved) = self.resolve(entry)?;
+                    let item = match (kind, index, resolved) {
+                        (Kind::Differences, _, Object::Integer(_)) => Kind::Integer,
+                        (Kind::Differences, _, _) => Kind::Name,
+                        (Kind::CidWidths, _, Object::Array(_)) => Kind::Numbers,
+                        (Kind::CidWidths, _, _) => Kind::Number,
+                        (_, 0, _) => Kind::Numbers,
+                        _ => Kind::Number,
+                    };
+                    match self.plain(entry, item, depth + 1)? {
+                        Some(entry) => out.push(entry),
                         None => return Ok(None),
                     }
                 }
-                Some(Object::Array(out))
+                Ok(Some(Object::Array(out)))
             }
-            _ => None,
-        })
+            _ => Ok(None),
+        }
     }
 
     /// Dicionário com as chaves permitidas, na ordem do original.
@@ -682,12 +804,38 @@ impl<'a> Copier<'a> {
         Ok(Some(Object::Dictionary(self.filtered(d, keys, depth)?)))
     }
 
+    /// Fonte: chaves de Type 3 só em fonte Type 3.
+    fn font(&mut self, value: &'a Object, depth: usize) -> Result<Option<Object>, Rejection> {
+        let Object::Dictionary(d) = value else {
+            return Ok(None);
+        };
+        let type3 = match d.get(b"Subtype") {
+            Ok(subtype) => self.resolve(subtype)?.1.as_name().ok() == Some(b"Type3"),
+            Err(_) => false,
+        };
+        if !type3 {
+            return self.typed(value, b"Font", FONT, depth);
+        }
+        let keys: Vec<_> = FONT.iter().chain(FONT_TYPE3).copied().collect();
+        self.typed_with(value, b"Font", &keys, depth)
+    }
+
     /// Dicionário de tipo fixo (`/Type` ausente ou igual ao esperado).
     fn typed(
         &mut self,
         value: &'a Object,
         kind: &[u8],
         keys: Keys,
+        depth: usize,
+    ) -> Result<Option<Object>, Rejection> {
+        self.typed_with(value, kind, keys, depth)
+    }
+
+    fn typed_with(
+        &mut self,
+        value: &'a Object,
+        kind: &[u8],
+        keys: &[(&'static [u8], Role)],
         depth: usize,
     ) -> Result<Option<Object>, Rejection> {
         let Object::Dictionary(d) = value else {
@@ -706,7 +854,7 @@ impl<'a> Copier<'a> {
     fn filtered(
         &mut self,
         d: &'a Dictionary,
-        keys: Keys,
+        keys: &[(&'static [u8], Role)],
         depth: usize,
     ) -> Result<Dictionary, Rejection> {
         let mut out = Dictionary::new();
@@ -715,6 +863,7 @@ impl<'a> Copier<'a> {
             let Some((_, role)) = keys.iter().find(|(k, _)| *k == key.as_slice()) else {
                 continue;
             };
+            self.charge(key.len() + 2)?;
             if let Some(item) = self.child(item, *role, depth + 1)? {
                 out.set(key.clone(), item);
             }
@@ -747,10 +896,10 @@ impl<'a> Copier<'a> {
         let roles: &[Role] = match family {
             b"ICCBased" => &[Role::IccProfile],
             b"CalGray" | b"CalRGB" | b"Lab" => &[Role::CalDictionary],
-            b"Indexed" | b"I" => &[Role::ColorSpace, Role::Plain, Role::Data],
-            b"Separation" => &[Role::Plain, Role::ColorSpace, Role::Function],
+            b"Indexed" | b"I" => &[Role::ColorSpace, Role::Value(Kind::Integer), Role::Data],
+            b"Separation" => &[Role::Value(Kind::Name), Role::ColorSpace, Role::Function],
             b"DeviceN" => &[
-                Role::Plain,
+                Role::Value(Kind::Names),
                 Role::ColorSpace,
                 Role::Function,
                 Role::DeviceNAttributes,
@@ -766,7 +915,7 @@ impl<'a> Copier<'a> {
             let mut role = roles[index];
             // Tabela de cores indexadas: cadeia direta ou fluxo.
             if role == Role::Data && matches!(self.resolve(item)?.1, Object::String(..)) {
-                role = Role::Plain;
+                role = Role::Value(Kind::Text);
             }
             match self.child(item, role, depth + 1)? {
                 Some(item) => out.push(item),
@@ -838,12 +987,32 @@ impl<'a> Copier<'a> {
         }
         let (names, parms) = self.filters(&s.dict, depth)?;
         let mut dict = self.filtered(&s.dict, keys, depth)?;
+        // Imagem já protegida em hexadecimal por uma cópia anterior: o hexadecimal é
+        // decodificado e o filtro de imagem segue a regra de imagem.
+        let (names, parms, content) = match names.as_slice() {
+            [hex, only] if image && hex == b"ASCIIHexDecode" && !general_filter(only) => {
+                let mut direct = Dictionary::new();
+                direct.set("Filter", Object::Name(hex.clone()));
+                let decoded = Stream::new(direct, s.content.clone())
+                    .decompressed_content_with_limit(s.content.len())
+                    .map_err(|_| refuse())?;
+                (
+                    vec![only.clone()],
+                    vec![parms[1]],
+                    std::borrow::Cow::Owned(decoded),
+                )
+            }
+            _ => (names, parms, std::borrow::Cow::Borrowed(&s.content)),
+        };
         let raw = image
             && match names.as_slice() {
                 [] => true,
                 [only] => only == b"FlateDecode" || !general_filter(only),
                 _ => false,
             };
+        // Filtros e parâmetros da cópia, na ordem de decodificação.
+        let mut out_filters: Vec<Object> = Vec::new();
+        let mut out_parms: Vec<Object> = Vec::new();
         let data = if raw {
             if let [only] = names.as_slice() {
                 if !matches!(
@@ -856,15 +1025,17 @@ impl<'a> Copier<'a> {
                 ) {
                     return Err(refuse());
                 }
-                dict.set("Filter", Object::Name(only.clone()));
+                out_filters.push(Object::Name(only.clone()));
+                let mut copied_parms = Object::Null;
                 if let Some(p) = parms[0] {
                     let p = self.filtered(p, image_filter_keys(only), depth + 1)?;
                     if !p.is_empty() {
-                        dict.set("DecodeParms", Object::Dictionary(p));
+                        copied_parms = Object::Dictionary(p);
                     }
                 }
+                out_parms.push(copied_parms);
             }
-            s.content.clone()
+            content.into_owned()
         } else {
             if !names.iter().all(|n| general_filter(n)) {
                 return Err(refuse());
@@ -886,7 +1057,7 @@ impl<'a> Copier<'a> {
                     ),
                 );
             }
-            let decoder = Stream::new(direct, s.content.clone());
+            let decoder = Stream::new(direct, content.into_owned());
             let remaining = MAX_EXPANDED_BYTES.saturating_sub(self.expanded);
             let plain = decoder
                 .decompressed_content_with_limit(remaining)
@@ -897,9 +1068,43 @@ impl<'a> Copier<'a> {
             }
             self.steps = self.steps.saturating_add(plain.len() as u64 / 4_096);
             self.step()?;
-            dict.set("Filter", Object::Name(b"FlateDecode".to_vec()));
+            out_filters.push(Object::Name(b"FlateDecode".to_vec()));
+            out_parms.push(Object::Null);
             miniz_oxide::deflate::compress_to_vec_zlib(&plain, 6)
         };
+        // Dados que formariam palavra de estrutura ou nome ativo nos bytes do arquivo
+        // (bloco não compactado, imagem com bytes coincidentes) vão em hexadecimal.
+        self.steps = self.steps.saturating_add(data.len() as u64 / 1_024);
+        self.step()?;
+        let data = if pdf::exposes_structure(&data) {
+            out_filters.insert(0, Object::Name(b"ASCIIHexDecode".to_vec()));
+            out_parms.insert(0, Object::Null);
+            hex(&data)
+        } else {
+            data
+        };
+        match out_filters.len() {
+            0 => {}
+            1 => {
+                dict.set("Filter", out_filters.remove(0));
+                if let Object::Dictionary(p) = out_parms.remove(0) {
+                    dict.set("DecodeParms", Object::Dictionary(p));
+                }
+            }
+            _ => {
+                dict.set("Filter", Object::Array(out_filters));
+                if out_parms.iter().any(|p| !matches!(p, Object::Null)) {
+                    dict.set("DecodeParms", Object::Array(out_parms));
+                }
+            }
+        }
+        self.charge(data.len() + 64)?;
+        // Mesmo limite de fluxos da verificação da cópia: a recusa vem aqui, sem gastar a
+        // verificação.
+        self.streams += 1;
+        if self.streams > MAX_PDF_STREAMS {
+            return Err(refuse());
+        }
         Ok(Some(Object::Stream(Stream::new(dict, data))))
     }
 
@@ -1144,7 +1349,71 @@ fn prepend(d: &mut Dictionary, key: &[u8], value: Object) {
 /// leitura impossível, sem páginas ou fora dos limites: [`Rejection::Uninspectable`].
 /// `cancel` interrompe a cópia (não a leitura inicial) no próximo ponto de consulta.
 pub fn rewrite(original: &[u8], cancel: &AtomicBool) -> Result<Vec<u8>, Rejection> {
+    rewrite_with(original, cancel, MAX_STEPS).map(|(copy, _)| copy)
+}
+
+/// O que o original tinha e a cópia não tem, para avisar a pessoa sobre este arquivo
+/// (revisão 010-fix3, I4).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Removed {
+    /// Marcações: comentários, nuvens, carimbos, destaques, desenhos e notas (anotações
+    /// que não são ligação, campo de formulário nem janela de comentário).
+    pub markups: u32,
+    /// Assinaturas digitais embutidas (dicionários `/Type /Sig`).
+    pub signatures: u32,
+}
+
+/// [`rewrite`] e o que o original tinha e a cópia descartou.
+pub fn rewrite_counting(
+    original: &[u8],
+    cancel: &AtomicBool,
+) -> Result<(Vec<u8>, Removed), Rejection> {
     rewrite_with(original, cancel, MAX_STEPS)
+}
+
+fn removed(doc: &Document, cancel: &AtomicBool) -> Result<Removed, Rejection> {
+    let mut found = Removed::default();
+    for (index, object) in doc.objects.values().enumerate() {
+        if index % 4_096 == 0 && cancel.load(Ordering::Relaxed) {
+            return Err(refuse());
+        }
+        let dictionary = match object {
+            Object::Dictionary(d) => d,
+            Object::Stream(s) => &s.dict,
+            _ => continue,
+        };
+        let name = |key: &[u8]| dictionary.get(key).ok().and_then(|n| n.as_name().ok());
+        match (name(b"Type"), name(b"Subtype")) {
+            (Some(b"Sig"), _) => found.signatures = found.signatures.saturating_add(1),
+            (Some(b"Annot") | None, Some(subtype))
+                if !matches!(subtype, b"Link" | b"Widget" | b"Popup")
+                    && dictionary.has(b"Rect")
+                    && matches!(
+                        subtype,
+                        b"Text"
+                            | b"FreeText"
+                            | b"Line"
+                            | b"Square"
+                            | b"Circle"
+                            | b"Polygon"
+                            | b"PolyLine"
+                            | b"Highlight"
+                            | b"Underline"
+                            | b"Squiggly"
+                            | b"StrikeOut"
+                            | b"Stamp"
+                            | b"Caret"
+                            | b"Ink"
+                            | b"FileAttachment"
+                            | b"Redact"
+                    ) =>
+            {
+                found.markups = found.markups.saturating_add(1);
+            }
+            _ => {}
+        }
+    }
+    Ok(found)
 }
 
 /// [`rewrite`] com orçamento de passos informado (testes usam orçamentos menores).
@@ -1152,7 +1421,7 @@ fn rewrite_with(
     original: &[u8],
     cancel: &AtomicBool,
     max_steps: u64,
-) -> Result<Vec<u8>, Rejection> {
+) -> Result<(Vec<u8>, Removed), Rejection> {
     let encrypted_marker = original.windows(8).any(|w| w == b"/Encrypt");
     let options = LoadOptions {
         password: None,
@@ -1179,12 +1448,15 @@ fn rewrite_with(
         steps: 0,
         max_steps,
         expanded: 0,
+        bytes: 0,
+        streams: 0,
         numbers: HashMap::new(),
         slots: Vec::new(),
         queue: VecDeque::new(),
     };
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| copier.run()))
-        .unwrap_or_else(|_| Err(refuse()))
+    let copy = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| copier.run()))
+        .unwrap_or_else(|_| Err(refuse()))?;
+    Ok((copy, removed(&doc, cancel)?))
 }
 
 // ---------------------------------------------------------------------------
@@ -1206,6 +1478,7 @@ fn write(objects: &[Object], root: u32) -> Result<Vec<u8>, Rejection> {
                     header.set(k.clone(), v.clone());
                 }
                 value(&mut out, &Object::Dictionary(header), 0)?;
+                room(&out, s.content.len())?;
                 out.extend_from_slice(b"\nstream\n");
                 out.extend_from_slice(&s.content);
                 out.extend_from_slice(b"\nendstream");
@@ -1213,6 +1486,7 @@ fn write(objects: &[Object], root: u32) -> Result<Vec<u8>, Rejection> {
             other => value(&mut out, other, 0)?,
         }
         out.extend_from_slice(b"\nendobj\n");
+        room(&out, 0)?;
     }
     let xref = out.len();
     out.extend_from_slice(
@@ -1229,6 +1503,27 @@ fn write(objects: &[Object], root: u32) -> Result<Vec<u8>, Rejection> {
         .as_bytes(),
     );
     Ok(out)
+}
+
+/// Dados em hexadecimal maiúsculo, terminados por `>` (filtro `ASCIIHexDecode`).
+fn hex(data: &[u8]) -> Vec<u8> {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = Vec::with_capacity(2 * data.len() + 1);
+    for &b in data {
+        out.push(HEX[usize::from(b >> 4)]);
+        out.push(HEX[usize::from(b & 0x0f)]);
+    }
+    out.push(b'>');
+    out
+}
+
+/// A escrita para assim que a cópia passaria do tamanho máximo entregue (revisão
+/// 010-fix3, B2): a saída nunca é montada inteira para só depois ser recusada.
+fn room(out: &[u8], extra: usize) -> Result<(), Rejection> {
+    if (out.len() as u64).saturating_add(extra as u64) > MAX_SERVED_BYTES {
+        return Err(refuse());
+    }
+    Ok(())
 }
 
 fn regular(b: u8) -> bool {
@@ -1278,13 +1573,17 @@ fn value(out: &mut Vec<u8>, object: &Object, depth: usize) -> Result<(), Rejecti
             }
         }
         Object::String(bytes, _) => {
+            room(out, 2 * bytes.len() + 2)?;
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
             out.push(b'<');
-            for b in bytes {
-                out.extend_from_slice(format!("{b:02X}").as_bytes());
+            for &b in bytes {
+                out.push(HEX[usize::from(b >> 4)]);
+                out.push(HEX[usize::from(b & 0x0f)]);
             }
             out.push(b'>');
         }
         Object::Array(items) => {
+            room(out, items.len())?;
             out.push(b'[');
             for (index, item) in items.iter().enumerate() {
                 if index > 0 {
@@ -1312,5 +1611,5 @@ fn value(out: &mut Vec<u8>, object: &Object, depth: usize) -> Result<(), Rejecti
 }
 
 #[cfg(test)]
-#[path = "pdf_copy_tests.rs"]
+#[path = "copy_tests.rs"]
 mod tests;

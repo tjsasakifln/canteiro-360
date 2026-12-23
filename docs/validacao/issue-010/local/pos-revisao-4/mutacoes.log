@@ -1,0 +1,245 @@
+Testes da rodada 4 da issue 10 contra o código com cada correção desfeita (mutação temporária).
+Cada bloco desfaz uma correção, roda o teste novo e restaura o arquivo. Dados fictícios.
+Data UTC: 2026-12-23 01:23:33
+
+=== B1: leitura no próprio processo (como até a rodada 3) com limite de memória do sistema ===
+$ cargo test --locked -q -p canteiro-pdf --test sandbox --no-run
+  [código de saída 0, 0.1 s]
+$ prlimit --as=3221225472 -- cargo test --locked -q -p canteiro-pdf --test sandbox in_process_reading -- --ignored --nocapture
+  
+  running 1 test
+  memory allocation of 4026531840 bytes failed
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  error: test failed, to rerun pass `-p canteiro-pdf --test sandbox`
+  
+  Caused by:
+    process didn't exit successfully: `/home/user/canteiro-360/target/debug/deps/sandbox-714703bc0681342b in_process_reading --ignored --nocapture --quiet` (signal: 6, SIGABRT: process abort signal)
+  [código de saída 101, 36.2 s]
+Esperado acima: o processo de teste inteiro aborta por falta de memória (todos os testes e o servidor morreriam juntos).
+
+--- Mesmo arquivo com o processo isolado (correção), também sob o limite do sistema no processo pai ---
+$ prlimit --as=3221225472 -- cargo test --locked -q -p canteiro-pdf --test sandbox memory_bombs -- --nocapture
+  
+  running 1 test
+  fluxo de objetos: 64 pares no deslocamento 0, lista de 30 milhões de inteiros (59202 bytes): MemoryExceeded em 8.998058402s
+  objeto direto: lista de 12 milhões de inteiros (24000675 bytes): MemoryExceeded em 8.745080398s
+  pico de memória do processo pai cresceu 0 KiB
+  .
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 20.41s
+  
+  [código de saída 0, 20.6 s]
+
+=== B2: cópia sem limite de bytes durante a montagem (charge só conta passos fixos) ===
+Mutação em crates/pdf/src/copy.rs: o trecho corrigido volta ao comportamento anterior.
+$ cargo test --locked -q -p canteiro-pdf --lib --no-run >/dev/null 2>&1; prlimit --as=6442450944 -- cargo test --locked -q -p canteiro-pdf --lib amplification -- --nocapture
+      |
+  392 | struct Copier<'a> {
+      |        ------ field in this struct
+  ...
+  399 |     bytes: usize,
+      |     ^^^^^
+      |
+      = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+  
+  memory allocation of 11534336 bytes failed
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  error: test failed, to rerun pass `-p canteiro-pdf --lib`
+  
+  Caused by:
+    process didn't exit successfully: `/home/user/canteiro-360/target/debug/deps/canteiro_pdf-b3816f059e0572e9 amplification --nocapture --quiet` (signal: 6, SIGABRT: process abort signal)
+  [código de saída 101, 15.5 s]
+Resultado com a mutação: FALHOU (esperado)
+
+=== I2: valores sem tipo (qualquer valor simples copiado, como até a rodada 3) ===
+Mutação em crates/pdf/src/copy.rs: o trecho corrigido volta ao comportamento anterior.
+$ cargo test --locked -q -p canteiro-pdf --lib typed_values
+  failures:
+  
+  ---- copy::tests::typed_values_drop_the_font_matrix_payload_and_wrong_types stdout ----
+  
+  thread 'copy::tests::typed_values_drop_the_font_matrix_payload_and_wrong_types' (20278) panicked at crates/pdf/src/copy_tests.rs:564:9:
+  sobrou FontMatrix
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  
+  
+  failures:
+      copy::tests::typed_values_drop_the_font_matrix_payload_and_wrong_types
+  
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s
+  
+  error: test failed, to rerun pass `-p canteiro-pdf --lib`
+  [código de saída 101, 0.5 s]
+Resultado com a mutação: FALHOU (esperado)
+
+=== I3: verificação procura palavras de estrutura no conteúdo decodificado ===
+Mutação em crates/domain/src/documents.rs: o trecho corrigido volta ao comportamento anterior.
+$ cargo test --locked -q -p canteiro-pdf --lib page_text_with_structure_words
+  failures:
+  
+  ---- copy::tests::page_text_with_structure_words_is_accepted stdout ----
+  
+  thread 'copy::tests::page_text_with_structure_words_is_accepted' (20597) panicked at crates/pdf/src/copy_tests.rs:664:73:
+  trailer de obra: Uninspectable
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  
+  
+  failures:
+      copy::tests::page_text_with_structure_words_is_accepted
+  
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s
+  
+  error: test failed, to rerun pass `-p canteiro-pdf --lib`
+  [código de saída 101, 1.0 s]
+Resultado com a mutação: FALHOU (esperado)
+
+=== I1: inspeção com transação aberta (conexão emprestada durante a inspeção) ===
+Mutação em crates/application/src/auth/organizations/documents.rs: o trecho corrigido volta ao comportamento anterior.
+$ cargo test --locked -q -p canteiro-application --lib -- --ignored --test-threads=1 --nocapture review4_no_connection
+  running 1 test
+  auth::organizations::tests::access_tests::documents_tests::review4_no_connection_is_held_while_inspecting --- FAILED
+  
+  failures:
+  
+  failures:
+      auth::organizations::tests::access_tests::documents_tests::review4_no_connection_is_held_while_inspecting
+  
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 96 filtered out; finished in 6.11s
+  
+  
+  thread 'auth::organizations::tests::access_tests::documents_tests::review4_no_connection_is_held_while_inspecting' (21375) panicked at crates/application/src/auth/organizations/documents_tests.rs:103:14:
+  called `Result::unwrap()` on an `Err` value: AuthError { kind: Unavailable, code: "unavailable", message: "Não foi possível concluir agora. Seu formulário foi preservado. Tente novamente." }
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  error: test failed, to rerun pass `-p canteiro-application --lib`
+  [código de saída 101, 9.7 s]
+Resultado com a mutação: FALHOU (esperado)
+
+=== m6: falha do processo isolado recusa na primeira tentativa ===
+Mutação em crates/application/src/auth/organizations/documents.rs: o trecho corrigido volta ao comportamento anterior.
+Testes da rodada 4 da issue 10 contra o código com cada correção desfeita (mutação temporária).
+Cada bloco desfaz uma correção, roda o teste novo e restaura o arquivo. Dados fictícios.
+Data UTC: 2026-12-23 01:26:11
+
+=== I1: inspeção com transação aberta (conexão emprestada durante a inspeção) ===
+Mutação em crates/application/src/auth/organizations/documents.rs: o trecho corrigido volta ao comportamento anterior.
+$ cargo test --locked -q -p canteiro-application --lib -- --ignored --test-threads=1 --nocapture review4_no_connection
+  
+  failures:
+  
+  failures:
+      auth::organizations::tests::access_tests::documents_tests::review4_no_connection_is_held_while_inspecting
+  
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 96 filtered out; finished in 5.92s
+  
+  
+  thread 'auth::organizations::tests::access_tests::documents_tests::review4_no_connection_is_held_while_inspecting' (22051) panicked at crates/application/src/auth/organizations/documents_tests.rs:1466:5:
+  assertion `left == right` failed
+    left: (1, false)
+   right: (0, true)
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  error: test failed, to rerun pass `-p canteiro-application --lib`
+  [código de saída 101, 8.2 s]
+Resultado com a mutação: FALHOU (esperado)
+
+=== m6: falha do processo isolado recusa na primeira tentativa ===
+Mutação em crates/application/src/auth/organizations/documents.rs: o trecho corrigido volta ao comportamento anterior.
+$ cargo test --locked -q -p canteiro-application --lib -- --ignored --test-threads=1 review4_failed_inspection
+  ---- auth::organizations::tests::access_tests::documents_tests::review4_failed_inspection_is_retried_then_refused stdout ----
+  
+  thread 'auth::organizations::tests::access_tests::documents_tests::review4_failed_inspection_is_retried_then_refused' (22345) panicked at crates/application/src/auth/organizations/documents_tests.rs:1534:5:
+  assertion `left == right` failed
+    left: Rejected(Uninspectable)
+   right: Quarantined
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  
+  
+  failures:
+      auth::organizations::tests::access_tests::documents_tests::review4_failed_inspection_is_retried_then_refused
+  
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 96 filtered out; finished in 2.74s
+  
+  error: test failed, to rerun pass `-p canteiro-application --lib`
+  [código de saída 101, 5.1 s]
+Resultado com a mutação: FALHOU (esperado)
+
+=== m5: aviso de aceite com o texto de PDF para qualquer arquivo ===
+Mutação em crates/application/src/jobs.rs: o trecho corrigido volta ao comportamento anterior.
+$ cargo test --locked -q -p canteiro-application --lib every_notice_topic
+  failures:
+  
+  ---- jobs::tests::every_notice_topic_has_text_and_unknown_topics_are_rejected stdout ----
+  
+  thread 'jobs::tests::every_notice_topic_has_text_and_unknown_topics_are_rejected' (22639) panicked at crates/application/src/jobs.rs:312:9:
+  assertion failed: !body("document_accepted", "X").unwrap().contains("PDF")
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  
+  
+  failures:
+      jobs::tests::every_notice_topic_has_text_and_unknown_topics_are_rejected
+  
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 96 filtered out; finished in 0.00s
+  
+  error: test failed, to rerun pass `-p canteiro-application --lib`
+  [código de saída 101, 1.5 s]
+Resultado com a mutação: FALHOU (esperado)
+
+=== m4: emissão de endereço sem conferir a cópia de PDF antigo ===
+Mutação em crates/application/src/auth/organizations/documents.rs: o trecho corrigido volta ao comportamento anterior.
+$ cargo test --locked -q -p canteiro-application --lib -- --ignored --test-threads=1 review4_legacy
+  failures:
+  
+  ---- auth::organizations::tests::access_tests::documents_tests::review4_legacy_pdf_without_copy_is_never_delivered stdout ----
+  
+  thread 'auth::organizations::tests::access_tests::documents_tests::review4_legacy_pdf_without_copy_is_never_delivered' (22920) panicked at crates/application/src/auth/organizations/documents_tests.rs:85:18:
+  a operação deveria ser recusada com document_copy_missing
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  
+  
+  failures:
+      auth::organizations::tests::access_tests::documents_tests::review4_legacy_pdf_without_copy_is_never_delivered
+  
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 96 filtered out; finished in 2.88s
+  
+  error: test failed, to rerun pass `-p canteiro-application --lib`
+  [código de saída 101, 5.3 s]
+Resultado com a mutação: FALHOU (esperado)
+
+=== I4: marcações e assinaturas retiradas não são contadas nem avisadas ===
+Mutação em crates/pdf/src/copy.rs: o trecho corrigido volta ao comportamento anterior.
+$ cargo test --locked -q -p canteiro-application --lib -- --ignored --test-threads=1 review4_markups
+  
+  ---- auth::organizations::tests::access_tests::documents_tests::review4_markups_removed_from_this_file_are_announced stdout ----
+  Arquivo aprovado e registrado como versão 1. O PDF foi convertido para uma cópia segura: ficam as páginas, sem scripts, anexos, formulários, ligações, comentários e marcadores. Assinaturas digitais embutidas no PDF não valem na cópia, que é o arquivo baixado; guarde o original assinado com você se precisar dele.
+  
+  thread 'auth::organizations::tests::access_tests::documents_tests::review4_markups_removed_from_this_file_are_announced' (23325) panicked at crates/application/src/auth/organizations/documents_tests.rs:1620:5:
+  Arquivo aprovado e registrado como versão 1. O PDF foi convertido para uma cópia segura: ficam as páginas, sem scripts, anexos, formulários, ligações, comentários e marcadores. Assinaturas digitais embutidas no PDF não valem na cópia, que é o arquivo baixado; guarde o original assinado com você se precisar dele.
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  
+  
+  failures:
+      auth::organizations::tests::access_tests::documents_tests::review4_markups_removed_from_this_file_are_announced
+  
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 96 filtered out; finished in 3.24s
+  
+  error: test failed, to rerun pass `-p canteiro-application --lib`
+  [código de saída 101, 7.8 s]
+Resultado com a mutação: FALHOU (esperado)
+
+=== m3: limite de fluxos da verificação menor que o da cópia (valor da rodada 3) ===
+Mutação em crates/domain/src/documents.rs: o trecho corrigido volta ao comportamento anterior.
+$ cargo test --locked -q -p canteiro-pdf --lib stream_limit
+      |
+  696 |     const { assert!(MAX_PDF_STREAMS >= 4 * MAX_PAGES) };
+      |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `copy::tests::stream_limit_matches_the_page_limit::{constant#0}` failed here
+  
+  note: erroneous constant encountered
+     --> crates/pdf/src/copy_tests.rs:696:5
+      |
+  696 |     const { assert!(MAX_PDF_STREAMS >= 4 * MAX_PAGES) };
+      |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  
+  For more information about this error, try `rustc --explain E0080`.
+  error: could not compile `canteiro-pdf` (lib test) due to 1 previous error
+  [código de saída 101, 0.8 s]
+Resultado com a mutação: FALHOU (esperado)
+
+Fim. Todos os arquivos foram restaurados (conferido com git diff --stat ao final da execução).

@@ -796,3 +796,69 @@ async fn review_current_version_accepted_upload_and_document_identity_are_bound(
     database.close().await;
     fixture.cleanup().await;
 }
+
+/// Revisão 010-fix3 (m6): inspeção adiada deixa o envio em quarentena com o número de
+/// inspeções sem conclusão, sem mexer no contador do verificador, e volta à fila só no
+/// prazo pedido. O banco limita o contador.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn postponed_inspection_keeps_the_upload_quarantined_with_its_attempts() {
+    let fixture = Fixture::ready().await;
+    let a = company(&fixture, "Adiada").await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let jobs = DocumentJobs::new(database.clone());
+    let mut tx = scoped(&store, a.tenant, a.owner).await;
+    let upload = open_upload(&mut tx, &a, None).await;
+    let hash = sha(80);
+    assert!(
+        tx.document_upload_postpone(a.tenant, upload, content(&hash), 30, 1)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+    let row = || {
+        sqlx::query_as::<_, (String, i32, i32, bool, Option<String>)>(
+            "SELECT status, inspection_attempts, scan_attempts, scan_available_at > clock_timestamp(), media_type FROM canteiro.document_uploads WHERE id=$1",
+        )
+        .bind(upload)
+        .fetch_one(&fixture.admin)
+    };
+    assert_eq!(
+        row().await.unwrap(),
+        (
+            "quarantined".into(),
+            1,
+            0,
+            true,
+            Some("application/pdf".into())
+        )
+    );
+    assert!(jobs.ready(10).await.unwrap().is_empty(), "só volta no prazo");
+    // Nova inspeção adiada a partir da quarentena; contador limitado a 10.
+    let mut tx = scoped(&store, a.tenant, a.owner).await;
+    assert!(
+        tx.document_upload_postpone(a.tenant, upload, content(&hash), 0, 99)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+    let (status, attempts, scans, _, _) = row().await.unwrap();
+    assert_eq!((status.as_str(), attempts, scans), ("quarantined", 10, 0));
+    assert_eq!(jobs.ready(10).await.unwrap(), vec![(a.tenant, upload)]);
+    let mut tx = scoped(&store, a.tenant, a.owner).await;
+    assert_eq!(
+        attempt(
+            &mut tx,
+            &format!(
+                "UPDATE canteiro.document_uploads SET inspection_attempts=11 WHERE id='{upload}'"
+            ),
+        )
+        .await
+        .as_deref(),
+        Some("23514")
+    );
+    tx.commit().await.unwrap();
+    database.close().await;
+    fixture.cleanup().await;
+}

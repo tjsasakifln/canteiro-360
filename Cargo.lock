@@ -484,6 +484,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1 0.10.7",
+ "sqlx",
  "thiserror 2.0.21",
  "tokio",
  "toml 0.9.8",
@@ -503,13 +504,12 @@ dependencies = [
  "base64 0.22.1",
  "canteiro-contracts",
  "canteiro-domain",
+ "canteiro-pdf",
  "canteiro-persistence",
  "chrono",
  "chrono-tz",
  "data-encoding",
  "hmac 0.12.1",
- "lopdf",
- "miniz_oxide",
  "rand_core 0.6.4",
  "serde",
  "serde_json",
@@ -586,6 +586,16 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "canteiro-pdf"
+version = "0.1.0"
+dependencies = [
+ "canteiro-domain",
+ "libc",
+ "lopdf",
+ "miniz_oxide",
 ]
 
 [[package]]

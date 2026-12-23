@@ -28,6 +28,8 @@ pub struct StoredUpload {
     pub rejection: Option<String>,
     pub scanner: Option<String>,
     pub scan_attempts: i32,
+    /// Inspeções que não terminaram (prazo ou falha do leitor isolado de PDF).
+    pub inspection_attempts: i32,
     pub scan_lease: Option<Uuid>,
     /// Transferência cujo arquivo ficou guardado; vazio em envios anteriores à migração 9.
     pub content_lease: Option<Uuid>,
@@ -172,7 +174,7 @@ pub struct NewSignature<'a> {
     pub recorded_by: Uuid,
 }
 
-const UPLOAD_SELECT: &str = "SELECT u.id,u.scope_id,u.document_id,u.expected_document_version,u.title,u.category,u.description,u.original_name,u.declared_size,u.status,u.receive_lease,u.receive_attempts,u.received_size,u.sha256,u.media_type,u.rejection,u.scanner,u.scan_attempts,u.scan_lease,u.content_lease,u.version_id,v.number AS version_number,u.created_by,u.created_at,u.expires_at,u.finished_at,(u.receive_until IS NOT NULL AND u.receive_until>clock_timestamp()) AS receive_live,(u.expires_at<=clock_timestamp()) AS past_deadline FROM canteiro.document_uploads u LEFT JOIN canteiro.document_versions v ON v.tenant_id=u.tenant_id AND v.id=u.version_id";
+const UPLOAD_SELECT: &str = "SELECT u.id,u.scope_id,u.document_id,u.expected_document_version,u.title,u.category,u.description,u.original_name,u.declared_size,u.status,u.receive_lease,u.receive_attempts,u.received_size,u.sha256,u.media_type,u.rejection,u.scanner,u.scan_attempts,u.inspection_attempts,u.scan_lease,u.content_lease,u.version_id,v.number AS version_number,u.created_by,u.created_at,u.expires_at,u.finished_at,(u.receive_until IS NOT NULL AND u.receive_until>clock_timestamp()) AS receive_live,(u.expires_at<=clock_timestamp()) AS past_deadline FROM canteiro.document_uploads u LEFT JOIN canteiro.document_versions v ON v.tenant_id=u.tenant_id AND v.id=u.version_id";
 const DOCUMENT_SELECT: &str = "SELECT d.id,d.scope_id,d.title,d.category,d.current_version_id,d.current_number,d.status,d.withdrawn_reason,d.version,d.created_by,a.email AS author_email,d.created_at,d.updated_at,v.sha256 AS current_sha256,v.media_type AS current_media_type,v.size_bytes AS current_size FROM canteiro.documents d JOIN canteiro.document_versions v ON v.tenant_id=d.tenant_id AND v.id=d.current_version_id LEFT JOIN canteiro_auth.users a ON a.id=d.created_by";
 const VERSION_SELECT: &str = "SELECT v.id,v.document_id,v.number,v.sha256,v.size_bytes,v.media_type,v.original_name,v.description,v.storage_key,v.served_sha256,v.served_size,v.served_storage_key,v.scanner,v.created_by,a.email AS author_email,v.received_at,v.accepted_at,d.scope_id,d.status AS document_status,d.current_version_id FROM canteiro.document_versions v JOIN canteiro.documents d ON d.tenant_id=v.tenant_id AND d.id=v.document_id LEFT JOIN canteiro_auth.users a ON a.id=v.created_by";
 
@@ -299,6 +301,23 @@ impl AuthTransaction {
         Ok(sqlx::query("UPDATE canteiro.document_uploads SET status='quarantined',content_lease=COALESCE(content_lease,receive_lease),received_size=$3,sha256=$4,media_type=$5,scan_available_at=clock_timestamp()+($6::integer * interval '1 second'),scan_attempts=$7,scan_lease=NULL,scan_until=NULL,receive_lease=NULL,receive_until=NULL WHERE tenant_id=$1 AND id=$2 AND status IN ('receiving','quarantined')")
             .bind(tenant).bind(id).bind(content.size).bind(content.sha256.to_vec())
             .bind(content.media_type).bind(retry_seconds.clamp(0, 86_400)).bind(attempts.clamp(0, 20))
+            .execute(&mut *self.tx).await?.rows_affected() == 1)
+    }
+
+    /// Inspeção que não terminou (prazo, falha do leitor isolado ou todas as vagas de
+    /// inspeção ocupadas): o envio fica em quarentena para nova inspeção. O formato só é
+    /// gravado quando já conhecido; o contador de verificação não muda.
+    pub async fn document_upload_postpone(
+        &mut self,
+        tenant: Uuid,
+        id: Uuid,
+        content: ReceivedContent<'_>,
+        retry_seconds: i32,
+        inspection_attempts: i32,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query("UPDATE canteiro.document_uploads SET status='quarantined',content_lease=COALESCE(content_lease,receive_lease),received_size=$3,sha256=$4,media_type=COALESCE(media_type,$5),scan_available_at=clock_timestamp()+($6::integer * interval '1 second'),inspection_attempts=$7,scan_lease=NULL,scan_until=NULL,receive_lease=NULL,receive_until=NULL WHERE tenant_id=$1 AND id=$2 AND status IN ('receiving','quarantined')")
+            .bind(tenant).bind(id).bind(content.size).bind(content.sha256.to_vec())
+            .bind(content.media_type).bind(retry_seconds.clamp(0, 86_400)).bind(inspection_attempts.clamp(0, 10))
             .execute(&mut *self.tx).await?.rows_affected() == 1)
     }
 

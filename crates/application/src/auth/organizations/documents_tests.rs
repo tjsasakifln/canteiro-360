@@ -21,13 +21,18 @@ impl Storage {
         let store = ObjectStore::open(&root).unwrap();
         Self {
             root,
-            files: DocumentFiles { store, scanner },
+            files: DocumentFiles {
+                store,
+                scanner,
+                pdf: crate::pdf_sandbox::built_for_tests(),
+            },
         }
     }
     fn with(&self, scanner: Scanner) -> DocumentFiles {
         DocumentFiles {
             store: self.files.store.clone(),
             scanner,
+            pdf: self.files.pdf.clone(),
         }
     }
     fn files_in(&self, area: &str) -> usize {
@@ -667,7 +672,7 @@ async fn rejected_and_quarantined_files_are_never_reachable_by_any_url() {
     .unwrap();
     assert_eq!(origin, "job");
     let notices: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM canteiro.outbox WHERE payload->>'topic'='document_accepted'",
+        "SELECT count(*) FROM canteiro.outbox WHERE payload->>'topic'='document_pdf_accepted'",
     )
     .fetch_one(&f.admin)
     .await
@@ -1392,5 +1397,331 @@ async fn review_round3_pdfs_are_served_only_as_safe_copies() {
             "{after}"
         );
     }
+    f.close().await;
+}
+
+/// Transações abertas do usuário de execução da base isolada deste teste.
+async fn open_transactions(f: &Fixture) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM pg_stat_activity WHERE usename=$1 AND datname=current_database() AND xact_start IS NOT NULL",
+    )
+    .bind(&f.runtime)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap()
+}
+
+/// Revisão 010-fix3 (I1): a inspeção roda sem transação aberta e sem conexão emprestada.
+/// Com uma única conexão no conjunto, outra pessoa consegue usar o sistema enquanto a
+/// inspeção está parada, na conclusão do envio e no serviço de tarefas.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn review4_no_connection_is_held_while_inspecting() {
+    let f = Fixture::new(1).await;
+    let storage = Storage::new(Scanner::Structural);
+    let files = &storage.files;
+    let owner = f.person("dono", true).await;
+    let (_, aurora, _) = f.document_company(&owner, "Construtora Sem Espera").await;
+    let bytes = samples::pdf("Sem conexao presa");
+    let upload = f
+        .start(&owner, files, &pdf_send(&aurora, "Sem conexao presa"))
+        .await
+        .unwrap()
+        .upload
+        .unwrap()
+        .upload_id;
+    let ReceiveStart::Fresh(mut ticket) = f
+        .service
+        .document_receive_begin(&owner.token, &upload, Some(bytes.len() as u64), Some(files))
+        .await
+        .unwrap()
+    else {
+        panic!("envio deveria aguardar arquivo");
+    };
+    ticket.write(&bytes).await.unwrap();
+    let during = |reached: std::sync::Arc<tokio::sync::Notify>,
+                  proceed: std::sync::Arc<tokio::sync::Notify>| {
+        let (f, owner) = (&f, &owner);
+        async move {
+            reached.notified().await;
+            let open = open_transactions(f).await;
+            let read = matches!(
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(10),
+                    f.service.documents_context(&owner.token, None, None, None),
+                )
+                .await,
+                Ok(Ok(_))
+            );
+            proceed.notify_one();
+            (open, read)
+        }
+    };
+    let (reached, proceed) = faults::hold_inspection();
+    let (finished, (open, read)) = tokio::join!(
+        f.service.document_receive_finish(*ticket, files),
+        during(reached, proceed)
+    );
+    println!("conclusão do envio: transações abertas durante a inspeção {open}, leitura {read}");
+    assert_eq!((open, read), (0, true));
+    assert_eq!(
+        finished.unwrap().settled,
+        Settled::Accepted {
+            number: 1,
+            copied: true
+        }
+    );
+
+    // Serviço de tarefas: envio em quarentena inspecionado de novo.
+    let offline = storage.with(Scanner::Unavailable);
+    let (queued, _) = f
+        .send(&owner, &offline, pdf_send(&aurora, "Na fila"))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE canteiro.document_uploads SET scan_available_at=clock_timestamp()-interval '1 second' WHERE id=$1::uuid")
+        .bind(&queued).execute(&f.admin).await.unwrap();
+    let worker = DocumentWorker::new(
+        DocumentJobs::new(f.database.clone()),
+        storage.with(Scanner::Structural),
+    );
+    let (reached, proceed) = faults::hold_inspection();
+    let (summary, (open, read)) = tokio::join!(worker.run_once(10), during(reached, proceed));
+    println!("serviço de tarefas: transações abertas durante a inspeção {open}, leitura {read}");
+    assert_eq!((open, read), (0, true));
+    assert_eq!(summary.unwrap().accepted, 1);
+    f.close().await;
+}
+
+/// Revisão 010-fix3 (m6): falha do leitor isolado de PDF não recusa o arquivo de vez. O
+/// envio fica em quarentena e é inspecionado de novo; só depois do limite de tentativas
+/// vira recusa. Um leitor que volta a funcionar aceita o envio.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn review4_failed_inspection_is_retried_then_refused() {
+    let f = Fixture::new(4).await;
+    let storage = Storage::new(Scanner::Structural);
+    let broken = DocumentFiles {
+        pdf: crate::pdf_sandbox::Sandbox::new("/bin/false").unwrap(),
+        ..storage.files.clone()
+    };
+    let owner = f.person("dono", true).await;
+    let (_, aurora, _) = f.document_company(&owner, "Construtora Tentativas").await;
+    let attempts = |upload: &str| {
+        let upload = upload.to_owned();
+        let admin = f.admin.clone();
+        async move {
+            sqlx::query_as::<_, (String, i32, i32)>("SELECT status, inspection_attempts, scan_attempts FROM canteiro.document_uploads WHERE id=$1::uuid")
+                .bind(upload).fetch_one(&admin).await.unwrap()
+        }
+    };
+    let due = |upload: &str| {
+        let upload = upload.to_owned();
+        let admin = f.admin.clone();
+        async move {
+            sqlx::query("UPDATE canteiro.document_uploads SET scan_available_at=clock_timestamp()-interval '1 second' WHERE id=$1::uuid")
+                .bind(upload).execute(&admin).await.unwrap();
+        }
+    };
+    let jobs = DocumentJobs::new(f.database.clone());
+    let broken_worker = DocumentWorker::new(jobs.clone(), broken.clone());
+    let worker = DocumentWorker::new(jobs, storage.files.clone());
+
+    // Falha seguida de recuperação.
+    let (recovers, outcome) = f
+        .send(&owner, &broken, pdf_send(&aurora, "Recupera"))
+        .await
+        .unwrap();
+    assert_eq!(outcome.settled, Settled::Quarantined);
+    assert_eq!(outcome.receipt.upload.status, "quarantined");
+    assert_eq!(attempts(&recovers).await, ("quarantined".into(), 1, 0));
+    due(&recovers).await;
+    assert_eq!(worker.run_once(10).await.unwrap().accepted, 1);
+
+    // Falha repetida: recusa só na terceira tentativa.
+    let (fails, _) = f
+        .send(&owner, &broken, pdf_send(&aurora, "Falha sempre"))
+        .await
+        .unwrap();
+    due(&fails).await;
+    assert_eq!(broken_worker.run_once(10).await.unwrap().quarantined, 1);
+    assert_eq!(attempts(&fails).await, ("quarantined".into(), 2, 0));
+    due(&fails).await;
+    assert_eq!(broken_worker.run_once(10).await.unwrap().rejected, 1);
+    let (status, tries, _) = attempts(&fails).await;
+    assert_eq!((status.as_str(), tries), ("rejected", 2));
+    let rejection: String =
+        sqlx::query_scalar("SELECT rejection FROM canteiro.document_uploads WHERE id=$1::uuid")
+            .bind(&fails)
+            .fetch_one(&f.admin)
+            .await
+            .unwrap();
+    assert_eq!(rejection, "uninspectable");
+    let reasons: Vec<String> = sqlx::query_scalar(
+        "SELECT after->>'motivo' FROM canteiro.audit_events WHERE action='document_quarantined' AND entity_id=$1::uuid ORDER BY sequence",
+    )
+    .bind(&fails)
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(reasons, vec!["inspeção não terminou no prazo"; 2]);
+    let notices: Vec<String> = sqlx::query_scalar(
+        "SELECT payload->>'topic' FROM canteiro.outbox WHERE payload->>'topic' LIKE 'document_%' ORDER BY id",
+    )
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(notices, vec!["document_pdf_accepted", "document_rejected"]);
+    // Imagens não passam pelo leitor isolado e são aceitas com o leitor quebrado.
+    let (_, outcome) = f
+        .send(
+            &owner,
+            &broken,
+            Send {
+                name: "foto.png",
+                bytes: samples::png(8, 8),
+                ..pdf_send(&aurora, "")
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        outcome.settled,
+        Settled::Accepted { copied: false, .. }
+    ));
+    f.close().await;
+}
+
+/// Revisão 010-fix3 (I4): marcações de revisão e assinaturas do original que a cópia não
+/// tem são contadas e avisadas para este arquivo, e ficam no histórico.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn review4_markups_removed_from_this_file_are_announced() {
+    let f = Fixture::new(4).await;
+    let storage = Storage::new(Scanner::Structural);
+    let files = &storage.files;
+    let owner = f.person("dono", true).await;
+    let (_, aurora, _) = f.document_company(&owner, "Construtora Pranchas").await;
+    let mut objects = samples::page_objects_for_tests();
+    objects[2] = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> /Annots [6 0 R 7 0 R 8 0 R] >>".to_vec();
+    objects.push(
+        b"<< /Type /Annot /Subtype /Square /Rect [10 10 50 50] /Contents (nuvem de revisao) >>"
+            .to_vec(),
+    );
+    objects
+        .push(b"<< /Type /Annot /Subtype /Stamp /Rect [60 60 90 90] /Name /Approved >>".to_vec());
+    objects.push(b"<< /Type /Annot /Subtype /Link /Rect [0 0 1 1] >>".to_vec());
+    objects.push(b"<< /Type /Sig /Filter /Adobe.PPKLite /Contents <00> >>".to_vec());
+    let (_, outcome) = f
+        .send(
+            &owner,
+            files,
+            Send {
+                bytes: samples::pdf_from(&objects, ""),
+                ..pdf_send(&aurora, "")
+            },
+        )
+        .await
+        .unwrap();
+    let message = outcome.receipt.message;
+    println!("{message}");
+    assert!(message.contains("2 marcações de revisão"), "{message}");
+    assert!(
+        message.contains("1 assinatura digital embutida"),
+        "{message}"
+    );
+    let (markups, signatures): (String, String) = sqlx::query_as(
+        "SELECT after->>'marcacoes_retiradas', after->>'assinaturas_retiradas' FROM canteiro.audit_events WHERE action='document_version_accepted'",
+    )
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!((markups.as_str(), signatures.as_str()), ("2", "1"));
+    // Arquivo sem marcações: nenhum aviso específico.
+    let (_, outcome) = f
+        .send(&owner, files, pdf_send(&aurora, "Limpo"))
+        .await
+        .unwrap();
+    assert!(!outcome.receipt.message.contains("Este PDF tinha"));
+    f.close().await;
+}
+
+/// Versão em PDF gravada antes da migração 0012, sem cópia segura: o estado das linhas
+/// anteriores é reproduzido retirando a cópia de uma versão (com a restrição suspensa e
+/// recolocada como `NOT VALID`, exatamente como a 0012 a deixa), numa única transação.
+pub(crate) const LEGACY_PDF_SQL: &str = "ALTER TABLE canteiro.document_versions NO FORCE ROW LEVEL SECURITY; \
+    ALTER TABLE canteiro.document_versions DISABLE TRIGGER USER; \
+    ALTER TABLE canteiro.document_versions DROP CONSTRAINT document_versions_pdf_copy_check; \
+    UPDATE canteiro.document_versions SET served_sha256=NULL, served_size=NULL, served_storage_key=NULL WHERE id='{version}'; \
+    ALTER TABLE canteiro.document_versions ADD CONSTRAINT document_versions_pdf_copy_check CHECK (media_type <> 'application/pdf' OR served_sha256 IS NOT NULL) NOT VALID; \
+    ALTER TABLE canteiro.document_versions ENABLE TRIGGER USER; \
+    ALTER TABLE canteiro.document_versions FORCE ROW LEVEL SECURITY";
+
+/// Revisão 010-fix3 (m4): PDF antigo sem cópia, com banco real: endereço novo recusado,
+/// endereço emitido antes recusado no download, versão marcada como não baixável e a
+/// restrição continua valendo para versões novas.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn review4_legacy_pdf_without_copy_is_never_delivered() {
+    let f = Fixture::new(4).await;
+    let storage = Storage::new(Scanner::Structural);
+    let files = &storage.files;
+    let owner = f.person("dono", true).await;
+    let (_, aurora, _) = f.document_company(&owner, "Construtora Antiga").await;
+    f.send(&owner, files, pdf_send(&aurora, "Versao antiga"))
+        .await
+        .unwrap();
+    let document = f.docs(&owner, None, None).await.state.documents[0].clone();
+    let earlier = f
+        .link(&owner, files, &document.current_version_id, false)
+        .await
+        .unwrap();
+    let mut tx = f.admin.begin().await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(
+        LEGACY_PDF_SQL.replace(
+            "{version}",
+            &Uuid::parse_str(&document.current_version_id)
+                .unwrap()
+                .to_string(),
+        ),
+    ))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    refused_doc(
+        f.download(&owner, files, &earlier).await,
+        "document_copy_missing",
+    );
+    refused_doc(
+        f.link(&owner, files, &document.current_version_id, false)
+            .await,
+        "document_copy_missing",
+    );
+    let detail = f
+        .docs(&owner, None, Some(&document.id))
+        .await
+        .state
+        .detail
+        .unwrap();
+    assert!(!detail.versions[0].downloadable);
+    assert_eq!(detail.versions[0].served_sha256, None);
+    // A restrição continua valendo para inserções novas.
+    let inserted = sqlx::query("INSERT INTO canteiro.document_versions SELECT * FROM canteiro.document_versions WHERE id=$1::uuid")
+        .bind(&document.current_version_id)
+        .execute(&f.admin)
+        .await;
+    assert!(inserted.is_err());
+    // Novo envio como nova versão volta a ter cópia e download.
+    f.send(
+        &owner,
+        files,
+        Send {
+            document: Some((&document.id, document.version)),
+            ..pdf_send(&aurora, "Versao nova")
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(f.active_hashes(&owner, files).await.len(), 1);
     f.close().await;
 }
