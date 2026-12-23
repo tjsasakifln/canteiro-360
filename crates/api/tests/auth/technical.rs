@@ -334,3 +334,6 @@ async fn technical_http_requires_csrf_and_key_and_hides_other_companies() {
 
 #[path = "inbox.rs"]
 mod inbox;
+
+#[path = "catalogs.rs"]
+mod catalogs;

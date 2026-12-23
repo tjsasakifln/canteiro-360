@@ -1,0 +1,13 @@
+rate_limits limpos
+   Compiling canteiro-persistence v0.1.0 (/home/user/canteiro-360/crates/persistence)
+   Compiling canteiro-calculation-verification v0.1.0 (/home/user/canteiro-360/tools/calculation-verification)
+   Compiling canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+   Compiling canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Finished `test` profile [unoptimized] target(s) in 4.09s
+     Running tests/catalogs.rs (target/debug/deps/catalogs-6f2c3d36a30170f8)
+
+running 1 test
+test cost_catalogs_work_in_the_browser ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 38.76s
+

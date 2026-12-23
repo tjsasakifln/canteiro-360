@@ -1,0 +1,137 @@
+Issue 16: cada regra crítica desfeita temporariamente, teste correspondente executado, arquivo restaurado.
+Banco de teste novo por teste, criado das migrações (a migração mutada é embutida na compilação). Dados fictícios.
+Data UTC: 2026-12-23 22:11:00
+
+=== D1: banco deixa quem preparou ou enviou o arquivo disponibilizar ===
+Mutação temporária em crates/persistence/migrations/0026_cost_catalogs.sql.
+$ cargo test --locked -q -p canteiro-persistence --lib catalogs::catalog_publication_needs_another_reviewer_is_all_at_once_and_then_frozen -- --ignored --test-threads=1
+  thread 'database_tests::technical::catalogs::catalog_publication_needs_another_reviewer_is_all_at_once_and_then_frozen' (27388) panicked at crates/persistence/src/catalogs_database_tests.rs:387:5:
+  assertion `left == right` failed
+    left: None
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 82 filtered out; finished in 0.60s
+  [código de saída 101, 3.3 s]
+Resultado com a mutação: FALHOU (esperado)
+
+=== D2: banco deixa a edição disponibilizada mudar ===
+Mutação temporária em crates/persistence/migrations/0026_cost_catalogs.sql.
+$ cargo test --locked -q -p canteiro-persistence --lib catalogs::catalog_publication_needs_another_reviewer_is_all_at_once_and_then_frozen -- --ignored --test-threads=1
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 82 filtered out; finished in 0.92s
+  [código de saída 0, 2.8 s]
+Resultado com a mutação: PASSOU (inesperado)
+
+=== D3: banco aceita hash de conteúdo informado sem recalcular ===
+Mutação temporária em crates/persistence/migrations/0026_cost_catalogs.sql.
+$ cargo test --locked -q -p canteiro-persistence --lib catalogs::catalog_rows_counts_and_hash_are_checked_by_the_database_and_nothing_partial_is_usable -- --ignored --test-threads=1
+  thread 'database_tests::technical::catalogs::catalog_rows_counts_and_hash_are_checked_by_the_database_and_nothing_partial_is_usable' (27996) panicked at crates/persistence/src/catalogs_database_tests.rs:289:5:
+  assertion `left == right` failed
+    left: None
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 82 filtered out; finished in 0.79s
+  [código de saída 101, 2.8 s]
+Resultado com a mutação: FALHOU (esperado)
+
+=== D4: banco aceita contagens que não conferem com as linhas ===
+Mutação temporária em crates/persistence/migrations/0026_cost_catalogs.sql.
+$ cargo test --locked -q -p canteiro-persistence --lib catalogs::catalog_rows_counts_and_hash_are_checked_by_the_database_and_nothing_partial_is_usable -- --ignored --test-threads=1
+  thread 'database_tests::technical::catalogs::catalog_rows_counts_and_hash_are_checked_by_the_database_and_nothing_partial_is_usable' (28300) panicked at crates/persistence/src/catalogs_database_tests.rs:288:5:
+  assertion `left == right` failed
+    left: None
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 82 filtered out; finished in 0.72s
+  [código de saída 101, 2.6 s]
+Resultado com a mutação: FALHOU (esperado)
+
+=== D5: banco aceita mudança de unidade sem conversão ===
+Mutação temporária em crates/persistence/migrations/0026_cost_catalogs.sql.
+$ cargo test --locked -q -p canteiro-persistence --lib catalogs::catalog_unit_and_category_changes_need_a_conversion_from_someone_else_and_expired_license_blocks -- --ignored --test-threads=1
+  thread 'database_tests::technical::catalogs::catalog_unit_and_category_changes_need_a_conversion_from_someone_else_and_expired_license_blocks' (28603) panicked at crates/persistence/src/catalogs_database_tests.rs:478:5:
+  assertion `left == right` failed
+    left: None
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 82 filtered out; finished in 0.77s
+  [código de saída 101, 2.6 s]
+Resultado com a mutação: FALHOU (esperado)
+
+=== D6: banco deixa quem registrou a conversão usada disponibilizar ===
+Mutação temporária em crates/persistence/migrations/0026_cost_catalogs.sql.
+$ cargo test --locked -q -p canteiro-persistence --lib catalogs::catalog_unit_and_category_changes_need_a_conversion_from_someone_else_and_expired_license_blocks -- --ignored --test-threads=1
+  thread 'database_tests::technical::catalogs::catalog_unit_and_category_changes_need_a_conversion_from_someone_else_and_expired_license_blocks' (28908) panicked at crates/persistence/src/catalogs_database_tests.rs:498:5:
+  assertion `left == right` failed
+    left: None
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 82 filtered out; finished in 0.78s
+  [código de saída 101, 2.6 s]
+Resultado com a mutação: FALHOU (esperado)
+
+=== D7: banco aceita licença vencida na disponibilização ===
+Mutação temporária em crates/persistence/migrations/0026_cost_catalogs.sql.
+$ cargo test --locked -q -p canteiro-persistence --lib catalogs::catalog_unit_and_category_changes_need_a_conversion_from_someone_else_and_expired_license_blocks -- --ignored --test-threads=1
+  thread 'database_tests::technical::catalogs::catalog_unit_and_category_changes_need_a_conversion_from_someone_else_and_expired_license_blocks' (29211) panicked at crates/persistence/src/catalogs_database_tests.rs:520:5:
+  assertion `left == right` failed
+    left: None
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 82 filtered out; finished in 0.77s
+  [código de saída 101, 2.5 s]
+Resultado com a mutação: FALHOU (esperado)
+
+=== D8: banco deixa quem não é administrador conceder permissão de catálogo ===
+Mutação temporária em crates/persistence/migrations/0026_cost_catalogs.sql.
+$ cargo test --locked -q -p canteiro-persistence --lib catalogs::catalog_reads_and_writes_need_the_permission_the_company_and_the_author -- --ignored --test-threads=1
+  thread 'database_tests::technical::catalogs::catalog_reads_and_writes_need_the_permission_the_company_and_the_author' (29514) panicked at crates/persistence/src/catalogs_database_tests.rs:130:5:
+  assertion `left == right` failed
+    left: None
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 82 filtered out; finished in 0.62s
+  [código de saída 101, 2.3 s]
+Resultado com a mutação: FALHOU (esperado)
+
+=== D9: sem unicidade da revisão (duas transações criam a mesma revisão) ===
+Mutação temporária em crates/persistence/migrations/0026_cost_catalogs.sql.
+$ cargo test --locked -q -p canteiro-persistence --lib catalogs::catalog_same_publication_or_revision_in_two_transactions_is_recorded_once -- --ignored --test-threads=1
+  thread 'database_tests::technical::catalogs::catalog_same_publication_or_revision_in_two_transactions_is_recorded_once' (29817) panicked at crates/persistence/src/catalogs_database_tests.rs:579:5:
+  assertion `left == right` failed
+    left: None
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 82 filtered out; finished in 1.41s
+  [código de saída 101, 3.2 s]
+Resultado com a mutação: FALHOU (esperado)
+
+=== D10: motivo da falha não pode ficar no descarte (CHECK anterior, corrigido nesta issue) ===
+Mutação temporária em crates/persistence/migrations/0026_cost_catalogs.sql.
+$ cargo test --locked -q -p canteiro-persistence --lib catalogs::catalog_rows_counts_and_hash_are_checked_by_the_database_and_nothing_partial_is_usable -- --ignored --test-threads=1
+  thread 'database_tests::technical::catalogs::catalog_rows_counts_and_hash_are_checked_by_the_database_and_nothing_partial_is_usable' (30126) panicked at crates/persistence/src/technical_database_tests.rs:100:29:
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 82 filtered out; finished in 0.73s
+  [código de saída 101, 2.5 s]
+Resultado com a mutação: FALHOU (esperado)
+
+=== A1: aplicação sem a verificação própria de revisão independente ===
+Mutação temporária em crates/application/src/auth/organizations/catalogs.rs.
+$ cargo test --locked -q -p canteiro-application --lib catalogs_tests::catalog_2021_price_stays_2021_and_two_editions_are_chosen_explicitly -- --ignored --test-threads=1
+  thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::catalog_2021_price_stays_2021_and_two_editions_are_chosen_explicitly' (30583) panicked at crates/application/src/auth/organizations/catalogs_tests.rs:252:5:
+  assertion `left == right` failed
+    left: "catalog_refused"
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 146 filtered out; finished in 3.87s
+  [código de saída 101, 9.7 s]
+Resultado com a mutação: FALHOU (esperado)
+
+=== A2: conferência do arquivo sem exigir conversão para unidade nova ===
+Mutação temporária em crates/application/src/auth/organizations/catalog_import.rs.
+$ cargo test --locked -q -p canteiro-application --lib catalog_import::tests::unit_change_needs_registered_conversion_and_category_never_changes
+  thread 'auth::organizations::catalog_import::tests::unit_change_needs_registered_conversion_and_category_never_changes' (30931) panicked at crates/application/src/auth/organizations/catalog_import.rs:418:9:
+  assertion `left == right` failed
+    left: 0
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 146 filtered out; finished in 0.00s
+  [código de saída 101, 5.4 s]
+Resultado com a mutação: FALHOU (esperado)
+
+Fim.
+
+=== Rodada 2 (D2 depois de reforçar o teste: troca de contagem ou hash junto com a retirada) ===
+Data UTC: 2026-12-23 22:11:57
+
+=== D2: banco deixa a edição disponibilizada mudar ===
+Mutação temporária em crates/persistence/migrations/0026_cost_catalogs.sql.
+$ cargo test --locked -q -p canteiro-persistence --lib catalogs::catalog_publication_needs_another_reviewer_is_all_at_once_and_then_frozen -- --ignored --test-threads=1
+  thread 'database_tests::technical::catalogs::catalog_publication_needs_another_reviewer_is_all_at_once_and_then_frozen' (31348) panicked at crates/persistence/src/catalogs_database_tests.rs:445:9:
+  assertion `left == right` failed: UPDATE canteiro.catalog_editions SET item_count=9,withdrawn_at=clock_timestamp(),withdrawn_by='5dd44c12-5726-4c80-bb82-68fb27ca6146',withdrawn_reason='Base substituída pela revisão 2',updated_by='5dd44c12-5726-4c80-bb82-68fb27ca6146',version=version+1 WHERE tenant_id='8b8984ce-e342-45f1-8179-6cac52336345' AND id='c9aa6c17-6ab5-4a28-8059-b86077d3b4a5'
+    left: None
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 82 filtered out; finished in 0.55s
+  [código de saída 101, 2.8 s]
+Resultado com a mutação: FALHOU (esperado)
+Sem mutação, o mesmo teste:
+$ cargo test --locked -q -p canteiro-persistence --lib catalogs::catalog_publication_needs_another_reviewer_is_all_at_once_and_then_frozen -- --ignored --test-threads=1
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 82 filtered out; finished in 0.61s
+  [código de saída 0, 2.2 s]

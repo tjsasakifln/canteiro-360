@@ -1,0 +1,25 @@
+fmt rc=0 2s
+xtask-check rc=0 1s
+clippy-ssr rc=0 4s
+clippy-wasm rc=0 11s
+native rc=0 181s
+persistence rc=0 26s
+application rc=101 592s
+dev-migrate rc=0 2s
+build rc=0 333s
+http rc=0 292s
+e2e-catalogs rc=0 43s
+e2e-parties rc=0 25s
+e2e-inbox rc=0 65s
+e2e-technical rc=0 42s
+e2e-organizations rc=0 44s
+e2e-history rc=0 69s
+budget rc=0 1s
+deny rc=1 1s
+FIM
+fmt-final rc=1
+clippy-ssr-final rc=0
+application (rodada 2, após corrigir a asserção) rc=0 538s
+fmt-final (após cargo fmt, só quebra de linha na asserção) rc=0
+clippy-ssr-final rc=0
+application catálogos após fmt rc=0

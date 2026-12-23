@@ -1,0 +1,13 @@
+.ct-origin { font-weight: 650; margin: .25rem 0; overflow-wrap: anywhere; }
+.ct-warning { border-left: 4px solid #b45309; background: #fffbeb; color: #78350f; padding: .5rem .75rem; border-radius: 6px; margin: .5rem 0; overflow-wrap: anywhere; }
+.ct-stale { color: #78350f; font-weight: 650; }
+.ct-details { margin: 1rem 0; }
+.ct-details > summary { cursor: pointer; font-weight: 650; min-height: 44px; display: flex; align-items: center; }
+.ct-import { border: 1px solid var(--border); border-radius: 10px; padding: .5rem 1rem; margin: 1rem 0; }
+.ct-import h3, .ct-import h4 { margin: .5rem 0; }
+.ct-hash, .ct-raw { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85rem; overflow-wrap: anywhere; }
+.ct-price { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ct-unpriced { color: var(--text-muted); font-style: italic; }
+.ct-check { display: flex; gap: .5rem; align-items: center; min-height: 44px; }
+.ct-check input { width: 1.5rem; height: 1.5rem; flex: none; }
+.ct-publish { border-top: 1px solid var(--border); margin-top: 1rem; }

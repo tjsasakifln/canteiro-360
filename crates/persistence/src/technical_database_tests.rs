@@ -1363,3 +1363,6 @@ async fn review_013_delegation_is_one_hop_within_the_source() {
 
 #[path = "inbox_database_tests.rs"]
 mod inbox;
+
+#[path = "catalogs_database_tests.rs"]
+mod catalogs;

@@ -28,7 +28,7 @@ const EXPORT_LIMIT: i64 = 10_000;
 /// pessoa física, profissional com CPF e prévia de importação com CPF).
 const CPF_CHECKS: i32 = 30;
 const CPF_WINDOW: i32 = 3600;
-const SENSITIVE_RESUMED: &str = "Vínculo retomado. Cadastrar e alterar, Ver CPF completo e as permissões bancárias exigem nova concessão.";
+const SENSITIVE_RESUMED: &str = "Vínculo retomado. Cadastrar e alterar, Ver CPF completo, as permissões bancárias e as de preparar e revisar catálogos exigem nova concessão.";
 
 fn unavailable_party() -> AuthError {
     AuthError::new(
@@ -811,20 +811,25 @@ pub(super) async fn drop_sensitive_on_resume(
         .party_capability_revoke_sensitive(tenant, user, SENSITIVE_RESUMED, actor)
         .await?
     {
-        let label = Capability::parse(&capability).map_or("Permissão", Capability::label);
+        let catalog = canteiro_domain::catalog::CatalogCapability::parse(&capability);
+        let label = match catalog {
+            Some(c) => c.label(),
+            None => Capability::parse(&capability).map_or("Permissão", Capability::label),
+        };
+        let (action, entity) = if catalog.is_some() {
+            ("catalog_capability_revoked", "catalog_capability")
+        } else {
+            ("party_capability_revoked", "organization_capability")
+        };
         protection::record(
             tx,
             tenant,
             actor,
-            AuditDraft::new(
-                "party_capability_revoked",
-                "organization_capability",
-                Some(user),
-            )
-            .versions(Some(version - 1), version)
-            .reason(SENSITIVE_RESUMED)
-            .after("pessoa", email)
-            .after("permissao", label),
+            AuditDraft::new(action, entity, Some(user))
+                .versions(Some(version - 1), version)
+                .reason(SENSITIVE_RESUMED)
+                .after("pessoa", email)
+                .after("permissao", label),
         )
         .await?;
     }

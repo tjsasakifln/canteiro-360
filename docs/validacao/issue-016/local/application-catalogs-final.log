@@ -1,0 +1,11 @@
+   Compiling canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+    Finished `test` profile [unoptimized] target(s) in 3.71s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_application-d0130158ddbeab71)
+
+running 3 tests
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::catalog_2021_price_stays_2021_and_two_editions_are_chosen_explicitly ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::catalog_commands_check_company_identifier_version_key_race_and_lost_access ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::catalog_incompatible_unit_needs_a_conversion_and_failed_import_leaves_nothing_usable ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 144 filtered out; finished in 12.08s
+

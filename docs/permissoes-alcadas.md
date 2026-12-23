@@ -40,6 +40,8 @@ Cadastros da empresa (issue 11) não usam papéis por obra: há permissões por 
 
 "Gerir obrigações técnicas" (issue 14) permite cadastrar ART, RRT, licenças, seguros, garantias e CNO, anexar documento, registrar consulta ao conselho, ligar e substituir registros, designar atuações, definir exigências e pedir exceção. "Aprovar exceção técnica" decide a não aplicabilidade com fundamento; quem pediu não decide, nem por delegação. Escolher profissional exige também consultar cadastros. Ver o [guia de obrigações técnicas](obrigacoes-tecnicas.md) e a [decisão 0011](decisoes/0011-obrigacoes-tecnicas.md).
 
+"Consultar catálogos", "Preparar edições de catálogo" e "Revisar e disponibilizar edições" (issue 16) valem para a empresa inteira, como as permissões de cadastros, e só o administrador vigente as concede. O administrador consulta catálogos sem concessão, mas não prepara nem disponibiliza. Quem preparou a edição, enviou o arquivo ou registrou conversão usada por ela não a disponibiliza, mesmo com as duas permissões. Ver o [guia de catálogos](catalogos-custos.md) e a [decisão 0014](decisoes/0014-catalogos-custos.md).
+
 Administrador configura direitos, mas não recebe função técnica ou aprovação financeira automaticamente. A consulta aos valores dos pedidos exige vínculo no escopo exato da obra, do contrato ou do orçamento. Funções distintas exigem vínculos pertinentes; múltiplos papéis não anulam conflito de interesse.
 
 ## Valores, política e conflito

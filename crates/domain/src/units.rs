@@ -21,9 +21,36 @@ pub enum MeasureUnit {
     Litre,
     #[serde(rename = "h")]
     Hour,
+    /// Issue 16: mês de mão de obra ou equipamento.
+    #[serde(rename = "mês")]
+    Month,
+    /// Issue 16: distância de transporte.
+    #[serde(rename = "km")]
+    Kilometre,
+    /// Issue 16: momento de transporte por massa.
+    #[serde(rename = "t·km")]
+    TonneKilometre,
+    /// Issue 16: momento de transporte por volume.
+    #[serde(rename = "m³·km")]
+    CubicMetreKilometre,
 }
 
 impl MeasureUnit {
+    pub const ALL: [Self; 12] = [
+        Self::Unit,
+        Self::Metre,
+        Self::SquareMetre,
+        Self::CubicMetre,
+        Self::Kilogram,
+        Self::Tonne,
+        Self::Litre,
+        Self::Hour,
+        Self::Month,
+        Self::Kilometre,
+        Self::TonneKilometre,
+        Self::CubicMetreKilometre,
+    ];
+
     pub const fn symbol(self) -> &'static str {
         match self {
             Self::Unit => "un",
@@ -34,6 +61,10 @@ impl MeasureUnit {
             Self::Tonne => "t",
             Self::Litre => "L",
             Self::Hour => "h",
+            Self::Month => "mês",
+            Self::Kilometre => "km",
+            Self::TonneKilometre => "t·km",
+            Self::CubicMetreKilometre => "m³·km",
         }
     }
 }
@@ -50,6 +81,10 @@ impl FromStr for MeasureUnit {
             "t" => Ok(Self::Tonne),
             "L" => Ok(Self::Litre),
             "h" => Ok(Self::Hour),
+            "mês" => Ok(Self::Month),
+            "km" => Ok(Self::Kilometre),
+            "t·km" => Ok(Self::TonneKilometre),
+            "m³·km" => Ok(Self::CubicMetreKilometre),
             _ => Err(UnitError::Unknown),
         }
     }
@@ -139,5 +174,28 @@ mod tests {
             serde_json::from_str::<QuantityWithUnit>(&encoded).unwrap(),
             first
         );
+    }
+
+    #[test]
+    fn catalog_units_round_trip_and_never_convert_between_themselves() {
+        for unit in MeasureUnit::ALL {
+            assert_eq!(unit.symbol().parse::<MeasureUnit>(), Ok(unit));
+            let json = serde_json::to_string(&unit).unwrap();
+            assert_eq!(serde_json::from_str::<MeasureUnit>(&json).unwrap(), unit);
+        }
+        let freight = QuantityWithUnit {
+            value: "10".parse().unwrap(),
+            unit: MeasureUnit::TonneKilometre,
+        };
+        let distance = QuantityWithUnit {
+            unit: MeasureUnit::Kilometre,
+            ..freight
+        };
+        assert_eq!(freight.checked_add(distance), Err(UnitError::Incompatible));
+        // Grafias alternativas só existem no formato de arquivo do catálogo.
+        for alias in ["tkm", "mes", "m3km", "M2"] {
+            assert!(alias.parse::<MeasureUnit>().is_err(), "{alias}");
+            assert!(serde_json::from_str::<MeasureUnit>(&format!("\"{alias}\"")).is_err());
+        }
     }
 }

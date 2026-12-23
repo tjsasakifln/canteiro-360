@@ -1899,3 +1899,6 @@ async fn review_014_issuers_and_concurrent_file_and_substitution() {
 
 #[path = "inbox_tests.rs"]
 mod inbox_tests;
+
+#[path = "catalogs_tests.rs"]
+mod catalogs_tests;

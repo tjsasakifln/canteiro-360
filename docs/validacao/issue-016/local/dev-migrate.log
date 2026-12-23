@@ -1,0 +1,4 @@
+   Compiling canteiro-persistence v0.1.0 (/home/user/canteiro-360/crates/persistence)
+    Finished `dev` profile [unoptimized] target(s) in 1.29s
+     Running `target/debug/canteiro-db migrate`
+Migrações verificadas e usuário de execução conferido.

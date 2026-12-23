@@ -215,7 +215,7 @@ impl AuthTransaction {
         reason: &str,
         actor: Uuid,
     ) -> Result<Vec<(String, i64)>, AuthStoreError> {
-        Ok(sqlx::query_as("UPDATE canteiro.organization_capabilities SET revoked_at=clock_timestamp(),revoked_by=$4,reason=$3,version=version+1 WHERE tenant_id=$1 AND user_id=$2 AND revoked_at IS NULL AND capability IN ('parties_manage','personal_data_view','bank_view','bank_manage') RETURNING capability,version")
+        Ok(sqlx::query_as("UPDATE canteiro.organization_capabilities SET revoked_at=clock_timestamp(),revoked_by=$4,reason=$3,version=version+1 WHERE tenant_id=$1 AND user_id=$2 AND revoked_at IS NULL AND capability IN ('parties_manage','personal_data_view','bank_view','bank_manage','catalog_manage','catalog_review') RETURNING capability,version")
             .bind(tenant).bind(user).bind(reason).bind(actor)
             .fetch_all(&mut *self.tx).await?)
     }

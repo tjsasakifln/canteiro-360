@@ -1,0 +1,194 @@
+{
+  "compared": {
+    "fields": [
+      {
+        "id": "ct-cmp-from",
+        "label": true
+      },
+      {
+        "id": "ct-cmp-to",
+        "label": true
+      },
+      {
+        "id": "ct-cmp-code",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 360,
+    "width": 360
+  },
+  "conflicted": {
+    "fields": [
+      {
+        "id": "ct-cmp-from",
+        "label": true
+      },
+      {
+        "id": "ct-cmp-to",
+        "label": true
+      },
+      {
+        "id": "ct-cmp-code",
+        "label": true
+      },
+      {
+        "id": "ct-pub-reviewed",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 360,
+    "width": 360
+  },
+  "diff": "Código Mudança Antes Depois Diferença\nARE-01\nAreia fictícia Incluído Não existia Sem preço nesta edição por m³\nCIM-001\nCimento fictício Alterado R$ 0,850000 por kg R$ 0,970000 por kg +R$ 0,120000 (+14,117647%)\nPED-01\nPedreiro fictício Alterado R$ 25,400000 por h R$ 27,100000 por h +R$ 1,700000 (+6,692913%)",
+  "edition": {
+    "fields": [
+      {
+        "id": "ct-cmp-from",
+        "label": true
+      },
+      {
+        "id": "ct-cmp-to",
+        "label": true
+      },
+      {
+        "id": "ct-cmp-code",
+        "label": true
+      },
+      {
+        "id": "ct-find-text",
+        "label": true
+      },
+      {
+        "id": "ct-find-category",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 360,
+    "width": 360
+  },
+  "freshness_new": "Preço de referência de 11/2026.",
+  "freshness_old": "Preço de referência de 03/2021, de 69 meses atrás. Existe edição mais recente desta base: 11/2026. Use esta edição para histórico ou escolha a mais recente.",
+  "invalid": {
+    "fields": [
+      {
+        "id": "ct-new-name",
+        "label": true
+      },
+      {
+        "id": "ct-new-source",
+        "label": true
+      },
+      {
+        "id": "ct-new-license",
+        "label": true
+      },
+      {
+        "id": "ct-new-holder",
+        "label": true
+      },
+      {
+        "id": "ct-new-reference",
+        "label": true
+      },
+      {
+        "id": "ct-new-url",
+        "label": true
+      },
+      {
+        "id": "ct-new-accessed",
+        "label": true
+      },
+      {
+        "id": "ct-new-until",
+        "label": true
+      },
+      {
+        "id": "ct-new-staleness",
+        "label": true
+      },
+      {
+        "id": "ct-ed-competence",
+        "label": true
+      },
+      {
+        "id": "ct-ed-uf",
+        "label": true
+      },
+      {
+        "id": "ct-ed-municipality",
+        "label": true
+      },
+      {
+        "id": "ct-ed-locality",
+        "label": true
+      },
+      {
+        "id": "ct-ed-regime",
+        "label": true
+      },
+      {
+        "id": "ct-ed-published",
+        "label": true
+      },
+      {
+        "id": "ct-cmp-from",
+        "label": true
+      },
+      {
+        "id": "ct-cmp-to",
+        "label": true
+      },
+      {
+        "id": "ct-cmp-code",
+        "label": true
+      },
+      {
+        "id": "ct-cv-code",
+        "label": true
+      },
+      {
+        "id": "ct-cv-from",
+        "label": true
+      },
+      {
+        "id": "ct-cv-to",
+        "label": true
+      },
+      {
+        "id": "ct-cv-factor",
+        "label": true
+      },
+      {
+        "id": "ct-cv-justification",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 360,
+    "width": 360
+  },
+  "items": "Código Descrição Categoria Unidade Preço unitário\nARE-01 Areia fictícia Material m³ Sem preço nesta edição\nCIM-001 Cimento fictício Material kg R$ 0,970000\nPED-01 Pedreiro fictício Mão de obra h R$ 27,100000",
+  "logs": [
+    {
+      "level": "SEVERE",
+      "message": "http://127.0.0.1:34251/api/catalogos/comando?edicao=d3f90dd0-4e76-41c0-b6da-1be2d108e564 - Failed to load resource: the server responded with a status of 409 (Conflict)",
+      "source": "network",
+      "timestamp": 1798065570010
+    }
+  ],
+  "messages": {
+    "block": "A disponibilização é feita por quem tem a permissão Revisar e disponibilizar edições.",
+    "checked": "Arquivo conferido: 3 itens sem problema. A edição continua em preparação; outra pessoa com a permissão de revisão confere e disponibiliza.",
+    "conflict": "Outra pessoa alterou este registro depois que você abriu a tela. O que você digitou continua na tela; atualize para conferir e envie de novo. Nada foi gravado.",
+    "discarded": "Importação descartada. As linhas continuam guardadas como registro e nada foi disponibilizado. Você pode enviar outro arquivo.",
+    "missing": "Escolha como os números estão escritos no arquivo.",
+    "problems": "O arquivo tem 3 linhas de itens e 3 com problema. Corrija o arquivo ou registre as conversões indicadas; nenhuma linha foi disponibilizada.",
+    "published": "Edição 11/2026 disponibilizada com 3 itens. Ela não muda mais; correções exigem nova revisão da mesma competência."
+  },
+  "origin_new": "Origem: Levantamento próprio fictício · Competência 11/2026 · Município Fictício Alfa · SC · Não desonerado · Revisão 1",
+  "preview": "Importação: Pronta para revisão\nbase-corrigida.csv · 1 KiB\nPronta para revisão\nNúmeros: Brasileira (1.234,56)\nEnviado por catalogs-prep-zp81kzg2x7dgslwn98cihrk6twfasqgvt_kesq26od4@example.invalid em 23/12/2026 19:39\n3 linhas, 0 com problema\nMão de obra: 1\nMaterial: 2\nHash do conteúdo conferido: b3c7d13b30f6d1e4e1b565a373747bfbb59ca495e17752eee4f020907cfbd694\nHash do arquivo: e56b0d8f89aba412408120bc6674a5d7fe39804196e60d9c5a28e2b77d9bfe2a\nComparação com Ref. 03/2021 · Município Fictício Alfa · SC · Não desonerado · Revisão 1\nIncluídos: 1. Excluídos: 0. Alterados: 2. Sem mudança: 0.\nCódigo Mudança Antes Depois Diferença\nARE-01\nAreia fictícia Incluído Não existia Sem preço nesta edição por m³\nCIM-001\nCimento fictício Alterado R$ 0,850000 por kg R$ 0,950000 por kg +R$ 0,100000 (+11,764706%)\nPED-01\nPedreiro fictício Alterado R$ 25,400000 por h R$ 27,100000 por h +R$ 1,700000 (+6,692913%)\nDescartar importação\nRevisão e disponibilização\nAo disponibilizar, todos os itens ficam consultáveis de uma vez e a edição não muda mais. O hash confirma que você revisou exatamente este conteúdo.\nConferi os itens, as contagens e a comparação com a edição anterior\nDisponibilizar edição",
+  "problems": "Linha 2\nCIM-001;Cimento fictício;material;kg;0\nPreço zero não é aceito. Deixe a célula vazia se a fonte não informa preço.\nLinha 3\nPED-01;Pedreiro fictício;mao_de_obra;m2;27,10\nMão de obra aceita somente h, mês. A linha informa m².\nO código PED-01 era h nas edições anteriores e agora aparece em m². Registre a conversão entre as unidades ou corrija o arquivo.\nO código PED-01 aparece mais de uma vez no arquivo (linhas 3, 4).\nRegistrar conversão de h para m² em PED-01\nLinha 4\nPED-01;Pedreiro fictício repetido;mao_de_obra;h;27,10\nO código PED-01 aparece mais de uma vez no arquivo (linhas 3, 4)."
+}
