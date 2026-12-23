@@ -1,0 +1,98 @@
+    Finished `test` profile [unoptimized] target(s) in 0.20s
+     Running tests/auth.rs (target/debug/deps/auth-fab318a2144f54eb)
+
+running 12 tests
+test access::scoped_access_http_mutations_require_explicit_current_rights_and_versions ... ok
+test access::scoped_access_http_rejects_forged_identity_csrf_and_old_sessions ... ok
+test csrf_origin_cookie_rotation_and_revocation_are_enforced_over_http ... ok
+test documents::document_http_serves_files_without_execution_and_never_exposes_rejected_ones ... FAILED
+test history::history_http_replays_by_key_returns_conflict_comparison_and_exports_authorized_report ... FAILED
+test organizations::organization_http_enforces_origin_cookie_csrf_and_private_error_responses ... FAILED
+test organizations::organization_http_rejects_anonymous_invalid_inputs_and_revoked_identity ... FAILED
+test organizations::organization_http_requires_confirmed_mfa_and_serves_only_current_company_export ... FAILED
+test parties::parties_http_search_stays_out_of_the_address_and_never_matches_cpf ... FAILED
+test parties::parties_http_validates_documents_hides_other_companies_and_exports_text ... FAILED
+test public_account_responses_and_recovery_timing_do_not_disclose_existence ... FAILED
+test reset_is_atomic_private_and_never_logs_in_over_http ... FAILED
+
+failures:
+
+---- documents::document_http_serves_files_without_execution_and_never_exposes_rejected_ones stdout ----
+
+thread 'documents::document_http_serves_files_without_execution_and_never_exposes_rejected_ones' (18798) panicked at crates/api/tests/auth.rs:49:9:
+assertion `left == right` failed: "rate_limited"
+  left: 429
+ right: 200
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- history::history_http_replays_by_key_returns_conflict_comparison_and_exports_authorized_report stdout ----
+
+thread 'history::history_http_replays_by_key_returns_conflict_comparison_and_exports_authorized_report' (18809) panicked at crates/api/tests/auth.rs:49:9:
+assertion `left == right` failed: "rate_limited"
+  left: 429
+ right: 200
+
+---- organizations::organization_http_enforces_origin_cookie_csrf_and_private_error_responses stdout ----
+
+thread 'organizations::organization_http_enforces_origin_cookie_csrf_and_private_error_responses' (18813) panicked at crates/api/tests/auth.rs:49:9:
+assertion `left == right` failed: "rate_limited"
+  left: 429
+ right: 200
+
+---- organizations::organization_http_rejects_anonymous_invalid_inputs_and_revoked_identity stdout ----
+
+thread 'organizations::organization_http_rejects_anonymous_invalid_inputs_and_revoked_identity' (18817) panicked at crates/api/tests/auth.rs:49:9:
+assertion `left == right` failed: "rate_limited"
+  left: 429
+ right: 200
+
+---- organizations::organization_http_requires_confirmed_mfa_and_serves_only_current_company_export stdout ----
+
+thread 'organizations::organization_http_requires_confirmed_mfa_and_serves_only_current_company_export' (18821) panicked at crates/api/tests/auth.rs:49:9:
+assertion `left == right` failed: "rate_limited"
+  left: 429
+ right: 200
+
+---- parties::parties_http_search_stays_out_of_the_address_and_never_matches_cpf stdout ----
+
+thread 'parties::parties_http_search_stays_out_of_the_address_and_never_matches_cpf' (18826) panicked at crates/api/tests/auth.rs:49:9:
+assertion `left == right` failed: "rate_limited"
+  left: 429
+ right: 200
+
+---- parties::parties_http_validates_documents_hides_other_companies_and_exports_text stdout ----
+
+thread 'parties::parties_http_validates_documents_hides_other_companies_and_exports_text' (18830) panicked at crates/api/tests/auth.rs:49:9:
+assertion `left == right` failed: "rate_limited"
+  left: 429
+ right: 200
+
+---- public_account_responses_and_recovery_timing_do_not_disclose_existence stdout ----
+
+thread 'public_account_responses_and_recovery_timing_do_not_disclose_existence' (18834) panicked at crates/api/tests/auth.rs:49:9:
+assertion `left == right` failed: "rate_limited"
+  left: 429
+ right: 200
+
+---- reset_is_atomic_private_and_never_logs_in_over_http stdout ----
+
+thread 'reset_is_atomic_private_and_never_logs_in_over_http' (18843) panicked at crates/api/tests/auth.rs:49:9:
+assertion `left == right` failed: "rate_limited"
+  left: 429
+ right: 200
+
+
+failures:
+    documents::document_http_serves_files_without_execution_and_never_exposes_rejected_ones
+    history::history_http_replays_by_key_returns_conflict_comparison_and_exports_authorized_report
+    organizations::organization_http_enforces_origin_cookie_csrf_and_private_error_responses
+    organizations::organization_http_rejects_anonymous_invalid_inputs_and_revoked_identity
+    organizations::organization_http_requires_confirmed_mfa_and_serves_only_current_company_export
+    parties::parties_http_search_stays_out_of_the_address_and_never_matches_cpf
+    parties::parties_http_validates_documents_hides_other_companies_and_exports_text
+    public_account_responses_and_recovery_timing_do_not_disclose_existence
+    reset_is_atomic_private_and_never_logs_in_over_http
+
+test result: FAILED. 3 passed; 9 failed; 0 ignored; 0 measured; 0 filtered out; finished in 77.88s
+
+error: test failed, to rerun pass `-p canteiro-api --test auth`

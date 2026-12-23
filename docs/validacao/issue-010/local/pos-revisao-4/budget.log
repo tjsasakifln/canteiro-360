@@ -1,0 +1,3 @@
+    Finished `dev` profile [unoptimized] target(s) in 0.10s
+     Running `target/debug/xtask budget`
+Orçamento inicial (.br servido + inline bruto): WASM 1039428/1048576 B, JS 9177/81920 B, CSS 12781/61440 B.

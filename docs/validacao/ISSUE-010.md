@@ -230,3 +230,55 @@ A primeira execução de HTTP e e2e deste registro falhou por falta da variável
 - A lista de documentos mostra o tamanho do original enviado; a lista de versões mostra o tamanho da cópia entregue. A diferença é pequena e está nos dois hashes exibidos, mas pode confundir; ajuste de texto fica para revisão de interface.
 - O WASM está a 9 KiB do orçamento; esta rodada acrescentou cerca de 2 KiB de texto e marcação.
 - Execução em CI (PostgreSQL 17.7) não foi feita nesta etapa.
+
+## Correções pós-revisão, rodada 4
+
+Objeto testado: commit `461fc589c03eab39db8b91675858e7db8d721c59` (`fix: isolar leitura de PDF em processo limitado (issue 10, rodada 4)`), sobre `0ff2e01` (registro intermediário do trabalho, sem testes) e `2b77c44` (issues 1 a 11 e correções) no ramo `claude/charming-curie-n1nhbt`. Migração nova 0014. Evidências das rodadas anteriores preservadas; as novas estão em [pos-revisao-4](issue-010/local/pos-revisao-4/). Decisão 0007 atualizada, **ainda pendente de confirmação do responsável pelo produto**, agora com a proposta de download controlado do original (I4).
+
+| Achado | Estado em 2b77c44 (teste novo contra o código anterior) | Correção | Teste |
+|---|---|---|---|
+| B1. Leitura do `lopdf` sem limite de memória e não interrompível, no processo do servidor | Bomba de fluxo de objetos (lista de 30 milhões de inteiros, 59 KB) com o processo limitado a 3 GiB: o processo inteiro aborta (`memory allocation of 4026531840 bytes failed`, SIGABRT) | Programa `canteiro-pdf-sandbox` (crate `crates/pdf`): ambiente vazio, diretório `/`, sem descritores herdados, `RLIMIT_AS` 1,5 GiB, CPU 20 s, sem arquivos nem processos, `PR_SET_NO_NEW_PRIVS`, morte com o pai, alocador que encerra acima de 768 MiB; o pai encerra no prazo de 25 s, lê no máximo o tamanho máximo da cópia e verifica a cópia de novo | `memory_bombs_are_refused_quickly_without_touching_the_parent` (as duas bombas recusadas em cerca de 9 s cada, pico de memória do pai sem crescimento), `slow_files_are_killed_at_the_deadline_and_cancellation_kills_too`, `missing_program_and_foreign_answers_are_failures`, `child_has_empty_environment_and_system_limits` |
+| B2. Ampliação por referências sem limite de bytes na cópia | Cadeia de 11 MiB referida como texto por 10 mil fontes, processo limitado a 6 GiB: aborta por falta de memória | Bytes da cópia contados na montagem (inclusive repetições por referência) e na gravação, limite de 50 MiB, passos proporcionais ao tamanho, limite de fluxos | `amplification_by_references_is_refused_by_the_copy_size_limit` (recusa em 4,9 s e 2,7 s; tipo errado vira cópia de 638 bytes) |
+| I1. Conexão e transação presas durante a inspeção | Com uma conexão no conjunto, aos 0,7 s da inspeção: 1 transação aberta e outra tela sem resposta (`(1, false)`) | Leitura e reserva em transação curta, inspeção sem conexão, nova transação com trava e nova conferência de situação e reserva; espera por vaga limitada a 5 s; o mesmo no serviço de tarefas e no registro de conflito | `review4_no_connection_is_held_while_inspecting` (0 transações e leitura respondendo, na conclusão do envio e no serviço de tarefas) |
+| I2. Valores copiados sem tipo | Carga do CVE-2024-4367 copiada: `/FontMatrix [1 2 3 4 5 <30293B20616C657274...>]` | Tipo esperado por chave (`/FontMatrix` só em Type 3 e só com 6 números, `/Widths` só números, retângulos com 4 números etc.); documentado o que passa com os mesmos bytes e por quê | `typed_values_drop_the_font_matrix_payload_and_wrong_types` |
+| I3. Palavras de estrutura procuradas no texto decodificado da página | "trailer de obra", "xref", "endobj endstream" e "stream" recusados | A verificação não procura estrutura em dados decodificados que não são de fluxo de objetos; dados gravados que formariam palavra de estrutura ou nome ativo vão em hexadecimal | `page_text_with_structure_words_is_accepted`, `image_bytes_that_look_like_structure_are_shielded`, `structure_words_inside_decoded_streams_are_not_structure` |
+| I4. Assinatura externa não verificável e marcações perdidas sem aviso | Mensagem de aceite genérica, sem contagem de marcações | Mensagem de aceite conta marcações de revisão e assinaturas embutidas do arquivo enviado; contagem no histórico; decisão 0007 registra que a assinatura externa sobre o original não é verificável por quem usa só o sistema e propõe download do original com permissão específica, aviso e registro (pendente) | `review4_markups_removed_from_this_file_are_announced`, `removed_notice_names_what_this_file_lost` |
+| m1. Registro do `lopdf` | `EnvFilter` só com `info` | Diretiva `lopdf=off` na API e no serviço de tarefas; a biblioteca só roda no processo isolado, sem registro | Conferência do código em `mutacoes.log` |
+| m2. Resultado do `cargo deny` | Ver abaixo | Saída real em `deny.log` | Não se aplica |
+| m3. Limite de fluxos menor que o de páginas | `MAX_PDF_STREAMS = 20000` para 10.000 páginas | 40.000 (quatro por página), conferido também na cópia | `stream_limit_matches_the_page_limit` (conferência em compilação) |
+| m4. PDF antigo sem cópia sem teste com banco e HTTP | Comportamento já correto (teste adaptado aprovado em 2b77c44); faltava o teste | Testes com banco e HTTP: endereço emitido antes e endereço novo recusados com `document_copy_missing`, versão sem download, restrição mantida | `review4_legacy_pdf_without_copy_is_never_delivered`; HTTP em `document_http_serves_files_without_execution_and_never_exposes_rejected_ones` (exige `CANTEIRO_MIGRATION_DATABASE_URL`) |
+| m5. Aviso de aceite com texto de PDF para imagem | Texto único com a frase de PDF | Assunto próprio `document_pdf_accepted` | `every_notice_topic_has_text_and_unknown_topics_are_rejected` |
+| m6. Falha do leitor recusava na primeira vez | Prazo vencido: `Err(Uninspectable)` definitivo | Prazo, encerramento ou resposta fora do formato deixam o envio em quarentena com motivo e contador (migração 0014); recusa só na terceira inspeção sem conclusão; servidor ocupado não conta tentativa; memória excedida é recusa imediata | `review4_failed_inspection_is_retried_then_refused`, `inspection_deadline_and_busy_queue_postpone_and_copy_is_produced_in_time`, `postponed_inspection_keeps_the_upload_quarantined_with_its_attempts` |
+
+Prova de que os testes novos falham no código anterior: worktree destacada em `2b77c44` com os testes novos adaptados à API de então (cópias em [antes](issue-010/local/pos-revisao-4/antes/)), e os testes novos no código corrigido. Saídas reais em [mutacoes.log](issue-010/local/pos-revisao-4/mutacoes.log): B1, B2, I1, I2, I3, I4 e m3 falham em 2b77c44 e passam no código corrigido; m4 passa nos dois (só faltava o teste); m5, m6 e m1 aparecem pelo código e pelo teste de então.
+
+Código inseguro: limitado a `crates/pdf/src/sandbox.rs` (`setrlimit`, `prctl`, `close_range` e `pre_exec`) e ao alocador de `crates/pdf/src/bin/canteiro-pdf-sandbox.rs`, com justificativa em cada bloco; o crate declara `unsafe_code = "deny"` e o resto do workspace continua com `forbid`.
+
+### Resultados locais
+
+Objeto testado: commit `461fc589c03eab39db8b91675858e7db8d721c59`. Registros em `issue-010/local/pos-revisao-4/`, resumo em `gates.txt`, hashes em `manifest.json`. PostgreSQL 16.15 local (CI usa 17.7), reiniciado antes desta execução; Chrome for Testing 156.0.8078.80.
+
+| Verificação | Resultado |
+|---|---|
+| `cargo fmt --all --check` | aprovado |
+| `cargo xtask check` | aprovado |
+| clippy SSR, todos os alvos, `-D warnings` | aprovado |
+| clippy WASM (hydrate), `-D warnings` | aprovado |
+| Suíte nativa | 252 aprovados, 0 falhas, 138 ignorados (dependem de banco ou navegador); inclui cópia segura (19) e processo isolado (5, mais 1 demonstração manual ignorada) |
+| Persistência | 51 aprovados, 0 falhas |
+| Aplicação | 60 aprovados, 0 falhas |
+| Migração da base de desenvolvimento | aprovada (0014 aplicada) |
+| HTTP | 12 aprovados, 0 falhas (ver nota) |
+| `cargo xtask build` e orçamento | aprovado: WASM 1039428 de 1048576 B (sem aumento), JS 9177 de 81920 B, CSS 12781 de 61440 B |
+| e2e documentos, cadastros, acesso, histórico e empresas | 1 aprovado em cada; capturas de documentos em 360 e 1280 px (interface sem mudança nesta rodada) |
+| `cargo deny --locked check` | `bans`, `licenses` e `sources` aprovados; `advisories` falha com chrono e chrono-tz sem manutenção, três avisos em serde_json e um em url, os mesmos de 2b77c44 (conferido); nenhum em `lopdf`, `libc` ou `miniz_oxide` |
+
+Nota sobre HTTP: a primeira execução teve 11 falhas por limite de tentativas (`429 rate_limited`) acumulado na base de desenvolvimento pelas execuções anteriores (`http-429.log`). A limpeza de `canteiro_auth.rate_limits` não foi feita (a tentativa pelo papel `postgres` falhou porque esse papel não existe nesta instância); a repetição, cerca de 25 minutos depois, com a janela vencida e sem mudança de código, aprovou os 12 testes (`http.log`). Na primeira execução da suíte nativa, um teste de unidade falhou por disputa de vagas de inspeção com outros testes paralelos (o teste ocupava só as vagas livres); o teste passou a ocupar todas, antes do commit testado.
+
+### Limites que permanecem
+
+- O processo isolado usa limites do sistema, não namespaces nem seccomp: um programa de leitura comprometido ainda pode fazer chamadas de sistema de leitura (por exemplo, abrir arquivos legíveis pelo usuário do serviço). Usuário de serviço próprio e filtro de chamadas ficam para a infraestrutura de homologação (issue 72).
+- Os limites usam chamadas específicas de Linux; outro sistema não é suportado para o servidor.
+- A cópia ainda contém programas de fonte, imagens, perfis ICC, funções e CMaps com os mesmos bytes, interpretados pelo leitor de quem baixa; não substitui antivírus nem leitor atualizado.
+- O original de PDF continua sem rota; a assinatura externa sobre ele só é verificável por quem guardou o original. A proposta de download controlado aguarda decisão.
+- Fidelidade visual e taxa de recusa com PDFs reais seguem pendentes para o piloto; execução em CI não feita nesta etapa.

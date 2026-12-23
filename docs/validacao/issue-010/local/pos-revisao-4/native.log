@@ -1,19 +1,16 @@
    Compiling canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
-   Compiling canteiro-api v0.1.0 (/home/user/canteiro-360/crates/api)
-   Compiling canteiro-jobs v0.1.0 (/home/user/canteiro-360/crates/jobs)
-   Compiling canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
-    Finished `test` profile [unoptimized] target(s) in 38.33s
+    Finished `test` profile [unoptimized] target(s) in 2.45s
      Running unittests src/lib.rs (target/debug/deps/canteiro_api-df9a071e847794e4)
 
 running 10 tests
 test auth::tests::cookie_parser_rejects_shadowing_and_malformed_bearers ... ok
-test config::tests::configuration_does_not_read_external_credentials ... ok
 test auth::tests::origin_configuration_requires_complete_trusted_origin ... ok
 test config::tests::environments_are_explicit_and_unknown_values_fail_closed ... ok
-test error::tests::only_a_known_stale_version_marks_the_version_field ... ok
 test documents::tests::file_names_never_break_the_header_or_choose_inline ... ok
-test error::tests::field_error_preserves_the_protocol_without_private_details ... ok
+test config::tests::configuration_does_not_read_external_credentials ... ok
+test error::tests::only_a_known_stale_version_marks_the_version_field ... ok
 test parties::tests::search_comes_only_from_one_percent_encoded_header ... ok
+test error::tests::field_error_preserves_the_protocol_without_private_details ... ok
 test error::tests::public_errors_have_stable_status_and_matching_operation_reference ... ok
 test auth::tests::resend_protocol_retries_keep_same_payload_and_id_without_following_redirects ... ok
 
@@ -55,13 +52,13 @@ test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
      Running tests/forms.rs (target/debug/deps/forms-8f930cb519445d47)
 
 running 5 tests
-test invalid_queries_and_contexts_are_rejected_without_clamping_or_details ... ok
 test preview_validates_every_field_in_the_server_and_never_writes_the_fixture ... ok
-test export_is_a_download_of_all_filtered_results_not_only_the_page ... ok
+test invalid_queries_and_contexts_are_rejected_without_clamping_or_details ... ok
 test worksheet_html_contains_only_its_page_before_hydration ... ok
+test export_is_a_download_of_all_filtered_results_not_only_the_page ... ok
 test server_pages_and_filters_a_bounded_fictitious_dataset ... ok
 
-test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.92s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.93s
 
      Running tests/http.rs (target/debug/deps/http-7997327113be102c)
 
@@ -73,15 +70,15 @@ test static_asset_serves_the_measured_brotli_without_recompression ... ok
 test unknown_routes_and_private_files_never_receive_a_success_page ... ok
 test prototype_routes_render_only_the_requested_company_and_reject_unknown_contexts ... ok
 
-test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
 
      Running unittests src/lib.rs (target/debug/deps/canteiro_application-dc2f541aab1336c6)
 
 running 97 tests
-test auth::crypto::tests::passwords_preserve_unicode_and_spaces ... ok
-test auth::crypto::tests::encryption_binds_object_and_rejects_tamper ... ok
-test auth::crypto::tests::rfc6238_vector_and_replay ... ok
 test auth::crypto::tests::canonical_email_and_invalid_inputs ... ok
+test auth::crypto::tests::encryption_binds_object_and_rejects_tamper ... ok
+test auth::crypto::tests::passwords_preserve_unicode_and_spaces ... ok
+test auth::crypto::tests::rfc6238_vector_and_replay ... ok
 test auth::crypto::tests::tokens_have_full_entropy_and_separate_purposes ... ok
 test auth::organizations::access::expiry_tests::membership_expiry_remains_binding_after_the_database_snapshot ... ok
 test auth::organizations::documents::removed_notice_names_what_this_file_lost ... ok
@@ -176,7 +173,7 @@ test auth::organizations::documents::unit::inspection_deadline_and_busy_queue_po
 test auth::crypto::tests::same_password_has_distinct_salts_and_version ... ok
 test auth::crypto::tests::rehash_never_reduces_an_existing_cost ... ok
 
-test result: ok. 37 passed; 0 failed; 60 ignored; 0 measured; 0 filtered out; finished in 14.24s
+test result: ok. 37 passed; 0 failed; 60 ignored; 0 measured; 0 filtered out; finished in 14.86s
 
      Running unittests src/lib.rs (target/debug/deps/canteiro_calculation_verification-561a808dde8d6da8)
 
@@ -193,21 +190,21 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
      Running tests/reference.rs (target/debug/deps/reference-b5aede5d6e728f64)
 
 running 3 tests
-test original_specification_numeric_and_calendar_examples_still_hold ... ok
 test expected_fields_cannot_supply_or_change_the_calculated_answer ... ok
+test original_specification_numeric_and_calendar_examples_still_hold ... ok
 test independent_determinant_and_property_samples_match_the_domain ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
 
      Running unittests src/lib.rs (target/debug/deps/canteiro_contracts-21f2d6006fdf5f6b)
 
 running 12 tests
-test error::tests::public_shape_and_stable_codes_are_explicit ... ok
 test forms::decimal::tests::ambiguity_excess_precision_and_malformed_values_fail_without_rounding ... ok
 test forms::decimal::tests::civil_dates_and_units_never_guess_foreign_formats_or_invent_units ... ok
 test error::tests::every_error_has_a_safe_recovery_without_false_success ... ok
-test forms::decimal::tests::explicit_brazilian_values_preserve_precision_and_report_the_interpretation ... ok
 test calculations::tests::previews_explain_residual_and_reject_unbounded_or_unknown_input ... ok
+test error::tests::public_shape_and_stable_codes_are_explicit ... ok
+test forms::decimal::tests::explicit_brazilian_values_preserve_precision_and_report_the_interpretation ... ok
 test forms::decimal::tests::presentation_preserves_signed_corrections_and_factor_precision ... ok
 test forms::measurement::tests::invalid_fields_do_not_destroy_other_interpretations_or_accept_excess_balance ... ok
 test forms::measurement::tests::period_is_the_difference_of_truncated_accumulated_values ... ok
@@ -215,23 +212,23 @@ test forms::measurement::tests::filters_count_all_results_and_company_prefix_nev
 test forms::measurement::tests::a_ten_thousand_row_dataset_returns_only_a_page_and_stable_server_order ... ok
 test forms::measurement::tests::filtered_export_includes_the_complete_result_once_with_safe_cells ... ok
 
-test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.09s
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.07s
 
      Running unittests src/lib.rs (target/debug/deps/canteiro_domain-f513eacede88d834)
 
 running 37 tests
 test documents::tests::codes_round_trip_and_messages_are_complete ... ok
+test documents::tests::accepts_clean_pdf_png_and_jpeg_by_content ... ok
 test documents::tests::cross_reference_must_point_to_recognized_objects ... ok
 test documents::tests::active_pdf_content_is_rejected_in_clear_text_and_inside_compressed_streams ... ok
 test documents::tests::embedded_files_media_3d_and_file_actions_are_refused ... ok
 test documents::tests::ambiguous_stream_structure_is_refused_and_legitimate_variants_pass ... ok
-test documents::tests::accepts_clean_pdf_png_and_jpeg_by_content ... ok
 test documents::tests::images_are_checked_structurally ... ok
 test documents::tests::indirect_length_hiding_the_rest_of_a_stream_is_refused ... ok
 test documents::tests::names_drop_paths_and_refuse_disguises ... ok
-test documents::tests::modern_pdf_with_object_and_cross_reference_streams_is_accepted ... ok
-test documents::tests::pdf_that_cannot_be_inspected_safely_is_never_released ... ok
 test documents::tests::object_stream_hidden_inside_raw_stream_data_is_refused ... ok
+test documents::tests::pdf_that_cannot_be_inspected_safely_is_never_released ... ok
+test documents::tests::modern_pdf_with_object_and_cross_reference_streams_is_accepted ... ok
 test documents::tests::preparation_serves_the_copy_and_verifies_it ... ok
 test documents::tests::replacement_requires_current_version_and_new_content ... ok
 test documents::tests::short_keys_in_binary_stream_data_do_not_refuse_the_file ... ok
@@ -258,30 +255,30 @@ test documents::tests::decompression_bomb_stops_at_the_expansion_limit ... ok
 test documents::tests::hostile_structures_are_checked_in_linear_time_and_within_the_step_budget ... ok
 test documents::tests::real_limit_rejects_a_stream_larger_than_the_expansion_budget ... ok
 
-test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.04s
 
      Running tests/access.rs (target/debug/deps/access-36f1a97ce45f0676)
 
 running 22 tests
 test budget_review_is_an_explicit_grant_without_editing_or_approval_authority ... ok
 test a_budget_grant_cannot_edit_a_sibling_and_contract_access_is_not_inherited ... ok
-test changing_the_source_limits_invalidates_a_previous_delegation ... ok
 test approvals_cannot_be_reused_for_another_version_or_proposal ... ok
+test changing_the_source_limits_invalidates_a_previous_delegation ... ok
 test delegated_authority_is_bounded_by_act_amount_period_and_scope ... ok
-test consultation_only_grants_never_create_access_for_another_person ... ok
 test delegation_needs_the_live_original_source_and_cannot_be_forwarded ... ok
 test grants_have_inclusive_start_exclusive_end_and_immediate_revocation ... ok
+test consultation_only_grants_never_create_access_for_another_person ... ok
 test malformed_grants_and_permanent_support_cannot_be_used ... ok
 test invalid_contexts_and_ambiguous_grant_identity_fail_closed ... ok
 test mixed_increase_and_reduction_preserve_authority_even_when_net_is_zero ... ok
 test organization_work_contract_and_actor_all_require_exact_matches ... ok
-test original_holder_and_delegates_never_supply_two_independent_powers ... ok
-test quorum_rechecks_the_delegator_and_requires_distinct_unconflicted_authorities ... ok
-test read_only_role_cannot_mutate_even_with_a_forged_explicit_action ... ok
 test negative_impacts_and_numeric_json_never_enter_the_monetary_policy ... ok
-test segregation_blocks_the_proposer_both_directly_and_through_delegation ... ok
-test quorum_uses_current_authority_instead_of_historic_approval_existence ... ok
+test original_holder_and_delegates_never_supply_two_independent_powers ... ok
+test read_only_role_cannot_mutate_even_with_a_forged_explicit_action ... ok
+test quorum_rechecks_the_delegator_and_requires_distinct_unconflicted_authorities ... ok
 test quorum_finds_independent_pair_even_if_the_first_candidate_collides_with_both ... ok
+test quorum_uses_current_authority_instead_of_historic_approval_existence ... ok
+test segregation_blocks_the_proposer_both_directly_and_through_delegation ... ok
 test threshold_is_inclusive_and_invalid_quorum_policies_fail_closed ... ok
 test wire_names_remain_stable_and_distinguish_technical_and_financial_roles ... ok
 test two_grants_or_repeated_rows_from_one_person_remain_one_signature ... ok
@@ -291,19 +288,19 @@ test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
      Running tests/calendar_rules.rs (target/debug/deps/calendar_rules-53dda491878e3246)
 
 running 14 tests
-test fixed_and_civil_cadences_are_explicit_and_do_not_share_month_lengths ... ok
 test execution_excludes_start_day_and_compares_both_ends_with_validity ... ok
-test local_datetime_parser_rejects_implicit_precision_loss_and_ambiguous_forms ... ok
-test historical_subminute_offsets_never_shift_the_instant_when_formatted ... ok
 test daylight_saving_gaps_and_folds_never_guess_a_timestamp ... ok
 test canonical_policies_and_validated_timezones_serialize_as_text ... ok
+test fixed_and_civil_cadences_are_explicit_and_do_not_share_month_lengths ... ok
+test local_datetime_parser_rejects_implicit_precision_loss_and_ambiguous_forms ... ok
+test historical_subminute_offsets_never_shift_the_instant_when_formatted ... ok
 test open_pauses_are_explicit_projections_and_do_not_rewrite_formal_dates ... ok
-test original_anchor_survives_short_months_and_leap_years ... ok
 test out_of_range_operations_fail_and_final_residual_never_exceeds_year_9999 ... ok
 test overlap_open_overlap_and_reverse_pause_are_rejected_before_counting ... ok
+test original_anchor_survives_short_months_and_leap_years ... ok
 test pauses_are_half_open_and_scoped_to_one_front ... ok
-test regional_timezone_changes_dates_only_for_instants_not_civil_terms ... ok
 test schedule_preserves_formal_end_and_marks_only_actual_residuals ... ok
+test regional_timezone_changes_dates_only_for_instants_not_civil_terms ... ok
 test schedules_conserve_duration_and_advance_monotonically_for_both_policies ... ok
 
 test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
@@ -311,10 +308,10 @@ test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
      Running tests/concurrency.rs (target/debug/deps/concurrency-f088806795d9ed40)
 
 running 5 tests
-test comparison_identifies_who_changed_each_field_without_losing_the_draft ... ok
-test allocation_is_exclusive_while_live_and_recoverable_by_the_holder ... ok
 test old_versions_are_stale_and_repeated_input_is_classified_by_hash ... ok
+test comparison_identifies_who_changed_each_field_without_losing_the_draft ... ok
 test fields_missing_in_one_version_are_compared_as_empty ... ok
+test allocation_is_exclusive_while_live_and_recoverable_by_the_holder ... ok
 test rebase_keeps_foreign_changes_that_the_draft_did_not_touch ... ok
 
 test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
@@ -322,24 +319,24 @@ test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
      Running tests/decimal_engine.rs (target/debug/deps/decimal_engine-8a31cbdfdf3fc1c6)
 
 running 16 tests
-test allocation_validation_rejects_negative_or_undefined_bases ... ok
 test allocation_is_independent_of_query_order_even_near_precision_limits ... ok
 test allocation_uses_exact_ratios_at_the_largest_money_boundary ... ok
 test adjustment_uses_a_ten_place_factor_and_signed_truncation ... ok
-test centavos_are_preserved_across_cumulative_measurements ... ok
+test allocation_validation_rejects_negative_or_undefined_bases ... ok
 test canonical_text_and_deserialization_never_guess_a_convention ... ok
+test centavos_are_preserved_across_cumulative_measurements ... ok
 test exact_operations_refuse_hidden_rounding_and_unsupported_precision ... ok
 test field_scales_and_numeric_column_bounds_are_enforced_before_rounding ... ok
 test global_stage_closes_exactly_and_rejects_invalid_progress ... ok
-test measurement_refuses_overrun_unapproved_reduction_and_inconsistent_history ... ok
 test largest_remainders_conserve_money_and_percentages_with_stable_ties ... ok
+test measurement_refuses_overrun_unapproved_reduction_and_inconsistent_history ... ok
 test scratch_integer_capacity_does_not_reject_an_exact_representable_product ... ok
-test truncation_and_nearest_rounding_use_the_documented_signed_rules ... ok
 test negotiated_price_uses_one_bdi_one_discount_and_explicit_rounding ... ok
-test generated_allocations_preserve_total_quota_and_determinism ... ok
+test truncation_and_nearest_rounding_use_the_documented_signed_rules ... ok
 test cumulative_prices_are_monotone_and_telescope_for_fractional_quantities ... ok
+test generated_allocations_preserve_total_quota_and_determinism ... ok
 
-test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
 
      Running unittests src/lib.rs (target/debug/deps/canteiro_e2e-d56ac867dabfa505)
 
@@ -452,7 +449,7 @@ test copy::tests::unsupported_or_damaged_files_are_refused ... ok
 test copy::tests::hostile_files_finish_quickly_with_refusal ... ok
 test copy::tests::amplification_by_references_is_refused_by_the_copy_size_limit ... ok
 
-test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.34s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.19s
 
      Running tests/sandbox.rs (target/debug/deps/sandbox-2de03079d0b16404)
 
@@ -464,7 +461,7 @@ test missing_program_and_foreign_answers_are_failures ... ok
 test memory_bombs_are_refused_quickly_without_touching_the_parent ... ok
 test slow_files_are_killed_at_the_deadline_and_cancellation_kills_too ... ok
 
-test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 29.94s
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 31.99s
 
      Running unittests src/lib.rs (target/debug/deps/canteiro_persistence-a6ecdd733e43b21f)
 
@@ -535,67 +532,67 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
      Running unittests src/lib.rs (target/debug/deps/canteiro_web-0aa04f7594a0c488)
 
 running 33 tests
-test access::format::tests::brazilian_local_time_is_sent_with_explicit_offset ... ok
 test access::format::tests::suggested_delegation_starts_now_without_rounding_before_source ... ok
+test access::format::tests::brazilian_local_time_is_sent_with_explicit_offset ... ok
 test access::format::tests::money_never_guesses_ambiguous_input_or_rounds ... ok
 test access::model::tests::network_failure_hides_private_data_but_resumes_same_identity_draft ... ok
 test access::model::tests::dirty_policy_change_requires_a_decision_and_keeps_other_drafts ... ok
-test access::model::tests::focus_refresh_supersedes_pending_mutation_before_fetching_identity ... ok
 test access::model::tests::another_identity_company_or_lost_admin_cannot_restore_draft ... ok
+test access::model::tests::focus_refresh_supersedes_pending_mutation_before_fetching_identity ... ok
 test access::model::tests::refreshing_does_not_upgrade_saved_policy_version ... ok
-test access::model::tests::route_unmount_preserves_only_a_bound_draft_until_authenticated_return ... ok
 test access::model::tests::switching_delegation_keeps_the_draft_until_discard_is_confirmed ... ok
-test auth::model::tests::password_length_is_characters_without_composition_challenges ... ok
 test access::model::tests::switching_revision_keeps_values_and_version_until_discard_is_confirmed ... ok
 test auth::views::tests::session_labels_do_not_invent_a_local_timezone ... ok
-test history::network::tests::chain_verification_is_requested_only_explicitly ... ok
+test auth::model::tests::password_length_is_characters_without_composition_challenges ... ok
+test access::model::tests::route_unmount_preserves_only_a_bound_draft_until_authenticated_return ... ok
 test history::model::tests::another_account_or_company_clears_the_draft ... ok
-test history::model::tests::conflict_keeps_the_draft_and_can_rebase_or_discard_it ... ok
+test history::network::tests::chain_verification_is_requested_only_explicitly ... ok
 test history::tests::instants_are_shown_in_brasilia_time ... ok
+test history::model::tests::conflict_keeps_the_draft_and_can_rebase_or_discard_it ... ok
 test organizations::model::tests::civil_expiry_uses_brasilia_and_does_not_hide_invalid_input ... ok
+test organizations::model::tests::expired_session_hides_work_until_same_identity_and_company_are_confirmed ... ok
 test organizations::model::tests::hiding_only_transient_codes_does_not_create_a_draft ... ok
+test organizations::model::tests::loss_of_administration_removes_cached_people_and_codes_without_company_change ... ok
 test organizations::model::tests::forbidden_identity_hides_private_context_and_preserves_only_bound_work ... ok
 test organizations::model::tests::mandatory_refresh_supersedes_an_in_flight_response ... ok
-test organizations::model::tests::loss_of_administration_removes_cached_people_and_codes_without_company_change ... ok
 test organizations::model::tests::revoked_membership_clears_context_and_private_codes ... ok
-test organizations::model::tests::repeated_hiding_before_reselection_keeps_original_company_draft ... ok
-test organizations::network::tests::member_search_parameters_cannot_change_scope_or_path ... ok
 test prototype::model::tests::fixtures_have_exact_distinct_totals_and_net_values ... ok
-test prototype::model::tests::invalid_input_is_rejected_without_changing_the_draft ... ok
+test organizations::model::tests::repeated_hiding_before_reselection_keeps_original_company_draft ... ok
 test prototype::model::tests::routes_and_queries_do_not_silently_choose_another_context ... ok
-test organizations::model::tests::expired_session_hides_work_until_same_identity_and_company_are_confirmed ... ok
-test prototype::worksheet::state::tests::changing_one_field_invalidates_check_and_keeps_the_saved_version ... ok
-test organizations::model::tests::work_never_returns_to_another_identity_or_company ... ok
+test prototype::model::tests::invalid_input_is_rejected_without_changing_the_draft ... ok
+test organizations::network::tests::member_search_parameters_cannot_change_scope_or_path ... ok
 test prototype::model::tests::unrelated_context_never_exposes_draft_or_approval ... ok
+test organizations::model::tests::work_never_returns_to_another_identity_or_company ... ok
+test prototype::worksheet::state::tests::changing_one_field_invalidates_check_and_keeps_the_saved_version ... ok
 test prototype::worksheet::state::tests::multiple_drafts_survive_reopening_and_are_never_carried_to_another_company ... ok
 
-test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
      Running unittests src/main.rs (target/debug/deps/xtask-31e5b32d270a630f)
 
 running 20 tests
 test assets::tests::exact_limit_passes_but_one_byte_over_fails_for_each_kind ... ok
 test assets::tests::local_stylesheet_import_is_validated_and_counted ... ok
+test assets::tests::inline_bootstrap_is_counted ... ok
 test assets::tests::extra_files_are_aggregated_instead_of_looking_only_at_main_wasm ... ok
 test assets::tests::stale_or_missing_brotli_is_rejected ... ok
-test assets::tests::inline_bootstrap_is_counted ... ok
-test plan::tests::changed_acceptance_cannot_silently_diverge_from_source ... ok
 test plan::tests::approved_documents_cross_reference_each_other ... ok
+test plan::tests::changed_acceptance_cannot_silently_diverge_from_source ... ok
 test plan::tests::same_count_with_cyclic_dependency_is_rejected ... ok
 test plan::tests::unknown_primary_source_is_rejected ... ok
+test assets::tests::remote_stylesheets_and_imports_cannot_escape_the_budget ... ok
 test plan::tests::same_count_with_orphan_or_reassigned_rule_is_rejected ... ok
 test policy::tests::dotenv_file_is_rejected_even_when_empty ... ok
-test assets::tests::remote_stylesheets_and_imports_cannot_escape_the_budget ... ok
 test policy::tests::example_password_is_not_an_exception ... ok
-test policy::tests::every_javascript_module_extension_is_rejected ... ok
-test policy::tests::hardcoded_rust_secret_and_connection_password_are_rejected ... ok
 test policy::tests::external_environment_reference_and_parser_are_allowed ... ok
+test policy::tests::hardcoded_rust_secret_and_connection_password_are_rejected ... ok
+test policy::tests::every_javascript_module_extension_is_rejected ... ok
 test policy::tests::inline_script_cannot_hide_in_html_or_rust ... ok
-test policy::tests::secrets_in_nested_maps_and_inline_toml_are_rejected ... ok
 test policy::tests::prefixed_database_url_and_comment_like_password_are_rejected ... ok
+test policy::tests::secrets_in_nested_maps_and_inline_toml_are_rejected ... ok
 test assets::tests::additional_large_javascript_file_breaks_real_compressed_budget ... ok
 
-test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.02s
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.08s
 
    Doc-tests canteiro_api
 

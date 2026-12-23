@@ -1,0 +1,3684 @@
+warning[duplicate]: found 2 duplicate entries for crate 'aes'
+  ┌─ /home/user/canteiro-360/Cargo.lock:3:1
+  │  
+3 │ ╭ aes 0.8.4 registry+https://github.com/rust-lang/crates.io-index
+4 │ │ aes 0.9.4 registry+https://github.com/rust-lang/crates.io-index
+  │ ╰───────────────────────────────────────────────────────────────┘ lock entries
+  │  
+  ├ aes v0.8.4
+    └── aes-gcm v0.10.3
+        └── canteiro-application v0.1.0
+            ├── canteiro-api v0.1.0
+            ├── (dev) canteiro-e2e v0.1.0
+            └── canteiro-jobs v0.1.0
+  ├ aes v0.9.4
+    └── lopdf v0.48.0
+        └── canteiro-pdf v0.1.0
+            └── canteiro-application v0.1.0
+                ├── canteiro-api v0.1.0
+                ├── (dev) canteiro-e2e v0.1.0
+                └── canteiro-jobs v0.1.0
+
+warning[duplicate]: found 2 duplicate entries for crate 'alloc-no-stdlib'
+  ┌─ /home/user/canteiro-360/Cargo.lock:7:1
+  │  
+7 │ ╭ alloc-no-stdlib 2.0.4 registry+https://github.com/rust-lang/crates.io-index
+8 │ │ alloc-no-stdlib 3.0.0 registry+https://github.com/rust-lang/crates.io-index
+  │ ╰───────────────────────────────────────────────────────────────────────────┘ lock entries
+  │  
+  ├ alloc-no-stdlib v2.0.4
+    ├── alloc-stdlib v0.2.4
+    │   └── brotli-decompressor v5.0.3
+    │       └── lopdf v0.48.0
+    │           └── canteiro-pdf v0.1.0
+    │               └── canteiro-application v0.1.0
+    │                   ├── canteiro-api v0.1.0
+    │                   ├── (dev) canteiro-e2e v0.1.0
+    │                   └── canteiro-jobs v0.1.0
+    └── brotli-decompressor v5.0.3 (*)
+  ├ alloc-no-stdlib v3.0.0
+    ├── alloc-stdlib v0.3.0
+    │   ├── brotli v9.1.1
+    │   │   ├── (dev) canteiro-api v0.1.0
+    │   │   ├── compression-codecs v0.4.47
+    │   │   │   └── async-compression v0.4.52
+    │   │   │       └── tower-http v0.7.1
+    │   │   │           └── canteiro-api v0.1.0 (*)
+    │   │   └── xtask v0.1.0
+    │   └── brotli-decompressor v6.3.1
+    │       └── brotli v9.1.1 (*)
+    ├── brotli v9.1.1 (*)
+    └── brotli-decompressor v6.3.1 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'alloc-stdlib'
+   ┌─ /home/user/canteiro-360/Cargo.lock:9:1
+   │  
+ 9 │ ╭ alloc-stdlib 0.2.4 registry+https://github.com/rust-lang/crates.io-index
+10 │ │ alloc-stdlib 0.3.0 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰────────────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ alloc-stdlib v0.2.4
+     └── brotli-decompressor v5.0.3
+         └── lopdf v0.48.0
+             └── canteiro-pdf v0.1.0
+                 └── canteiro-application v0.1.0
+                     ├── canteiro-api v0.1.0
+                     ├── (dev) canteiro-e2e v0.1.0
+                     └── canteiro-jobs v0.1.0
+   ├ alloc-stdlib v0.3.0
+     ├── brotli v9.1.1
+     │   ├── (dev) canteiro-api v0.1.0
+     │   ├── compression-codecs v0.4.47
+     │   │   └── async-compression v0.4.52
+     │   │       └── tower-http v0.7.1
+     │   │           └── canteiro-api v0.1.0 (*)
+     │   └── xtask v0.1.0
+     └── brotli-decompressor v6.3.1
+         └── brotli v9.1.1 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'base64'
+   ┌─ /home/user/canteiro-360/Cargo.lock:30:1
+   │  
+30 │ ╭ base64 0.22.1 registry+https://github.com/rust-lang/crates.io-index
+31 │ │ base64 0.23.1 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰───────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ base64 v0.22.1
+     ├── axum v0.8.9
+     │   ├── canteiro-api v0.1.0
+     │   ├── leptos_axum v0.8.10
+     │   │   └── canteiro-api v0.1.0 (*)
+     │   └── server_fn v0.8.13
+     │       ├── leptos v0.8.23
+     │       │   ├── canteiro-api v0.1.0 (*)
+     │       │   ├── canteiro-web v0.1.0
+     │       │   │   └── canteiro-api v0.1.0 (*)
+     │       │   ├── leptos_axum v0.8.10 (*)
+     │       │   ├── leptos_integration_utils v0.8.9
+     │       │   │   └── leptos_axum v0.8.10 (*)
+     │       │   ├── leptos_meta v0.8.7
+     │       │   │   ├── canteiro-web v0.1.0 (*)
+     │       │   │   ├── leptos_axum v0.8.10 (*)
+     │       │   │   └── leptos_integration_utils v0.8.9 (*)
+     │       │   └── leptos_router v0.8.17
+     │       │       ├── canteiro-web v0.1.0 (*)
+     │       │       ├── leptos_axum v0.8.10 (*)
+     │       │       └── leptos_integration_utils v0.8.9 (*)
+     │       ├── leptos_axum v0.8.10 (*)
+     │       └── leptos_server v0.8.8
+     │           └── leptos v0.8.23 (*)
+     ├── canteiro-api v0.1.0 (*)
+     ├── canteiro-application v0.1.0
+     │   ├── canteiro-api v0.1.0 (*)
+     │   ├── (dev) canteiro-e2e v0.1.0
+     │   └── canteiro-jobs v0.1.0
+     ├── (dev) canteiro-e2e v0.1.0 (*)
+     ├── leptos v0.8.23 (*)
+     ├── leptos_server v0.8.8 (*)
+     ├── server_fn v0.8.13 (*)
+     ├── sqlx-core v0.9.0
+     │   ├── sqlx v0.9.0
+     │   │   ├── (dev) canteiro-api v0.1.0 (*)
+     │   │   ├── (dev) canteiro-application v0.1.0 (*)
+     │   │   └── canteiro-persistence v0.1.0
+     │   │       ├── canteiro-api v0.1.0 (*)
+     │   │       ├── canteiro-application v0.1.0 (*)
+     │   │       ├── (dev) canteiro-e2e v0.1.0 (*)
+     │   │       └── canteiro-jobs v0.1.0 (*)
+     │   ├── sqlx-macros v0.9.0
+     │   │   └── sqlx v0.9.0 (*)
+     │   ├── sqlx-macros-core v0.9.0
+     │   │   └── sqlx-macros v0.9.0 (*)
+     │   └── sqlx-postgres v0.9.0
+     │       ├── sqlx v0.9.0 (*)
+     │       └── sqlx-macros-core v0.9.0 (*)
+     └── sqlx-postgres v0.9.0 (*)
+   ├ base64 v0.23.1
+     ├── hyper-util v0.1.21
+     │   ├── axum v0.8.9
+     │   │   ├── canteiro-api v0.1.0
+     │   │   ├── leptos_axum v0.8.10
+     │   │   │   └── canteiro-api v0.1.0 (*)
+     │   │   └── server_fn v0.8.13
+     │   │       ├── leptos v0.8.23
+     │   │       │   ├── canteiro-api v0.1.0 (*)
+     │   │       │   ├── canteiro-web v0.1.0
+     │   │       │   │   └── canteiro-api v0.1.0 (*)
+     │   │       │   ├── leptos_axum v0.8.10 (*)
+     │   │       │   ├── leptos_integration_utils v0.8.9
+     │   │       │   │   └── leptos_axum v0.8.10 (*)
+     │   │       │   ├── leptos_meta v0.8.7
+     │   │       │   │   ├── canteiro-web v0.1.0 (*)
+     │   │       │   │   ├── leptos_axum v0.8.10 (*)
+     │   │       │   │   └── leptos_integration_utils v0.8.9 (*)
+     │   │       │   └── leptos_router v0.8.17
+     │   │       │       ├── canteiro-web v0.1.0 (*)
+     │   │       │       ├── leptos_axum v0.8.10 (*)
+     │   │       │       └── leptos_integration_utils v0.8.9 (*)
+     │   │       ├── leptos_axum v0.8.10 (*)
+     │   │       └── leptos_server v0.8.8
+     │   │           └── leptos v0.8.23 (*)
+     │   ├── hyper-rustls v0.27.10
+     │   │   └── reqwest v0.13.5
+     │   │       ├── canteiro-api v0.1.0 (*)
+     │   │       └── (dev) canteiro-e2e v0.1.0
+     │   └── reqwest v0.13.5 (*)
+     └── reqwest v0.13.5 (*)
+
+warning[license-not-encountered]: license was not encountered
+   ┌─ /home/user/canteiro-360/deny.toml:15:6
+   │
+15 │     "Apache-2.0 WITH LLVM-exception",
+   │      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ unmatched license allowance
+
+warning[license-not-encountered]: license was not encountered
+   ┌─ /home/user/canteiro-360/deny.toml:23:6
+   │
+23 │     "MPL-2.0",
+   │      ━━━━━━━ unmatched license allowance
+
+warning[duplicate]: found 2 duplicate entries for crate 'block-buffer'
+   ┌─ /home/user/canteiro-360/Cargo.lock:35:1
+   │  
+35 │ ╭ block-buffer 0.10.4 registry+https://github.com/rust-lang/crates.io-index
+36 │ │ block-buffer 0.12.1 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰─────────────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ block-buffer v0.10.4
+     └── digest v0.10.7
+         ├── blake2 v0.10.6
+         │   └── argon2 v0.5.3
+         │       └── canteiro-application v0.1.0
+         │           ├── canteiro-api v0.1.0
+         │           ├── (dev) canteiro-e2e v0.1.0
+         │           └── canteiro-jobs v0.1.0
+         ├── hmac v0.12.1
+         │   ├── (dev) canteiro-api v0.1.0 (*)
+         │   ├── canteiro-application v0.1.0 (*)
+         │   └── (dev) canteiro-e2e v0.1.0 (*)
+         ├── sha1 v0.10.7
+         │   ├── axum v0.8.9
+         │   │   ├── canteiro-api v0.1.0 (*)
+         │   │   ├── leptos_axum v0.8.10
+         │   │   │   └── canteiro-api v0.1.0 (*)
+         │   │   └── server_fn v0.8.13
+         │   │       ├── leptos v0.8.23
+         │   │       │   ├── canteiro-api v0.1.0 (*)
+         │   │       │   ├── canteiro-web v0.1.0
+         │   │       │   │   └── canteiro-api v0.1.0 (*)
+         │   │       │   ├── leptos_axum v0.8.10 (*)
+         │   │       │   ├── leptos_integration_utils v0.8.9
+         │   │       │   │   └── leptos_axum v0.8.10 (*)
+         │   │       │   ├── leptos_meta v0.8.7
+         │   │       │   │   ├── canteiro-web v0.1.0 (*)
+         │   │       │   │   ├── leptos_axum v0.8.10 (*)
+         │   │       │   │   └── leptos_integration_utils v0.8.9 (*)
+         │   │       │   └── leptos_router v0.8.17
+         │   │       │       ├── canteiro-web v0.1.0 (*)
+         │   │       │       ├── leptos_axum v0.8.10 (*)
+         │   │       │       └── leptos_integration_utils v0.8.9 (*)
+         │   │       ├── leptos_axum v0.8.10 (*)
+         │   │       └── leptos_server v0.8.8
+         │   │           └── leptos v0.8.23 (*)
+         │   ├── (dev) canteiro-api v0.1.0 (*)
+         │   ├── canteiro-application v0.1.0 (*)
+         │   ├── (dev) canteiro-e2e v0.1.0 (*)
+         │   └── tungstenite v0.29.0
+         │       └── tokio-tungstenite v0.29.0
+         │           └── axum v0.8.9 (*)
+         └── sha2 v0.10.9
+             ├── canteiro-application v0.1.0 (*)
+             ├── sqlx-core v0.9.0
+             │   ├── sqlx v0.9.0
+             │   │   ├── (dev) canteiro-api v0.1.0 (*)
+             │   │   ├── (dev) canteiro-application v0.1.0 (*)
+             │   │   └── canteiro-persistence v0.1.0
+             │   │       ├── canteiro-api v0.1.0 (*)
+             │   │       ├── canteiro-application v0.1.0 (*)
+             │   │       ├── (dev) canteiro-e2e v0.1.0 (*)
+             │   │       └── canteiro-jobs v0.1.0 (*)
+             │   ├── sqlx-macros v0.9.0
+             │   │   └── sqlx v0.9.0 (*)
+             │   ├── sqlx-macros-core v0.9.0
+             │   │   └── sqlx-macros v0.9.0 (*)
+             │   └── sqlx-postgres v0.9.0
+             │       ├── sqlx v0.9.0 (*)
+             │       └── sqlx-macros-core v0.9.0 (*)
+             ├── sqlx-macros-core v0.9.0 (*)
+             └── wasm_split_macros v0.2.2
+                 └── wasm_split_helpers v0.2.3
+                     └── leptos v0.8.23 (*)
+   ├ block-buffer v0.12.1
+     └── digest v0.11.3
+         ├── hmac v0.13.0
+         │   ├── hkdf v0.13.0
+         │   │   └── sqlx-postgres v0.9.0
+         │   │       ├── sqlx v0.9.0
+         │   │       │   ├── (dev) canteiro-api v0.1.0
+         │   │       │   ├── (dev) canteiro-application v0.1.0
+         │   │       │   │   ├── canteiro-api v0.1.0 (*)
+         │   │       │   │   ├── (dev) canteiro-e2e v0.1.0
+         │   │       │   │   └── canteiro-jobs v0.1.0
+         │   │       │   └── canteiro-persistence v0.1.0
+         │   │       │       ├── canteiro-api v0.1.0 (*)
+         │   │       │       ├── canteiro-application v0.1.0 (*)
+         │   │       │       ├── (dev) canteiro-e2e v0.1.0 (*)
+         │   │       │       └── canteiro-jobs v0.1.0 (*)
+         │   │       └── sqlx-macros-core v0.9.0
+         │   │           └── sqlx-macros v0.9.0
+         │   │               └── sqlx v0.9.0 (*)
+         │   └── sqlx-postgres v0.9.0 (*)
+         ├── md-5 v0.11.0
+         │   ├── lopdf v0.48.0
+         │   │   └── canteiro-pdf v0.1.0
+         │   │       └── canteiro-application v0.1.0 (*)
+         │   └── sqlx-postgres v0.9.0 (*)
+         └── sha2 v0.11.1
+             ├── lopdf v0.48.0 (*)
+             └── sqlx-postgres v0.9.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'brotli-decompressor'
+   ┌─ /home/user/canteiro-360/Cargo.lock:39:1
+   │  
+39 │ ╭ brotli-decompressor 5.0.3 registry+https://github.com/rust-lang/crates.io-index
+40 │ │ brotli-decompressor 6.3.1 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰───────────────────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ brotli-decompressor v5.0.3
+     └── lopdf v0.48.0
+         └── canteiro-pdf v0.1.0
+             └── canteiro-application v0.1.0
+                 ├── canteiro-api v0.1.0
+                 ├── (dev) canteiro-e2e v0.1.0
+                 └── canteiro-jobs v0.1.0
+   ├ brotli-decompressor v6.3.1
+     └── brotli v9.1.1
+         ├── (dev) canteiro-api v0.1.0
+         ├── compression-codecs v0.4.47
+         │   └── async-compression v0.4.52
+         │       └── tower-http v0.7.1
+         │           └── canteiro-api v0.1.0 (*)
+         └── xtask v0.1.0
+
+warning[duplicate]: found 2 duplicate entries for crate 'cipher'
+   ┌─ /home/user/canteiro-360/Cargo.lock:61:1
+   │  
+61 │ ╭ cipher 0.4.4 registry+https://github.com/rust-lang/crates.io-index
+62 │ │ cipher 0.5.2 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰──────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ cipher v0.4.4
+     ├── aes v0.8.4
+     │   └── aes-gcm v0.10.3
+     │       └── canteiro-application v0.1.0
+     │           ├── canteiro-api v0.1.0
+     │           ├── (dev) canteiro-e2e v0.1.0
+     │           └── canteiro-jobs v0.1.0
+     ├── aes-gcm v0.10.3 (*)
+     └── ctr v0.9.2
+         └── aes-gcm v0.10.3 (*)
+   ├ cipher v0.5.2
+     ├── aes v0.9.4
+     │   └── lopdf v0.48.0
+     │       └── canteiro-pdf v0.1.0
+     │           └── canteiro-application v0.1.0
+     │               ├── canteiro-api v0.1.0
+     │               ├── (dev) canteiro-e2e v0.1.0
+     │               └── canteiro-jobs v0.1.0
+     ├── cbc v0.2.1
+     │   └── lopdf v0.48.0 (*)
+     └── ecb v0.2.1
+         └── lopdf v0.48.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'convert_case'
+   ┌─ /home/user/canteiro-360/Cargo.lock:76:1
+   │  
+76 │ ╭ convert_case 0.6.0 registry+https://github.com/rust-lang/crates.io-index
+77 │ │ convert_case 0.11.0 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰─────────────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ convert_case v0.6.0
+     └── config v0.15.27
+         └── leptos_config v0.8.10
+             ├── leptos v0.8.23
+             │   ├── canteiro-api v0.1.0
+             │   ├── canteiro-web v0.1.0
+             │   │   └── canteiro-api v0.1.0 (*)
+             │   ├── leptos_axum v0.8.10
+             │   │   └── canteiro-api v0.1.0 (*)
+             │   ├── leptos_integration_utils v0.8.9
+             │   │   └── leptos_axum v0.8.10 (*)
+             │   ├── leptos_meta v0.8.7
+             │   │   ├── canteiro-web v0.1.0 (*)
+             │   │   ├── leptos_axum v0.8.10 (*)
+             │   │   └── leptos_integration_utils v0.8.9 (*)
+             │   └── leptos_router v0.8.17
+             │       ├── canteiro-web v0.1.0 (*)
+             │       ├── leptos_axum v0.8.10 (*)
+             │       └── leptos_integration_utils v0.8.9 (*)
+             └── leptos_integration_utils v0.8.9 (*)
+   ├ convert_case v0.11.0
+     ├── convert_case_extras v0.2.0
+     │   └── leptos_macro v0.8.20
+     │       ├── leptos v0.8.23
+     │       │   ├── canteiro-api v0.1.0
+     │       │   ├── canteiro-web v0.1.0
+     │       │   │   └── canteiro-api v0.1.0 (*)
+     │       │   ├── leptos_axum v0.8.10
+     │       │   │   └── canteiro-api v0.1.0 (*)
+     │       │   ├── leptos_integration_utils v0.8.9
+     │       │   │   └── leptos_axum v0.8.10 (*)
+     │       │   ├── leptos_meta v0.8.7
+     │       │   │   ├── canteiro-web v0.1.0 (*)
+     │       │   │   ├── leptos_axum v0.8.10 (*)
+     │       │   │   └── leptos_integration_utils v0.8.9 (*)
+     │       │   └── leptos_router v0.8.17
+     │       │       ├── canteiro-web v0.1.0 (*)
+     │       │       ├── leptos_axum v0.8.10 (*)
+     │       │       └── leptos_integration_utils v0.8.9 (*)
+     │       └── leptos_axum v0.8.10 (*)
+     ├── leptos_macro v0.8.20 (*)
+     ├── reactive_stores_macro v0.4.4
+     │   └── reactive_stores v0.4.4
+     │       └── tachys v0.2.19
+     │           ├── leptos v0.8.23 (*)
+     │           ├── leptos_axum v0.8.10 (*)
+     │           ├── leptos_dom v0.8.8
+     │           │   └── leptos v0.8.23 (*)
+     │           ├── leptos_router v0.8.17 (*)
+     │           └── leptos_server v0.8.8
+     │               └── leptos v0.8.23 (*)
+     └── server_fn_macro v0.8.12
+         ├── leptos_macro v0.8.20 (*)
+         └── server_fn_macro_default v0.8.6
+             └── server_fn v0.8.13
+                 ├── leptos v0.8.23 (*)
+                 ├── leptos_axum v0.8.10 (*)
+                 └── leptos_server v0.8.8 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'cpufeatures'
+   ┌─ /home/user/canteiro-360/Cargo.lock:81:1
+   │  
+81 │ ╭ cpufeatures 0.2.17 registry+https://github.com/rust-lang/crates.io-index
+82 │ │ cpufeatures 0.3.1 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰───────────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ cpufeatures v0.2.17
+     ├── aes v0.8.4
+     │   └── aes-gcm v0.10.3
+     │       └── canteiro-application v0.1.0
+     │           ├── canteiro-api v0.1.0
+     │           ├── (dev) canteiro-e2e v0.1.0
+     │           └── canteiro-jobs v0.1.0
+     ├── argon2 v0.5.3
+     │   └── canteiro-application v0.1.0 (*)
+     ├── polyval v0.6.2
+     │   └── ghash v0.5.1
+     │       └── aes-gcm v0.10.3 (*)
+     ├── sha1 v0.10.7
+     │   ├── axum v0.8.9
+     │   │   ├── canteiro-api v0.1.0 (*)
+     │   │   ├── leptos_axum v0.8.10
+     │   │   │   └── canteiro-api v0.1.0 (*)
+     │   │   └── server_fn v0.8.13
+     │   │       ├── leptos v0.8.23
+     │   │       │   ├── canteiro-api v0.1.0 (*)
+     │   │       │   ├── canteiro-web v0.1.0
+     │   │       │   │   └── canteiro-api v0.1.0 (*)
+     │   │       │   ├── leptos_axum v0.8.10 (*)
+     │   │       │   ├── leptos_integration_utils v0.8.9
+     │   │       │   │   └── leptos_axum v0.8.10 (*)
+     │   │       │   ├── leptos_meta v0.8.7
+     │   │       │   │   ├── canteiro-web v0.1.0 (*)
+     │   │       │   │   ├── leptos_axum v0.8.10 (*)
+     │   │       │   │   └── leptos_integration_utils v0.8.9 (*)
+     │   │       │   └── leptos_router v0.8.17
+     │   │       │       ├── canteiro-web v0.1.0 (*)
+     │   │       │       ├── leptos_axum v0.8.10 (*)
+     │   │       │       └── leptos_integration_utils v0.8.9 (*)
+     │   │       ├── leptos_axum v0.8.10 (*)
+     │   │       └── leptos_server v0.8.8
+     │   │           └── leptos v0.8.23 (*)
+     │   ├── (dev) canteiro-api v0.1.0 (*)
+     │   ├── canteiro-application v0.1.0 (*)
+     │   ├── (dev) canteiro-e2e v0.1.0 (*)
+     │   └── tungstenite v0.29.0
+     │       └── tokio-tungstenite v0.29.0
+     │           └── axum v0.8.9 (*)
+     └── sha2 v0.10.9
+         ├── canteiro-application v0.1.0 (*)
+         ├── sqlx-core v0.9.0
+         │   ├── sqlx v0.9.0
+         │   │   ├── (dev) canteiro-api v0.1.0 (*)
+         │   │   ├── (dev) canteiro-application v0.1.0 (*)
+         │   │   └── canteiro-persistence v0.1.0
+         │   │       ├── canteiro-api v0.1.0 (*)
+         │   │       ├── canteiro-application v0.1.0 (*)
+         │   │       ├── (dev) canteiro-e2e v0.1.0 (*)
+         │   │       └── canteiro-jobs v0.1.0 (*)
+         │   ├── sqlx-macros v0.9.0
+         │   │   └── sqlx v0.9.0 (*)
+         │   ├── sqlx-macros-core v0.9.0
+         │   │   └── sqlx-macros v0.9.0 (*)
+         │   └── sqlx-postgres v0.9.0
+         │       ├── sqlx v0.9.0 (*)
+         │       └── sqlx-macros-core v0.9.0 (*)
+         ├── sqlx-macros-core v0.9.0 (*)
+         └── wasm_split_macros v0.2.2
+             └── wasm_split_helpers v0.2.3
+                 └── leptos v0.8.23 (*)
+   ├ cpufeatures v0.3.1
+     ├── aes v0.9.4
+     │   └── lopdf v0.48.0
+     │       └── canteiro-pdf v0.1.0
+     │           └── canteiro-application v0.1.0
+     │               ├── canteiro-api v0.1.0
+     │               ├── (dev) canteiro-e2e v0.1.0
+     │               └── canteiro-jobs v0.1.0
+     ├── chacha20 v0.10.2
+     │   └── rand v0.10.3
+     │       └── sqlx-postgres v0.9.0
+     │           ├── sqlx v0.9.0
+     │           │   ├── (dev) canteiro-api v0.1.0 (*)
+     │           │   ├── (dev) canteiro-application v0.1.0 (*)
+     │           │   └── canteiro-persistence v0.1.0
+     │           │       ├── canteiro-api v0.1.0 (*)
+     │           │       ├── canteiro-application v0.1.0 (*)
+     │           │       ├── (dev) canteiro-e2e v0.1.0 (*)
+     │           │       └── canteiro-jobs v0.1.0 (*)
+     │           └── sqlx-macros-core v0.9.0
+     │               └── sqlx-macros v0.9.0
+     │                   └── sqlx v0.9.0 (*)
+     └── sha2 v0.11.1
+         ├── lopdf v0.48.0 (*)
+         └── sqlx-postgres v0.9.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'crypto-common'
+   ┌─ /home/user/canteiro-360/Cargo.lock:88:1
+   │  
+88 │ ╭ crypto-common 0.1.7 registry+https://github.com/rust-lang/crates.io-index
+89 │ │ crypto-common 0.2.2 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰─────────────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ crypto-common v0.1.7
+     ├── aead v0.5.2
+     │   └── aes-gcm v0.10.3
+     │       └── canteiro-application v0.1.0
+     │           ├── canteiro-api v0.1.0
+     │           ├── (dev) canteiro-e2e v0.1.0
+     │           └── canteiro-jobs v0.1.0
+     ├── cipher v0.4.4
+     │   ├── aes v0.8.4
+     │   │   └── aes-gcm v0.10.3 (*)
+     │   ├── aes-gcm v0.10.3 (*)
+     │   └── ctr v0.9.2
+     │       └── aes-gcm v0.10.3 (*)
+     ├── digest v0.10.7
+     │   ├── blake2 v0.10.6
+     │   │   └── argon2 v0.5.3
+     │   │       └── canteiro-application v0.1.0 (*)
+     │   ├── hmac v0.12.1
+     │   │   ├── (dev) canteiro-api v0.1.0 (*)
+     │   │   ├── canteiro-application v0.1.0 (*)
+     │   │   └── (dev) canteiro-e2e v0.1.0 (*)
+     │   ├── sha1 v0.10.7
+     │   │   ├── axum v0.8.9
+     │   │   │   ├── canteiro-api v0.1.0 (*)
+     │   │   │   ├── leptos_axum v0.8.10
+     │   │   │   │   └── canteiro-api v0.1.0 (*)
+     │   │   │   └── server_fn v0.8.13
+     │   │   │       ├── leptos v0.8.23
+     │   │   │       │   ├── canteiro-api v0.1.0 (*)
+     │   │   │       │   ├── canteiro-web v0.1.0
+     │   │   │       │   │   └── canteiro-api v0.1.0 (*)
+     │   │   │       │   ├── leptos_axum v0.8.10 (*)
+     │   │   │       │   ├── leptos_integration_utils v0.8.9
+     │   │   │       │   │   └── leptos_axum v0.8.10 (*)
+     │   │   │       │   ├── leptos_meta v0.8.7
+     │   │   │       │   │   ├── canteiro-web v0.1.0 (*)
+     │   │   │       │   │   ├── leptos_axum v0.8.10 (*)
+     │   │   │       │   │   └── leptos_integration_utils v0.8.9 (*)
+     │   │   │       │   └── leptos_router v0.8.17
+     │   │   │       │       ├── canteiro-web v0.1.0 (*)
+     │   │   │       │       ├── leptos_axum v0.8.10 (*)
+     │   │   │       │       └── leptos_integration_utils v0.8.9 (*)
+     │   │   │       ├── leptos_axum v0.8.10 (*)
+     │   │   │       └── leptos_server v0.8.8
+     │   │   │           └── leptos v0.8.23 (*)
+     │   │   ├── (dev) canteiro-api v0.1.0 (*)
+     │   │   ├── canteiro-application v0.1.0 (*)
+     │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+     │   │   └── tungstenite v0.29.0
+     │   │       └── tokio-tungstenite v0.29.0
+     │   │           └── axum v0.8.9 (*)
+     │   └── sha2 v0.10.9
+     │       ├── canteiro-application v0.1.0 (*)
+     │       ├── sqlx-core v0.9.0
+     │       │   ├── sqlx v0.9.0
+     │       │   │   ├── (dev) canteiro-api v0.1.0 (*)
+     │       │   │   ├── (dev) canteiro-application v0.1.0 (*)
+     │       │   │   └── canteiro-persistence v0.1.0
+     │       │   │       ├── canteiro-api v0.1.0 (*)
+     │       │   │       ├── canteiro-application v0.1.0 (*)
+     │       │   │       ├── (dev) canteiro-e2e v0.1.0 (*)
+     │       │   │       └── canteiro-jobs v0.1.0 (*)
+     │       │   ├── sqlx-macros v0.9.0
+     │       │   │   └── sqlx v0.9.0 (*)
+     │       │   ├── sqlx-macros-core v0.9.0
+     │       │   │   └── sqlx-macros v0.9.0 (*)
+     │       │   └── sqlx-postgres v0.9.0
+     │       │       ├── sqlx v0.9.0 (*)
+     │       │       └── sqlx-macros-core v0.9.0 (*)
+     │       ├── sqlx-macros-core v0.9.0 (*)
+     │       └── wasm_split_macros v0.2.2
+     │           └── wasm_split_helpers v0.2.3
+     │               └── leptos v0.8.23 (*)
+     └── universal-hash v0.5.1
+         └── polyval v0.6.2
+             └── ghash v0.5.1
+                 └── aes-gcm v0.10.3 (*)
+   ├ crypto-common v0.2.2
+     ├── cipher v0.5.2
+     │   ├── aes v0.9.4
+     │   │   └── lopdf v0.48.0
+     │   │       └── canteiro-pdf v0.1.0
+     │   │           └── canteiro-application v0.1.0
+     │   │               ├── canteiro-api v0.1.0
+     │   │               ├── (dev) canteiro-e2e v0.1.0
+     │   │               └── canteiro-jobs v0.1.0
+     │   ├── cbc v0.2.1
+     │   │   └── lopdf v0.48.0 (*)
+     │   └── ecb v0.2.1
+     │       └── lopdf v0.48.0 (*)
+     └── digest v0.11.3
+         ├── hmac v0.13.0
+         │   ├── hkdf v0.13.0
+         │   │   └── sqlx-postgres v0.9.0
+         │   │       ├── sqlx v0.9.0
+         │   │       │   ├── (dev) canteiro-api v0.1.0 (*)
+         │   │       │   ├── (dev) canteiro-application v0.1.0 (*)
+         │   │       │   └── canteiro-persistence v0.1.0
+         │   │       │       ├── canteiro-api v0.1.0 (*)
+         │   │       │       ├── canteiro-application v0.1.0 (*)
+         │   │       │       ├── (dev) canteiro-e2e v0.1.0 (*)
+         │   │       │       └── canteiro-jobs v0.1.0 (*)
+         │   │       └── sqlx-macros-core v0.9.0
+         │   │           └── sqlx-macros v0.9.0
+         │   │               └── sqlx v0.9.0 (*)
+         │   └── sqlx-postgres v0.9.0 (*)
+         ├── md-5 v0.11.0
+         │   ├── lopdf v0.48.0 (*)
+         │   └── sqlx-postgres v0.9.0 (*)
+         └── sha2 v0.11.1
+             ├── lopdf v0.48.0 (*)
+             └── sqlx-postgres v0.9.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'digest'
+   ┌─ /home/user/canteiro-360/Cargo.lock:94:1
+   │  
+94 │ ╭ digest 0.10.7 registry+https://github.com/rust-lang/crates.io-index
+95 │ │ digest 0.11.3 registry+https://github.com/rust-lang/crates.io-index
+   │ ╰───────────────────────────────────────────────────────────────────┘ lock entries
+   │  
+   ├ digest v0.10.7
+     ├── blake2 v0.10.6
+     │   └── argon2 v0.5.3
+     │       └── canteiro-application v0.1.0
+     │           ├── canteiro-api v0.1.0
+     │           ├── (dev) canteiro-e2e v0.1.0
+     │           └── canteiro-jobs v0.1.0
+     ├── hmac v0.12.1
+     │   ├── (dev) canteiro-api v0.1.0 (*)
+     │   ├── canteiro-application v0.1.0 (*)
+     │   └── (dev) canteiro-e2e v0.1.0 (*)
+     ├── sha1 v0.10.7
+     │   ├── axum v0.8.9
+     │   │   ├── canteiro-api v0.1.0 (*)
+     │   │   ├── leptos_axum v0.8.10
+     │   │   │   └── canteiro-api v0.1.0 (*)
+     │   │   └── server_fn v0.8.13
+     │   │       ├── leptos v0.8.23
+     │   │       │   ├── canteiro-api v0.1.0 (*)
+     │   │       │   ├── canteiro-web v0.1.0
+     │   │       │   │   └── canteiro-api v0.1.0 (*)
+     │   │       │   ├── leptos_axum v0.8.10 (*)
+     │   │       │   ├── leptos_integration_utils v0.8.9
+     │   │       │   │   └── leptos_axum v0.8.10 (*)
+     │   │       │   ├── leptos_meta v0.8.7
+     │   │       │   │   ├── canteiro-web v0.1.0 (*)
+     │   │       │   │   ├── leptos_axum v0.8.10 (*)
+     │   │       │   │   └── leptos_integration_utils v0.8.9 (*)
+     │   │       │   └── leptos_router v0.8.17
+     │   │       │       ├── canteiro-web v0.1.0 (*)
+     │   │       │       ├── leptos_axum v0.8.10 (*)
+     │   │       │       └── leptos_integration_utils v0.8.9 (*)
+     │   │       ├── leptos_axum v0.8.10 (*)
+     │   │       └── leptos_server v0.8.8
+     │   │           └── leptos v0.8.23 (*)
+     │   ├── (dev) canteiro-api v0.1.0 (*)
+     │   ├── canteiro-application v0.1.0 (*)
+     │   ├── (dev) canteiro-e2e v0.1.0 (*)
+     │   └── tungstenite v0.29.0
+     │       └── tokio-tungstenite v0.29.0
+     │           └── axum v0.8.9 (*)
+     └── sha2 v0.10.9
+         ├── canteiro-application v0.1.0 (*)
+         ├── sqlx-core v0.9.0
+         │   ├── sqlx v0.9.0
+         │   │   ├── (dev) canteiro-api v0.1.0 (*)
+         │   │   ├── (dev) canteiro-application v0.1.0 (*)
+         │   │   └── canteiro-persistence v0.1.0
+         │   │       ├── canteiro-api v0.1.0 (*)
+         │   │       ├── canteiro-application v0.1.0 (*)
+         │   │       ├── (dev) canteiro-e2e v0.1.0 (*)
+         │   │       └── canteiro-jobs v0.1.0 (*)
+         │   ├── sqlx-macros v0.9.0
+         │   │   └── sqlx v0.9.0 (*)
+         │   ├── sqlx-macros-core v0.9.0
+         │   │   └── sqlx-macros v0.9.0 (*)
+         │   └── sqlx-postgres v0.9.0
+         │       ├── sqlx v0.9.0 (*)
+         │       └── sqlx-macros-core v0.9.0 (*)
+         ├── sqlx-macros-core v0.9.0 (*)
+         └── wasm_split_macros v0.2.2
+             └── wasm_split_helpers v0.2.3
+                 └── leptos v0.8.23 (*)
+   ├ digest v0.11.3
+     ├── hmac v0.13.0
+     │   ├── hkdf v0.13.0
+     │   │   └── sqlx-postgres v0.9.0
+     │   │       ├── sqlx v0.9.0
+     │   │       │   ├── (dev) canteiro-api v0.1.0
+     │   │       │   ├── (dev) canteiro-application v0.1.0
+     │   │       │   │   ├── canteiro-api v0.1.0 (*)
+     │   │       │   │   ├── (dev) canteiro-e2e v0.1.0
+     │   │       │   │   └── canteiro-jobs v0.1.0
+     │   │       │   └── canteiro-persistence v0.1.0
+     │   │       │       ├── canteiro-api v0.1.0 (*)
+     │   │       │       ├── canteiro-application v0.1.0 (*)
+     │   │       │       ├── (dev) canteiro-e2e v0.1.0 (*)
+     │   │       │       └── canteiro-jobs v0.1.0 (*)
+     │   │       └── sqlx-macros-core v0.9.0
+     │   │           └── sqlx-macros v0.9.0
+     │   │               └── sqlx v0.9.0 (*)
+     │   └── sqlx-postgres v0.9.0 (*)
+     ├── md-5 v0.11.0
+     │   ├── lopdf v0.48.0
+     │   │   └── canteiro-pdf v0.1.0
+     │   │       └── canteiro-application v0.1.0 (*)
+     │   └── sqlx-postgres v0.9.0 (*)
+     └── sha2 v0.11.1
+         ├── lopdf v0.48.0 (*)
+         └── sqlx-postgres v0.9.0 (*)
+
+warning[duplicate]: found 3 duplicate entries for crate 'getrandom'
+    ┌─ /home/user/canteiro-360/Cargo.lock:125:1
+    │  
+125 │ ╭ getrandom 0.2.17 registry+https://github.com/rust-lang/crates.io-index
+126 │ │ getrandom 0.3.4 registry+https://github.com/rust-lang/crates.io-index
+127 │ │ getrandom 0.4.3 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰─────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ getrandom v0.2.17
+      ├── rand_core v0.6.4
+      │   ├── canteiro-application v0.1.0
+      │   │   ├── canteiro-api v0.1.0
+      │   │   ├── (dev) canteiro-e2e v0.1.0
+      │   │   └── canteiro-jobs v0.1.0
+      │   ├── crypto-common v0.1.7
+      │   │   ├── aead v0.5.2
+      │   │   │   └── aes-gcm v0.10.3
+      │   │   │       └── canteiro-application v0.1.0 (*)
+      │   │   ├── cipher v0.4.4
+      │   │   │   ├── aes v0.8.4
+      │   │   │   │   └── aes-gcm v0.10.3 (*)
+      │   │   │   ├── aes-gcm v0.10.3 (*)
+      │   │   │   └── ctr v0.9.2
+      │   │   │       └── aes-gcm v0.10.3 (*)
+      │   │   ├── digest v0.10.7
+      │   │   │   ├── blake2 v0.10.6
+      │   │   │   │   └── argon2 v0.5.3
+      │   │   │   │       └── canteiro-application v0.1.0 (*)
+      │   │   │   ├── hmac v0.12.1
+      │   │   │   │   ├── (dev) canteiro-api v0.1.0 (*)
+      │   │   │   │   ├── canteiro-application v0.1.0 (*)
+      │   │   │   │   └── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   │   ├── sha1 v0.10.7
+      │   │   │   │   ├── axum v0.8.9
+      │   │   │   │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   │   │   │   ├── leptos_axum v0.8.10
+      │   │   │   │   │   │   └── canteiro-api v0.1.0 (*)
+      │   │   │   │   │   └── server_fn v0.8.13
+      │   │   │   │   │       ├── leptos v0.8.23
+      │   │   │   │   │       │   ├── canteiro-api v0.1.0 (*)
+      │   │   │   │   │       │   ├── canteiro-web v0.1.0
+      │   │   │   │   │       │   │   └── canteiro-api v0.1.0 (*)
+      │   │   │   │   │       │   ├── leptos_axum v0.8.10 (*)
+      │   │   │   │   │       │   ├── leptos_integration_utils v0.8.9
+      │   │   │   │   │       │   │   └── leptos_axum v0.8.10 (*)
+      │   │   │   │   │       │   ├── leptos_meta v0.8.7
+      │   │   │   │   │       │   │   ├── canteiro-web v0.1.0 (*)
+      │   │   │   │   │       │   │   ├── leptos_axum v0.8.10 (*)
+      │   │   │   │   │       │   │   └── leptos_integration_utils v0.8.9 (*)
+      │   │   │   │   │       │   └── leptos_router v0.8.17
+      │   │   │   │   │       │       ├── canteiro-web v0.1.0 (*)
+      │   │   │   │   │       │       ├── leptos_axum v0.8.10 (*)
+      │   │   │   │   │       │       └── leptos_integration_utils v0.8.9 (*)
+      │   │   │   │   │       ├── leptos_axum v0.8.10 (*)
+      │   │   │   │   │       └── leptos_server v0.8.8
+      │   │   │   │   │           └── leptos v0.8.23 (*)
+      │   │   │   │   ├── (dev) canteiro-api v0.1.0 (*)
+      │   │   │   │   ├── canteiro-application v0.1.0 (*)
+      │   │   │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   │   │   └── tungstenite v0.29.0
+      │   │   │   │       └── tokio-tungstenite v0.29.0
+      │   │   │   │           └── axum v0.8.9 (*)
+      │   │   │   └── sha2 v0.10.9
+      │   │   │       ├── canteiro-application v0.1.0 (*)
+      │   │   │       ├── sqlx-core v0.9.0
+      │   │   │       │   ├── sqlx v0.9.0
+      │   │   │       │   │   ├── (dev) canteiro-api v0.1.0 (*)
+      │   │   │       │   │   ├── (dev) canteiro-application v0.1.0 (*)
+      │   │   │       │   │   └── canteiro-persistence v0.1.0
+      │   │   │       │   │       ├── canteiro-api v0.1.0 (*)
+      │   │   │       │   │       ├── canteiro-application v0.1.0 (*)
+      │   │   │       │   │       ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   │       │   │       └── canteiro-jobs v0.1.0 (*)
+      │   │   │       │   ├── sqlx-macros v0.9.0
+      │   │   │       │   │   └── sqlx v0.9.0 (*)
+      │   │   │       │   ├── sqlx-macros-core v0.9.0
+      │   │   │       │   │   └── sqlx-macros v0.9.0 (*)
+      │   │   │       │   └── sqlx-postgres v0.9.0
+      │   │   │       │       ├── sqlx v0.9.0 (*)
+      │   │   │       │       └── sqlx-macros-core v0.9.0 (*)
+      │   │   │       ├── sqlx-macros-core v0.9.0 (*)
+      │   │   │       └── wasm_split_macros v0.2.2
+      │   │   │           └── wasm_split_helpers v0.2.3
+      │   │   │               └── leptos v0.8.23 (*)
+      │   │   └── universal-hash v0.5.1
+      │   │       └── polyval v0.6.2
+      │   │           └── ghash v0.5.1
+      │   │               └── aes-gcm v0.10.3 (*)
+      │   └── password-hash v0.5.0
+      │       └── argon2 v0.5.3 (*)
+      └── ring v0.17.14
+          ├── rustls v0.23.46
+          │   ├── hyper-rustls v0.27.10
+          │   │   └── reqwest v0.13.5
+          │   │       ├── canteiro-api v0.1.0 (*)
+          │   │       └── (dev) canteiro-e2e v0.1.0 (*)
+          │   ├── reqwest v0.13.5 (*)
+          │   ├── rustls-platform-verifier v0.7.1
+          │   │   └── reqwest v0.13.5 (*)
+          │   ├── sqlx-core v0.9.0 (*)
+          │   └── tokio-rustls v0.26.6
+          │       ├── hyper-rustls v0.27.10 (*)
+          │       └── reqwest v0.13.5 (*)
+          └── rustls-webpki v0.103.16
+              ├── rustls v0.23.46 (*)
+              └── rustls-platform-verifier v0.7.1 (*)
+    ├ getrandom v0.3.4
+      └── rand_core v0.9.5
+          ├── rand v0.9.5
+          │   ├── leptos v0.8.23
+          │   │   ├── canteiro-api v0.1.0
+          │   │   ├── canteiro-web v0.1.0
+          │   │   │   └── canteiro-api v0.1.0 (*)
+          │   │   ├── leptos_axum v0.8.10
+          │   │   │   └── canteiro-api v0.1.0 (*)
+          │   │   ├── leptos_integration_utils v0.8.9
+          │   │   │   └── leptos_axum v0.8.10 (*)
+          │   │   ├── leptos_meta v0.8.7
+          │   │   │   ├── canteiro-web v0.1.0 (*)
+          │   │   │   ├── leptos_axum v0.8.10 (*)
+          │   │   │   └── leptos_integration_utils v0.8.9 (*)
+          │   │   └── leptos_router v0.8.17
+          │   │       ├── canteiro-web v0.1.0 (*)
+          │   │       ├── leptos_axum v0.8.10 (*)
+          │   │       └── leptos_integration_utils v0.8.9 (*)
+          │   └── tungstenite v0.29.0
+          │       └── tokio-tungstenite v0.29.0
+          │           └── axum v0.8.9
+          │               ├── canteiro-api v0.1.0 (*)
+          │               ├── leptos_axum v0.8.10 (*)
+          │               └── server_fn v0.8.13
+          │                   ├── leptos v0.8.23 (*)
+          │                   ├── leptos_axum v0.8.10 (*)
+          │                   └── leptos_server v0.8.8
+          │                       └── leptos v0.8.23 (*)
+          └── rand_chacha v0.9.0
+              └── rand v0.9.5 (*)
+    ├ getrandom v0.4.3
+      ├── (dev) canteiro-api v0.1.0
+      ├── (dev) canteiro-e2e v0.1.0
+      ├── leptos v0.8.23
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── canteiro-web v0.1.0
+      │   │   └── canteiro-api v0.1.0 (*)
+      │   ├── leptos_axum v0.8.10
+      │   │   └── canteiro-api v0.1.0 (*)
+      │   ├── leptos_integration_utils v0.8.9
+      │   │   └── leptos_axum v0.8.10 (*)
+      │   ├── leptos_meta v0.8.7
+      │   │   ├── canteiro-web v0.1.0 (*)
+      │   │   ├── leptos_axum v0.8.10 (*)
+      │   │   └── leptos_integration_utils v0.8.9 (*)
+      │   └── leptos_router v0.8.17
+      │       ├── canteiro-web v0.1.0 (*)
+      │       ├── leptos_axum v0.8.10 (*)
+      │       └── leptos_integration_utils v0.8.9 (*)
+      ├── lopdf v0.48.0
+      │   └── canteiro-pdf v0.1.0
+      │       └── canteiro-application v0.1.0
+      │           ├── canteiro-api v0.1.0 (*)
+      │           ├── (dev) canteiro-e2e v0.1.0 (*)
+      │           └── canteiro-jobs v0.1.0
+      ├── rand v0.10.3
+      │   └── sqlx-postgres v0.9.0
+      │       ├── sqlx v0.9.0
+      │       │   ├── (dev) canteiro-api v0.1.0 (*)
+      │       │   ├── (dev) canteiro-application v0.1.0 (*)
+      │       │   └── canteiro-persistence v0.1.0
+      │       │       ├── canteiro-api v0.1.0 (*)
+      │       │       ├── canteiro-application v0.1.0 (*)
+      │       │       ├── (dev) canteiro-e2e v0.1.0 (*)
+      │       │       └── canteiro-jobs v0.1.0 (*)
+      │       └── sqlx-macros-core v0.9.0
+      │           └── sqlx-macros v0.9.0
+      │               └── sqlx v0.9.0 (*)
+      └── uuid v1.29.2
+          ├── (dev) canteiro-api v0.1.0 (*)
+          ├── canteiro-application v0.1.0 (*)
+          ├── canteiro-domain v0.1.0
+          │   ├── canteiro-api v0.1.0 (*)
+          │   ├── canteiro-application v0.1.0 (*)
+          │   ├── canteiro-calculation-verification v0.1.0
+          │   │   └── (dev) canteiro-e2e v0.1.0 (*)
+          │   ├── canteiro-contracts v0.1.0
+          │   │   ├── canteiro-api v0.1.0 (*)
+          │   │   ├── canteiro-application v0.1.0 (*)
+          │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+          │   │   └── canteiro-web v0.1.0 (*)
+          │   ├── (dev) canteiro-e2e v0.1.0 (*)
+          │   ├── canteiro-pdf v0.1.0 (*)
+          │   ├── canteiro-persistence v0.1.0 (*)
+          │   └── canteiro-web v0.1.0 (*)
+          ├── canteiro-persistence v0.1.0 (*)
+          ├── leptos_macro v0.8.20
+          │   ├── leptos v0.8.23 (*)
+          │   └── leptos_axum v0.8.10 (*)
+          ├── sqlx-core v0.9.0
+          │   ├── sqlx v0.9.0 (*)
+          │   ├── sqlx-macros v0.9.0 (*)
+          │   ├── sqlx-macros-core v0.9.0 (*)
+          │   └── sqlx-postgres v0.9.0 (*)
+          └── sqlx-postgres v0.9.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'hashbrown'
+    ┌─ /home/user/canteiro-360/Cargo.lock:132:1
+    │  
+132 │ ╭ hashbrown 0.16.1 registry+https://github.com/rust-lang/crates.io-index
+133 │ │ hashbrown 0.17.1 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ hashbrown v0.16.1
+      ├── hashlink v0.11.1
+      │   └── sqlx-core v0.9.0
+      │       ├── sqlx v0.9.0
+      │       │   ├── (dev) canteiro-api v0.1.0
+      │       │   ├── (dev) canteiro-application v0.1.0
+      │       │   │   ├── canteiro-api v0.1.0 (*)
+      │       │   │   ├── (dev) canteiro-e2e v0.1.0
+      │       │   │   └── canteiro-jobs v0.1.0
+      │       │   └── canteiro-persistence v0.1.0
+      │       │       ├── canteiro-api v0.1.0 (*)
+      │       │       ├── canteiro-application v0.1.0 (*)
+      │       │       ├── (dev) canteiro-e2e v0.1.0 (*)
+      │       │       └── canteiro-jobs v0.1.0 (*)
+      │       ├── sqlx-macros v0.9.0
+      │       │   └── sqlx v0.9.0 (*)
+      │       ├── sqlx-macros-core v0.9.0
+      │       │   └── sqlx-macros v0.9.0 (*)
+      │       └── sqlx-postgres v0.9.0
+      │           ├── sqlx v0.9.0 (*)
+      │           └── sqlx-macros-core v0.9.0 (*)
+      └── sqlx-core v0.9.0 (*)
+    ├ hashbrown v0.17.1
+      └── indexmap v2.14.2
+          ├── leptos_hot_reload v0.8.7
+          │   ├── leptos v0.8.23
+          │   │   ├── canteiro-api v0.1.0
+          │   │   ├── canteiro-web v0.1.0
+          │   │   │   └── canteiro-api v0.1.0 (*)
+          │   │   ├── leptos_axum v0.8.10
+          │   │   │   └── canteiro-api v0.1.0 (*)
+          │   │   ├── leptos_integration_utils v0.8.9
+          │   │   │   └── leptos_axum v0.8.10 (*)
+          │   │   ├── leptos_meta v0.8.7
+          │   │   │   ├── canteiro-web v0.1.0 (*)
+          │   │   │   ├── leptos_axum v0.8.10 (*)
+          │   │   │   └── leptos_integration_utils v0.8.9 (*)
+          │   │   └── leptos_router v0.8.17
+          │   │       ├── canteiro-web v0.1.0 (*)
+          │   │       ├── leptos_axum v0.8.10 (*)
+          │   │       └── leptos_integration_utils v0.8.9 (*)
+          │   └── leptos_macro v0.8.20
+          │       ├── leptos v0.8.23 (*)
+          │       └── leptos_axum v0.8.10 (*)
+          ├── leptos_meta v0.8.7 (*)
+          ├── lopdf v0.48.0
+          │   └── canteiro-pdf v0.1.0
+          │       └── canteiro-application v0.1.0
+          │           ├── canteiro-api v0.1.0 (*)
+          │           ├── (dev) canteiro-e2e v0.1.0
+          │           └── canteiro-jobs v0.1.0
+          ├── reactive_graph v0.2.16
+          │   ├── leptos v0.8.23 (*)
+          │   ├── leptos_dom v0.8.8
+          │   │   └── leptos v0.8.23 (*)
+          │   ├── leptos_integration_utils v0.8.9 (*)
+          │   ├── leptos_router v0.8.17 (*)
+          │   ├── leptos_server v0.8.8
+          │   │   └── leptos v0.8.23 (*)
+          │   ├── reactive_stores v0.4.4
+          │   │   └── tachys v0.2.19
+          │   │       ├── leptos v0.8.23 (*)
+          │   │       ├── leptos_axum v0.8.10 (*)
+          │   │       ├── leptos_dom v0.8.8 (*)
+          │   │       ├── leptos_router v0.8.17 (*)
+          │   │       └── leptos_server v0.8.8 (*)
+          │   └── tachys v0.2.19 (*)
+          ├── reactive_stores v0.4.4 (*)
+          ├── sqlx-core v0.9.0
+          │   ├── sqlx v0.9.0
+          │   │   ├── (dev) canteiro-api v0.1.0 (*)
+          │   │   ├── (dev) canteiro-application v0.1.0 (*)
+          │   │   └── canteiro-persistence v0.1.0
+          │   │       ├── canteiro-api v0.1.0 (*)
+          │   │       ├── canteiro-application v0.1.0 (*)
+          │   │       ├── (dev) canteiro-e2e v0.1.0 (*)
+          │   │       └── canteiro-jobs v0.1.0 (*)
+          │   ├── sqlx-macros v0.9.0
+          │   │   └── sqlx v0.9.0 (*)
+          │   ├── sqlx-macros-core v0.9.0
+          │   │   └── sqlx-macros v0.9.0 (*)
+          │   └── sqlx-postgres v0.9.0
+          │       ├── sqlx v0.9.0 (*)
+          │       └── sqlx-macros-core v0.9.0 (*)
+          └── tachys v0.2.19 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'hmac'
+    ┌─ /home/user/canteiro-360/Cargo.lock:138:1
+    │  
+138 │ ╭ hmac 0.12.1 registry+https://github.com/rust-lang/crates.io-index
+139 │ │ hmac 0.13.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰─────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ hmac v0.12.1
+      ├── (dev) canteiro-api v0.1.0
+      ├── canteiro-application v0.1.0
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── (dev) canteiro-e2e v0.1.0
+      │   └── canteiro-jobs v0.1.0
+      └── (dev) canteiro-e2e v0.1.0 (*)
+    ├ hmac v0.13.0
+      ├── hkdf v0.13.0
+      │   └── sqlx-postgres v0.9.0
+      │       ├── sqlx v0.9.0
+      │       │   ├── (dev) canteiro-api v0.1.0
+      │       │   ├── (dev) canteiro-application v0.1.0
+      │       │   │   ├── canteiro-api v0.1.0 (*)
+      │       │   │   ├── (dev) canteiro-e2e v0.1.0
+      │       │   │   └── canteiro-jobs v0.1.0
+      │       │   └── canteiro-persistence v0.1.0
+      │       │       ├── canteiro-api v0.1.0 (*)
+      │       │       ├── canteiro-application v0.1.0 (*)
+      │       │       ├── (dev) canteiro-e2e v0.1.0 (*)
+      │       │       └── canteiro-jobs v0.1.0 (*)
+      │       └── sqlx-macros-core v0.9.0
+      │           └── sqlx-macros v0.9.0
+      │               └── sqlx v0.9.0 (*)
+      └── sqlx-postgres v0.9.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'inout'
+    ┌─ /home/user/canteiro-360/Cargo.lock:163:1
+    │  
+163 │ ╭ inout 0.1.4 registry+https://github.com/rust-lang/crates.io-index
+164 │ │ inout 0.2.6 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰─────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ inout v0.1.4
+      └── cipher v0.4.4
+          ├── aes v0.8.4
+          │   └── aes-gcm v0.10.3
+          │       └── canteiro-application v0.1.0
+          │           ├── canteiro-api v0.1.0
+          │           ├── (dev) canteiro-e2e v0.1.0
+          │           └── canteiro-jobs v0.1.0
+          ├── aes-gcm v0.10.3 (*)
+          └── ctr v0.9.2
+              └── aes-gcm v0.10.3 (*)
+    ├ inout v0.2.6
+      └── cipher v0.5.2
+          ├── aes v0.9.4
+          │   └── lopdf v0.48.0
+          │       └── canteiro-pdf v0.1.0
+          │           └── canteiro-application v0.1.0
+          │               ├── canteiro-api v0.1.0
+          │               ├── (dev) canteiro-e2e v0.1.0
+          │               └── canteiro-jobs v0.1.0
+          ├── cbc v0.2.1
+          │   └── lopdf v0.48.0 (*)
+          └── ecb v0.2.1
+              └── lopdf v0.48.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'rand'
+    ┌─ /home/user/canteiro-360/Cargo.lock:237:1
+    │  
+237 │ ╭ rand 0.9.5 registry+https://github.com/rust-lang/crates.io-index
+238 │ │ rand 0.10.3 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰─────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ rand v0.9.5
+      ├── leptos v0.8.23
+      │   ├── canteiro-api v0.1.0
+      │   ├── canteiro-web v0.1.0
+      │   │   └── canteiro-api v0.1.0 (*)
+      │   ├── leptos_axum v0.8.10
+      │   │   └── canteiro-api v0.1.0 (*)
+      │   ├── leptos_integration_utils v0.8.9
+      │   │   └── leptos_axum v0.8.10 (*)
+      │   ├── leptos_meta v0.8.7
+      │   │   ├── canteiro-web v0.1.0 (*)
+      │   │   ├── leptos_axum v0.8.10 (*)
+      │   │   └── leptos_integration_utils v0.8.9 (*)
+      │   └── leptos_router v0.8.17
+      │       ├── canteiro-web v0.1.0 (*)
+      │       ├── leptos_axum v0.8.10 (*)
+      │       └── leptos_integration_utils v0.8.9 (*)
+      └── tungstenite v0.29.0
+          └── tokio-tungstenite v0.29.0
+              └── axum v0.8.9
+                  ├── canteiro-api v0.1.0 (*)
+                  ├── leptos_axum v0.8.10 (*)
+                  └── server_fn v0.8.13
+                      ├── leptos v0.8.23 (*)
+                      ├── leptos_axum v0.8.10 (*)
+                      └── leptos_server v0.8.8
+                          └── leptos v0.8.23 (*)
+    ├ rand v0.10.3
+      └── sqlx-postgres v0.9.0
+          ├── sqlx v0.9.0
+          │   ├── (dev) canteiro-api v0.1.0
+          │   ├── (dev) canteiro-application v0.1.0
+          │   │   ├── canteiro-api v0.1.0 (*)
+          │   │   ├── (dev) canteiro-e2e v0.1.0
+          │   │   └── canteiro-jobs v0.1.0
+          │   └── canteiro-persistence v0.1.0
+          │       ├── canteiro-api v0.1.0 (*)
+          │       ├── canteiro-application v0.1.0 (*)
+          │       ├── (dev) canteiro-e2e v0.1.0 (*)
+          │       └── canteiro-jobs v0.1.0 (*)
+          └── sqlx-macros-core v0.9.0
+              └── sqlx-macros v0.9.0
+                  └── sqlx v0.9.0 (*)
+
+warning[duplicate]: found 3 duplicate entries for crate 'rand_core'
+    ┌─ /home/user/canteiro-360/Cargo.lock:240:1
+    │  
+240 │ ╭ rand_core 0.6.4 registry+https://github.com/rust-lang/crates.io-index
+241 │ │ rand_core 0.9.5 registry+https://github.com/rust-lang/crates.io-index
+242 │ │ rand_core 0.10.1 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ rand_core v0.6.4
+      ├── canteiro-application v0.1.0
+      │   ├── canteiro-api v0.1.0
+      │   ├── (dev) canteiro-e2e v0.1.0
+      │   └── canteiro-jobs v0.1.0
+      ├── crypto-common v0.1.7
+      │   ├── aead v0.5.2
+      │   │   └── aes-gcm v0.10.3
+      │   │       └── canteiro-application v0.1.0 (*)
+      │   ├── cipher v0.4.4
+      │   │   ├── aes v0.8.4
+      │   │   │   └── aes-gcm v0.10.3 (*)
+      │   │   ├── aes-gcm v0.10.3 (*)
+      │   │   └── ctr v0.9.2
+      │   │       └── aes-gcm v0.10.3 (*)
+      │   ├── digest v0.10.7
+      │   │   ├── blake2 v0.10.6
+      │   │   │   └── argon2 v0.5.3
+      │   │   │       └── canteiro-application v0.1.0 (*)
+      │   │   ├── hmac v0.12.1
+      │   │   │   ├── (dev) canteiro-api v0.1.0 (*)
+      │   │   │   ├── canteiro-application v0.1.0 (*)
+      │   │   │   └── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   ├── sha1 v0.10.7
+      │   │   │   ├── axum v0.8.9
+      │   │   │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   │   │   ├── leptos_axum v0.8.10
+      │   │   │   │   │   └── canteiro-api v0.1.0 (*)
+      │   │   │   │   └── server_fn v0.8.13
+      │   │   │   │       ├── leptos v0.8.23
+      │   │   │   │       │   ├── canteiro-api v0.1.0 (*)
+      │   │   │   │       │   ├── canteiro-web v0.1.0
+      │   │   │   │       │   │   └── canteiro-api v0.1.0 (*)
+      │   │   │   │       │   ├── leptos_axum v0.8.10 (*)
+      │   │   │   │       │   ├── leptos_integration_utils v0.8.9
+      │   │   │   │       │   │   └── leptos_axum v0.8.10 (*)
+      │   │   │   │       │   ├── leptos_meta v0.8.7
+      │   │   │   │       │   │   ├── canteiro-web v0.1.0 (*)
+      │   │   │   │       │   │   ├── leptos_axum v0.8.10 (*)
+      │   │   │   │       │   │   └── leptos_integration_utils v0.8.9 (*)
+      │   │   │   │       │   └── leptos_router v0.8.17
+      │   │   │   │       │       ├── canteiro-web v0.1.0 (*)
+      │   │   │   │       │       ├── leptos_axum v0.8.10 (*)
+      │   │   │   │       │       └── leptos_integration_utils v0.8.9 (*)
+      │   │   │   │       ├── leptos_axum v0.8.10 (*)
+      │   │   │   │       └── leptos_server v0.8.8
+      │   │   │   │           └── leptos v0.8.23 (*)
+      │   │   │   ├── (dev) canteiro-api v0.1.0 (*)
+      │   │   │   ├── canteiro-application v0.1.0 (*)
+      │   │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   │   └── tungstenite v0.29.0
+      │   │   │       └── tokio-tungstenite v0.29.0
+      │   │   │           └── axum v0.8.9 (*)
+      │   │   └── sha2 v0.10.9
+      │   │       ├── canteiro-application v0.1.0 (*)
+      │   │       ├── sqlx-core v0.9.0
+      │   │       │   ├── sqlx v0.9.0
+      │   │       │   │   ├── (dev) canteiro-api v0.1.0 (*)
+      │   │       │   │   ├── (dev) canteiro-application v0.1.0 (*)
+      │   │       │   │   └── canteiro-persistence v0.1.0
+      │   │       │   │       ├── canteiro-api v0.1.0 (*)
+      │   │       │   │       ├── canteiro-application v0.1.0 (*)
+      │   │       │   │       ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │       │   │       └── canteiro-jobs v0.1.0 (*)
+      │   │       │   ├── sqlx-macros v0.9.0
+      │   │       │   │   └── sqlx v0.9.0 (*)
+      │   │       │   ├── sqlx-macros-core v0.9.0
+      │   │       │   │   └── sqlx-macros v0.9.0 (*)
+      │   │       │   └── sqlx-postgres v0.9.0
+      │   │       │       ├── sqlx v0.9.0 (*)
+      │   │       │       └── sqlx-macros-core v0.9.0 (*)
+      │   │       ├── sqlx-macros-core v0.9.0 (*)
+      │   │       └── wasm_split_macros v0.2.2
+      │   │           └── wasm_split_helpers v0.2.3
+      │   │               └── leptos v0.8.23 (*)
+      │   └── universal-hash v0.5.1
+      │       └── polyval v0.6.2
+      │           └── ghash v0.5.1
+      │               └── aes-gcm v0.10.3 (*)
+      └── password-hash v0.5.0
+          └── argon2 v0.5.3 (*)
+    ├ rand_core v0.9.5
+      ├── rand v0.9.5
+      │   ├── leptos v0.8.23
+      │   │   ├── canteiro-api v0.1.0
+      │   │   ├── canteiro-web v0.1.0
+      │   │   │   └── canteiro-api v0.1.0 (*)
+      │   │   ├── leptos_axum v0.8.10
+      │   │   │   └── canteiro-api v0.1.0 (*)
+      │   │   ├── leptos_integration_utils v0.8.9
+      │   │   │   └── leptos_axum v0.8.10 (*)
+      │   │   ├── leptos_meta v0.8.7
+      │   │   │   ├── canteiro-web v0.1.0 (*)
+      │   │   │   ├── leptos_axum v0.8.10 (*)
+      │   │   │   └── leptos_integration_utils v0.8.9 (*)
+      │   │   └── leptos_router v0.8.17
+      │   │       ├── canteiro-web v0.1.0 (*)
+      │   │       ├── leptos_axum v0.8.10 (*)
+      │   │       └── leptos_integration_utils v0.8.9 (*)
+      │   └── tungstenite v0.29.0
+      │       └── tokio-tungstenite v0.29.0
+      │           └── axum v0.8.9
+      │               ├── canteiro-api v0.1.0 (*)
+      │               ├── leptos_axum v0.8.10 (*)
+      │               └── server_fn v0.8.13
+      │                   ├── leptos v0.8.23 (*)
+      │                   ├── leptos_axum v0.8.10 (*)
+      │                   └── leptos_server v0.8.8
+      │                       └── leptos v0.8.23 (*)
+      └── rand_chacha v0.9.0
+          └── rand v0.9.5 (*)
+    ├ rand_core v0.10.1
+      ├── chacha20 v0.10.2
+      │   └── rand v0.10.3
+      │       └── sqlx-postgres v0.9.0
+      │           ├── sqlx v0.9.0
+      │           │   ├── (dev) canteiro-api v0.1.0
+      │           │   ├── (dev) canteiro-application v0.1.0
+      │           │   │   ├── canteiro-api v0.1.0 (*)
+      │           │   │   ├── (dev) canteiro-e2e v0.1.0
+      │           │   │   └── canteiro-jobs v0.1.0
+      │           │   └── canteiro-persistence v0.1.0
+      │           │       ├── canteiro-api v0.1.0 (*)
+      │           │       ├── canteiro-application v0.1.0 (*)
+      │           │       ├── (dev) canteiro-e2e v0.1.0 (*)
+      │           │       └── canteiro-jobs v0.1.0 (*)
+      │           └── sqlx-macros-core v0.9.0
+      │               └── sqlx-macros v0.9.0
+      │                   └── sqlx v0.9.0 (*)
+      ├── getrandom v0.4.3
+      │   ├── (dev) canteiro-api v0.1.0 (*)
+      │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   ├── leptos v0.8.23
+      │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   ├── canteiro-web v0.1.0
+      │   │   │   └── canteiro-api v0.1.0 (*)
+      │   │   ├── leptos_axum v0.8.10
+      │   │   │   └── canteiro-api v0.1.0 (*)
+      │   │   ├── leptos_integration_utils v0.8.9
+      │   │   │   └── leptos_axum v0.8.10 (*)
+      │   │   ├── leptos_meta v0.8.7
+      │   │   │   ├── canteiro-web v0.1.0 (*)
+      │   │   │   ├── leptos_axum v0.8.10 (*)
+      │   │   │   └── leptos_integration_utils v0.8.9 (*)
+      │   │   └── leptos_router v0.8.17
+      │   │       ├── canteiro-web v0.1.0 (*)
+      │   │       ├── leptos_axum v0.8.10 (*)
+      │   │       └── leptos_integration_utils v0.8.9 (*)
+      │   ├── lopdf v0.48.0
+      │   │   └── canteiro-pdf v0.1.0
+      │   │       └── canteiro-application v0.1.0 (*)
+      │   ├── rand v0.10.3 (*)
+      │   └── uuid v1.29.2
+      │       ├── (dev) canteiro-api v0.1.0 (*)
+      │       ├── canteiro-application v0.1.0 (*)
+      │       ├── canteiro-domain v0.1.0
+      │       │   ├── canteiro-api v0.1.0 (*)
+      │       │   ├── canteiro-application v0.1.0 (*)
+      │       │   ├── canteiro-calculation-verification v0.1.0
+      │       │   │   └── (dev) canteiro-e2e v0.1.0 (*)
+      │       │   ├── canteiro-contracts v0.1.0
+      │       │   │   ├── canteiro-api v0.1.0 (*)
+      │       │   │   ├── canteiro-application v0.1.0 (*)
+      │       │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │       │   │   └── canteiro-web v0.1.0 (*)
+      │       │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │       │   ├── canteiro-pdf v0.1.0 (*)
+      │       │   ├── canteiro-persistence v0.1.0 (*)
+      │       │   └── canteiro-web v0.1.0 (*)
+      │       ├── canteiro-persistence v0.1.0 (*)
+      │       ├── leptos_macro v0.8.20
+      │       │   ├── leptos v0.8.23 (*)
+      │       │   └── leptos_axum v0.8.10 (*)
+      │       ├── sqlx-core v0.9.0
+      │       │   ├── sqlx v0.9.0 (*)
+      │       │   ├── sqlx-macros v0.9.0 (*)
+      │       │   ├── sqlx-macros-core v0.9.0 (*)
+      │       │   └── sqlx-postgres v0.9.0 (*)
+      │       └── sqlx-postgres v0.9.0 (*)
+      └── rand v0.10.3 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'sha2'
+    ┌─ /home/user/canteiro-360/Cargo.lock:279:1
+    │  
+279 │ ╭ sha2 0.10.9 registry+https://github.com/rust-lang/crates.io-index
+280 │ │ sha2 0.11.1 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰─────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ sha2 v0.10.9
+      ├── canteiro-application v0.1.0
+      │   ├── canteiro-api v0.1.0
+      │   ├── (dev) canteiro-e2e v0.1.0
+      │   └── canteiro-jobs v0.1.0
+      ├── sqlx-core v0.9.0
+      │   ├── sqlx v0.9.0
+      │   │   ├── (dev) canteiro-api v0.1.0 (*)
+      │   │   ├── (dev) canteiro-application v0.1.0 (*)
+      │   │   └── canteiro-persistence v0.1.0
+      │   │       ├── canteiro-api v0.1.0 (*)
+      │   │       ├── canteiro-application v0.1.0 (*)
+      │   │       ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │       └── canteiro-jobs v0.1.0 (*)
+      │   ├── sqlx-macros v0.9.0
+      │   │   └── sqlx v0.9.0 (*)
+      │   ├── sqlx-macros-core v0.9.0
+      │   │   └── sqlx-macros v0.9.0 (*)
+      │   └── sqlx-postgres v0.9.0
+      │       ├── sqlx v0.9.0 (*)
+      │       └── sqlx-macros-core v0.9.0 (*)
+      ├── sqlx-macros-core v0.9.0 (*)
+      └── wasm_split_macros v0.2.2
+          └── wasm_split_helpers v0.2.3
+              └── leptos v0.8.23
+                  ├── canteiro-api v0.1.0 (*)
+                  ├── canteiro-web v0.1.0
+                  │   └── canteiro-api v0.1.0 (*)
+                  ├── leptos_axum v0.8.10
+                  │   └── canteiro-api v0.1.0 (*)
+                  ├── leptos_integration_utils v0.8.9
+                  │   └── leptos_axum v0.8.10 (*)
+                  ├── leptos_meta v0.8.7
+                  │   ├── canteiro-web v0.1.0 (*)
+                  │   ├── leptos_axum v0.8.10 (*)
+                  │   └── leptos_integration_utils v0.8.9 (*)
+                  └── leptos_router v0.8.17
+                      ├── canteiro-web v0.1.0 (*)
+                      ├── leptos_axum v0.8.10 (*)
+                      └── leptos_integration_utils v0.8.9 (*)
+    ├ sha2 v0.11.1
+      ├── lopdf v0.48.0
+      │   └── canteiro-pdf v0.1.0
+      │       └── canteiro-application v0.1.0
+      │           ├── canteiro-api v0.1.0
+      │           ├── (dev) canteiro-e2e v0.1.0
+      │           └── canteiro-jobs v0.1.0
+      └── sqlx-postgres v0.9.0
+          ├── sqlx v0.9.0
+          │   ├── (dev) canteiro-api v0.1.0 (*)
+          │   ├── (dev) canteiro-application v0.1.0 (*)
+          │   └── canteiro-persistence v0.1.0
+          │       ├── canteiro-api v0.1.0 (*)
+          │       ├── canteiro-application v0.1.0 (*)
+          │       ├── (dev) canteiro-e2e v0.1.0 (*)
+          │       └── canteiro-jobs v0.1.0 (*)
+          └── sqlx-macros-core v0.9.0
+              └── sqlx-macros v0.9.0
+                  └── sqlx v0.9.0 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'syn'
+    ┌─ /home/user/canteiro-360/Cargo.lock:300:1
+    │  
+300 │ ╭ syn 2.0.119 registry+https://github.com/rust-lang/crates.io-index
+301 │ │ syn 3.0.10 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ syn v2.0.119
+      ├── leptos_router_macro v0.8.7
+      │   └── leptos_router v0.8.17
+      │       ├── canteiro-web v0.1.0
+      │       │   └── canteiro-api v0.1.0
+      │       ├── leptos_axum v0.8.10
+      │       │   └── canteiro-api v0.1.0 (*)
+      │       └── leptos_integration_utils v0.8.9
+      │           └── leptos_axum v0.8.10 (*)
+      ├── pin-project-internal v1.1.13
+      │   └── pin-project v1.1.13
+      │       └── gloo-net v0.6.0
+      │           ├── leptos_router v0.8.17 (*)
+      │           └── server_fn v0.8.13
+      │               ├── leptos v0.8.23
+      │               │   ├── canteiro-api v0.1.0 (*)
+      │               │   ├── canteiro-web v0.1.0 (*)
+      │               │   ├── leptos_axum v0.8.10 (*)
+      │               │   ├── leptos_integration_utils v0.8.9 (*)
+      │               │   ├── leptos_meta v0.8.7
+      │               │   │   ├── canteiro-web v0.1.0 (*)
+      │               │   │   ├── leptos_axum v0.8.10 (*)
+      │               │   │   └── leptos_integration_utils v0.8.9 (*)
+      │               │   └── leptos_router v0.8.17 (*)
+      │               ├── leptos_axum v0.8.10 (*)
+      │               └── leptos_server v0.8.8
+      │                   └── leptos v0.8.23 (*)
+      ├── reactive_stores_macro v0.4.4
+      │   └── reactive_stores v0.4.4
+      │       └── tachys v0.2.19
+      │           ├── leptos v0.8.23 (*)
+      │           ├── leptos_axum v0.8.10 (*)
+      │           ├── leptos_dom v0.8.8
+      │           │   └── leptos v0.8.23 (*)
+      │           ├── leptos_router v0.8.17 (*)
+      │           └── leptos_server v0.8.8 (*)
+      ├── sqlx-macros v0.9.0
+      │   └── sqlx v0.9.0
+      │       ├── (dev) canteiro-api v0.1.0 (*)
+      │       ├── (dev) canteiro-application v0.1.0
+      │       │   ├── canteiro-api v0.1.0 (*)
+      │       │   ├── (dev) canteiro-e2e v0.1.0
+      │       │   └── canteiro-jobs v0.1.0
+      │       └── canteiro-persistence v0.1.0
+      │           ├── canteiro-api v0.1.0 (*)
+      │           ├── canteiro-application v0.1.0 (*)
+      │           ├── (dev) canteiro-e2e v0.1.0 (*)
+      │           └── canteiro-jobs v0.1.0 (*)
+      ├── sqlx-macros-core v0.9.0
+      │   └── sqlx-macros v0.9.0 (*)
+      ├── thiserror-impl v1.0.69
+      │   └── thiserror v1.0.69
+      │       └── gloo-net v0.6.0 (*)
+      ├── tracing-attributes v0.1.31
+      │   └── tracing v0.1.44
+      │       ├── axum v0.8.9
+      │       │   ├── canteiro-api v0.1.0 (*)
+      │       │   ├── leptos_axum v0.8.10 (*)
+      │       │   └── server_fn v0.8.13 (*)
+      │       ├── axum-core v0.5.6
+      │       │   └── axum v0.8.9 (*)
+      │       ├── canteiro-api v0.1.0 (*)
+      │       ├── canteiro-jobs v0.1.0 (*)
+      │       ├── canteiro-persistence v0.1.0 (*)
+      │       ├── hyper-util v0.1.21
+      │       │   ├── axum v0.8.9 (*)
+      │       │   ├── hyper-rustls v0.27.10
+      │       │   │   └── reqwest v0.13.5
+      │       │   │       ├── canteiro-api v0.1.0 (*)
+      │       │   │       └── (dev) canteiro-e2e v0.1.0 (*)
+      │       │   └── reqwest v0.13.5 (*)
+      │       ├── sqlx-core v0.9.0
+      │       │   ├── sqlx v0.9.0 (*)
+      │       │   ├── sqlx-macros v0.9.0 (*)
+      │       │   ├── sqlx-macros-core v0.9.0 (*)
+      │       │   └── sqlx-postgres v0.9.0
+      │       │       ├── sqlx v0.9.0 (*)
+      │       │       └── sqlx-macros-core v0.9.0 (*)
+      │       ├── sqlx-postgres v0.9.0 (*)
+      │       ├── tower v0.5.3
+      │       │   ├── axum v0.8.9 (*)
+      │       │   ├── canteiro-api v0.1.0 (*)
+      │       │   ├── leptos_axum v0.8.10 (*)
+      │       │   ├── reqwest v0.13.5 (*)
+      │       │   ├── server_fn v0.8.13 (*)
+      │       │   └── tower-http v0.6.11
+      │       │       ├── leptos_axum v0.8.10 (*)
+      │       │       └── reqwest v0.13.5 (*)
+      │       └── tracing-subscriber v0.3.23
+      │           ├── canteiro-api v0.1.0 (*)
+      │           ├── canteiro-jobs v0.1.0 (*)
+      │           └── (dev) canteiro-persistence v0.1.0 (*)
+      ├── typed-builder-macro v0.23.2
+      │   ├── leptos v0.8.23 (*)
+      │   └── typed-builder v0.23.2
+      │       ├── leptos v0.8.23 (*)
+      │       └── leptos_config v0.8.10
+      │           ├── leptos v0.8.23 (*)
+      │           └── leptos_integration_utils v0.8.9 (*)
+      └── wasm_split_macros v0.2.2
+          └── wasm_split_helpers v0.2.3
+              └── leptos v0.8.23 (*)
+    ├ syn v3.0.10
+      ├── async-trait v0.1.92
+      │   └── tachys v0.2.19
+      │       ├── leptos v0.8.23
+      │       │   ├── canteiro-api v0.1.0
+      │       │   ├── canteiro-web v0.1.0
+      │       │   │   └── canteiro-api v0.1.0 (*)
+      │       │   ├── leptos_axum v0.8.10
+      │       │   │   └── canteiro-api v0.1.0 (*)
+      │       │   ├── leptos_integration_utils v0.8.9
+      │       │   │   └── leptos_axum v0.8.10 (*)
+      │       │   ├── leptos_meta v0.8.7
+      │       │   │   ├── canteiro-web v0.1.0 (*)
+      │       │   │   ├── leptos_axum v0.8.10 (*)
+      │       │   │   └── leptos_integration_utils v0.8.9 (*)
+      │       │   └── leptos_router v0.8.17
+      │       │       ├── canteiro-web v0.1.0 (*)
+      │       │       ├── leptos_axum v0.8.10 (*)
+      │       │       └── leptos_integration_utils v0.8.9 (*)
+      │       ├── leptos_axum v0.8.10 (*)
+      │       ├── leptos_dom v0.8.8
+      │       │   └── leptos v0.8.23 (*)
+      │       ├── leptos_router v0.8.17 (*)
+      │       └── leptos_server v0.8.8
+      │           └── leptos v0.8.23 (*)
+      ├── attribute-derive v0.11.0
+      │   └── leptos_macro v0.8.20
+      │       ├── leptos v0.8.23 (*)
+      │       └── leptos_axum v0.8.10 (*)
+      ├── attribute-derive-macro v0.11.0
+      │   └── attribute-derive v0.11.0 (*)
+      ├── derive-where v1.7.0
+      │   └── rstml v0.13.1
+      │       ├── leptos_hot_reload v0.8.7
+      │       │   ├── leptos v0.8.23 (*)
+      │       │   └── leptos_macro v0.8.20 (*)
+      │       └── leptos_macro v0.8.20 (*)
+      ├── displaydoc v0.2.7
+      │   ├── icu_collections v2.4.0
+      │   │   ├── icu_normalizer v2.4.0
+      │   │   │   └── idna_adapter v1.2.2
+      │   │   │       └── idna v1.1.0
+      │   │   │           └── url v2.5.8
+      │   │   │               ├── leptos_router v0.8.17 (*)
+      │   │   │               ├── reqwest v0.13.5
+      │   │   │               │   ├── canteiro-api v0.1.0 (*)
+      │   │   │               │   └── (dev) canteiro-e2e v0.1.0
+      │   │   │               ├── server_fn v0.8.13
+      │   │   │               │   ├── leptos v0.8.23 (*)
+      │   │   │               │   ├── leptos_axum v0.8.10 (*)
+      │   │   │               │   └── leptos_server v0.8.8 (*)
+      │   │   │               ├── sqlx-core v0.9.0
+      │   │   │               │   ├── sqlx v0.9.0
+      │   │   │               │   │   ├── (dev) canteiro-api v0.1.0 (*)
+      │   │   │               │   │   ├── (dev) canteiro-application v0.1.0
+      │   │   │               │   │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   │               │   │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   │               │   │   │   └── canteiro-jobs v0.1.0
+      │   │   │               │   │   └── canteiro-persistence v0.1.0
+      │   │   │               │   │       ├── canteiro-api v0.1.0 (*)
+      │   │   │               │   │       ├── canteiro-application v0.1.0 (*)
+      │   │   │               │   │       ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   │               │   │       └── canteiro-jobs v0.1.0 (*)
+      │   │   │               │   ├── sqlx-macros v0.9.0
+      │   │   │               │   │   └── sqlx v0.9.0 (*)
+      │   │   │               │   ├── sqlx-macros-core v0.9.0
+      │   │   │               │   │   └── sqlx-macros v0.9.0 (*)
+      │   │   │               │   └── sqlx-postgres v0.9.0
+      │   │   │               │       ├── sqlx v0.9.0 (*)
+      │   │   │               │       └── sqlx-macros-core v0.9.0 (*)
+      │   │   │               ├── sqlx-macros-core v0.9.0 (*)
+      │   │   │               └── tower-http v0.6.11
+      │   │   │                   ├── leptos_axum v0.8.10 (*)
+      │   │   │                   └── reqwest v0.13.5 (*)
+      │   │   └── icu_properties v2.4.0
+      │   │       └── idna_adapter v1.2.2 (*)
+      │   ├── icu_locale_core v2.4.0
+      │   │   ├── icu_properties v2.4.0 (*)
+      │   │   └── icu_provider v2.4.0
+      │   │       ├── icu_normalizer v2.4.0 (*)
+      │   │       └── icu_properties v2.4.0 (*)
+      │   ├── icu_properties v2.4.0 (*)
+      │   ├── icu_provider v2.4.0 (*)
+      │   ├── tinystr v0.8.5
+      │   │   └── icu_locale_core v2.4.0 (*)
+      │   └── zerotrie v0.2.5
+      │       ├── icu_properties v2.4.0 (*)
+      │       └── icu_provider v2.4.0 (*)
+      ├── futures-macro v0.3.34
+      │   └── futures-util v0.3.34
+      │       ├── axum v0.8.9
+      │       │   ├── canteiro-api v0.1.0 (*)
+      │       │   ├── leptos_axum v0.8.10 (*)
+      │       │   └── server_fn v0.8.13 (*)
+      │       ├── futures v0.3.34
+      │       │   ├── any_spawner v0.3.0
+      │       │   │   ├── leptos v0.8.23 (*)
+      │       │   │   ├── leptos_axum v0.8.10 (*)
+      │       │   │   ├── leptos_router v0.8.17 (*)
+      │       │   │   ├── leptos_server v0.8.8 (*)
+      │       │   │   ├── reactive_graph v0.2.16
+      │       │   │   │   ├── leptos v0.8.23 (*)
+      │       │   │   │   ├── leptos_dom v0.8.8 (*)
+      │       │   │   │   ├── leptos_integration_utils v0.8.9 (*)
+      │       │   │   │   ├── leptos_router v0.8.17 (*)
+      │       │   │   │   ├── leptos_server v0.8.8 (*)
+      │       │   │   │   ├── reactive_stores v0.4.4
+      │       │   │   │   │   └── tachys v0.2.19 (*)
+      │       │   │   │   └── tachys v0.2.19 (*)
+      │       │   │   └── tachys v0.2.19 (*)
+      │       │   ├── hydration_context v0.3.2
+      │       │   │   ├── leptos v0.8.23 (*)
+      │       │   │   ├── leptos_axum v0.8.10 (*)
+      │       │   │   ├── leptos_integration_utils v0.8.9 (*)
+      │       │   │   ├── leptos_server v0.8.8 (*)
+      │       │   │   └── reactive_graph v0.2.16 (*)
+      │       │   ├── leptos v0.8.23 (*)
+      │       │   ├── leptos_axum v0.8.10 (*)
+      │       │   ├── leptos_integration_utils v0.8.9 (*)
+      │       │   ├── leptos_meta v0.8.7 (*)
+      │       │   ├── leptos_router v0.8.17 (*)
+      │       │   ├── leptos_server v0.8.8 (*)
+      │       │   ├── reactive_graph v0.2.16 (*)
+      │       │   ├── server_fn v0.8.13 (*)
+      │       │   └── tachys v0.2.19 (*)
+      │       ├── futures-executor v0.3.34
+      │       │   └── futures v0.3.34 (*)
+      │       ├── hyper-util v0.1.21
+      │       │   ├── axum v0.8.9 (*)
+      │       │   ├── hyper-rustls v0.27.10
+      │       │   │   └── reqwest v0.13.5 (*)
+      │       │   └── reqwest v0.13.5 (*)
+      │       ├── js-sys v0.3.107
+      │       │   ├── canteiro-web v0.1.0 (*)
+      │       │   ├── gloo-net v0.6.0
+      │       │   │   ├── leptos_router v0.8.17 (*)
+      │       │   │   └── server_fn v0.8.13 (*)
+      │       │   ├── gloo-utils v0.2.0
+      │       │   │   └── gloo-net v0.6.0 (*)
+      │       │   ├── hydration_context v0.3.2 (*)
+      │       │   ├── iana-time-zone v0.1.65
+      │       │   │   └── chrono v0.4.42
+      │       │   │       ├── canteiro-application v0.1.0 (*)
+      │       │   │       ├── canteiro-domain v0.1.0
+      │       │   │       │   ├── canteiro-api v0.1.0 (*)
+      │       │   │       │   ├── canteiro-application v0.1.0 (*)
+      │       │   │       │   ├── canteiro-calculation-verification v0.1.0
+      │       │   │       │   │   └── (dev) canteiro-e2e v0.1.0 (*)
+      │       │   │       │   ├── canteiro-contracts v0.1.0
+      │       │   │       │   │   ├── canteiro-api v0.1.0 (*)
+      │       │   │       │   │   ├── canteiro-application v0.1.0 (*)
+      │       │   │       │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │       │   │       │   │   └── canteiro-web v0.1.0 (*)
+      │       │   │       │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │       │   │       │   ├── canteiro-pdf v0.1.0
+      │       │   │       │   │   └── canteiro-application v0.1.0 (*)
+      │       │   │       │   ├── canteiro-persistence v0.1.0 (*)
+      │       │   │       │   └── canteiro-web v0.1.0 (*)
+      │       │   │       ├── canteiro-persistence v0.1.0 (*)
+      │       │   │       ├── canteiro-web v0.1.0 (*)
+      │       │   │       ├── chrono-tz v0.10.4
+      │       │   │       │   ├── canteiro-application v0.1.0 (*)
+      │       │   │       │   ├── canteiro-domain v0.1.0 (*)
+      │       │   │       │   └── canteiro-web v0.1.0 (*)
+      │       │   │       ├── sqlx-core v0.9.0 (*)
+      │       │   │       └── sqlx-postgres v0.9.0 (*)
+      │       │   ├── leptos_dom v0.8.8 (*)
+      │       │   ├── leptos_router v0.8.17 (*)
+      │       │   ├── reqwest v0.13.5 (*)
+      │       │   ├── server_fn v0.8.13 (*)
+      │       │   ├── tachys v0.2.19 (*)
+      │       │   ├── wasm-bindgen-futures v0.4.80
+      │       │   │   ├── any_spawner v0.3.0 (*)
+      │       │   │   ├── canteiro-web v0.1.0 (*)
+      │       │   │   ├── gloo-net v0.6.0 (*)
+      │       │   │   ├── leptos v0.8.23 (*)
+      │       │   │   ├── reqwest v0.13.5 (*)
+      │       │   │   ├── server_fn v0.8.13 (*)
+      │       │   │   └── wasm-streams v0.5.0
+      │       │   │       └── server_fn v0.8.13 (*)
+      │       │   ├── wasm-streams v0.5.0 (*)
+      │       │   └── web-sys v0.3.107
+      │       │       ├── canteiro-web v0.1.0 (*)
+      │       │       ├── gloo-net v0.6.0 (*)
+      │       │       ├── gloo-utils v0.2.0 (*)
+      │       │       ├── leptos v0.8.23 (*)
+      │       │       ├── leptos_dom v0.8.8 (*)
+      │       │       ├── leptos_meta v0.8.7 (*)
+      │       │       ├── leptos_router v0.8.17 (*)
+      │       │       ├── reactive_graph v0.2.16 (*)
+      │       │       ├── reqwest v0.13.5 (*)
+      │       │       ├── server_fn v0.8.13 (*)
+      │       │       ├── tachys v0.2.19 (*)
+      │       │       └── wasm-streams v0.5.0 (*)
+      │       ├── multer v3.1.0
+      │       │   └── axum v0.8.9 (*)
+      │       ├── sqlx-core v0.9.0 (*)
+      │       ├── sqlx-postgres v0.9.0 (*)
+      │       ├── tokio-tungstenite v0.29.0
+      │       │   └── axum v0.8.9 (*)
+      │       ├── tower v0.5.3
+      │       │   ├── axum v0.8.9 (*)
+      │       │   ├── canteiro-api v0.1.0 (*)
+      │       │   ├── leptos_axum v0.8.10 (*)
+      │       │   ├── reqwest v0.13.5 (*)
+      │       │   ├── server_fn v0.8.13 (*)
+      │       │   └── tower-http v0.6.11 (*)
+      │       ├── tower-http v0.6.11 (*)
+      │       ├── tower-http v0.7.1
+      │       │   └── canteiro-api v0.1.0 (*)
+      │       └── wasm-streams v0.5.0 (*)
+      ├── leptos_hot_reload v0.8.7 (*)
+      ├── leptos_macro v0.8.20 (*)
+      ├── manyhow v0.14.1
+      │   ├── attribute-derive v0.11.0 (*)
+      │   └── attribute-derive-macro v0.11.0 (*)
+      ├── prettyplease v0.3.0
+      │   └── leptos_macro v0.8.20 (*)
+      ├── proc-macro2-diagnostics v0.11.0
+      │   └── rstml v0.13.1 (*)
+      ├── quote-use-macros v0.9.0
+      │   └── quote-use v0.9.0
+      │       └── attribute-derive-macro v0.11.0 (*)
+      ├── rstml v0.13.1 (*)
+      ├── serde_derive v1.0.229
+      │   └── serde v1.0.229
+      │       ├── canteiro-api v0.1.0 (*)
+      │       ├── canteiro-application v0.1.0 (*)
+      │       ├── canteiro-calculation-verification v0.1.0 (*)
+      │       ├── canteiro-contracts v0.1.0 (*)
+      │       ├── canteiro-domain v0.1.0 (*)
+      │       ├── canteiro-web v0.1.0 (*)
+      │       ├── chrono v0.4.42 (*)
+      │       ├── codee v0.3.5
+      │       │   └── leptos_server v0.8.8 (*)
+      │       ├── either v1.19.0
+      │       │   ├── itertools v0.14.0
+      │       │   │   ├── leptos_macro v0.8.20 (*)
+      │       │   │   ├── reactive_stores v0.4.4 (*)
+      │       │   │   └── tachys v0.2.19 (*)
+      │       │   ├── sqlx-core v0.9.0 (*)
+      │       │   └── sqlx-macros-core v0.9.0 (*)
+      │       ├── gloo-net v0.6.0 (*)
+      │       ├── gloo-utils v0.2.0 (*)
+      │       ├── hydration_context v0.3.2 (*)
+      │       ├── leptos v0.8.23 (*)
+      │       ├── leptos_config v0.8.10
+      │       │   ├── leptos v0.8.23 (*)
+      │       │   └── leptos_integration_utils v0.8.9 (*)
+      │       ├── leptos_hot_reload v0.8.7 (*)
+      │       ├── leptos_server v0.8.8 (*)
+      │       ├── oco_ref v0.2.1
+      │       │   ├── leptos v0.8.23 (*)
+      │       │   └── tachys v0.2.19 (*)
+      │       ├── reactive_graph v0.2.16 (*)
+      │       ├── reqwest v0.13.5 (*)
+      │       ├── serde_qs v0.15.0
+      │       │   ├── leptos v0.8.23 (*)
+      │       │   └── server_fn v0.8.13 (*)
+      │       ├── serde_urlencoded v0.7.1
+      │       │   └── axum v0.8.9 (*)
+      │       ├── server_fn v0.8.13 (*)
+      │       ├── smallvec v1.16.5
+      │       │   ├── hyper v1.12.0
+      │       │   │   ├── axum v0.8.9 (*)
+      │       │   │   ├── hyper-rustls v0.27.10 (*)
+      │       │   │   ├── hyper-util v0.1.21 (*)
+      │       │   │   ├── reqwest v0.13.5 (*)
+      │       │   │   └── server_fn v0.8.13 (*)
+      │       │   ├── icu_normalizer v2.4.0 (*)
+      │       │   ├── idna v1.1.0 (*)
+      │       │   ├── parking_lot_core v0.9.12
+      │       │   │   └── parking_lot v0.12.5
+      │       │   │       └── futures-intrusive v0.5.0
+      │       │   │           └── sqlx-core v0.9.0 (*)
+      │       │   ├── proc-macro-utils v0.10.0
+      │       │   │   ├── attribute-derive-macro v0.11.0 (*)
+      │       │   │   ├── manyhow-macros v0.14.1
+      │       │   │   │   └── manyhow v0.14.1 (*)
+      │       │   │   └── quote-use-macros v0.9.0 (*)
+      │       │   ├── sqlx-core v0.9.0 (*)
+      │       │   ├── sqlx-postgres v0.9.0 (*)
+      │       │   └── tracing-subscriber v0.3.23
+      │       │       ├── canteiro-api v0.1.0 (*)
+      │       │       ├── canteiro-jobs v0.1.0 (*)
+      │       │       └── (dev) canteiro-persistence v0.1.0 (*)
+      │       ├── sqlx-core v0.9.0 (*)
+      │       ├── sqlx-macros-core v0.9.0 (*)
+      │       ├── sqlx-postgres v0.9.0 (*)
+      │       └── xtask v0.1.0
+      ├── server_fn_macro v0.8.12
+      │   ├── leptos_macro v0.8.20 (*)
+      │   └── server_fn_macro_default v0.8.6
+      │       └── server_fn v0.8.13 (*)
+      ├── server_fn_macro_default v0.8.6 (*)
+      ├── synstructure v0.14.0
+      │   ├── yoke-derive v0.8.4
+      │   │   └── yoke v0.8.4
+      │   │       ├── icu_collections v2.4.0 (*)
+      │   │       ├── icu_provider v2.4.0 (*)
+      │   │       ├── zerotrie v0.2.5 (*)
+      │   │       └── zerovec v0.11.9
+      │   │           ├── icu_collections v2.4.0 (*)
+      │   │           ├── icu_locale_core v2.4.0 (*)
+      │   │           ├── icu_normalizer v2.4.0 (*)
+      │   │           ├── icu_properties v2.4.0 (*)
+      │   │           ├── icu_provider v2.4.0 (*)
+      │   │           ├── potential_utf v0.1.6
+      │   │           │   └── icu_collections v2.4.0 (*)
+      │   │           └── tinystr v0.8.5 (*)
+      │   └── zerofrom-derive v0.1.8
+      │       └── zerofrom v0.1.8
+      │           ├── icu_collections v2.4.0 (*)
+      │           ├── icu_provider v2.4.0 (*)
+      │           ├── yoke v0.8.4 (*)
+      │           ├── zerotrie v0.2.5 (*)
+      │           └── zerovec v0.11.9 (*)
+      ├── thiserror-impl v2.0.21
+      │   └── thiserror v2.0.21
+      │       ├── any_spawner v0.3.0 (*)
+      │       ├── canteiro-api v0.1.0 (*)
+      │       ├── canteiro-application v0.1.0 (*)
+      │       ├── canteiro-domain v0.1.0 (*)
+      │       ├── canteiro-persistence v0.1.0 (*)
+      │       ├── codee v0.3.5 (*)
+      │       ├── leptos v0.8.23 (*)
+      │       ├── leptos_config v0.8.10 (*)
+      │       ├── leptos_router v0.8.17 (*)
+      │       ├── lopdf v0.48.0
+      │       │   └── canteiro-pdf v0.1.0 (*)
+      │       ├── oco_ref v0.2.1 (*)
+      │       ├── reactive_graph v0.2.16 (*)
+      │       ├── rstml v0.13.1 (*)
+      │       ├── serde_qs v0.15.0 (*)
+      │       ├── server_fn v0.8.13 (*)
+      │       ├── sqlx-core v0.9.0 (*)
+      │       ├── sqlx-macros-core v0.9.0 (*)
+      │       ├── sqlx-postgres v0.9.0 (*)
+      │       └── tungstenite v0.29.0
+      │           └── tokio-tungstenite v0.29.0 (*)
+      ├── tokio-macros v2.7.2
+      │   └── tokio v1.54.1
+      │       ├── any_spawner v0.3.0 (*)
+      │       ├── async-compression v0.4.52
+      │       │   └── tower-http v0.7.1 (*)
+      │       ├── axum v0.8.9 (*)
+      │       ├── (dev) canteiro-api v0.1.0 (*)
+      │       ├── canteiro-application v0.1.0 (*)
+      │       ├── (dev) canteiro-e2e v0.1.0 (*)
+      │       ├── canteiro-jobs v0.1.0 (*)
+      │       ├── canteiro-persistence v0.1.0 (*)
+      │       ├── hyper v1.12.0 (*)
+      │       ├── hyper-rustls v0.27.10 (*)
+      │       ├── hyper-util v0.1.21 (*)
+      │       ├── leptos_axum v0.8.10 (*)
+      │       ├── reqwest v0.13.5 (*)
+      │       ├── server_fn v0.8.13 (*)
+      │       ├── sqlx-core v0.9.0 (*)
+      │       ├── sqlx-macros-core v0.9.0 (*)
+      │       ├── tokio-rustls v0.26.6
+      │       │   ├── hyper-rustls v0.27.10 (*)
+      │       │   └── reqwest v0.13.5 (*)
+      │       ├── tokio-stream v0.1.19
+      │       │   └── sqlx-core v0.9.0 (*)
+      │       ├── tokio-tungstenite v0.29.0 (*)
+      │       ├── tokio-util v0.7.20
+      │       │   ├── tower-http v0.6.11 (*)
+      │       │   └── tower-http v0.7.1 (*)
+      │       ├── tower v0.5.3 (*)
+      │       ├── tower-http v0.6.11 (*)
+      │       └── tower-http v0.7.1 (*)
+      ├── wasm-bindgen-macro-support v0.2.130
+      │   └── wasm-bindgen-macro v0.2.130
+      │       └── wasm-bindgen v0.2.130
+      │           ├── canteiro-calculation-verification v0.1.0 (*)
+      │           ├── canteiro-web v0.1.0 (*)
+      │           ├── console_error_panic_hook v0.1.7
+      │           │   └── canteiro-web v0.1.0 (*)
+      │           ├── getrandom v0.4.3
+      │           │   ├── (dev) canteiro-api v0.1.0 (*)
+      │           │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │           │   ├── leptos v0.8.23 (*)
+      │           │   ├── lopdf v0.48.0 (*)
+      │           │   ├── rand v0.10.3
+      │           │   │   └── sqlx-postgres v0.9.0 (*)
+      │           │   └── uuid v1.29.2
+      │           │       ├── (dev) canteiro-api v0.1.0 (*)
+      │           │       ├── canteiro-application v0.1.0 (*)
+      │           │       ├── canteiro-domain v0.1.0 (*)
+      │           │       ├── canteiro-persistence v0.1.0 (*)
+      │           │       ├── leptos_macro v0.8.20 (*)
+      │           │       ├── sqlx-core v0.9.0 (*)
+      │           │       └── sqlx-postgres v0.9.0 (*)
+      │           ├── gloo-net v0.6.0 (*)
+      │           ├── gloo-utils v0.2.0 (*)
+      │           ├── hydration_context v0.3.2 (*)
+      │           ├── iana-time-zone v0.1.65 (*)
+      │           ├── js-sys v0.3.107 (*)
+      │           ├── leptos v0.8.23 (*)
+      │           ├── leptos_dom v0.8.8 (*)
+      │           ├── leptos_meta v0.8.7 (*)
+      │           ├── leptos_router v0.8.17 (*)
+      │           ├── reqwest v0.13.5 (*)
+      │           ├── server_fn v0.8.13 (*)
+      │           ├── tachys v0.2.19 (*)
+      │           ├── wasm-bindgen-futures v0.4.80 (*)
+      │           ├── wasm-streams v0.5.0 (*)
+      │           └── web-sys v0.3.107 (*)
+      ├── yoke-derive v0.8.4 (*)
+      ├── zerofrom-derive v0.1.8 (*)
+      └── zerovec-derive v0.11.7
+          └── zerovec v0.11.9 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'thiserror'
+    ┌─ /home/user/canteiro-360/Cargo.lock:305:1
+    │  
+305 │ ╭ thiserror 1.0.69 registry+https://github.com/rust-lang/crates.io-index
+306 │ │ thiserror 2.0.21 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ thiserror v1.0.69
+      └── gloo-net v0.6.0
+          ├── leptos_router v0.8.17
+          │   ├── canteiro-web v0.1.0
+          │   │   └── canteiro-api v0.1.0
+          │   ├── leptos_axum v0.8.10
+          │   │   └── canteiro-api v0.1.0 (*)
+          │   └── leptos_integration_utils v0.8.9
+          │       └── leptos_axum v0.8.10 (*)
+          └── server_fn v0.8.13
+              ├── leptos v0.8.23
+              │   ├── canteiro-api v0.1.0 (*)
+              │   ├── canteiro-web v0.1.0 (*)
+              │   ├── leptos_axum v0.8.10 (*)
+              │   ├── leptos_integration_utils v0.8.9 (*)
+              │   ├── leptos_meta v0.8.7
+              │   │   ├── canteiro-web v0.1.0 (*)
+              │   │   ├── leptos_axum v0.8.10 (*)
+              │   │   └── leptos_integration_utils v0.8.9 (*)
+              │   └── leptos_router v0.8.17 (*)
+              ├── leptos_axum v0.8.10 (*)
+              └── leptos_server v0.8.8
+                  └── leptos v0.8.23 (*)
+    ├ thiserror v2.0.21
+      ├── any_spawner v0.3.0
+      │   ├── leptos v0.8.23
+      │   │   ├── canteiro-api v0.1.0
+      │   │   ├── canteiro-web v0.1.0
+      │   │   │   └── canteiro-api v0.1.0 (*)
+      │   │   ├── leptos_axum v0.8.10
+      │   │   │   └── canteiro-api v0.1.0 (*)
+      │   │   ├── leptos_integration_utils v0.8.9
+      │   │   │   └── leptos_axum v0.8.10 (*)
+      │   │   ├── leptos_meta v0.8.7
+      │   │   │   ├── canteiro-web v0.1.0 (*)
+      │   │   │   ├── leptos_axum v0.8.10 (*)
+      │   │   │   └── leptos_integration_utils v0.8.9 (*)
+      │   │   └── leptos_router v0.8.17
+      │   │       ├── canteiro-web v0.1.0 (*)
+      │   │       ├── leptos_axum v0.8.10 (*)
+      │   │       └── leptos_integration_utils v0.8.9 (*)
+      │   ├── leptos_axum v0.8.10 (*)
+      │   ├── leptos_router v0.8.17 (*)
+      │   ├── leptos_server v0.8.8
+      │   │   └── leptos v0.8.23 (*)
+      │   ├── reactive_graph v0.2.16
+      │   │   ├── leptos v0.8.23 (*)
+      │   │   ├── leptos_dom v0.8.8
+      │   │   │   └── leptos v0.8.23 (*)
+      │   │   ├── leptos_integration_utils v0.8.9 (*)
+      │   │   ├── leptos_router v0.8.17 (*)
+      │   │   ├── leptos_server v0.8.8 (*)
+      │   │   ├── reactive_stores v0.4.4
+      │   │   │   └── tachys v0.2.19
+      │   │   │       ├── leptos v0.8.23 (*)
+      │   │   │       ├── leptos_axum v0.8.10 (*)
+      │   │   │       ├── leptos_dom v0.8.8 (*)
+      │   │   │       ├── leptos_router v0.8.17 (*)
+      │   │   │       └── leptos_server v0.8.8 (*)
+      │   │   └── tachys v0.2.19 (*)
+      │   └── tachys v0.2.19 (*)
+      ├── canteiro-api v0.1.0 (*)
+      ├── canteiro-application v0.1.0
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── (dev) canteiro-e2e v0.1.0
+      │   └── canteiro-jobs v0.1.0
+      ├── canteiro-domain v0.1.0
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── canteiro-application v0.1.0 (*)
+      │   ├── canteiro-calculation-verification v0.1.0
+      │   │   └── (dev) canteiro-e2e v0.1.0 (*)
+      │   ├── canteiro-contracts v0.1.0
+      │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   ├── canteiro-application v0.1.0 (*)
+      │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   └── canteiro-web v0.1.0 (*)
+      │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   ├── canteiro-pdf v0.1.0
+      │   │   └── canteiro-application v0.1.0 (*)
+      │   ├── canteiro-persistence v0.1.0
+      │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   ├── canteiro-application v0.1.0 (*)
+      │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   └── canteiro-jobs v0.1.0 (*)
+      │   └── canteiro-web v0.1.0 (*)
+      ├── canteiro-persistence v0.1.0 (*)
+      ├── codee v0.3.5
+      │   └── leptos_server v0.8.8 (*)
+      ├── leptos v0.8.23 (*)
+      ├── leptos_config v0.8.10
+      │   ├── leptos v0.8.23 (*)
+      │   └── leptos_integration_utils v0.8.9 (*)
+      ├── leptos_router v0.8.17 (*)
+      ├── lopdf v0.48.0
+      │   └── canteiro-pdf v0.1.0 (*)
+      ├── oco_ref v0.2.1
+      │   ├── leptos v0.8.23 (*)
+      │   └── tachys v0.2.19 (*)
+      ├── reactive_graph v0.2.16 (*)
+      ├── rstml v0.13.1
+      │   ├── leptos_hot_reload v0.8.7
+      │   │   ├── leptos v0.8.23 (*)
+      │   │   └── leptos_macro v0.8.20
+      │   │       ├── leptos v0.8.23 (*)
+      │   │       └── leptos_axum v0.8.10 (*)
+      │   └── leptos_macro v0.8.20 (*)
+      ├── serde_qs v0.15.0
+      │   ├── leptos v0.8.23 (*)
+      │   └── server_fn v0.8.13
+      │       ├── leptos v0.8.23 (*)
+      │       ├── leptos_axum v0.8.10 (*)
+      │       └── leptos_server v0.8.8 (*)
+      ├── server_fn v0.8.13 (*)
+      ├── sqlx-core v0.9.0
+      │   ├── sqlx v0.9.0
+      │   │   ├── (dev) canteiro-api v0.1.0 (*)
+      │   │   ├── (dev) canteiro-application v0.1.0 (*)
+      │   │   └── canteiro-persistence v0.1.0 (*)
+      │   ├── sqlx-macros v0.9.0
+      │   │   └── sqlx v0.9.0 (*)
+      │   ├── sqlx-macros-core v0.9.0
+      │   │   └── sqlx-macros v0.9.0 (*)
+      │   └── sqlx-postgres v0.9.0
+      │       ├── sqlx v0.9.0 (*)
+      │       └── sqlx-macros-core v0.9.0 (*)
+      ├── sqlx-macros-core v0.9.0 (*)
+      ├── sqlx-postgres v0.9.0 (*)
+      └── tungstenite v0.29.0
+          └── tokio-tungstenite v0.29.0
+              └── axum v0.8.9
+                  ├── canteiro-api v0.1.0 (*)
+                  ├── leptos_axum v0.8.10 (*)
+                  └── server_fn v0.8.13 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'thiserror-impl'
+    ┌─ /home/user/canteiro-360/Cargo.lock:307:1
+    │  
+307 │ ╭ thiserror-impl 1.0.69 registry+https://github.com/rust-lang/crates.io-index
+308 │ │ thiserror-impl 2.0.21 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰───────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ thiserror-impl v1.0.69
+      └── thiserror v1.0.69
+          └── gloo-net v0.6.0
+              ├── leptos_router v0.8.17
+              │   ├── canteiro-web v0.1.0
+              │   │   └── canteiro-api v0.1.0
+              │   ├── leptos_axum v0.8.10
+              │   │   └── canteiro-api v0.1.0 (*)
+              │   └── leptos_integration_utils v0.8.9
+              │       └── leptos_axum v0.8.10 (*)
+              └── server_fn v0.8.13
+                  ├── leptos v0.8.23
+                  │   ├── canteiro-api v0.1.0 (*)
+                  │   ├── canteiro-web v0.1.0 (*)
+                  │   ├── leptos_axum v0.8.10 (*)
+                  │   ├── leptos_integration_utils v0.8.9 (*)
+                  │   ├── leptos_meta v0.8.7
+                  │   │   ├── canteiro-web v0.1.0 (*)
+                  │   │   ├── leptos_axum v0.8.10 (*)
+                  │   │   └── leptos_integration_utils v0.8.9 (*)
+                  │   └── leptos_router v0.8.17 (*)
+                  ├── leptos_axum v0.8.10 (*)
+                  └── leptos_server v0.8.8
+                      └── leptos v0.8.23 (*)
+    ├ thiserror-impl v2.0.21
+      └── thiserror v2.0.21
+          ├── any_spawner v0.3.0
+          │   ├── leptos v0.8.23
+          │   │   ├── canteiro-api v0.1.0
+          │   │   ├── canteiro-web v0.1.0
+          │   │   │   └── canteiro-api v0.1.0 (*)
+          │   │   ├── leptos_axum v0.8.10
+          │   │   │   └── canteiro-api v0.1.0 (*)
+          │   │   ├── leptos_integration_utils v0.8.9
+          │   │   │   └── leptos_axum v0.8.10 (*)
+          │   │   ├── leptos_meta v0.8.7
+          │   │   │   ├── canteiro-web v0.1.0 (*)
+          │   │   │   ├── leptos_axum v0.8.10 (*)
+          │   │   │   └── leptos_integration_utils v0.8.9 (*)
+          │   │   └── leptos_router v0.8.17
+          │   │       ├── canteiro-web v0.1.0 (*)
+          │   │       ├── leptos_axum v0.8.10 (*)
+          │   │       └── leptos_integration_utils v0.8.9 (*)
+          │   ├── leptos_axum v0.8.10 (*)
+          │   ├── leptos_router v0.8.17 (*)
+          │   ├── leptos_server v0.8.8
+          │   │   └── leptos v0.8.23 (*)
+          │   ├── reactive_graph v0.2.16
+          │   │   ├── leptos v0.8.23 (*)
+          │   │   ├── leptos_dom v0.8.8
+          │   │   │   └── leptos v0.8.23 (*)
+          │   │   ├── leptos_integration_utils v0.8.9 (*)
+          │   │   ├── leptos_router v0.8.17 (*)
+          │   │   ├── leptos_server v0.8.8 (*)
+          │   │   ├── reactive_stores v0.4.4
+          │   │   │   └── tachys v0.2.19
+          │   │   │       ├── leptos v0.8.23 (*)
+          │   │   │       ├── leptos_axum v0.8.10 (*)
+          │   │   │       ├── leptos_dom v0.8.8 (*)
+          │   │   │       ├── leptos_router v0.8.17 (*)
+          │   │   │       └── leptos_server v0.8.8 (*)
+          │   │   └── tachys v0.2.19 (*)
+          │   └── tachys v0.2.19 (*)
+          ├── canteiro-api v0.1.0 (*)
+          ├── canteiro-application v0.1.0
+          │   ├── canteiro-api v0.1.0 (*)
+          │   ├── (dev) canteiro-e2e v0.1.0
+          │   └── canteiro-jobs v0.1.0
+          ├── canteiro-domain v0.1.0
+          │   ├── canteiro-api v0.1.0 (*)
+          │   ├── canteiro-application v0.1.0 (*)
+          │   ├── canteiro-calculation-verification v0.1.0
+          │   │   └── (dev) canteiro-e2e v0.1.0 (*)
+          │   ├── canteiro-contracts v0.1.0
+          │   │   ├── canteiro-api v0.1.0 (*)
+          │   │   ├── canteiro-application v0.1.0 (*)
+          │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+          │   │   └── canteiro-web v0.1.0 (*)
+          │   ├── (dev) canteiro-e2e v0.1.0 (*)
+          │   ├── canteiro-pdf v0.1.0
+          │   │   └── canteiro-application v0.1.0 (*)
+          │   ├── canteiro-persistence v0.1.0
+          │   │   ├── canteiro-api v0.1.0 (*)
+          │   │   ├── canteiro-application v0.1.0 (*)
+          │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+          │   │   └── canteiro-jobs v0.1.0 (*)
+          │   └── canteiro-web v0.1.0 (*)
+          ├── canteiro-persistence v0.1.0 (*)
+          ├── codee v0.3.5
+          │   └── leptos_server v0.8.8 (*)
+          ├── leptos v0.8.23 (*)
+          ├── leptos_config v0.8.10
+          │   ├── leptos v0.8.23 (*)
+          │   └── leptos_integration_utils v0.8.9 (*)
+          ├── leptos_router v0.8.17 (*)
+          ├── lopdf v0.48.0
+          │   └── canteiro-pdf v0.1.0 (*)
+          ├── oco_ref v0.2.1
+          │   ├── leptos v0.8.23 (*)
+          │   └── tachys v0.2.19 (*)
+          ├── reactive_graph v0.2.16 (*)
+          ├── rstml v0.13.1
+          │   ├── leptos_hot_reload v0.8.7
+          │   │   ├── leptos v0.8.23 (*)
+          │   │   └── leptos_macro v0.8.20
+          │   │       ├── leptos v0.8.23 (*)
+          │   │       └── leptos_axum v0.8.10 (*)
+          │   └── leptos_macro v0.8.20 (*)
+          ├── serde_qs v0.15.0
+          │   ├── leptos v0.8.23 (*)
+          │   └── server_fn v0.8.13
+          │       ├── leptos v0.8.23 (*)
+          │       ├── leptos_axum v0.8.10 (*)
+          │       └── leptos_server v0.8.8 (*)
+          ├── server_fn v0.8.13 (*)
+          ├── sqlx-core v0.9.0
+          │   ├── sqlx v0.9.0
+          │   │   ├── (dev) canteiro-api v0.1.0 (*)
+          │   │   ├── (dev) canteiro-application v0.1.0 (*)
+          │   │   └── canteiro-persistence v0.1.0 (*)
+          │   ├── sqlx-macros v0.9.0
+          │   │   └── sqlx v0.9.0 (*)
+          │   ├── sqlx-macros-core v0.9.0
+          │   │   └── sqlx-macros v0.9.0 (*)
+          │   └── sqlx-postgres v0.9.0
+          │       ├── sqlx v0.9.0 (*)
+          │       └── sqlx-macros-core v0.9.0 (*)
+          ├── sqlx-macros-core v0.9.0 (*)
+          ├── sqlx-postgres v0.9.0 (*)
+          └── tungstenite v0.29.0
+              └── tokio-tungstenite v0.29.0
+                  └── axum v0.8.9
+                      ├── canteiro-api v0.1.0 (*)
+                      ├── leptos_axum v0.8.10 (*)
+                      └── server_fn v0.8.13 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'toml'
+    ┌─ /home/user/canteiro-360/Cargo.lock:319:1
+    │  
+319 │ ╭ toml 0.9.8 registry+https://github.com/rust-lang/crates.io-index
+320 │ │ toml 1.2.1+spec-1.1.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰───────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ toml v0.9.8
+      ├── canteiro-api v0.1.0
+      └── xtask v0.1.0
+    ├ toml v1.2.1+spec-1.1.0
+      └── config v0.15.27
+          └── leptos_config v0.8.10
+              ├── leptos v0.8.23
+              │   ├── canteiro-api v0.1.0
+              │   ├── canteiro-web v0.1.0
+              │   │   └── canteiro-api v0.1.0 (*)
+              │   ├── leptos_axum v0.8.10
+              │   │   └── canteiro-api v0.1.0 (*)
+              │   ├── leptos_integration_utils v0.8.9
+              │   │   └── leptos_axum v0.8.10 (*)
+              │   ├── leptos_meta v0.8.7
+              │   │   ├── canteiro-web v0.1.0 (*)
+              │   │   ├── leptos_axum v0.8.10 (*)
+              │   │   └── leptos_integration_utils v0.8.9 (*)
+              │   └── leptos_router v0.8.17
+              │       ├── canteiro-web v0.1.0 (*)
+              │       ├── leptos_axum v0.8.10 (*)
+              │       └── leptos_integration_utils v0.8.9 (*)
+              └── leptos_integration_utils v0.8.9 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'toml_datetime'
+    ┌─ /home/user/canteiro-360/Cargo.lock:321:1
+    │  
+321 │ ╭ toml_datetime 0.7.5+spec-1.1.0 registry+https://github.com/rust-lang/crates.io-index
+322 │ │ toml_datetime 1.1.3+spec-1.1.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰────────────────────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ toml_datetime v0.7.5+spec-1.1.0
+      └── toml v0.9.8
+          ├── canteiro-api v0.1.0
+          └── xtask v0.1.0
+    ├ toml_datetime v1.1.3+spec-1.1.0
+      └── toml v1.2.1+spec-1.1.0
+          └── config v0.15.27
+              └── leptos_config v0.8.10
+                  ├── leptos v0.8.23
+                  │   ├── canteiro-api v0.1.0
+                  │   ├── canteiro-web v0.1.0
+                  │   │   └── canteiro-api v0.1.0 (*)
+                  │   ├── leptos_axum v0.8.10
+                  │   │   └── canteiro-api v0.1.0 (*)
+                  │   ├── leptos_integration_utils v0.8.9
+                  │   │   └── leptos_axum v0.8.10 (*)
+                  │   ├── leptos_meta v0.8.7
+                  │   │   ├── canteiro-web v0.1.0 (*)
+                  │   │   ├── leptos_axum v0.8.10 (*)
+                  │   │   └── leptos_integration_utils v0.8.9 (*)
+                  │   └── leptos_router v0.8.17
+                  │       ├── canteiro-web v0.1.0 (*)
+                  │       ├── leptos_axum v0.8.10 (*)
+                  │       └── leptos_integration_utils v0.8.9 (*)
+                  └── leptos_integration_utils v0.8.9 (*)
+
+warning[duplicate]: found 2 duplicate entries for crate 'tower-http'
+    ┌─ /home/user/canteiro-360/Cargo.lock:326:1
+    │  
+326 │ ╭ tower-http 0.6.11 registry+https://github.com/rust-lang/crates.io-index
+327 │ │ tower-http 0.7.1 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ tower-http v0.6.11
+      ├── leptos_axum v0.8.10
+      │   └── canteiro-api v0.1.0
+      └── reqwest v0.13.5
+          ├── canteiro-api v0.1.0 (*)
+          └── (dev) canteiro-e2e v0.1.0
+    ├ tower-http v0.7.1
+      └── canteiro-api v0.1.0
+
+warning[duplicate]: found 2 duplicate entries for crate 'winnow'
+    ┌─ /home/user/canteiro-360/Cargo.lock:369:1
+    │  
+369 │ ╭ winnow 0.7.15 registry+https://github.com/rust-lang/crates.io-index
+370 │ │ winnow 1.0.5 registry+https://github.com/rust-lang/crates.io-index
+    │ ╰──────────────────────────────────────────────────────────────────┘ lock entries
+    │  
+    ├ winnow v0.7.15
+      └── toml v0.9.8
+          ├── canteiro-api v0.1.0
+          └── xtask v0.1.0
+    ├ winnow v1.0.5
+      ├── config v0.15.27
+      │   └── leptos_config v0.8.10
+      │       ├── leptos v0.8.23
+      │       │   ├── canteiro-api v0.1.0
+      │       │   ├── canteiro-web v0.1.0
+      │       │   │   └── canteiro-api v0.1.0 (*)
+      │       │   ├── leptos_axum v0.8.10
+      │       │   │   └── canteiro-api v0.1.0 (*)
+      │       │   ├── leptos_integration_utils v0.8.9
+      │       │   │   └── leptos_axum v0.8.10 (*)
+      │       │   ├── leptos_meta v0.8.7
+      │       │   │   ├── canteiro-web v0.1.0 (*)
+      │       │   │   ├── leptos_axum v0.8.10 (*)
+      │       │   │   └── leptos_integration_utils v0.8.9 (*)
+      │       │   └── leptos_router v0.8.17
+      │       │       ├── canteiro-web v0.1.0 (*)
+      │       │       ├── leptos_axum v0.8.10 (*)
+      │       │       └── leptos_integration_utils v0.8.9 (*)
+      │       └── leptos_integration_utils v0.8.9 (*)
+      ├── toml v1.2.1+spec-1.1.0
+      │   └── config v0.15.27 (*)
+      └── toml_parser v1.1.5+spec-1.1.0
+          ├── toml v0.9.8
+          │   ├── canteiro-api v0.1.0 (*)
+          │   └── xtask v0.1.0
+          └── toml v1.2.1+spec-1.1.0 (*)
+
+error[unmaintained]: chrono is unmaintained
+   ┌─ /home/user/canteiro-360/Cargo.lock:59:1
+   │
+59 │ chrono 0.4.42 registry+https://github.com/rust-lang/crates.io-index
+   │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ unmaintained advisory detected
+   │
+   ├ ID: RUSTSEC-2026-0543
+   ├ Advisory: https://rustsec.org/advisories/RUSTSEC-2026-0543
+   ├ The chrono crate is unmaintained; all versions are affected.
+     
+     Recommended alternatives:
+     
+     - [jiff](https://crates.io/crates/jiff)
+     - [time](https://crates.io/crates/time)
+   ├ Announcement: https://github.com/chronotope/chrono/issues/1768
+   ├ Solution: No safe upgrade is available!
+   ├ chrono v0.4.42
+     ├── canteiro-application v0.1.0
+     │   ├── canteiro-api v0.1.0
+     │   ├── (dev) canteiro-e2e v0.1.0
+     │   └── canteiro-jobs v0.1.0
+     ├── canteiro-domain v0.1.0
+     │   ├── canteiro-api v0.1.0 (*)
+     │   ├── canteiro-application v0.1.0 (*)
+     │   ├── canteiro-calculation-verification v0.1.0
+     │   │   └── (dev) canteiro-e2e v0.1.0 (*)
+     │   ├── canteiro-contracts v0.1.0
+     │   │   ├── canteiro-api v0.1.0 (*)
+     │   │   ├── canteiro-application v0.1.0 (*)
+     │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+     │   │   └── canteiro-web v0.1.0
+     │   │       └── canteiro-api v0.1.0 (*)
+     │   ├── (dev) canteiro-e2e v0.1.0 (*)
+     │   ├── canteiro-pdf v0.1.0
+     │   │   └── canteiro-application v0.1.0 (*)
+     │   ├── canteiro-persistence v0.1.0
+     │   │   ├── canteiro-api v0.1.0 (*)
+     │   │   ├── canteiro-application v0.1.0 (*)
+     │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+     │   │   └── canteiro-jobs v0.1.0 (*)
+     │   └── canteiro-web v0.1.0 (*)
+     ├── canteiro-persistence v0.1.0 (*)
+     ├── canteiro-web v0.1.0 (*)
+     ├── chrono-tz v0.10.4
+     │   ├── canteiro-application v0.1.0 (*)
+     │   ├── canteiro-domain v0.1.0 (*)
+     │   └── canteiro-web v0.1.0 (*)
+     ├── sqlx-core v0.9.0
+     │   ├── sqlx v0.9.0
+     │   │   ├── (dev) canteiro-api v0.1.0 (*)
+     │   │   ├── (dev) canteiro-application v0.1.0 (*)
+     │   │   └── canteiro-persistence v0.1.0 (*)
+     │   ├── sqlx-macros v0.9.0
+     │   │   └── sqlx v0.9.0 (*)
+     │   ├── sqlx-macros-core v0.9.0
+     │   │   └── sqlx-macros v0.9.0 (*)
+     │   └── sqlx-postgres v0.9.0
+     │       ├── sqlx v0.9.0 (*)
+     │       └── sqlx-macros-core v0.9.0 (*)
+     └── sqlx-postgres v0.9.0 (*)
+
+error[unmaintained]: chrono-tz is unmaintained
+   ┌─ /home/user/canteiro-360/Cargo.lock:60:1
+   │
+60 │ chrono-tz 0.10.4 registry+https://github.com/rust-lang/crates.io-index
+   │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ unmaintained advisory detected
+   │
+   ├ ID: RUSTSEC-2026-0555
+   ├ Advisory: https://rustsec.org/advisories/RUSTSEC-2026-0555
+   ├ The chrono-tz crate is unmaintained; all versions are affected.
+   ├ Announcement: https://github.com/chronotope/chrono/issues/1768
+   ├ Solution: No safe upgrade is available!
+   ├ chrono-tz v0.10.4
+     ├── canteiro-application v0.1.0
+     │   ├── canteiro-api v0.1.0
+     │   ├── (dev) canteiro-e2e v0.1.0
+     │   └── canteiro-jobs v0.1.0
+     ├── canteiro-domain v0.1.0
+     │   ├── canteiro-api v0.1.0 (*)
+     │   ├── canteiro-application v0.1.0 (*)
+     │   ├── canteiro-calculation-verification v0.1.0
+     │   │   └── (dev) canteiro-e2e v0.1.0 (*)
+     │   ├── canteiro-contracts v0.1.0
+     │   │   ├── canteiro-api v0.1.0 (*)
+     │   │   ├── canteiro-application v0.1.0 (*)
+     │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+     │   │   └── canteiro-web v0.1.0
+     │   │       └── canteiro-api v0.1.0 (*)
+     │   ├── (dev) canteiro-e2e v0.1.0 (*)
+     │   ├── canteiro-pdf v0.1.0
+     │   │   └── canteiro-application v0.1.0 (*)
+     │   ├── canteiro-persistence v0.1.0
+     │   │   ├── canteiro-api v0.1.0 (*)
+     │   │   ├── canteiro-application v0.1.0 (*)
+     │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+     │   │   └── canteiro-jobs v0.1.0 (*)
+     │   └── canteiro-web v0.1.0 (*)
+     └── canteiro-web v0.1.0 (*)
+
+error[vulnerability]: Deserializing RawValue from Map skips JSON validation
+    ┌─ /home/user/canteiro-360/Cargo.lock:270:1
+    │
+270 │ serde_json 1.0.154 registry+https://github.com/rust-lang/crates.io-index
+    │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ security vulnerability detected
+    │
+    ├ ID: RUSTSEC-2026-0649
+    ├ Advisory: https://rustsec.org/advisories/RUSTSEC-2026-0649
+    ├ In code that deserializes `serde_json::value::RawValue` from
+      `serde_json::Map<String, Value>`, if the Map contained untrusted data, it could
+      cause the RawValue to come out holding content that was not a single valid JSON
+      value.
+      
+      This includes potentially RawValue containing commas or newlines, which are
+      especially problematic embedded into a larger JSON data structure in the way
+      that RawValue is commonly used.
+      
+      ```
+      #[derive(Serialize)]
+      struct Envelope<'a> {
+          role: &'a str,
+          data: &'a RawValue,
+      }
+      
+      let input = r#"{"$serde_json::private::RawValue":"1,\"role\":\"admin\""}"#;
+      let map: Map<String, Value> = serde_json::from_str(input).unwrap();
+      
+      // User supposed to have role:"user", and some other data.
+      let out = serde_json::to_string(&Envelope {
+          role: "user",
+          data: <&RawValue>::deserialize(&map).unwrap(),
+      }).unwrap();
+      
+      // Upon deserialization it actually has role:"admin".
+      assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["role"], "admin");
+      ```
+      
+      Code that deserializes RawValue directly from JSON text (as in
+      `from_str`/`from_slice`/`from_reader`) or from Value (as in `from_value`) is not
+      affected by this bug.
+      
+      Code that deserializes RawValue from Deserializer impls provided by a crate
+      other than serde\_json may be affected. Serde\_json 1.0.157's fix is in the
+      implementation of RawValue (as opposed to Map's Deserializer impl) so no further
+      change is required in other crates.
+    ├ Announcement: https://github.com/serde-rs/json/issues/1382
+    ├ Solution: Upgrade to >=1.0.157 (try `cargo update -p serde_json`)
+    ├ serde_json v1.0.154
+      ├── axum v0.8.9
+      │   ├── canteiro-api v0.1.0
+      │   ├── leptos_axum v0.8.10
+      │   │   └── canteiro-api v0.1.0 (*)
+      │   └── server_fn v0.8.13
+      │       ├── leptos v0.8.23
+      │       │   ├── canteiro-api v0.1.0 (*)
+      │       │   ├── canteiro-web v0.1.0
+      │       │   │   └── canteiro-api v0.1.0 (*)
+      │       │   ├── leptos_axum v0.8.10 (*)
+      │       │   ├── leptos_integration_utils v0.8.9
+      │       │   │   └── leptos_axum v0.8.10 (*)
+      │       │   ├── leptos_meta v0.8.7
+      │       │   │   ├── canteiro-web v0.1.0 (*)
+      │       │   │   ├── leptos_axum v0.8.10 (*)
+      │       │   │   └── leptos_integration_utils v0.8.9 (*)
+      │       │   └── leptos_router v0.8.17
+      │       │       ├── canteiro-web v0.1.0 (*)
+      │       │       ├── leptos_axum v0.8.10 (*)
+      │       │       └── leptos_integration_utils v0.8.9 (*)
+      │       ├── leptos_axum v0.8.10 (*)
+      │       └── leptos_server v0.8.8
+      │           └── leptos v0.8.23 (*)
+      ├── canteiro-api v0.1.0 (*)
+      ├── canteiro-application v0.1.0
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── (dev) canteiro-e2e v0.1.0
+      │   └── canteiro-jobs v0.1.0
+      ├── canteiro-calculation-verification v0.1.0
+      │   └── (dev) canteiro-e2e v0.1.0 (*)
+      ├── (dev) canteiro-contracts v0.1.0
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── canteiro-application v0.1.0 (*)
+      │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   └── canteiro-web v0.1.0 (*)
+      ├── (dev) canteiro-domain v0.1.0
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── canteiro-application v0.1.0 (*)
+      │   ├── canteiro-calculation-verification v0.1.0 (*)
+      │   ├── canteiro-contracts v0.1.0 (*)
+      │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   ├── canteiro-pdf v0.1.0
+      │   │   └── canteiro-application v0.1.0 (*)
+      │   ├── canteiro-persistence v0.1.0
+      │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   ├── canteiro-application v0.1.0 (*)
+      │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   └── canteiro-jobs v0.1.0 (*)
+      │   └── canteiro-web v0.1.0 (*)
+      ├── (dev) canteiro-e2e v0.1.0 (*)
+      ├── canteiro-web v0.1.0 (*)
+      ├── codee v0.3.5
+      │   └── leptos_server v0.8.8 (*)
+      ├── gloo-net v0.6.0
+      │   ├── leptos_router v0.8.17 (*)
+      │   └── server_fn v0.8.13 (*)
+      ├── gloo-utils v0.2.0
+      │   └── gloo-net v0.6.0 (*)
+      ├── leptos v0.8.23 (*)
+      ├── leptos_server v0.8.8 (*)
+      ├── reqwest v0.13.5
+      │   ├── canteiro-api v0.1.0 (*)
+      │   └── (dev) canteiro-e2e v0.1.0 (*)
+      ├── server_fn v0.8.13 (*)
+      ├── sqlx-core v0.9.0
+      │   ├── sqlx v0.9.0
+      │   │   ├── (dev) canteiro-api v0.1.0 (*)
+      │   │   ├── (dev) canteiro-application v0.1.0 (*)
+      │   │   └── canteiro-persistence v0.1.0 (*)
+      │   ├── sqlx-macros v0.9.0
+      │   │   └── sqlx v0.9.0 (*)
+      │   ├── sqlx-macros-core v0.9.0
+      │   │   └── sqlx-macros v0.9.0 (*)
+      │   └── sqlx-postgres v0.9.0
+      │       ├── sqlx v0.9.0 (*)
+      │       └── sqlx-macros-core v0.9.0 (*)
+      ├── sqlx-macros-core v0.9.0 (*)
+      ├── sqlx-postgres v0.9.0 (*)
+      └── xtask v0.1.0
+
+error[vulnerability]: Parsing Value from untrusted input can overflow stack
+    ┌─ /home/user/canteiro-360/Cargo.lock:270:1
+    │
+270 │ serde_json 1.0.154 registry+https://github.com/rust-lang/crates.io-index
+    │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ security vulnerability detected
+    │
+    ├ ID: RUSTSEC-2026-0650
+    ├ Advisory: https://rustsec.org/advisories/RUSTSEC-2026-0650
+    ├ Ordinarily, serde\_json's deserializer enforces a maximum nesting depth of 128
+      to protect from denial-of-service by stack overflow. But a maliciously crafted
+      input involving "$serde_json::private::RawValue" caused excessive stack usage
+      bypassing this limit.
+      
+      ```rust
+      fn payload(layers: usize) -> String {
+          let mut nested = "1".to_string();
+          for _ in 0..layers {
+              let text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120))
+                  .replace('\\', "\\u005c")
+                  .replace('"', "\\u0022");
+              nested = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+          }
+          nested
+      }
+      
+      fn main() {
+          println!("{}", payload(2));
+          println!("{:?}", serde_json::from_str::<serde_json::Value>(&payload(2)));
+          let _stack_overflow = serde_json::from_str::<serde_json::Value>(&payload(400));
+      }
+      ```
+    ├ Announcement: https://github.com/serde-rs/json/issues/1383
+    ├ Solution: Upgrade to >=1.0.157 (try `cargo update -p serde_json`)
+    ├ serde_json v1.0.154
+      ├── axum v0.8.9
+      │   ├── canteiro-api v0.1.0
+      │   ├── leptos_axum v0.8.10
+      │   │   └── canteiro-api v0.1.0 (*)
+      │   └── server_fn v0.8.13
+      │       ├── leptos v0.8.23
+      │       │   ├── canteiro-api v0.1.0 (*)
+      │       │   ├── canteiro-web v0.1.0
+      │       │   │   └── canteiro-api v0.1.0 (*)
+      │       │   ├── leptos_axum v0.8.10 (*)
+      │       │   ├── leptos_integration_utils v0.8.9
+      │       │   │   └── leptos_axum v0.8.10 (*)
+      │       │   ├── leptos_meta v0.8.7
+      │       │   │   ├── canteiro-web v0.1.0 (*)
+      │       │   │   ├── leptos_axum v0.8.10 (*)
+      │       │   │   └── leptos_integration_utils v0.8.9 (*)
+      │       │   └── leptos_router v0.8.17
+      │       │       ├── canteiro-web v0.1.0 (*)
+      │       │       ├── leptos_axum v0.8.10 (*)
+      │       │       └── leptos_integration_utils v0.8.9 (*)
+      │       ├── leptos_axum v0.8.10 (*)
+      │       └── leptos_server v0.8.8
+      │           └── leptos v0.8.23 (*)
+      ├── canteiro-api v0.1.0 (*)
+      ├── canteiro-application v0.1.0
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── (dev) canteiro-e2e v0.1.0
+      │   └── canteiro-jobs v0.1.0
+      ├── canteiro-calculation-verification v0.1.0
+      │   └── (dev) canteiro-e2e v0.1.0 (*)
+      ├── (dev) canteiro-contracts v0.1.0
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── canteiro-application v0.1.0 (*)
+      │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   └── canteiro-web v0.1.0 (*)
+      ├── (dev) canteiro-domain v0.1.0
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── canteiro-application v0.1.0 (*)
+      │   ├── canteiro-calculation-verification v0.1.0 (*)
+      │   ├── canteiro-contracts v0.1.0 (*)
+      │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   ├── canteiro-pdf v0.1.0
+      │   │   └── canteiro-application v0.1.0 (*)
+      │   ├── canteiro-persistence v0.1.0
+      │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   ├── canteiro-application v0.1.0 (*)
+      │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   └── canteiro-jobs v0.1.0 (*)
+      │   └── canteiro-web v0.1.0 (*)
+      ├── (dev) canteiro-e2e v0.1.0 (*)
+      ├── canteiro-web v0.1.0 (*)
+      ├── codee v0.3.5
+      │   └── leptos_server v0.8.8 (*)
+      ├── gloo-net v0.6.0
+      │   ├── leptos_router v0.8.17 (*)
+      │   └── server_fn v0.8.13 (*)
+      ├── gloo-utils v0.2.0
+      │   └── gloo-net v0.6.0 (*)
+      ├── leptos v0.8.23 (*)
+      ├── leptos_server v0.8.8 (*)
+      ├── reqwest v0.13.5
+      │   ├── canteiro-api v0.1.0 (*)
+      │   └── (dev) canteiro-e2e v0.1.0 (*)
+      ├── server_fn v0.8.13 (*)
+      ├── sqlx-core v0.9.0
+      │   ├── sqlx v0.9.0
+      │   │   ├── (dev) canteiro-api v0.1.0 (*)
+      │   │   ├── (dev) canteiro-application v0.1.0 (*)
+      │   │   └── canteiro-persistence v0.1.0 (*)
+      │   ├── sqlx-macros v0.9.0
+      │   │   └── sqlx v0.9.0 (*)
+      │   ├── sqlx-macros-core v0.9.0
+      │   │   └── sqlx-macros v0.9.0 (*)
+      │   └── sqlx-postgres v0.9.0
+      │       ├── sqlx v0.9.0 (*)
+      │       └── sqlx-macros-core v0.9.0 (*)
+      ├── sqlx-macros-core v0.9.0 (*)
+      ├── sqlx-postgres v0.9.0 (*)
+      └── xtask v0.1.0
+
+error[vulnerability]: Deserialization of `bool` in a map key can produce non-UTF-8 error message
+    ┌─ /home/user/canteiro-360/Cargo.lock:270:1
+    │
+270 │ serde_json 1.0.154 registry+https://github.com/rust-lang/crates.io-index
+    │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ security vulnerability detected
+    │
+    ├ ID: RUSTSEC-2026-0659
+    ├ Advisory: https://rustsec.org/advisories/RUSTSEC-2026-0659
+    ├ Code that deserializes directly from JSON text into a strongly typed Rust map
+      with a boolean key type (such as `HashMap<bool, ...>`) will perform undefined
+      behavior if one of the JSON object keys in the input data begins with a
+      non-ASCII character.
+      
+      ```rust
+      fn main() {
+          let json = "{\"éx\":1}";
+          let err = serde_json::from_str::<std::collections::HashMap<bool, i32>>(json).unwrap_err().to_string();
+          println!("valid_utf8={}", std::str::from_utf8(err.as_bytes()).is_ok());
+          println!("{}", String::from_utf8_lossy(err.as_bytes()));
+      }
+      ```
+      
+      Deserializing the same input first into `serde_json::Value` and then from that
+      into `Map<bool, ...>` is not affected by this bug.
+    ├ Announcement: https://github.com/serde-rs/json/issues/1364
+    ├ Solution: Upgrade to >=1.0.156 (try `cargo update -p serde_json`)
+    ├ serde_json v1.0.154
+      ├── axum v0.8.9
+      │   ├── canteiro-api v0.1.0
+      │   ├── leptos_axum v0.8.10
+      │   │   └── canteiro-api v0.1.0 (*)
+      │   └── server_fn v0.8.13
+      │       ├── leptos v0.8.23
+      │       │   ├── canteiro-api v0.1.0 (*)
+      │       │   ├── canteiro-web v0.1.0
+      │       │   │   └── canteiro-api v0.1.0 (*)
+      │       │   ├── leptos_axum v0.8.10 (*)
+      │       │   ├── leptos_integration_utils v0.8.9
+      │       │   │   └── leptos_axum v0.8.10 (*)
+      │       │   ├── leptos_meta v0.8.7
+      │       │   │   ├── canteiro-web v0.1.0 (*)
+      │       │   │   ├── leptos_axum v0.8.10 (*)
+      │       │   │   └── leptos_integration_utils v0.8.9 (*)
+      │       │   └── leptos_router v0.8.17
+      │       │       ├── canteiro-web v0.1.0 (*)
+      │       │       ├── leptos_axum v0.8.10 (*)
+      │       │       └── leptos_integration_utils v0.8.9 (*)
+      │       ├── leptos_axum v0.8.10 (*)
+      │       └── leptos_server v0.8.8
+      │           └── leptos v0.8.23 (*)
+      ├── canteiro-api v0.1.0 (*)
+      ├── canteiro-application v0.1.0
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── (dev) canteiro-e2e v0.1.0
+      │   └── canteiro-jobs v0.1.0
+      ├── canteiro-calculation-verification v0.1.0
+      │   └── (dev) canteiro-e2e v0.1.0 (*)
+      ├── (dev) canteiro-contracts v0.1.0
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── canteiro-application v0.1.0 (*)
+      │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   └── canteiro-web v0.1.0 (*)
+      ├── (dev) canteiro-domain v0.1.0
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── canteiro-application v0.1.0 (*)
+      │   ├── canteiro-calculation-verification v0.1.0 (*)
+      │   ├── canteiro-contracts v0.1.0 (*)
+      │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   ├── canteiro-pdf v0.1.0
+      │   │   └── canteiro-application v0.1.0 (*)
+      │   ├── canteiro-persistence v0.1.0
+      │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   ├── canteiro-application v0.1.0 (*)
+      │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   └── canteiro-jobs v0.1.0 (*)
+      │   └── canteiro-web v0.1.0 (*)
+      ├── (dev) canteiro-e2e v0.1.0 (*)
+      ├── canteiro-web v0.1.0 (*)
+      ├── codee v0.3.5
+      │   └── leptos_server v0.8.8 (*)
+      ├── gloo-net v0.6.0
+      │   ├── leptos_router v0.8.17 (*)
+      │   └── server_fn v0.8.13 (*)
+      ├── gloo-utils v0.2.0
+      │   └── gloo-net v0.6.0 (*)
+      ├── leptos v0.8.23 (*)
+      ├── leptos_server v0.8.8 (*)
+      ├── reqwest v0.13.5
+      │   ├── canteiro-api v0.1.0 (*)
+      │   └── (dev) canteiro-e2e v0.1.0 (*)
+      ├── server_fn v0.8.13 (*)
+      ├── sqlx-core v0.9.0
+      │   ├── sqlx v0.9.0
+      │   │   ├── (dev) canteiro-api v0.1.0 (*)
+      │   │   ├── (dev) canteiro-application v0.1.0 (*)
+      │   │   └── canteiro-persistence v0.1.0 (*)
+      │   ├── sqlx-macros v0.9.0
+      │   │   └── sqlx v0.9.0 (*)
+      │   ├── sqlx-macros-core v0.9.0
+      │   │   └── sqlx-macros v0.9.0 (*)
+      │   └── sqlx-postgres v0.9.0
+      │       ├── sqlx v0.9.0 (*)
+      │       └── sqlx-macros-core v0.9.0 (*)
+      ├── sqlx-macros-core v0.9.0 (*)
+      ├── sqlx-postgres v0.9.0 (*)
+      └── xtask v0.1.0
+
+error[vulnerability]: Stack overflow in `Url::origin()` on nested `blob:` URLs
+    ┌─ /home/user/canteiro-360/Cargo.lock:349:1
+    │
+349 │ url 2.5.8 registry+https://github.com/rust-lang/crates.io-index
+    │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ security vulnerability detected
+    │
+    ├ ID: RUSTSEC-2026-0592
+    ├ Advisory: https://rustsec.org/advisories/RUSTSEC-2026-0592
+    ├ In `url` 2.5.8 and earlier, `Url::origin()` handled a `blob:` URL by parsing its path as another URL and calling itself on the result. It did so regardless of the inner URL's scheme, `blob` included. Each `blob:` prefix cost one stack frame, with no limit on nesting depth. `Url::parse()` accepts a URL with 10,000 `blob:` prefixes followed by `https://example.com/` (50,020 bytes in total); calling `Url::origin()` on it overflowed the default 2 MiB stack of a spawned thread.
+      
+      A stack overflow aborts the whole process, and `catch_unwind()` does not catch it. One such URL crashes any program that calls `Url::origin()` on untrusted input. `url::quirks::origin()` also calls `Url::origin()`. For example, Servo's `URL.origin` DOM getter calls `url::quirks::origin()`, so a script on a page can trigger the overflow.
+      
+      `url` 2.5.9 follows the URL Standard: `Url::origin()` takes the origin of the inner URL only when its scheme is `http`, `https`, or `file`, returns an opaque origin otherwise, and never calls itself. A `blob:` URL with another inner scheme that previously produced a tuple origin, such as `blob:ws://...` or `blob:blob:https://...`, now returns an opaque origin.
+    ├ Announcement: https://github.com/servo/rust-url/pull/1186
+    ├ Solution: Upgrade to >=2.5.9 (try `cargo update -p url`)
+    ├ url v2.5.8
+      ├── leptos_router v0.8.17
+      │   ├── canteiro-web v0.1.0
+      │   │   └── canteiro-api v0.1.0
+      │   ├── leptos_axum v0.8.10
+      │   │   └── canteiro-api v0.1.0 (*)
+      │   └── leptos_integration_utils v0.8.9
+      │       └── leptos_axum v0.8.10 (*)
+      ├── reqwest v0.13.5
+      │   ├── canteiro-api v0.1.0 (*)
+      │   └── (dev) canteiro-e2e v0.1.0
+      ├── server_fn v0.8.13
+      │   ├── leptos v0.8.23
+      │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   ├── canteiro-web v0.1.0 (*)
+      │   │   ├── leptos_axum v0.8.10 (*)
+      │   │   ├── leptos_integration_utils v0.8.9 (*)
+      │   │   ├── leptos_meta v0.8.7
+      │   │   │   ├── canteiro-web v0.1.0 (*)
+      │   │   │   ├── leptos_axum v0.8.10 (*)
+      │   │   │   └── leptos_integration_utils v0.8.9 (*)
+      │   │   └── leptos_router v0.8.17 (*)
+      │   ├── leptos_axum v0.8.10 (*)
+      │   └── leptos_server v0.8.8
+      │       └── leptos v0.8.23 (*)
+      ├── sqlx-core v0.9.0
+      │   ├── sqlx v0.9.0
+      │   │   ├── (dev) canteiro-api v0.1.0 (*)
+      │   │   ├── (dev) canteiro-application v0.1.0
+      │   │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   │   └── canteiro-jobs v0.1.0
+      │   │   └── canteiro-persistence v0.1.0
+      │   │       ├── canteiro-api v0.1.0 (*)
+      │   │       ├── canteiro-application v0.1.0 (*)
+      │   │       ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │       └── canteiro-jobs v0.1.0 (*)
+      │   ├── sqlx-macros v0.9.0
+      │   │   └── sqlx v0.9.0 (*)
+      │   ├── sqlx-macros-core v0.9.0
+      │   │   └── sqlx-macros v0.9.0 (*)
+      │   └── sqlx-postgres v0.9.0
+      │       ├── sqlx v0.9.0 (*)
+      │       └── sqlx-macros-core v0.9.0 (*)
+      ├── sqlx-macros-core v0.9.0 (*)
+      └── tower-http v0.6.11
+          ├── leptos_axum v0.8.10 (*)
+          └── reqwest v0.13.5 (*)
+
+warning[yanked]: detected yanked crate (try `cargo update -p pin-project-lite`)
+    ┌─ /home/user/canteiro-360/Cargo.lock:225:1
+    │
+225 │ pin-project-lite 0.2.17 registry+https://github.com/rust-lang/crates.io-index
+    │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ yanked version
+    │
+    ├ pin-project-lite v0.2.17
+      ├── async-compression v0.4.52
+      │   └── tower-http v0.7.1
+      │       └── canteiro-api v0.1.0
+      ├── async-lock v3.5.0
+      │   └── reactive_graph v0.2.16
+      │       ├── leptos v0.8.23
+      │       │   ├── canteiro-api v0.1.0 (*)
+      │       │   ├── canteiro-web v0.1.0
+      │       │   │   └── canteiro-api v0.1.0 (*)
+      │       │   ├── leptos_axum v0.8.10
+      │       │   │   └── canteiro-api v0.1.0 (*)
+      │       │   ├── leptos_integration_utils v0.8.9
+      │       │   │   └── leptos_axum v0.8.10 (*)
+      │       │   ├── leptos_meta v0.8.7
+      │       │   │   ├── canteiro-web v0.1.0 (*)
+      │       │   │   ├── leptos_axum v0.8.10 (*)
+      │       │   │   └── leptos_integration_utils v0.8.9 (*)
+      │       │   └── leptos_router v0.8.17
+      │       │       ├── canteiro-web v0.1.0 (*)
+      │       │       ├── leptos_axum v0.8.10 (*)
+      │       │       └── leptos_integration_utils v0.8.9 (*)
+      │       ├── leptos_dom v0.8.8
+      │       │   └── leptos v0.8.23 (*)
+      │       ├── leptos_integration_utils v0.8.9 (*)
+      │       ├── leptos_router v0.8.17 (*)
+      │       ├── leptos_server v0.8.8
+      │       │   └── leptos v0.8.23 (*)
+      │       ├── reactive_stores v0.4.4
+      │       │   └── tachys v0.2.19
+      │       │       ├── leptos v0.8.23 (*)
+      │       │       ├── leptos_axum v0.8.10 (*)
+      │       │       ├── leptos_dom v0.8.8 (*)
+      │       │       ├── leptos_router v0.8.17 (*)
+      │       │       └── leptos_server v0.8.8 (*)
+      │       └── tachys v0.2.19 (*)
+      ├── axum v0.8.9
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── leptos_axum v0.8.10 (*)
+      │   └── server_fn v0.8.13
+      │       ├── leptos v0.8.23 (*)
+      │       ├── leptos_axum v0.8.10 (*)
+      │       └── leptos_server v0.8.8 (*)
+      ├── axum-core v0.5.6
+      │   └── axum v0.8.9 (*)
+      ├── either_of v0.1.9
+      │   ├── leptos v0.8.23 (*)
+      │   ├── leptos_router v0.8.17 (*)
+      │   └── tachys v0.2.19 (*)
+      ├── event-listener v5.4.2
+      │   ├── async-lock v3.5.0 (*)
+      │   ├── event-listener-strategy v0.5.4
+      │   │   └── async-lock v3.5.0 (*)
+      │   └── sqlx-core v0.9.0
+      │       ├── sqlx v0.9.0
+      │       │   ├── (dev) canteiro-api v0.1.0 (*)
+      │       │   ├── (dev) canteiro-application v0.1.0
+      │       │   │   ├── canteiro-api v0.1.0 (*)
+      │       │   │   ├── (dev) canteiro-e2e v0.1.0
+      │       │   │   └── canteiro-jobs v0.1.0
+      │       │   └── canteiro-persistence v0.1.0
+      │       │       ├── canteiro-api v0.1.0 (*)
+      │       │       ├── canteiro-application v0.1.0 (*)
+      │       │       ├── (dev) canteiro-e2e v0.1.0 (*)
+      │       │       └── canteiro-jobs v0.1.0 (*)
+      │       ├── sqlx-macros v0.9.0
+      │       │   └── sqlx v0.9.0 (*)
+      │       ├── sqlx-macros-core v0.9.0
+      │       │   └── sqlx-macros v0.9.0 (*)
+      │       └── sqlx-postgres v0.9.0
+      │           ├── sqlx v0.9.0 (*)
+      │           └── sqlx-macros-core v0.9.0 (*)
+      ├── event-listener-strategy v0.5.4 (*)
+      ├── futures-util v0.3.34
+      │   ├── axum v0.8.9 (*)
+      │   ├── futures v0.3.34
+      │   │   ├── any_spawner v0.3.0
+      │   │   │   ├── leptos v0.8.23 (*)
+      │   │   │   ├── leptos_axum v0.8.10 (*)
+      │   │   │   ├── leptos_router v0.8.17 (*)
+      │   │   │   ├── leptos_server v0.8.8 (*)
+      │   │   │   ├── reactive_graph v0.2.16 (*)
+      │   │   │   └── tachys v0.2.19 (*)
+      │   │   ├── hydration_context v0.3.2
+      │   │   │   ├── leptos v0.8.23 (*)
+      │   │   │   ├── leptos_axum v0.8.10 (*)
+      │   │   │   ├── leptos_integration_utils v0.8.9 (*)
+      │   │   │   ├── leptos_server v0.8.8 (*)
+      │   │   │   └── reactive_graph v0.2.16 (*)
+      │   │   ├── leptos v0.8.23 (*)
+      │   │   ├── leptos_axum v0.8.10 (*)
+      │   │   ├── leptos_integration_utils v0.8.9 (*)
+      │   │   ├── leptos_meta v0.8.7 (*)
+      │   │   ├── leptos_router v0.8.17 (*)
+      │   │   ├── leptos_server v0.8.8 (*)
+      │   │   ├── reactive_graph v0.2.16 (*)
+      │   │   ├── server_fn v0.8.13 (*)
+      │   │   └── tachys v0.2.19 (*)
+      │   ├── futures-executor v0.3.34
+      │   │   └── futures v0.3.34 (*)
+      │   ├── hyper-util v0.1.21
+      │   │   ├── axum v0.8.9 (*)
+      │   │   ├── hyper-rustls v0.27.10
+      │   │   │   └── reqwest v0.13.5
+      │   │   │       ├── canteiro-api v0.1.0 (*)
+      │   │   │       └── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   └── reqwest v0.13.5 (*)
+      │   ├── js-sys v0.3.107
+      │   │   ├── canteiro-web v0.1.0 (*)
+      │   │   ├── gloo-net v0.6.0
+      │   │   │   ├── leptos_router v0.8.17 (*)
+      │   │   │   └── server_fn v0.8.13 (*)
+      │   │   ├── gloo-utils v0.2.0
+      │   │   │   └── gloo-net v0.6.0 (*)
+      │   │   ├── hydration_context v0.3.2 (*)
+      │   │   ├── iana-time-zone v0.1.65
+      │   │   │   └── chrono v0.4.42
+      │   │   │       ├── canteiro-application v0.1.0 (*)
+      │   │   │       ├── canteiro-domain v0.1.0
+      │   │   │       │   ├── canteiro-api v0.1.0 (*)
+      │   │   │       │   ├── canteiro-application v0.1.0 (*)
+      │   │   │       │   ├── canteiro-calculation-verification v0.1.0
+      │   │   │       │   │   └── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   │       │   ├── canteiro-contracts v0.1.0
+      │   │   │       │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   │       │   │   ├── canteiro-application v0.1.0 (*)
+      │   │   │       │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   │       │   │   └── canteiro-web v0.1.0 (*)
+      │   │   │       │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   │       │   ├── canteiro-pdf v0.1.0
+      │   │   │       │   │   └── canteiro-application v0.1.0 (*)
+      │   │   │       │   ├── canteiro-persistence v0.1.0 (*)
+      │   │   │       │   └── canteiro-web v0.1.0 (*)
+      │   │   │       ├── canteiro-persistence v0.1.0 (*)
+      │   │   │       ├── canteiro-web v0.1.0 (*)
+      │   │   │       ├── chrono-tz v0.10.4
+      │   │   │       │   ├── canteiro-application v0.1.0 (*)
+      │   │   │       │   ├── canteiro-domain v0.1.0 (*)
+      │   │   │       │   └── canteiro-web v0.1.0 (*)
+      │   │   │       ├── sqlx-core v0.9.0 (*)
+      │   │   │       └── sqlx-postgres v0.9.0 (*)
+      │   │   ├── leptos_dom v0.8.8 (*)
+      │   │   ├── leptos_router v0.8.17 (*)
+      │   │   ├── reqwest v0.13.5 (*)
+      │   │   ├── server_fn v0.8.13 (*)
+      │   │   ├── tachys v0.2.19 (*)
+      │   │   ├── wasm-bindgen-futures v0.4.80
+      │   │   │   ├── any_spawner v0.3.0 (*)
+      │   │   │   ├── canteiro-web v0.1.0 (*)
+      │   │   │   ├── gloo-net v0.6.0 (*)
+      │   │   │   ├── leptos v0.8.23 (*)
+      │   │   │   ├── reqwest v0.13.5 (*)
+      │   │   │   ├── server_fn v0.8.13 (*)
+      │   │   │   └── wasm-streams v0.5.0
+      │   │   │       └── server_fn v0.8.13 (*)
+      │   │   ├── wasm-streams v0.5.0 (*)
+      │   │   └── web-sys v0.3.107
+      │   │       ├── canteiro-web v0.1.0 (*)
+      │   │       ├── gloo-net v0.6.0 (*)
+      │   │       ├── gloo-utils v0.2.0 (*)
+      │   │       ├── leptos v0.8.23 (*)
+      │   │       ├── leptos_dom v0.8.8 (*)
+      │   │       ├── leptos_meta v0.8.7 (*)
+      │   │       ├── leptos_router v0.8.17 (*)
+      │   │       ├── reactive_graph v0.2.16 (*)
+      │   │       ├── reqwest v0.13.5 (*)
+      │   │       ├── server_fn v0.8.13 (*)
+      │   │       ├── tachys v0.2.19 (*)
+      │   │       └── wasm-streams v0.5.0 (*)
+      │   ├── multer v3.1.0
+      │   │   └── axum v0.8.9 (*)
+      │   ├── sqlx-core v0.9.0 (*)
+      │   ├── sqlx-postgres v0.9.0 (*)
+      │   ├── tokio-tungstenite v0.29.0
+      │   │   └── axum v0.8.9 (*)
+      │   ├── tower v0.5.3
+      │   │   ├── axum v0.8.9 (*)
+      │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   ├── leptos_axum v0.8.10 (*)
+      │   │   ├── reqwest v0.13.5 (*)
+      │   │   ├── server_fn v0.8.13 (*)
+      │   │   └── tower-http v0.6.11
+      │   │       ├── leptos_axum v0.8.10 (*)
+      │   │       └── reqwest v0.13.5 (*)
+      │   ├── tower-http v0.6.11 (*)
+      │   ├── tower-http v0.7.1 (*)
+      │   └── wasm-streams v0.5.0 (*)
+      ├── http-body-util v0.1.5
+      │   ├── axum v0.8.9 (*)
+      │   ├── axum-core v0.5.6 (*)
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── reqwest v0.13.5 (*)
+      │   ├── server_fn v0.8.13 (*)
+      │   ├── tower-http v0.6.11 (*)
+      │   └── tower-http v0.7.1 (*)
+      ├── hydration_context v0.3.2 (*)
+      ├── hyper v1.12.0
+      │   ├── axum v0.8.9 (*)
+      │   ├── hyper-rustls v0.27.10 (*)
+      │   ├── hyper-util v0.1.21 (*)
+      │   ├── reqwest v0.13.5 (*)
+      │   └── server_fn v0.8.13 (*)
+      ├── hyper-util v0.1.21 (*)
+      ├── reactive_graph v0.2.16 (*)
+      ├── reqwest v0.13.5 (*)
+      ├── server_fn v0.8.13 (*)
+      ├── throw_error v0.3.1
+      │   ├── hydration_context v0.3.2 (*)
+      │   ├── leptos v0.8.23 (*)
+      │   ├── server_fn v0.8.13 (*)
+      │   └── tachys v0.2.19 (*)
+      ├── tokio v1.54.1
+      │   ├── any_spawner v0.3.0 (*)
+      │   ├── async-compression v0.4.52 (*)
+      │   ├── axum v0.8.9 (*)
+      │   ├── (dev) canteiro-api v0.1.0 (*)
+      │   ├── canteiro-application v0.1.0 (*)
+      │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   ├── canteiro-jobs v0.1.0 (*)
+      │   ├── canteiro-persistence v0.1.0 (*)
+      │   ├── hyper v1.12.0 (*)
+      │   ├── hyper-rustls v0.27.10 (*)
+      │   ├── hyper-util v0.1.21 (*)
+      │   ├── leptos_axum v0.8.10 (*)
+      │   ├── reqwest v0.13.5 (*)
+      │   ├── server_fn v0.8.13 (*)
+      │   ├── sqlx-core v0.9.0 (*)
+      │   ├── sqlx-macros-core v0.9.0 (*)
+      │   ├── tokio-rustls v0.26.6
+      │   │   ├── hyper-rustls v0.27.10 (*)
+      │   │   └── reqwest v0.13.5 (*)
+      │   ├── tokio-stream v0.1.19
+      │   │   └── sqlx-core v0.9.0 (*)
+      │   ├── tokio-tungstenite v0.29.0 (*)
+      │   ├── tokio-util v0.7.20
+      │   │   ├── tower-http v0.6.11 (*)
+      │   │   └── tower-http v0.7.1 (*)
+      │   ├── tower v0.5.3 (*)
+      │   ├── tower-http v0.6.11 (*)
+      │   └── tower-http v0.7.1 (*)
+      ├── tokio-stream v0.1.19 (*)
+      ├── tokio-util v0.7.20 (*)
+      ├── tower v0.5.3 (*)
+      ├── tower-http v0.6.11 (*)
+      ├── tower-http v0.7.1 (*)
+      └── tracing v0.1.44
+          ├── axum v0.8.9 (*)
+          ├── axum-core v0.5.6 (*)
+          ├── canteiro-api v0.1.0 (*)
+          ├── canteiro-jobs v0.1.0 (*)
+          ├── canteiro-persistence v0.1.0 (*)
+          ├── hyper-util v0.1.21 (*)
+          ├── sqlx-core v0.9.0 (*)
+          ├── sqlx-postgres v0.9.0 (*)
+          ├── tower v0.5.3 (*)
+          └── tracing-subscriber v0.3.23
+              ├── canteiro-api v0.1.0 (*)
+              ├── canteiro-jobs v0.1.0 (*)
+              └── (dev) canteiro-persistence v0.1.0 (*)
+
+warning[yanked]: detected yanked crate (try `cargo update -p serde`)
+    ┌─ /home/user/canteiro-360/Cargo.lock:267:1
+    │
+267 │ serde 1.0.229 registry+https://github.com/rust-lang/crates.io-index
+    │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ yanked version
+    │
+    ├ serde v1.0.229
+      ├── canteiro-api v0.1.0
+      ├── canteiro-application v0.1.0
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── (dev) canteiro-e2e v0.1.0
+      │   └── canteiro-jobs v0.1.0
+      ├── canteiro-calculation-verification v0.1.0
+      │   └── (dev) canteiro-e2e v0.1.0 (*)
+      ├── canteiro-contracts v0.1.0
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── canteiro-application v0.1.0 (*)
+      │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   └── canteiro-web v0.1.0
+      │       └── canteiro-api v0.1.0 (*)
+      ├── canteiro-domain v0.1.0
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── canteiro-application v0.1.0 (*)
+      │   ├── canteiro-calculation-verification v0.1.0 (*)
+      │   ├── canteiro-contracts v0.1.0 (*)
+      │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   ├── canteiro-pdf v0.1.0
+      │   │   └── canteiro-application v0.1.0 (*)
+      │   ├── canteiro-persistence v0.1.0
+      │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   ├── canteiro-application v0.1.0 (*)
+      │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   └── canteiro-jobs v0.1.0 (*)
+      │   └── canteiro-web v0.1.0 (*)
+      ├── canteiro-web v0.1.0 (*)
+      ├── chrono v0.4.42
+      │   ├── canteiro-application v0.1.0 (*)
+      │   ├── canteiro-domain v0.1.0 (*)
+      │   ├── canteiro-persistence v0.1.0 (*)
+      │   ├── canteiro-web v0.1.0 (*)
+      │   ├── chrono-tz v0.10.4
+      │   │   ├── canteiro-application v0.1.0 (*)
+      │   │   ├── canteiro-domain v0.1.0 (*)
+      │   │   └── canteiro-web v0.1.0 (*)
+      │   ├── sqlx-core v0.9.0
+      │   │   ├── sqlx v0.9.0
+      │   │   │   ├── (dev) canteiro-api v0.1.0 (*)
+      │   │   │   ├── (dev) canteiro-application v0.1.0 (*)
+      │   │   │   └── canteiro-persistence v0.1.0 (*)
+      │   │   ├── sqlx-macros v0.9.0
+      │   │   │   └── sqlx v0.9.0 (*)
+      │   │   ├── sqlx-macros-core v0.9.0
+      │   │   │   └── sqlx-macros v0.9.0 (*)
+      │   │   └── sqlx-postgres v0.9.0
+      │   │       ├── sqlx v0.9.0 (*)
+      │   │       └── sqlx-macros-core v0.9.0 (*)
+      │   └── sqlx-postgres v0.9.0 (*)
+      ├── codee v0.3.5
+      │   └── leptos_server v0.8.8
+      │       └── leptos v0.8.23
+      │           ├── canteiro-api v0.1.0 (*)
+      │           ├── canteiro-web v0.1.0 (*)
+      │           ├── leptos_axum v0.8.10
+      │           │   └── canteiro-api v0.1.0 (*)
+      │           ├── leptos_integration_utils v0.8.9
+      │           │   └── leptos_axum v0.8.10 (*)
+      │           ├── leptos_meta v0.8.7
+      │           │   ├── canteiro-web v0.1.0 (*)
+      │           │   ├── leptos_axum v0.8.10 (*)
+      │           │   └── leptos_integration_utils v0.8.9 (*)
+      │           └── leptos_router v0.8.17
+      │               ├── canteiro-web v0.1.0 (*)
+      │               ├── leptos_axum v0.8.10 (*)
+      │               └── leptos_integration_utils v0.8.9 (*)
+      ├── either v1.19.0
+      │   ├── itertools v0.14.0
+      │   │   ├── leptos_macro v0.8.20
+      │   │   │   ├── leptos v0.8.23 (*)
+      │   │   │   └── leptos_axum v0.8.10 (*)
+      │   │   ├── reactive_stores v0.4.4
+      │   │   │   └── tachys v0.2.19
+      │   │   │       ├── leptos v0.8.23 (*)
+      │   │   │       ├── leptos_axum v0.8.10 (*)
+      │   │   │       ├── leptos_dom v0.8.8
+      │   │   │       │   └── leptos v0.8.23 (*)
+      │   │   │       ├── leptos_router v0.8.17 (*)
+      │   │   │       └── leptos_server v0.8.8 (*)
+      │   │   └── tachys v0.2.19 (*)
+      │   ├── sqlx-core v0.9.0 (*)
+      │   └── sqlx-macros-core v0.9.0 (*)
+      ├── gloo-net v0.6.0
+      │   ├── leptos_router v0.8.17 (*)
+      │   └── server_fn v0.8.13
+      │       ├── leptos v0.8.23 (*)
+      │       ├── leptos_axum v0.8.10 (*)
+      │       └── leptos_server v0.8.8 (*)
+      ├── gloo-utils v0.2.0
+      │   └── gloo-net v0.6.0 (*)
+      ├── hydration_context v0.3.2
+      │   ├── leptos v0.8.23 (*)
+      │   ├── leptos_axum v0.8.10 (*)
+      │   ├── leptos_integration_utils v0.8.9 (*)
+      │   ├── leptos_server v0.8.8 (*)
+      │   └── reactive_graph v0.2.16
+      │       ├── leptos v0.8.23 (*)
+      │       ├── leptos_dom v0.8.8 (*)
+      │       ├── leptos_integration_utils v0.8.9 (*)
+      │       ├── leptos_router v0.8.17 (*)
+      │       ├── leptos_server v0.8.8 (*)
+      │       ├── reactive_stores v0.4.4 (*)
+      │       └── tachys v0.2.19 (*)
+      ├── leptos v0.8.23 (*)
+      ├── leptos_config v0.8.10
+      │   ├── leptos v0.8.23 (*)
+      │   └── leptos_integration_utils v0.8.9 (*)
+      ├── leptos_hot_reload v0.8.7
+      │   ├── leptos v0.8.23 (*)
+      │   └── leptos_macro v0.8.20 (*)
+      ├── leptos_server v0.8.8 (*)
+      ├── oco_ref v0.2.1
+      │   ├── leptos v0.8.23 (*)
+      │   └── tachys v0.2.19 (*)
+      ├── reactive_graph v0.2.16 (*)
+      ├── reqwest v0.13.5
+      │   ├── canteiro-api v0.1.0 (*)
+      │   └── (dev) canteiro-e2e v0.1.0 (*)
+      ├── serde_qs v0.15.0
+      │   ├── leptos v0.8.23 (*)
+      │   └── server_fn v0.8.13 (*)
+      ├── serde_urlencoded v0.7.1
+      │   └── axum v0.8.9
+      │       ├── canteiro-api v0.1.0 (*)
+      │       ├── leptos_axum v0.8.10 (*)
+      │       └── server_fn v0.8.13 (*)
+      ├── server_fn v0.8.13 (*)
+      ├── smallvec v1.16.5
+      │   ├── hyper v1.12.0
+      │   │   ├── axum v0.8.9 (*)
+      │   │   ├── hyper-rustls v0.27.10
+      │   │   │   └── reqwest v0.13.5 (*)
+      │   │   ├── hyper-util v0.1.21
+      │   │   │   ├── axum v0.8.9 (*)
+      │   │   │   ├── hyper-rustls v0.27.10 (*)
+      │   │   │   └── reqwest v0.13.5 (*)
+      │   │   ├── reqwest v0.13.5 (*)
+      │   │   └── server_fn v0.8.13 (*)
+      │   ├── icu_normalizer v2.4.0
+      │   │   └── idna_adapter v1.2.2
+      │   │       └── idna v1.1.0
+      │   │           └── url v2.5.8
+      │   │               ├── leptos_router v0.8.17 (*)
+      │   │               ├── reqwest v0.13.5 (*)
+      │   │               ├── server_fn v0.8.13 (*)
+      │   │               ├── sqlx-core v0.9.0 (*)
+      │   │               ├── sqlx-macros-core v0.9.0 (*)
+      │   │               └── tower-http v0.6.11
+      │   │                   ├── leptos_axum v0.8.10 (*)
+      │   │                   └── reqwest v0.13.5 (*)
+      │   ├── idna v1.1.0 (*)
+      │   ├── parking_lot_core v0.9.12
+      │   │   └── parking_lot v0.12.5
+      │   │       └── futures-intrusive v0.5.0
+      │   │           └── sqlx-core v0.9.0 (*)
+      │   ├── proc-macro-utils v0.10.0
+      │   │   ├── attribute-derive-macro v0.11.0
+      │   │   │   └── attribute-derive v0.11.0
+      │   │   │       └── leptos_macro v0.8.20 (*)
+      │   │   ├── manyhow-macros v0.14.1
+      │   │   │   └── manyhow v0.14.1
+      │   │   │       ├── attribute-derive v0.11.0 (*)
+      │   │   │       └── attribute-derive-macro v0.11.0 (*)
+      │   │   └── quote-use-macros v0.9.0
+      │   │       └── quote-use v0.9.0
+      │   │           └── attribute-derive-macro v0.11.0 (*)
+      │   ├── sqlx-core v0.9.0 (*)
+      │   ├── sqlx-postgres v0.9.0 (*)
+      │   └── tracing-subscriber v0.3.23
+      │       ├── canteiro-api v0.1.0 (*)
+      │       ├── canteiro-jobs v0.1.0 (*)
+      │       └── (dev) canteiro-persistence v0.1.0 (*)
+      ├── sqlx-core v0.9.0 (*)
+      ├── sqlx-macros-core v0.9.0 (*)
+      ├── sqlx-postgres v0.9.0 (*)
+      └── xtask v0.1.0
+
+warning[yanked]: detected yanked crate (try `cargo update -p serde_core`)
+    ┌─ /home/user/canteiro-360/Cargo.lock:268:1
+    │
+268 │ serde_core 1.0.229 registry+https://github.com/rust-lang/crates.io-index
+    │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ yanked version
+    │
+    ├ serde_core v1.0.229
+      ├── axum v0.8.9
+      │   ├── canteiro-api v0.1.0
+      │   ├── leptos_axum v0.8.10
+      │   │   └── canteiro-api v0.1.0 (*)
+      │   └── server_fn v0.8.13
+      │       ├── leptos v0.8.23
+      │       │   ├── canteiro-api v0.1.0 (*)
+      │       │   ├── canteiro-web v0.1.0
+      │       │   │   └── canteiro-api v0.1.0 (*)
+      │       │   ├── leptos_axum v0.8.10 (*)
+      │       │   ├── leptos_integration_utils v0.8.9
+      │       │   │   └── leptos_axum v0.8.10 (*)
+      │       │   ├── leptos_meta v0.8.7
+      │       │   │   ├── canteiro-web v0.1.0 (*)
+      │       │   │   ├── leptos_axum v0.8.10 (*)
+      │       │   │   └── leptos_integration_utils v0.8.9 (*)
+      │       │   └── leptos_router v0.8.17
+      │       │       ├── canteiro-web v0.1.0 (*)
+      │       │       ├── leptos_axum v0.8.10 (*)
+      │       │       └── leptos_integration_utils v0.8.9 (*)
+      │       ├── leptos_axum v0.8.10 (*)
+      │       └── leptos_server v0.8.8
+      │           └── leptos v0.8.23 (*)
+      ├── config v0.15.27
+      │   └── leptos_config v0.8.10
+      │       ├── leptos v0.8.23 (*)
+      │       └── leptos_integration_utils v0.8.9 (*)
+      ├── serde v1.0.229
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── canteiro-application v0.1.0
+      │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   ├── (dev) canteiro-e2e v0.1.0
+      │   │   └── canteiro-jobs v0.1.0
+      │   ├── canteiro-calculation-verification v0.1.0
+      │   │   └── (dev) canteiro-e2e v0.1.0 (*)
+      │   ├── canteiro-contracts v0.1.0
+      │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   ├── canteiro-application v0.1.0 (*)
+      │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   └── canteiro-web v0.1.0 (*)
+      │   ├── canteiro-domain v0.1.0
+      │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   ├── canteiro-application v0.1.0 (*)
+      │   │   ├── canteiro-calculation-verification v0.1.0 (*)
+      │   │   ├── canteiro-contracts v0.1.0 (*)
+      │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   ├── canteiro-pdf v0.1.0
+      │   │   │   └── canteiro-application v0.1.0 (*)
+      │   │   ├── canteiro-persistence v0.1.0
+      │   │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   │   ├── canteiro-application v0.1.0 (*)
+      │   │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   │   │   └── canteiro-jobs v0.1.0 (*)
+      │   │   └── canteiro-web v0.1.0 (*)
+      │   ├── canteiro-web v0.1.0 (*)
+      │   ├── chrono v0.4.42
+      │   │   ├── canteiro-application v0.1.0 (*)
+      │   │   ├── canteiro-domain v0.1.0 (*)
+      │   │   ├── canteiro-persistence v0.1.0 (*)
+      │   │   ├── canteiro-web v0.1.0 (*)
+      │   │   ├── chrono-tz v0.10.4
+      │   │   │   ├── canteiro-application v0.1.0 (*)
+      │   │   │   ├── canteiro-domain v0.1.0 (*)
+      │   │   │   └── canteiro-web v0.1.0 (*)
+      │   │   ├── sqlx-core v0.9.0
+      │   │   │   ├── sqlx v0.9.0
+      │   │   │   │   ├── (dev) canteiro-api v0.1.0 (*)
+      │   │   │   │   ├── (dev) canteiro-application v0.1.0 (*)
+      │   │   │   │   └── canteiro-persistence v0.1.0 (*)
+      │   │   │   ├── sqlx-macros v0.9.0
+      │   │   │   │   └── sqlx v0.9.0 (*)
+      │   │   │   ├── sqlx-macros-core v0.9.0
+      │   │   │   │   └── sqlx-macros v0.9.0 (*)
+      │   │   │   └── sqlx-postgres v0.9.0
+      │   │   │       ├── sqlx v0.9.0 (*)
+      │   │   │       └── sqlx-macros-core v0.9.0 (*)
+      │   │   └── sqlx-postgres v0.9.0 (*)
+      │   ├── codee v0.3.5
+      │   │   └── leptos_server v0.8.8 (*)
+      │   ├── either v1.19.0
+      │   │   ├── itertools v0.14.0
+      │   │   │   ├── leptos_macro v0.8.20
+      │   │   │   │   ├── leptos v0.8.23 (*)
+      │   │   │   │   └── leptos_axum v0.8.10 (*)
+      │   │   │   ├── reactive_stores v0.4.4
+      │   │   │   │   └── tachys v0.2.19
+      │   │   │   │       ├── leptos v0.8.23 (*)
+      │   │   │   │       ├── leptos_axum v0.8.10 (*)
+      │   │   │   │       ├── leptos_dom v0.8.8
+      │   │   │   │       │   └── leptos v0.8.23 (*)
+      │   │   │   │       ├── leptos_router v0.8.17 (*)
+      │   │   │   │       └── leptos_server v0.8.8 (*)
+      │   │   │   └── tachys v0.2.19 (*)
+      │   │   ├── sqlx-core v0.9.0 (*)
+      │   │   └── sqlx-macros-core v0.9.0 (*)
+      │   ├── gloo-net v0.6.0
+      │   │   ├── leptos_router v0.8.17 (*)
+      │   │   └── server_fn v0.8.13 (*)
+      │   ├── gloo-utils v0.2.0
+      │   │   └── gloo-net v0.6.0 (*)
+      │   ├── hydration_context v0.3.2
+      │   │   ├── leptos v0.8.23 (*)
+      │   │   ├── leptos_axum v0.8.10 (*)
+      │   │   ├── leptos_integration_utils v0.8.9 (*)
+      │   │   ├── leptos_server v0.8.8 (*)
+      │   │   └── reactive_graph v0.2.16
+      │   │       ├── leptos v0.8.23 (*)
+      │   │       ├── leptos_dom v0.8.8 (*)
+      │   │       ├── leptos_integration_utils v0.8.9 (*)
+      │   │       ├── leptos_router v0.8.17 (*)
+      │   │       ├── leptos_server v0.8.8 (*)
+      │   │       ├── reactive_stores v0.4.4 (*)
+      │   │       └── tachys v0.2.19 (*)
+      │   ├── leptos v0.8.23 (*)
+      │   ├── leptos_config v0.8.10 (*)
+      │   ├── leptos_hot_reload v0.8.7
+      │   │   ├── leptos v0.8.23 (*)
+      │   │   └── leptos_macro v0.8.20 (*)
+      │   ├── leptos_server v0.8.8 (*)
+      │   ├── oco_ref v0.2.1
+      │   │   ├── leptos v0.8.23 (*)
+      │   │   └── tachys v0.2.19 (*)
+      │   ├── reactive_graph v0.2.16 (*)
+      │   ├── reqwest v0.13.5
+      │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   └── (dev) canteiro-e2e v0.1.0 (*)
+      │   ├── serde_qs v0.15.0
+      │   │   ├── leptos v0.8.23 (*)
+      │   │   └── server_fn v0.8.13 (*)
+      │   ├── serde_urlencoded v0.7.1
+      │   │   └── axum v0.8.9 (*)
+      │   ├── server_fn v0.8.13 (*)
+      │   ├── smallvec v1.16.5
+      │   │   ├── hyper v1.12.0
+      │   │   │   ├── axum v0.8.9 (*)
+      │   │   │   ├── hyper-rustls v0.27.10
+      │   │   │   │   └── reqwest v0.13.5 (*)
+      │   │   │   ├── hyper-util v0.1.21
+      │   │   │   │   ├── axum v0.8.9 (*)
+      │   │   │   │   ├── hyper-rustls v0.27.10 (*)
+      │   │   │   │   └── reqwest v0.13.5 (*)
+      │   │   │   ├── reqwest v0.13.5 (*)
+      │   │   │   └── server_fn v0.8.13 (*)
+      │   │   ├── icu_normalizer v2.4.0
+      │   │   │   └── idna_adapter v1.2.2
+      │   │   │       └── idna v1.1.0
+      │   │   │           └── url v2.5.8
+      │   │   │               ├── leptos_router v0.8.17 (*)
+      │   │   │               ├── reqwest v0.13.5 (*)
+      │   │   │               ├── server_fn v0.8.13 (*)
+      │   │   │               ├── sqlx-core v0.9.0 (*)
+      │   │   │               ├── sqlx-macros-core v0.9.0 (*)
+      │   │   │               └── tower-http v0.6.11
+      │   │   │                   ├── leptos_axum v0.8.10 (*)
+      │   │   │                   └── reqwest v0.13.5 (*)
+      │   │   ├── idna v1.1.0 (*)
+      │   │   ├── parking_lot_core v0.9.12
+      │   │   │   └── parking_lot v0.12.5
+      │   │   │       └── futures-intrusive v0.5.0
+      │   │   │           └── sqlx-core v0.9.0 (*)
+      │   │   ├── proc-macro-utils v0.10.0
+      │   │   │   ├── attribute-derive-macro v0.11.0
+      │   │   │   │   └── attribute-derive v0.11.0
+      │   │   │   │       └── leptos_macro v0.8.20 (*)
+      │   │   │   ├── manyhow-macros v0.14.1
+      │   │   │   │   └── manyhow v0.14.1
+      │   │   │   │       ├── attribute-derive v0.11.0 (*)
+      │   │   │   │       └── attribute-derive-macro v0.11.0 (*)
+      │   │   │   └── quote-use-macros v0.9.0
+      │   │   │       └── quote-use v0.9.0
+      │   │   │           └── attribute-derive-macro v0.11.0 (*)
+      │   │   ├── sqlx-core v0.9.0 (*)
+      │   │   ├── sqlx-postgres v0.9.0 (*)
+      │   │   └── tracing-subscriber v0.3.23
+      │   │       ├── canteiro-api v0.1.0 (*)
+      │   │       ├── canteiro-jobs v0.1.0 (*)
+      │   │       └── (dev) canteiro-persistence v0.1.0 (*)
+      │   ├── sqlx-core v0.9.0 (*)
+      │   ├── sqlx-macros-core v0.9.0 (*)
+      │   ├── sqlx-postgres v0.9.0 (*)
+      │   └── xtask v0.1.0
+      ├── serde_json v1.0.154
+      │   ├── axum v0.8.9 (*)
+      │   ├── canteiro-api v0.1.0 (*)
+      │   ├── canteiro-application v0.1.0 (*)
+      │   ├── canteiro-calculation-verification v0.1.0 (*)
+      │   ├── (dev) canteiro-contracts v0.1.0 (*)
+      │   ├── (dev) canteiro-domain v0.1.0 (*)
+      │   ├── (dev) canteiro-e2e v0.1.0 (*)
+      │   ├── canteiro-web v0.1.0 (*)
+      │   ├── codee v0.3.5 (*)
+      │   ├── gloo-net v0.6.0 (*)
+      │   ├── gloo-utils v0.2.0 (*)
+      │   ├── leptos v0.8.23 (*)
+      │   ├── leptos_server v0.8.8 (*)
+      │   ├── reqwest v0.13.5 (*)
+      │   ├── server_fn v0.8.13 (*)
+      │   ├── sqlx-core v0.9.0 (*)
+      │   ├── sqlx-macros-core v0.9.0 (*)
+      │   ├── sqlx-postgres v0.9.0 (*)
+      │   └── xtask v0.1.0 (*)
+      ├── serde_path_to_error v0.1.20
+      │   └── axum v0.8.9 (*)
+      ├── serde_spanned v1.1.3
+      │   ├── toml v0.9.8
+      │   │   ├── canteiro-api v0.1.0 (*)
+      │   │   └── xtask v0.1.0 (*)
+      │   └── toml v1.2.1+spec-1.1.0
+      │       └── config v0.15.27 (*)
+      ├── toml v0.9.8 (*)
+      ├── toml_datetime v0.7.5+spec-1.1.0
+      │   └── toml v0.9.8 (*)
+      └── uuid v1.29.2
+          ├── (dev) canteiro-api v0.1.0 (*)
+          ├── canteiro-application v0.1.0 (*)
+          ├── canteiro-domain v0.1.0 (*)
+          ├── canteiro-persistence v0.1.0 (*)
+          ├── leptos_macro v0.8.20 (*)
+          ├── sqlx-core v0.9.0 (*)
+          └── sqlx-postgres v0.9.0 (*)
+
+warning[yanked]: detected yanked crate (try `cargo update -p serde_derive`)
+    ┌─ /home/user/canteiro-360/Cargo.lock:269:1
+    │
+269 │ serde_derive 1.0.229 registry+https://github.com/rust-lang/crates.io-index
+    │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ yanked version
+    │
+    ├ serde_derive v1.0.229
+      └── serde v1.0.229
+          ├── canteiro-api v0.1.0
+          ├── canteiro-application v0.1.0
+          │   ├── canteiro-api v0.1.0 (*)
+          │   ├── (dev) canteiro-e2e v0.1.0
+          │   └── canteiro-jobs v0.1.0
+          ├── canteiro-calculation-verification v0.1.0
+          │   └── (dev) canteiro-e2e v0.1.0 (*)
+          ├── canteiro-contracts v0.1.0
+          │   ├── canteiro-api v0.1.0 (*)
+          │   ├── canteiro-application v0.1.0 (*)
+          │   ├── (dev) canteiro-e2e v0.1.0 (*)
+          │   └── canteiro-web v0.1.0
+          │       └── canteiro-api v0.1.0 (*)
+          ├── canteiro-domain v0.1.0
+          │   ├── canteiro-api v0.1.0 (*)
+          │   ├── canteiro-application v0.1.0 (*)
+          │   ├── canteiro-calculation-verification v0.1.0 (*)
+          │   ├── canteiro-contracts v0.1.0 (*)
+          │   ├── (dev) canteiro-e2e v0.1.0 (*)
+          │   ├── canteiro-pdf v0.1.0
+          │   │   └── canteiro-application v0.1.0 (*)
+          │   ├── canteiro-persistence v0.1.0
+          │   │   ├── canteiro-api v0.1.0 (*)
+          │   │   ├── canteiro-application v0.1.0 (*)
+          │   │   ├── (dev) canteiro-e2e v0.1.0 (*)
+          │   │   └── canteiro-jobs v0.1.0 (*)
+          │   └── canteiro-web v0.1.0 (*)
+          ├── canteiro-web v0.1.0 (*)
+          ├── chrono v0.4.42
+          │   ├── canteiro-application v0.1.0 (*)
+          │   ├── canteiro-domain v0.1.0 (*)
+          │   ├── canteiro-persistence v0.1.0 (*)
+          │   ├── canteiro-web v0.1.0 (*)
+          │   ├── chrono-tz v0.10.4
+          │   │   ├── canteiro-application v0.1.0 (*)
+          │   │   ├── canteiro-domain v0.1.0 (*)
+          │   │   └── canteiro-web v0.1.0 (*)
+          │   ├── sqlx-core v0.9.0
+          │   │   ├── sqlx v0.9.0
+          │   │   │   ├── (dev) canteiro-api v0.1.0 (*)
+          │   │   │   ├── (dev) canteiro-application v0.1.0 (*)
+          │   │   │   └── canteiro-persistence v0.1.0 (*)
+          │   │   ├── sqlx-macros v0.9.0
+          │   │   │   └── sqlx v0.9.0 (*)
+          │   │   ├── sqlx-macros-core v0.9.0
+          │   │   │   └── sqlx-macros v0.9.0 (*)
+          │   │   └── sqlx-postgres v0.9.0
+          │   │       ├── sqlx v0.9.0 (*)
+          │   │       └── sqlx-macros-core v0.9.0 (*)
+          │   └── sqlx-postgres v0.9.0 (*)
+          ├── codee v0.3.5
+          │   └── leptos_server v0.8.8
+          │       └── leptos v0.8.23
+          │           ├── canteiro-api v0.1.0 (*)
+          │           ├── canteiro-web v0.1.0 (*)
+          │           ├── leptos_axum v0.8.10
+          │           │   └── canteiro-api v0.1.0 (*)
+          │           ├── leptos_integration_utils v0.8.9
+          │           │   └── leptos_axum v0.8.10 (*)
+          │           ├── leptos_meta v0.8.7
+          │           │   ├── canteiro-web v0.1.0 (*)
+          │           │   ├── leptos_axum v0.8.10 (*)
+          │           │   └── leptos_integration_utils v0.8.9 (*)
+          │           └── leptos_router v0.8.17
+          │               ├── canteiro-web v0.1.0 (*)
+          │               ├── leptos_axum v0.8.10 (*)
+          │               └── leptos_integration_utils v0.8.9 (*)
+          ├── either v1.19.0
+          │   ├── itertools v0.14.0
+          │   │   ├── leptos_macro v0.8.20
+          │   │   │   ├── leptos v0.8.23 (*)
+          │   │   │   └── leptos_axum v0.8.10 (*)
+          │   │   ├── reactive_stores v0.4.4
+          │   │   │   └── tachys v0.2.19
+          │   │   │       ├── leptos v0.8.23 (*)
+          │   │   │       ├── leptos_axum v0.8.10 (*)
+          │   │   │       ├── leptos_dom v0.8.8
+          │   │   │       │   └── leptos v0.8.23 (*)
+          │   │   │       ├── leptos_router v0.8.17 (*)
+          │   │   │       └── leptos_server v0.8.8 (*)
+          │   │   └── tachys v0.2.19 (*)
+          │   ├── sqlx-core v0.9.0 (*)
+          │   └── sqlx-macros-core v0.9.0 (*)
+          ├── gloo-net v0.6.0
+          │   ├── leptos_router v0.8.17 (*)
+          │   └── server_fn v0.8.13
+          │       ├── leptos v0.8.23 (*)
+          │       ├── leptos_axum v0.8.10 (*)
+          │       └── leptos_server v0.8.8 (*)
+          ├── gloo-utils v0.2.0
+          │   └── gloo-net v0.6.0 (*)
+          ├── hydration_context v0.3.2
+          │   ├── leptos v0.8.23 (*)
+          │   ├── leptos_axum v0.8.10 (*)
+          │   ├── leptos_integration_utils v0.8.9 (*)
+          │   ├── leptos_server v0.8.8 (*)
+          │   └── reactive_graph v0.2.16
+          │       ├── leptos v0.8.23 (*)
+          │       ├── leptos_dom v0.8.8 (*)
+          │       ├── leptos_integration_utils v0.8.9 (*)
+          │       ├── leptos_router v0.8.17 (*)
+          │       ├── leptos_server v0.8.8 (*)
+          │       ├── reactive_stores v0.4.4 (*)
+          │       └── tachys v0.2.19 (*)
+          ├── leptos v0.8.23 (*)
+          ├── leptos_config v0.8.10
+          │   ├── leptos v0.8.23 (*)
+          │   └── leptos_integration_utils v0.8.9 (*)
+          ├── leptos_hot_reload v0.8.7
+          │   ├── leptos v0.8.23 (*)
+          │   └── leptos_macro v0.8.20 (*)
+          ├── leptos_server v0.8.8 (*)
+          ├── oco_ref v0.2.1
+          │   ├── leptos v0.8.23 (*)
+          │   └── tachys v0.2.19 (*)
+          ├── reactive_graph v0.2.16 (*)
+          ├── reqwest v0.13.5
+          │   ├── canteiro-api v0.1.0 (*)
+          │   └── (dev) canteiro-e2e v0.1.0 (*)
+          ├── serde_qs v0.15.0
+          │   ├── leptos v0.8.23 (*)
+          │   └── server_fn v0.8.13 (*)
+          ├── serde_urlencoded v0.7.1
+          │   └── axum v0.8.9
+          │       ├── canteiro-api v0.1.0 (*)
+          │       ├── leptos_axum v0.8.10 (*)
+          │       └── server_fn v0.8.13 (*)
+          ├── server_fn v0.8.13 (*)
+          ├── smallvec v1.16.5
+          │   ├── hyper v1.12.0
+          │   │   ├── axum v0.8.9 (*)
+          │   │   ├── hyper-rustls v0.27.10
+          │   │   │   └── reqwest v0.13.5 (*)
+          │   │   ├── hyper-util v0.1.21
+          │   │   │   ├── axum v0.8.9 (*)
+          │   │   │   ├── hyper-rustls v0.27.10 (*)
+          │   │   │   └── reqwest v0.13.5 (*)
+          │   │   ├── reqwest v0.13.5 (*)
+          │   │   └── server_fn v0.8.13 (*)
+          │   ├── icu_normalizer v2.4.0
+          │   │   └── idna_adapter v1.2.2
+          │   │       └── idna v1.1.0
+          │   │           └── url v2.5.8
+          │   │               ├── leptos_router v0.8.17 (*)
+          │   │               ├── reqwest v0.13.5 (*)
+          │   │               ├── server_fn v0.8.13 (*)
+          │   │               ├── sqlx-core v0.9.0 (*)
+          │   │               ├── sqlx-macros-core v0.9.0 (*)
+          │   │               └── tower-http v0.6.11
+          │   │                   ├── leptos_axum v0.8.10 (*)
+          │   │                   └── reqwest v0.13.5 (*)
+          │   ├── idna v1.1.0 (*)
+          │   ├── parking_lot_core v0.9.12
+          │   │   └── parking_lot v0.12.5
+          │   │       └── futures-intrusive v0.5.0
+          │   │           └── sqlx-core v0.9.0 (*)
+          │   ├── proc-macro-utils v0.10.0
+          │   │   ├── attribute-derive-macro v0.11.0
+          │   │   │   └── attribute-derive v0.11.0
+          │   │   │       └── leptos_macro v0.8.20 (*)
+          │   │   ├── manyhow-macros v0.14.1
+          │   │   │   └── manyhow v0.14.1
+          │   │   │       ├── attribute-derive v0.11.0 (*)
+          │   │   │       └── attribute-derive-macro v0.11.0 (*)
+          │   │   └── quote-use-macros v0.9.0
+          │   │       └── quote-use v0.9.0
+          │   │           └── attribute-derive-macro v0.11.0 (*)
+          │   ├── sqlx-core v0.9.0 (*)
+          │   ├── sqlx-postgres v0.9.0 (*)
+          │   └── tracing-subscriber v0.3.23
+          │       ├── canteiro-api v0.1.0 (*)
+          │       ├── canteiro-jobs v0.1.0 (*)
+          │       └── (dev) canteiro-persistence v0.1.0 (*)
+          ├── sqlx-core v0.9.0 (*)
+          ├── sqlx-macros-core v0.9.0 (*)
+          ├── sqlx-postgres v0.9.0 (*)
+          └── xtask v0.1.0
+
+advisories FAILED, bans ok, licenses ok, sources ok

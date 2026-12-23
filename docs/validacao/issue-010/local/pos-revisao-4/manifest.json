@@ -1,0 +1,41 @@
+{
+  "objeto": "correções da revisão da issue 10, rodada 4 (processo isolado de leitura de PDF)",
+  "base": "2b77c44",
+  "intermediario": "0ff2e01",
+  "commit_testado": "461fc589c03eab39db8b91675858e7db8d721c59",
+  "data": "2026-12-23",
+  "ambiente": {
+    "postgresql": "16.15 local (CI usa 17.7)",
+    "navegador": "Chrome for Testing 156.0.8078.80 completo"
+  },
+  "arquivos": {
+    "antes/db_antes.rs": "13c8839ba6b4adb5f16d5b45640c5cb41dbec3411697deb78d1d26e49fdcaa1c",
+    "antes/rodada4_antes.rs": "75e8a3e106c90e8227732142bc728e860bfb2ad043bb2c234e8a78157fe64b99",
+    "application.log": "466bce0b7ddac56a79cbb8ff2f7dbb7a625b4ca82307b48bcfe3cbf21ba3359b",
+    "budget.json": "9182b6d976546c7c58f90820b116113ccc6495c7ac178f918eee530721ba95fa",
+    "budget.log": "5cdf971aee95d9655b4a9949f351084d714f80dcba9696c9703012b04a7f2ce4",
+    "build.json": "e5a8996202b1d9d6b2bf1be98747934e625f8d00348676500b54546e4dab9086",
+    "build.log": "27f0fedd2c156c06ce26c12d5aa12feecd3dcb4b2cf3a07ee6c9535041f96b6b",
+    "check.log": "3c9bfaf7a9c04dc5078a207314d0dddea61873d3c85332fdaa5ba83664f65fcb",
+    "clippy-wasm.log": "40108eb5c2e432741fc7f36afdf5c793ec02b19e7b1ce5e51bdd2ba377bd26cb",
+    "clippy.log": "7e00b5926574a88096ba4ca2f7e61693cc2276fa7b6bbc9e0cdb2320461e591c",
+    "deny.log": "cc4b35bf9af0fca50dbd4d10f9e16a4ce52ae72c678fac0a7675a0f37a64a728",
+    "documents-interface.json": "8b299fbac5516277e9591a9f5f1225585b35a155ab9c95ed4d13c0e120d09846",
+    "documents-preview-1280.png": "71d63eb78990e12c5561d0e3b6e18e92cb9f93445336f12196c853f859b0b2fc",
+    "documents-preview-360.png": "f9196f0101395c77e393ae42830198baac526d26276808a77c0a2f1ddcee750d",
+    "documents-refused-360.png": "14e692d32e90b3d73914442bb2bf47c0c861f7bd8305ed4f115dcb77bdfe90ee",
+    "documents-versions-1280.png": "e8815909f9287bbc2210de4387dd1c1cc800fe5ff1f932a4cbf77e4a348669a4",
+    "e2e-access.log": "129b58597ed72401e594fe8f9ca56e6246d3b66937f170e74d32cb352d7ef26b",
+    "e2e-documents.log": "2a66f70caec74e2d0d66b611c8d744de725fd259f82b6a8952d1bab54382698b",
+    "e2e-history.log": "30f746d69cf6c0cbabc34562664cc75e081a02b1596d10c7018c14aaf3033d13",
+    "e2e-organizations.log": "53911320fdbbe4796e40371e90c306881c90d3088fab26b4067c17ad64fc9939",
+    "e2e-parties.log": "dc914b74bc0e94bd6b2998fd9dc9d8f3983d539b252ab97e81d72325642c63c8",
+    "gates.txt": "c45f822c8864171eefef31f58668e7e82f47e578d94c7530c67e11ba7134dde5",
+    "http-429.log": "7d6b375cafd5d76ab46d4d278915f5508e699da07845781c6c93c8e2461e0fa0",
+    "http.log": "ce29c366c826131a91139a3f68f1026f9161e681d5936c2f098bc41f6d7a9d8e",
+    "migrate.log": "f00ec002a4a8556c34e552474dfa8f249f5428c2c7571b0693e83ec250293bcd",
+    "mutacoes.log": "28b05bdcff5ba680dc83f3f7a0748fb656d98fb6ec7731589a8969ae6a1ae19c",
+    "native.log": "d058e32fbab42ca82305314a5f97e3667d02ce9f54f45a7d4a33f2f1bfa04864",
+    "persistence.log": "0d9bfba506781637791c0f0e2bbb70c5e46447ff90fc2ee333012a4f3c479fc5"
+  }
+}

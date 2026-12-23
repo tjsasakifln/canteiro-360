@@ -1,8 +1,19 @@
-fmt: código 0, 1 s
-xtask-check: código 0, 1 s
-clippy-ssr: código 0, 15 s
-clippy-wasm: código 0, 0 s
-native: código 0, 108 s
-persistence: código 0, 11 s
-application: código 101, 355 s
-migrate: código 0, 3 s
+fmt: código 0, 0 s
+xtask-check: código 0, 2 s
+clippy-ssr: código 0, 1 s
+clippy-wasm: código 0, 1 s
+native: código 0, 73 s
+persistence: código 0, 12 s
+application: código 0, 431 s
+migrate: código 0, 0 s
+http: código 101, 78 s
+build: código 0, 619 s
+budget: código 0, 0 s
+e2e-documents: código 0, 39 s
+e2e-parties: código 0, 26 s
+e2e-access: código 0, 57 s
+e2e-history: código 0, 47 s
+e2e-organizations: código 0, 43 s
+deny: código 1, 4 s
+FIM
+http (repetição, cerca de 25 min depois, com a janela de tentativas vencida; a limpeza de canteiro_auth.rate_limits não foi feita): código 0, 172 s

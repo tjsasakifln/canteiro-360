@@ -1,5 +1,5 @@
    Compiling canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
-    Finished `test` profile [unoptimized] target(s) in 1.13s
+    Finished `test` profile [unoptimized] target(s) in 2.81s
      Running unittests src/lib.rs (target/debug/deps/canteiro_application-e30c34db6404cef5)
 
 running 60 tests
@@ -15,7 +15,7 @@ test auth::organizations::tests::access_tests::access_stale_context_grant_policy
 test auth::organizations::tests::access_tests::documents_tests::concurrent_replacements_conflict_repeat_and_revoked_author_are_safe ... ok
 test auth::organizations::tests::access_tests::documents_tests::documents_versions_keep_history_hash_and_exact_scope_access ... ok
 test auth::organizations::tests::access_tests::documents_tests::rejected_and_quarantined_files_are_never_reachable_by_any_url ... ok
-test auth::organizations::tests::access_tests::documents_tests::review4_failed_inspection_is_retried_then_refused ... FAILED
+test auth::organizations::tests::access_tests::documents_tests::review4_failed_inspection_is_retried_then_refused ... ok
 test auth::organizations::tests::access_tests::documents_tests::review4_legacy_pdf_without_copy_is_never_delivered ... ok
 test auth::organizations::tests::access_tests::documents_tests::review4_markups_removed_from_this_file_are_announced ... ok
 test auth::organizations::tests::access_tests::documents_tests::review4_no_connection_is_held_while_inspecting ... ok
@@ -64,20 +64,11 @@ test auth::tests::rate_limits_survive_new_service_and_mail_is_encrypted_and_leas
 test auth::tests::replacement_factor_requires_recent_mfa_and_invalidates_old_recovery_codes ... ok
 test auth::tests::revocation_is_scoped_and_next_command_checks_live_state ... ok
 
-failures:
+test result: ok. 60 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 427.89s
 
----- auth::organizations::tests::access_tests::documents_tests::review4_failed_inspection_is_retried_then_refused stdout ----
+   Doc-tests canteiro_application
 
-thread 'auth::organizations::tests::access_tests::documents_tests::review4_failed_inspection_is_retried_then_refused' (15372) panicked at crates/application/src/auth/organizations/documents_tests.rs:1573:5:
-assertion `left == right` failed
-  left: ["document_rejected", "document_pdf_accepted"]
- right: ["document_pdf_accepted", "document_rejected"]
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+running 0 tests
 
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-failures:
-    auth::organizations::tests::access_tests::documents_tests::review4_failed_inspection_is_retried_then_refused
-
-test result: FAILED. 59 passed; 1 failed; 0 ignored; 0 measured; 37 filtered out; finished in 353.98s
-
-error: test failed, to rerun pass `-p canteiro-application --lib`
