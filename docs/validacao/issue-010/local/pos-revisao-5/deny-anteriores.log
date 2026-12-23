@@ -1,0 +1,46 @@
+cargo deny --locked check em dois estados anteriores desta rodada (saída completa resumida por achado).
+Data UTC: 2026-12-23 08:42
+
+=== 2b77c44 ===
+warning[license-not-encountered]: license was not encountered
+warning[license-not-encountered]: license was not encountered
+error[unmaintained]: chrono is unmaintained
+   ├ ID: RUSTSEC-2026-0543
+error[unmaintained]: chrono-tz is unmaintained
+   ├ ID: RUSTSEC-2026-0555
+error[vulnerability]: Deserializing RawValue from Map skips JSON validation
+    ├ ID: RUSTSEC-2026-0649
+error[vulnerability]: Parsing Value from untrusted input can overflow stack
+    ├ ID: RUSTSEC-2026-0650
+error[vulnerability]: Deserialization of `bool` in a map key can produce non-UTF-8 error message
+    ├ ID: RUSTSEC-2026-0659
+error[vulnerability]: Stack overflow in `Url::origin()` on nested `blob:` URLs
+    ├ ID: RUSTSEC-2026-0592
+warning[yanked]: detected yanked crate (try `cargo update -p pin-project-lite`)
+warning[yanked]: detected yanked crate (try `cargo update -p serde`)
+warning[yanked]: detected yanked crate (try `cargo update -p serde_core`)
+warning[yanked]: detected yanked crate (try `cargo update -p serde_derive`)
+advisories FAILED, bans ok, licenses ok, sources ok
+código de saída 1
+
+=== 60662af ===
+warning[license-not-encountered]: license was not encountered
+warning[license-not-encountered]: license was not encountered
+error[unmaintained]: chrono is unmaintained
+   ├ ID: RUSTSEC-2026-0543
+error[unmaintained]: chrono-tz is unmaintained
+   ├ ID: RUSTSEC-2026-0555
+error[vulnerability]: Deserializing RawValue from Map skips JSON validation
+    ├ ID: RUSTSEC-2026-0649
+error[vulnerability]: Parsing Value from untrusted input can overflow stack
+    ├ ID: RUSTSEC-2026-0650
+error[vulnerability]: Deserialization of `bool` in a map key can produce non-UTF-8 error message
+    ├ ID: RUSTSEC-2026-0659
+error[vulnerability]: Stack overflow in `Url::origin()` on nested `blob:` URLs
+    ├ ID: RUSTSEC-2026-0592
+warning[yanked]: detected yanked crate (try `cargo update -p pin-project-lite`)
+warning[yanked]: detected yanked crate (try `cargo update -p serde`)
+warning[yanked]: detected yanked crate (try `cargo update -p serde_core`)
+warning[yanked]: detected yanked crate (try `cargo update -p serde_derive`)
+advisories FAILED, bans ok, licenses ok, sources ok
+código de saída 1

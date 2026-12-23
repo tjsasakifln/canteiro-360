@@ -413,8 +413,11 @@ impl DocumentFiles {
     /// Configuração externa: `CANTEIRO_OBJECT_ROOT` (caminho absoluto), opcionalmente
     /// `CANTEIRO_DOCUMENT_SCAN` (`structural`, padrão, ou `unavailable`) e
     /// `CANTEIRO_PDF_SANDBOX` (caminho absoluto do leitor isolado de PDF; sem ela, o
-    /// executável `canteiro-pdf-sandbox` ao lado do servidor). Sem raiz, os documentos
-    /// ficam indisponíveis e nenhum arquivo é aceito. Sem leitor isolado o processo não
+    /// executável `canteiro-pdf-sandbox` no diretório do servidor) e
+    /// `CANTEIRO_PDF_SANDBOX_USER` (`uid:gid` do leitor quando o servidor roda como root;
+    /// padrão 65534:65534). Sem raiz, os documentos ficam indisponíveis e nenhum arquivo é
+    /// aceito. Sem leitor isolado, ou fora do desenvolvimento sem isolamento efetivo
+    /// (filtro de chamadas de sistema e, como root, usuário de serviço), o processo não
     /// inicia: nenhum PDF é lido no próprio processo.
     pub fn from_env() -> Result<Option<Self>, String> {
         let Some(root) = std::env::var_os("CANTEIRO_OBJECT_ROOT") else {
@@ -433,6 +436,27 @@ impl DocumentFiles {
             Some(path) => canteiro_pdf::sandbox::Sandbox::new(PathBuf::from(path))?,
             None => canteiro_pdf::sandbox::Sandbox::beside_current_executable()?,
         };
+        let pdf = match std::env::var("CANTEIRO_PDF_SANDBOX_USER") {
+            Err(_) => pdf,
+            Ok(value) => pdf.with_identity(
+                canteiro_pdf::sandbox::Identity::parse(&value).ok_or(
+                    "CANTEIRO_PDF_SANDBOX_USER aceita somente uid:gid numéricos, diferentes de zero (por exemplo 65534:65534).".to_owned(),
+                )?,
+            ),
+        };
+        // Fora do desenvolvimento (homologação e produção) o servidor não inicia sem o
+        // isolamento efetivo do leitor de PDF (revisão 010-fix4, I2). Sem `CANTEIRO_ENV`
+        // a API assume desenvolvimento, e aqui vale o mesmo.
+        let strict = std::env::var("CANTEIRO_ENV").is_ok_and(|env| env != "development");
+        let isolation = pdf.check(strict)?;
+        if isolation.other_user && isolation.own_network {
+            tracing::info!(isolamento = %isolation.describe(), "leitor isolado de PDF conferido");
+        } else {
+            tracing::warn!(
+                isolamento = %isolation.describe(),
+                "leitor isolado de PDF com isolamento parcial: aceito só em desenvolvimento ou sem root; veja docs/documentos.md"
+            );
+        }
         Ok(Some(Self {
             store,
             scanner,

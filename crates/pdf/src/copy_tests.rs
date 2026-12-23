@@ -642,19 +642,23 @@ fn amplification_by_references_is_refused_by_the_copy_size_limit() {
         assert!(out.len() < 64 * 1024, "{label}: {}", out.len());
         assert!(started.elapsed() < Duration::from_secs(20));
     }
-    // Tipo certo: a mesma cadeia como `/FontFamily` (texto) de 10 mil fontes diretas, e a
-    // mesma lista como larguras de fonte CID (`/W`) referida 39 vezes. O limite de bytes
-    // da cópia recusa antes de ampliar.
+    // Tipo certo: cadeia do tamanho máximo de texto (32 KiB; a de 11 MiB já não é texto
+    // aceito, revisão 010-fix4, m4) como `/FontFamily` de 10 mil fontes diretas, e a mesma
+    // lista como larguras de fonte CID (`/W`) referida 39 vezes. O limite de bytes da
+    // cópia recusa antes de ampliar.
+    let mut longest = b"<".to_vec();
+    longest.extend(std::iter::repeat_n(b'4', 2 * crate::copy::MAX_TEXT));
+    longest.push(b'>');
     let fonts: String = (0..10_000)
         .map(|n| format!("/F{n} << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FontDescriptor << /Type /FontDescriptor /FontName /Helvetica /FontFamily 6 0 R >> >> "))
         .collect();
     let references = vec!["6 0 R"; 39].join(" ");
     for (label, page, font, target) in [
         (
-            "cadeia de 11 MiB como texto de 10 mil fontes",
+            "cadeia de 32 KiB como texto de 10 mil fontes",
             format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << {fonts}>> >> >>"),
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
-            big,
+            longest,
         ),
         (
             "lista de 1 milhão de números como larguras CID referida 39 vezes",
@@ -725,4 +729,190 @@ fn image_bytes_that_look_like_structure_are_shielded() {
 #[test]
 fn stream_limit_matches_the_page_limit() {
     const { assert!(MAX_PDF_STREAMS >= 4 * MAX_PAGES) };
+}
+
+/// Revisão 010-fix4 (I4): toda cópia produzida passa pela conferência do pai (leitura
+/// estrita e regravação idêntica), inclusive as dos estilos de geradores reais.
+#[test]
+fn every_copy_conforms_when_read_strictly() {
+    let mut inputs = vec![
+        samples::pdf("Documento ficticio"),
+        samples::pdf_modern("Documento ficticio"),
+        samples::pdf_without_xref("Documento ficticio"),
+        samples::pdf_pages(3),
+        samples::pdf_predicted_object_stream(),
+    ];
+    for generator in [
+        Generator::Quartz,
+        Generator::LibreOffice,
+        Generator::Cairo,
+        Generator::Ghostscript,
+    ] {
+        inputs.push(samples::pdf_generator_style(generator, "Memorial ficticio"));
+    }
+    let free = AtomicBool::new(false);
+    for (index, input) in inputs.iter().enumerate() {
+        let Ok(first) = copy(input) else { continue };
+        conforms(&first, &free).unwrap_or_else(|r| panic!("entrada {index}: {r:?}"));
+    }
+}
+
+/// Revisão 010-fix4 (I4): cópia forjada por um filho comprometido ou de outra versão é
+/// recusada pela conferência do pai, sem o leitor completo: carga do CVE-2024-4367 em
+/// fonte Type 1, chave fora da lista, objeto solto, cadeia literal (fora da forma
+/// canônica), tabela de referências que não confere, dados depois do fim e o original
+/// em vez da cópia.
+#[test]
+fn forged_copies_do_not_conform() {
+    let free = AtomicBool::new(false);
+    // Página sem conteúdo: a cópia não tem fluxo e pode ser montada como texto.
+    let mut objects = samples::page_objects_for_tests();
+    objects[2] = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> >>".to_vec();
+    let good = copy(&samples::pdf_from(&objects, "")).unwrap();
+    let text = String::from_utf8(good.clone()).unwrap();
+    let font = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+    assert!(text.contains(font), "{text}");
+    // Troca de objeto sem mudar o tamanho total não é possível em geral: a cópia forjada
+    // é montada de novo com tabela correta pela escrita canônica do próprio teste.
+    let forge = |object: &str| -> Vec<u8> {
+        let objects: Vec<String> = text
+            .split(" 0 obj\n")
+            .skip(1)
+            .map(|chunk| chunk.split("\nendobj\n").next().unwrap().to_owned())
+            .map(|body| {
+                if body == font {
+                    object.to_owned()
+                } else {
+                    body
+                }
+            })
+            .collect();
+        canonical_for_tests(&objects, 1)
+    };
+    // A própria montagem do teste reproduz a cópia verdadeira.
+    assert_eq!(forge(font), good);
+    for (label, forged) in [
+        (
+            "cadeia em /FontMatrix de fonte Type 1",
+            forge(
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FontMatrix [1 2 3 4 5 <30293B616C65727428292F2F>] >>",
+            ),
+        ),
+        (
+            "chave fora da lista",
+            forge("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /URI <68747470> >>"),
+        ),
+        (
+            "subtipo fora da norma",
+            forge("<< /Type /Font /Subtype /Bogus /BaseFont /Helvetica >>"),
+        ),
+        (
+            "cadeia literal",
+            forge("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar (a) >>"),
+        ),
+        (
+            "original em vez da cópia",
+            samples::pdf("Documento ficticio"),
+        ),
+        (
+            "dados depois do fim",
+            [good.clone(), b"%extra\n".to_vec()].concat(),
+        ),
+        (
+            "tabela de referências deslocada",
+            String::from_utf8_lossy(&good)
+                .replacen("0000000009 00000 n", "0000000010 00000 n", 1)
+                .into_bytes(),
+        ),
+    ] {
+        assert_eq!(
+            conforms(&forged, &free),
+            Err(Rejection::Uninspectable),
+            "{label}"
+        );
+    }
+    let mut loose: Vec<String> = text
+        .split(" 0 obj\n")
+        .skip(1)
+        .map(|chunk| chunk.split("\nendobj\n").next().unwrap().to_owned())
+        .collect();
+    loose.push("<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>".to_owned());
+    assert_eq!(
+        conforms(&canonical_for_tests(&loose, 1), &free),
+        Err(Rejection::Uninspectable),
+        "objeto solto"
+    );
+}
+
+/// Escrita canônica de objetos já em texto (sem fluxos), para montar cópias forjadas.
+fn canonical_for_tests(objects: &[String], root: u32) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", index + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(
+        format!("xref\n0 {}\n0000000000 65535 f\r\n", objects.len() + 1).as_bytes(),
+    );
+    for offset in offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n\r\n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root {root} 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+/// Revisão 010-fix4 (m4): nomes fora dos conjuntos fechados da norma, nomes acima de 127
+/// bytes e textos de sistema de caracteres não imprimíveis não chegam à cópia; os valores
+/// da norma continuam.
+#[test]
+fn names_and_texts_outside_closed_sets_are_dropped() {
+    let long = "N".repeat(400);
+    let mut objects = samples::page_objects_for_tests();
+    objects[2] = format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /{long} 5 0 R >> /ExtGState << /G1 << /BM /Feitico /RI /Perceptual >> /G2 << /BM [/Multiply /Inventado] >> /G3 << /BM /Multiply /TR /Qualquer >> >> >> >>").into_bytes();
+    objects[4] = format!("<< /Type /Font /Subtype /Bogus /BaseFont /{long} /Encoding << /BaseEncoding /Inventada /Differences [97 /a] >> /FontDescriptor << /FontName /Helvetica /FontStretch /Esticada /FontFamily <{}> >> >>", "41".repeat(crate::copy::MAX_TEXT + 1)).into_bytes();
+    objects.push(b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Fic /CIDSystemInfo << /Registry <41646F62650A> /Ordering (Identity) /Supplement 0 >> >>".to_vec());
+    objects[2] = String::from_utf8(objects[2].clone())
+        .unwrap()
+        .replace("/F1 5 0 R", "/F1 5 0 R /F2 6 0 R")
+        .into_bytes();
+    let out = copy(&samples::pdf_from(&objects, "")).unwrap();
+    let text = String::from_utf8_lossy(&out).into_owned();
+    // Só os objetos de página e recursos, sem o fluxo compactado.
+    for line in text
+        .lines()
+        .filter(|l| l.starts_with("<<") && !l.contains("/Length"))
+    {
+        println!("{line}");
+    }
+    for absent in [
+        "/Bogus",
+        long.as_str(),
+        "/Feitico",
+        "/Inventado",
+        "/Inventada",
+        "/Esticada",
+        "/Qualquer",
+        "/FontFamily",
+        "/Registry",
+    ] {
+        assert!(!text.contains(absent), "{absent} copiado");
+    }
+    for present in [
+        "/RI /Perceptual",
+        "/BM /Multiply",
+        "/Differences [97 /a]",
+        "/FontName /Helvetica",
+        "/Ordering <4964656E74697479>",
+    ] {
+        assert!(text.contains(present), "{present} ausente: {text}");
+    }
+    conforms(&out, &AtomicBool::new(false)).unwrap();
 }

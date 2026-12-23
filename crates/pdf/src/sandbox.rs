@@ -1,26 +1,41 @@
-//! Processo filho limitado para ler o PDF enviado (revisão 010-fix3, B1 e B2).
+//! Processo filho limitado para ler o PDF enviado (revisões 010-fix3, B1 e B2, e
+//! 010-fix4, I2 a I4).
 //!
 //! O leitor completo ([`lopdf`]) não tem limite total de memória nem é interrompível. Por
 //! isso a leitura do original, a cópia ([`crate::copy`]) e a verificação da cópia rodam
-//! num processo separado (`canteiro-pdf-sandbox`), com:
+//! num processo separado (`canteiro-pdf-sandbox`). O que vale para o filho:
 //!
 //! - limites do sistema aplicados pelo pai antes de o programa começar (`setrlimit` entre
 //!   `fork` e `exec`): espaço de endereçamento ([`Limits::address_space`]), processador
 //!   ([`Limits::cpu_seconds`]), arquivos gravados (zero bytes), descritores abertos,
 //!   processos novos (nenhum) e arquivo de despejo de memória (nenhum);
-//! - ambiente vazio (`env_clear`): nenhum endereço de banco, chave ou configuração do
-//!   servidor chega ao filho; diretório de trabalho `/`; só entrada, saída e erro padrão
-//!   abertos (os demais descritores são fechados antes de `exec`);
-//! - morte do filho se o pai morrer (`PR_SET_PDEATHSIG`) e nenhum ganho de privilégio
-//!   (`PR_SET_NO_NEW_PRIVS`);
+//! - servidor rodando como `root`: o filho troca para o usuário de serviço configurado
+//!   ([`Identity`], padrão `nobody`, 65534) sem grupos adicionais e, quando o núcleo
+//!   permite, ganha uma rede própria vazia (`unshare(CLONE_NEWNET)`). Servidor com outro
+//!   usuário: o filho fica com o mesmo usuário, e a barreira é o filtro abaixo;
+//! - filtro de chamadas de sistema por lista de permissão (`seccomp`), instalado pelo
+//!   próprio filho antes de ler a entrada ([`confine`]): só ler a entrada padrão, escrever
+//!   nas saídas padrão, administrar a própria memória e terminar. Abrir arquivo (inclusive
+//!   `/proc/<pai>/environ`), criar conexão, criar processo ou mudar permissões termina o
+//!   filho na hora. Sem o filtro o filho não lê nada e termina com [`CONFINEMENT_EXIT`];
+//! - ambiente vazio (`env_clear`), diretório de trabalho `/`, só entrada, saída e erro
+//!   padrão abertos (o filho fecha qualquer outro descritor herdado antes do filtro);
+//! - morte do filho se o pai morrer (`PR_SET_PDEATHSIG`, conferido contra a corrida com
+//!   o `fork`), nenhum ganho de privilégio (`PR_SET_NO_NEW_PRIVS`) e preferência do
+//!   limitador de memória do núcleo pelo filho (`oom_score_adj` 1000);
 //! - prazo de relógio: passado o prazo o pai mata o filho (`kill` e `wait`), e a resposta
-//!   maior que o permitido também mata o filho.
+//!   maior que o permitido também mata o filho. A leitura da resposta tem prazo próprio:
+//!   um processo que segure a saída aberta não prende o pai.
 //!
-//! Protocolo (versão 1): o pai escreve os bytes do original na entrada padrão e fecha.
-//! O filho responde na saída padrão com a linha [`HEADER`] seguida de
-//! `copia <tamanho> <marcações> <assinaturas>` e os bytes da cópia, ou de
-//! `recusa <motivo>`. Marcações e assinaturas são as do original que a cópia não tem. O filho que esgota a memória termina com o
-//! código [`MEMORY_EXIT`] (ver o alocador do binário). Qualquer outra resposta é falha.
+//! Protocolo (versão [`PROTOCOL`]): o pai escreve os bytes do original na entrada padrão
+//! e fecha. O filho responde com o cabeçalho ([`header`]: protocolo, versão do pacote e
+//! identificador da compilação; resposta de outra compilação é recusada como
+//! [`Failure::Version`]), a linha `isolamento <usuário> <rede>` e então
+//! `copia <tamanho> <marcações> <assinaturas>` seguida dos bytes da cópia, ou
+//! `recusa <motivo>`. Marcações e assinaturas são as do original que a cópia não tem. O
+//! filho que esgota a memória termina com o código [`MEMORY_EXIT`]. Qualquer outra
+//! resposta é falha. A cópia recebida é conferida de novo no pai com a mesma lista de
+//! permissão e tipagem ([`crate::copy::conforms`]).
 use crate::copy::{self, Removed};
 use canteiro_domain::documents::{MAX_DOCUMENT_BYTES, MAX_SERVED_BYTES, Rejection, pdf};
 use std::io::{Read, Write};
@@ -30,16 +45,32 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// Primeira linha da resposta do filho: nome e versão do protocolo.
-pub const HEADER: &[u8] = b"canteiro-pdf-sandbox 1\n";
+/// Versão do protocolo entre pai e filho.
+pub const PROTOCOL: u32 = 2;
+/// Identificador da compilação (ver `build.rs`): igual no servidor e no filho
+/// compilados das mesmas fontes.
+pub const BUILD: &str = env!("CANTEIRO_PDF_BUILD");
 /// Código de saída do filho quando a memória permitida acaba.
 pub const MEMORY_EXIT: i32 = 86;
+/// Código de saída do filho que não conseguiu instalar o próprio isolamento.
+pub const CONFINEMENT_EXIT: i32 = 87;
 /// Nome do executável do filho, ao lado do executável do servidor.
 pub const PROGRAM: &str = "canteiro-pdf-sandbox";
 /// Memória alocada viva no filho no máximo (conferida pelo alocador do binário).
 pub const HEAP_BYTES: usize = 768 * 1024 * 1024;
 /// Resposta do filho no máximo: cópia completa e linhas do protocolo.
-const MAX_ANSWER: usize = MAX_SERVED_BYTES as usize + 256;
+const MAX_ANSWER: usize = MAX_SERVED_BYTES as usize + 512;
+/// Espera pelo fim da saída depois que o filho terminou.
+const DRAIN: Duration = Duration::from_secs(2);
+
+/// Primeira linha da resposta do filho: protocolo, versão do pacote e compilação.
+pub fn header() -> Vec<u8> {
+    format!(
+        "canteiro-pdf-sandbox {PROTOCOL} {} {BUILD}\n",
+        env!("CARGO_PKG_VERSION")
+    )
+    .into_bytes()
+}
 
 /// Limites de uma execução do filho.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -63,27 +94,107 @@ impl Default for Limits {
     }
 }
 
-/// Por que o filho não deu resposta. Nenhum destes casos é defeito comprovado do arquivo:
-/// o chamador põe o envio em quarentena e tenta de novo, com limite de tentativas.
+/// Usuário e grupo do filho quando o servidor roda como `root`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Identity {
+    pub uid: u32,
+    pub gid: u32,
+}
+
+impl Default for Identity {
+    /// `nobody`/`nogroup` das distribuições Linux comuns.
+    fn default() -> Self {
+        Self {
+            uid: 65534,
+            gid: 65534,
+        }
+    }
+}
+
+impl Identity {
+    /// `uid:gid` numéricos, diferentes de zero.
+    pub fn parse(text: &str) -> Option<Self> {
+        let (uid, gid) = text.split_once(':')?;
+        let (uid, gid) = (uid.parse::<u32>().ok()?, gid.parse::<u32>().ok()?);
+        (uid != 0 && gid != 0).then_some(Self { uid, gid })
+    }
+}
+
+/// Isolamento efetivo de uma execução, informado pelo filho e conferido pelo pai.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Isolation {
+    /// Usuário com que o filho rodou.
+    pub user: u32,
+    /// O usuário do filho é diferente do usuário do servidor.
+    pub other_user: bool,
+    /// O filho teve rede própria, sem acesso à rede do servidor.
+    pub own_network: bool,
+    /// Filtro de chamadas de sistema instalado (sem ele o filho não responde).
+    pub filter: bool,
+}
+
+impl Isolation {
+    /// Descrição para o registro de operação.
+    pub fn describe(&self) -> String {
+        format!(
+            "usuário {}{}, {}, filtro de chamadas de sistema {}",
+            self.user,
+            if self.other_user {
+                " (diferente do servidor)"
+            } else {
+                " (o mesmo do servidor)"
+            },
+            if self.own_network {
+                "rede própria vazia"
+            } else {
+                "rede do servidor (bloqueada só pelo filtro)"
+            },
+            if self.filter { "ativo" } else { "ausente" },
+        )
+    }
+}
+
+/// Por que o filho não deu resposta.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Failure {
-    /// Prazo de relógio ou de processador vencido.
+    /// Prazo de relógio ou de processador vencido: atribuído ao arquivo.
     Deadline,
-    /// Pedido de cancelamento do chamador.
+    /// Pedido de cancelamento do chamador (prazo externo vencido).
     Cancelled,
-    /// O filho terminou de forma anormal (sinal ou código inesperado).
+    /// O filho terminou de forma anormal (sinal ou código inesperado). Falha do servidor.
     Crashed,
-    /// Resposta fora do protocolo, truncada ou grande demais.
+    /// Resposta fora do protocolo, truncada ou grande demais. Falha do servidor.
     Protocol,
-    /// O filho não pôde ser iniciado.
+    /// O filho não pôde ser iniciado ou não instalou o isolamento. Falha do servidor.
     Unavailable,
+    /// O filho é de outra compilação. Falha da instalação.
+    Version,
+}
+
+impl Failure {
+    /// Prazo e memória são atribuídos ao arquivo e contam tentativa; o resto é falha do
+    /// servidor, que não conta contra o arquivo e gera alerta (revisão 010-fix4, I3).
+    pub fn counts_against_file(self) -> bool {
+        matches!(self, Self::Deadline | Self::Cancelled)
+    }
+
+    /// Motivo para a auditoria e o registro de operação.
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Deadline | Self::Cancelled => "inspeção não terminou no prazo",
+            Self::Crashed => "leitor isolado de PDF terminou de forma anormal",
+            Self::Protocol => "leitor isolado de PDF respondeu fora do protocolo",
+            Self::Unavailable => "leitor isolado de PDF indisponível no servidor",
+            Self::Version => "leitor isolado de PDF de outra versão do servidor",
+        }
+    }
 }
 
 /// Resultado de uma execução do filho.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Outcome {
-    /// Cópia segura produzida e verificada pelo filho, e o que o original tinha e a cópia
-    /// não tem.
+    /// Cópia segura produzida e verificada pelo filho e conferida de novo pelo pai, e o
+    /// que o original tinha e a cópia não tem.
     Copied(Vec<u8>, Removed),
     /// Arquivo recusado pela leitura, pela cópia ou pela verificação.
     Refused(Rejection),
@@ -97,6 +208,7 @@ pub enum Outcome {
 pub struct Sandbox {
     program: PathBuf,
     limits: Limits,
+    identity: Identity,
 }
 
 impl Sandbox {
@@ -111,28 +223,28 @@ impl Sandbox {
         Ok(Self {
             program,
             limits: Limits::default(),
+            identity: Identity::default(),
         })
     }
 
-    /// Executável `canteiro-pdf-sandbox` ao lado do executável atual (ou um nível acima,
-    /// para executáveis de teste em `deps/`).
+    /// Executável `canteiro-pdf-sandbox` no mesmo diretório do executável atual.
     pub fn beside_current_executable() -> Result<Self, String> {
         let current = std::env::current_exe().map_err(|_| missing())?;
-        let candidates = current
-            .parent()
-            .into_iter()
-            .chain(current.parent().and_then(Path::parent))
-            .map(|dir| dir.join(PROGRAM));
-        for candidate in candidates {
-            if candidate.is_file() {
-                return Self::new(candidate);
-            }
+        let candidate = current.parent().ok_or_else(missing)?.join(PROGRAM);
+        if candidate.is_file() {
+            Self::new(candidate)
+        } else {
+            Err(missing())
         }
-        Err(missing())
     }
 
     pub fn with_limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
+        self
+    }
+
+    pub fn with_identity(mut self, identity: Identity) -> Self {
+        self.identity = identity;
         self
     }
 
@@ -144,17 +256,69 @@ impl Sandbox {
         &self.program
     }
 
-    /// Lê, copia e verifica o original no filho. Bloqueia até a resposta, o prazo ou o
-    /// cancelamento; nunca deixa o filho vivo ao retornar.
-    pub fn copy(&self, original: &[u8], cancel: &AtomicBool) -> Outcome {
-        match self.exchange(original, cancel) {
-            Err(failure) => Outcome::Failed(failure),
-            Ok((status, answer)) => interpret(status, answer),
+    /// Confere a instalação e o isolamento efetivo com uma entrada fictícia conhecida.
+    /// `strict` (homologação e produção): o programa não pode ser gravável por grupo,
+    /// por outros usuários nem pelo usuário do servidor, e o servidor como `root` precisa
+    /// trocar o usuário do filho. Fora disso a falha de isolamento é devolvida como erro
+    /// e o servidor não inicia; o isolamento obtido é devolvido para o registro.
+    pub fn check(&self, strict: bool) -> Result<Isolation, String> {
+        if strict {
+            installation(&self.program)?;
+        }
+        let cancel = AtomicBool::new(false);
+        let (outcome, isolation) = self.run(b"%PDF-1.7\nsonda do servidor\n%%EOF\n", &cancel);
+        let refused = matches!(outcome, Outcome::Refused(Rejection::Uninspectable));
+        match isolation {
+            Some(isolation) if refused => {
+                if strict && limits::effective_root() && !isolation.other_user {
+                    return Err("O leitor isolado de PDF rodou como root. Configure CANTEIRO_PDF_SANDBOX_USER com um usuário de serviço sem acesso ao armazenamento.".to_owned());
+                }
+                Ok(isolation)
+            }
+            _ => Err(format!(
+                "O leitor isolado de PDF não respondeu como esperado ({}). Confira se {} é da mesma versão do servidor, se o usuário de serviço pode executá-lo e se o núcleo permite o filtro de chamadas de sistema.",
+                match outcome {
+                    Outcome::Failed(failure) => failure.reason(),
+                    _ => "resposta diferente da esperada",
+                },
+                self.program.display()
+            )),
         }
     }
 
+    /// Lê, copia e verifica o original no filho, e confere a cópia de novo. Bloqueia até
+    /// a resposta, o prazo ou o cancelamento; nunca deixa o filho vivo ao retornar.
+    pub fn copy(&self, original: &[u8], cancel: &AtomicBool) -> Outcome {
+        self.run(original, cancel).0
+    }
+
+    fn run(&self, original: &[u8], cancel: &AtomicBool) -> (Outcome, Option<Isolation>) {
+        let (status, answer) = match self.exchange(original, cancel) {
+            Err(failure) => return (Outcome::Failed(failure), None),
+            Ok(found) => found,
+        };
+        let (outcome, isolation) = interpret(status, answer);
+        let Some(isolation) = isolation else {
+            return (outcome, None);
+        };
+        // Servidor como root: o filho precisa ter rodado com o usuário de serviço.
+        if limits::effective_root() && isolation.user != self.identity.uid {
+            return (Outcome::Failed(Failure::Unavailable), Some(isolation));
+        }
+        let outcome = match outcome {
+            Outcome::Copied(copy, removed) => match copy::conforms(&copy, cancel) {
+                Ok(()) => Outcome::Copied(copy, removed),
+                Err(_) if cancel.load(Ordering::Relaxed) => Outcome::Failed(Failure::Cancelled),
+                Err(rejection) => Outcome::Refused(rejection),
+            },
+            other => other,
+        };
+        (outcome, Some(isolation))
+    }
+
     /// Execução crua: entrada, situação de saída e resposta (ausente quando passou do
-    /// tamanho máximo). Pública para os testes dos limites do processo.
+    /// tamanho máximo ou não terminou depois do fim do filho). Pública para os testes dos
+    /// limites do processo.
     #[doc(hidden)]
     pub fn exchange(
         &self,
@@ -178,20 +342,23 @@ impl Sandbox {
             })
         };
         let overflow = Arc::new(AtomicBool::new(false));
-        let reader = {
+        let (sender, received) = std::sync::mpsc::channel();
+        {
             let overflow = overflow.clone();
             std::thread::spawn(move || {
                 let mut answer = Vec::new();
                 let read = (&mut stdout)
                     .take(MAX_ANSWER as u64 + 1)
                     .read_to_end(&mut answer);
-                if read.is_err() || answer.len() > MAX_ANSWER {
+                let answer = if read.is_err() || answer.len() > MAX_ANSWER {
                     overflow.store(true, Ordering::Relaxed);
-                    return None;
-                }
-                Some(answer)
-            })
-        };
+                    None
+                } else {
+                    Some(answer)
+                };
+                let _ = sender.send(answer);
+            });
+        }
         let status = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break Ok(status),
@@ -213,7 +380,14 @@ impl Sandbox {
             stop(&mut child);
         }
         let _ = writer.join();
-        let answer = reader.join().ok().flatten();
+        // A leitura termina com o fim da saída. Se outro processo herdou a saída e a
+        // mantém aberta (revisão 010-fix4, m2), o pai não espera além do prazo: a linha
+        // de leitura termina sozinha quando a saída fechar.
+        let answer = match received.recv_timeout(DRAIN) {
+            Ok(answer) => answer,
+            Err(_) if status.is_ok() => return Err(Failure::Protocol),
+            Err(_) => None,
+        };
         // Saída acima do máximo é erro de formato mesmo quando o filho termina antes de o
         // laço ver o aviso (por exemplo, encerrado ao escrever num canal já fechado).
         if overflow.load(Ordering::Relaxed) && !matches!(status, Err(Failure::Cancelled)) {
@@ -230,14 +404,31 @@ impl Sandbox {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        limits::apply(&mut command, self.limits);
+        limits::apply(&mut command, self.limits, self.identity);
         command.spawn()
     }
 }
 
+/// Programa não gravável por grupo, por outros usuários nem, fora de `root`, pelo usuário
+/// do servidor (revisão 010-fix4, I4).
+fn installation(program: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = std::fs::metadata(program).map_err(|_| missing())?;
+    let writable_by_others = metadata.mode() & 0o022 != 0;
+    let owned_by_server = !limits::effective_root() && metadata.uid() == limits::effective_uid();
+    if writable_by_others || owned_by_server {
+        return Err(format!(
+            "O leitor isolado de PDF em {} pode ser alterado pelo usuário do servidor ou por outros usuários. Instale-o com dono root e permissão 0755.",
+            program.display()
+        ));
+    }
+    Ok(())
+}
+
 /// Filho compilado na hora para testes de outros pacotes (o executável de um pacote só é
 /// compilado junto dos testes do próprio pacote). Compila uma vez por processo de teste,
-/// no mesmo diretório de destino, e devolve o filho ao lado dos executáveis de teste.
+/// no mesmo diretório de destino, e devolve o filho do diretório dos executáveis, um
+/// nível acima de `deps/`.
 #[doc(hidden)]
 pub fn built_for_tests() -> Sandbox {
     static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -260,9 +451,14 @@ pub fn built_for_tests() -> Sandbox {
             status.success(),
             "compilação do leitor isolado de PDF falhou"
         );
-        Sandbox::beside_current_executable()
-            .expect("leitor isolado de PDF ao lado dos executáveis de teste")
-            .program
+        let current = std::env::current_exe().expect("executável de teste");
+        let dir = current.parent().expect("diretório do executável de teste");
+        let dir = if dir.ends_with("deps") {
+            dir.parent().expect("diretório acima de deps")
+        } else {
+            dir
+        };
+        dir.join(PROGRAM)
     });
     Sandbox::new(program.clone()).expect("leitor isolado de PDF compilado")
 }
@@ -279,31 +475,61 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
-fn interpret(status: ExitStatus, answer: Option<Vec<u8>>) -> Outcome {
+fn interpret(status: ExitStatus, answer: Option<Vec<u8>>) -> (Outcome, Option<Isolation>) {
     use std::os::unix::process::ExitStatusExt;
     match (status.code(), status.signal()) {
-        (Some(0), _) => answer.map_or(Outcome::Failed(Failure::Protocol), |a| parse(&a)),
-        (Some(MEMORY_EXIT), _) => Outcome::MemoryExceeded,
-        // Limite de processador: SIGXCPU no limite brando, SIGKILL no rígido.
-        (None, Some(libc::SIGXCPU | libc::SIGKILL)) => Outcome::Failed(Failure::Deadline),
-        _ => Outcome::Failed(Failure::Crashed),
+        (Some(0), _) => match answer {
+            Some(answer) => parse_with_isolation(&answer),
+            None => (Outcome::Failed(Failure::Protocol), None),
+        },
+        (Some(MEMORY_EXIT), _) => (Outcome::MemoryExceeded, None),
+        (Some(CONFINEMENT_EXIT), _) => (Outcome::Failed(Failure::Unavailable), None),
+        // Limite de processador: SIGXCPU no limite brando, SIGKILL no rígido (ou o
+        // limitador de memória do núcleo, que escolhe o filho primeiro).
+        (None, Some(libc::SIGXCPU | libc::SIGKILL)) => (Outcome::Failed(Failure::Deadline), None),
+        _ => (Outcome::Failed(Failure::Crashed), None),
     }
 }
 
 /// Interpreta a resposta completa do filho.
 pub fn parse(answer: &[u8]) -> Outcome {
-    let Some(rest) = answer.strip_prefix(HEADER) else {
-        return Outcome::Failed(Failure::Protocol);
+    parse_with_isolation(answer).0
+}
+
+fn parse_with_isolation(answer: &[u8]) -> (Outcome, Option<Isolation>) {
+    let protocol = Outcome::Failed(Failure::Protocol);
+    let Some(rest) = answer.strip_prefix(header().as_slice()) else {
+        let version = answer.starts_with(b"canteiro-pdf-sandbox ");
+        return (
+            Outcome::Failed(if version {
+                Failure::Version
+            } else {
+                Failure::Protocol
+            }),
+            None,
+        );
     };
-    let Some(end) = rest.iter().position(|&b| b == b'\n') else {
-        return Outcome::Failed(Failure::Protocol);
+    let mut lines = rest.splitn(3, |&b| b == b'\n');
+    let (Some(first), Some(second), Some(body)) = (lines.next(), lines.next(), lines.next()) else {
+        return (protocol, None);
     };
-    let (line, body) = (&rest[..end], &rest[end + 1..]);
-    let Ok(line) = std::str::from_utf8(line) else {
-        return Outcome::Failed(Failure::Protocol);
+    let (Ok(first), Ok(second)) = (std::str::from_utf8(first), std::str::from_utf8(second)) else {
+        return (protocol, None);
     };
-    let words: Vec<&str> = line.split(' ').collect();
-    match words.as_slice() {
+    let isolation = match first.split(' ').collect::<Vec<_>>().as_slice() {
+        ["isolamento", user, network] => match (user.parse::<u32>(), network.parse::<u64>()) {
+            (Ok(user), Ok(network)) => Isolation {
+                user,
+                other_user: user != limits::effective_uid(),
+                own_network: network != 0 && Some(network) != current_network(),
+                filter: true,
+            },
+            _ => return (protocol, None),
+        },
+        _ => return (protocol, None),
+    };
+    let words: Vec<&str> = second.split(' ').collect();
+    let outcome = match words.as_slice() {
         ["copia", size, markups, signatures] => {
             match (
                 size.parse::<usize>(),
@@ -321,30 +547,52 @@ pub fn parse(answer: &[u8]) -> Outcome {
                         },
                     )
                 }
-                _ => Outcome::Failed(Failure::Protocol),
+                _ => protocol,
             }
         }
         ["recusa", reason] if body.is_empty() => match Rejection::parse(reason) {
             Some(rejection @ (Rejection::Encrypted | Rejection::Uninspectable)) => {
                 Outcome::Refused(rejection)
             }
-            _ => Outcome::Failed(Failure::Protocol),
+            _ => protocol,
         },
-        _ => Outcome::Failed(Failure::Protocol),
-    }
+        _ => protocol,
+    };
+    (outcome, Some(isolation))
 }
 
-/// Trabalho do filho: lê, copia e verifica. Pura, para testes sem processo.
-pub fn answer(original: &[u8]) -> Vec<u8> {
+/// Inode da rede do processo atual (`/proc/self/ns/net`), quando legível.
+fn current_network() -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata("/proc/self/ns/net").ok().map(|m| m.ino())
+}
+
+/// O que o filho informa sobre o próprio isolamento.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Report {
+    pub user: u32,
+    /// Inode da rede do filho; 0 quando desconhecido.
+    pub network: u64,
+}
+
+/// Trabalho do filho: lê, copia, confere e verifica. Pura, para testes sem processo.
+/// Uma falha inesperada da leitura (pânico) é recusa do arquivo, com a mesma mensagem
+/// de arquivo fora do padrão.
+pub fn answer(original: &[u8], report: Report) -> Vec<u8> {
     let cancel = AtomicBool::new(false);
-    let result = copy::rewrite_counting(original, &cancel).and_then(|(served, removed)| {
-        if served.len() as u64 > MAX_SERVED_BYTES {
-            return Err(Rejection::Uninspectable);
-        }
-        pdf::verify(&served, &cancel)?;
-        Ok((served, removed))
-    });
-    let mut out = HEADER.to_vec();
+    let result = std::panic::catch_unwind(|| {
+        copy::rewrite_counting(original, &cancel).and_then(|(served, removed)| {
+            if served.len() as u64 > MAX_SERVED_BYTES {
+                return Err(Rejection::Uninspectable);
+            }
+            copy::conforms(&served, &cancel)?;
+            pdf::verify(&served, &cancel)?;
+            Ok((served, removed))
+        })
+    })
+    .unwrap_or(Err(Rejection::Uninspectable));
+    let mut out = header();
+    out.extend_from_slice(format!("isolamento {} {}\n", report.user, report.network).as_bytes());
     match result {
         Ok((served, removed)) => {
             out.extend_from_slice(
@@ -369,9 +617,30 @@ pub fn answer(original: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Ponto de entrada do binário filho. Lê a entrada padrão até o fim (no máximo o tamanho
-/// de um envio), responde e devolve o código de saída.
+/// Isolamento instalado pelo próprio filho antes de ler a entrada: fecha descritores
+/// herdados, pede preferência ao limitador de memória do núcleo e instala o filtro de
+/// chamadas de sistema. Pública para o programa de teste que confere o filtro.
+pub fn confine() -> Result<Report, String> {
+    use std::os::unix::fs::MetadataExt;
+    limits::close_inherited();
+    // Falha aqui não impede a execução: a preferência só ajuda o servidor.
+    let _ = std::fs::write("/proc/self/oom_score_adj", b"1000");
+    let report = Report {
+        user: limits::effective_uid(),
+        network: std::fs::metadata("/proc/self/ns/net").map_or(0, |m| m.ino()),
+    };
+    filter::install()?;
+    Ok(report)
+}
+
+/// Ponto de entrada do binário filho. Instala o isolamento, lê a entrada padrão até o
+/// fim (no máximo o tamanho de um envio), responde e devolve o código de saída.
 pub fn child_main() -> i32 {
+    // Pânico não escreve nada: o erro padrão é descartado e a resposta é recusa.
+    std::panic::set_hook(Box::new(|_| {}));
+    let Ok(report) = confine() else {
+        return CONFINEMENT_EXIT;
+    };
     let mut original = Vec::new();
     if std::io::stdin()
         .lock()
@@ -382,7 +651,7 @@ pub fn child_main() -> i32 {
     {
         return 2;
     }
-    let out = answer(&original);
+    let out = answer(&original, report);
     let mut stdout = std::io::stdout().lock();
     if stdout
         .write_all(&out)
@@ -394,10 +663,113 @@ pub fn child_main() -> i32 {
     0
 }
 
-/// Limites do sistema aplicados ao filho entre `fork` e `exec`.
+/// Filtro de chamadas de sistema por lista de permissão (revisão 010-fix4, I2). Chamada
+/// fora da lista termina o processo (`SIGSYS`).
+mod filter {
+    use seccompiler::{
+        BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
+        SeccompRule, TargetArch,
+    };
+    use std::collections::BTreeMap;
+
+    #[cfg(target_arch = "x86_64")]
+    const ARCH: Option<TargetArch> = Some(TargetArch::x86_64);
+    #[cfg(target_arch = "aarch64")]
+    const ARCH: Option<TargetArch> = Some(TargetArch::aarch64);
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    const ARCH: Option<TargetArch> = None;
+
+    fn on_descriptors(fds: &[u64]) -> Result<Vec<SeccompRule>, seccompiler::BackendError> {
+        fds.iter()
+            .map(|&fd| {
+                SeccompRule::new(vec![SeccompCondition::new(
+                    0,
+                    SeccompCmpArgLen::Dword,
+                    SeccompCmpOp::Eq,
+                    fd,
+                )?])
+            })
+            .collect()
+    }
+
+    /// Chamadas permitidas depois do filtro: ler a entrada padrão, escrever nas saídas
+    /// padrão, memória (`mmap`, `munmap`, `mremap`, `brk`, `madvise`), espera de travas
+    /// internas (`futex`), sinais do próprio processo, relógio, números aleatórios das
+    /// tabelas internas e término. Nada que abra arquivo, crie conexão ou processo.
+    fn program() -> Result<BpfProgram, String> {
+        let arch = ARCH.ok_or("arquitetura sem filtro de chamadas de sistema")?;
+        let error = |e: seccompiler::BackendError| e.to_string();
+        let mut rules: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
+        rules.insert(libc::SYS_read, on_descriptors(&[0]).map_err(error)?);
+        rules.insert(libc::SYS_write, on_descriptors(&[1, 2]).map_err(error)?);
+        for call in [
+            libc::SYS_mmap,
+            libc::SYS_munmap,
+            libc::SYS_mremap,
+            libc::SYS_brk,
+            libc::SYS_madvise,
+            libc::SYS_futex,
+            libc::SYS_sigaltstack,
+            libc::SYS_rt_sigreturn,
+            libc::SYS_rt_sigprocmask,
+            libc::SYS_clock_gettime,
+            libc::SYS_getrandom,
+            libc::SYS_sched_yield,
+            libc::SYS_exit,
+            libc::SYS_exit_group,
+        ] {
+            rules.insert(call, Vec::new());
+        }
+        let filter = SeccompFilter::new(
+            rules,
+            SeccompAction::KillProcess,
+            SeccompAction::Allow,
+            arch,
+        )
+        .map_err(error)?;
+        filter.try_into().map_err(error)
+    }
+
+    /// Instala o filtro na linha atual (o filho tem uma só). `seccompiler` liga
+    /// `PR_SET_NO_NEW_PRIVS` antes, como o núcleo exige.
+    pub(super) fn install() -> Result<(), String> {
+        let program = program()?;
+        seccompiler::apply_filter(&program).map_err(|e| e.to_string())
+    }
+}
+
+/// Limites do sistema aplicados ao filho entre `fork` e `exec`, e chamadas de sistema
+/// sem equivalente na biblioteca padrão.
 mod limits {
-    use super::Limits;
+    use super::{Identity, Limits};
     use std::process::Command;
+
+    /// O servidor roda como `root`.
+    pub(super) fn effective_root() -> bool {
+        effective_uid() == 0
+    }
+
+    pub(super) fn effective_uid() -> u32 {
+        // SAFETY: `geteuid` não recebe argumentos, não falha e não toca memória.
+        #[allow(unsafe_code)]
+        unsafe {
+            libc::geteuid()
+        }
+    }
+
+    /// Fecha descritores herdados acima das três saídas padrão, no próprio filho depois
+    /// do `exec` (o canal de erro do `exec` da biblioteca padrão já foi fechado pelo
+    /// `O_CLOEXEC`). O limite de descritores do filho é 16.
+    pub(super) fn close_inherited() {
+        for fd in 3..64 {
+            // SAFETY: `close` de um inteiro; descritor inexistente devolve `EBADF`. Roda
+            // antes de qualquer arquivo ser aberto pelo programa.
+            #[allow(unsafe_code)]
+            unsafe {
+                libc::close(fd);
+            }
+        }
+    }
 
     fn set(resource: libc::__rlimit_resource_t, soft: u64, hard: u64) -> std::io::Result<()> {
         let limit = libc::rlimit {
@@ -416,48 +788,92 @@ mod limits {
         }
     }
 
+    fn check(result: libc::c_long) -> std::io::Result<()> {
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+
     /// Ajustes do processo filho. Roda depois de `fork`, antes de `exec`: só chamadas de
-    /// sistema, sem alocação nem travas. Falha em qualquer limite impede o `exec`, e o pai
-    /// recebe erro ao iniciar o filho.
-    fn prepare(limits: Limits) -> std::io::Result<()> {
+    /// sistema, sem alocação nem travas. Falha em qualquer passo impede o `exec`, e o pai
+    /// recebe erro ao iniciar o filho (nenhum descritor é fechado aqui: o canal de erro do
+    /// `exec` continua aberto até o `exec`).
+    fn prepare(limits: Limits, identity: Identity, parent: u32, root: bool) -> std::io::Result<()> {
         set(libc::RLIMIT_AS, limits.address_space, limits.address_space)?;
         set(
             libc::RLIMIT_CPU,
             limits.cpu_seconds,
             limits.cpu_seconds.saturating_add(1),
         )?;
-        // Nenhum arquivo gravado, nenhum despejo de memória, nenhum processo novo e só os
-        // descritores necessários ao carregador e às três saídas padrão.
+        // Nenhum arquivo gravado, nenhum despejo de memória e só os descritores
+        // necessários ao carregador e às três saídas padrão.
         set(libc::RLIMIT_FSIZE, 0, 0)?;
         set(libc::RLIMIT_CORE, 0, 0)?;
-        set(libc::RLIMIT_NPROC, 0, 0)?;
         set(libc::RLIMIT_NOFILE, 16, 16)?;
+        if root {
+            // SAFETY: chamadas de sistema diretas, só com inteiros e ponteiro nulo, seguras
+            // para sinais assíncronos. Chamadas diretas (e não as funções da biblioteca C,
+            // que sincronizam todas as linhas do processo) valem só para esta linha, a
+            // única do filho. Rede própria quando o núcleo permite; grupos adicionais
+            // removidos; grupo e usuário trocados de vez (real, efetivo e salvo).
+            #[allow(unsafe_code)]
+            unsafe {
+                let _ = libc::syscall(libc::SYS_unshare, libc::CLONE_NEWNET);
+                check(libc::syscall(
+                    libc::SYS_setgroups,
+                    0,
+                    std::ptr::null::<libc::gid_t>(),
+                ))?;
+                check(libc::syscall(
+                    libc::SYS_setresgid,
+                    identity.gid,
+                    identity.gid,
+                    identity.gid,
+                ))?;
+                check(libc::syscall(
+                    libc::SYS_setresuid,
+                    identity.uid,
+                    identity.uid,
+                    identity.uid,
+                ))?;
+            }
+        }
+        // Depois da troca de usuário: com o limite já zerado na troca, o `exec` falharia
+        // (o núcleo marca o processo acima do limite de processos do novo usuário).
+        set(libc::RLIMIT_NPROC, 0, 0)?;
         // SAFETY: chamadas de sistema sem ponteiros (argumentos inteiros), seguras para
-        // sinais assíncronos. `close_range` fecha descritores herdados por engano (a
-        // biblioteca padrão já abre tudo com `O_CLOEXEC`); em núcleos sem a chamada o erro
-        // é ignorado. `prctl` mata o filho se o pai morrer e impede ganho de privilégio
-        // por `exec` de programa com `setuid`.
+        // sinais assíncronos. A morte junto com o pai é pedida depois da troca de usuário
+        // (a troca apaga o pedido) e conferida contra a corrida: se o pai já morreu entre o
+        // `fork` e aqui, o filho não segue. `PR_SET_NO_NEW_PRIVS` impede ganho de
+        // privilégio por `exec` de programa com `setuid`.
         #[allow(unsafe_code)]
         unsafe {
-            libc::syscall(libc::SYS_close_range, 3_u32, u32::MAX, 0_u32);
-            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0
-                || libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
-            {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if u32::try_from(libc::getppid()).ok() != Some(parent) {
+                return Err(std::io::Error::from_raw_os_error(libc::ESRCH));
+            }
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
         }
         Ok(())
     }
 
-    pub(super) fn apply(command: &mut Command, limits: Limits) {
+    pub(super) fn apply(command: &mut Command, limits: Limits, identity: Identity) {
         use std::os::unix::process::CommandExt;
+        let parent = std::process::id();
+        let root = effective_root();
         // SAFETY: o fechamento roda no processo filho entre `fork` e `exec`. Ele só usa
         // `prepare`, que faz chamadas de sistema seguras para sinais assíncronos sobre
-        // valores copiados (`Limits` é `Copy`), sem alocar, sem travas e sem tocar estado
-        // compartilhado com outras linhas do pai.
+        // valores copiados (`Limits`, `Identity`, `u32` e `bool` são `Copy`), sem alocar,
+        // sem travas e sem tocar estado compartilhado com outras linhas do pai.
         #[allow(unsafe_code)]
         unsafe {
-            command.pre_exec(move || prepare(limits));
+            command.pre_exec(move || prepare(limits, identity, parent, root));
         }
     }
 }
@@ -467,10 +883,17 @@ mod tests {
     use super::*;
     use canteiro_domain::documents::samples;
 
+    fn line(extra: &str) -> Vec<u8> {
+        let mut out = header();
+        out.extend_from_slice(b"isolamento 65534 1\n");
+        out.extend_from_slice(extra.as_bytes());
+        out
+    }
+
     #[test]
     fn answer_and_parse_agree() {
         let pdf = samples::pdf("protocolo");
-        match parse(&answer(&pdf)) {
+        match parse(&answer(&pdf, Report::default())) {
             Outcome::Copied(copy, removed) => {
                 assert!(copy.starts_with(b"%PDF-1.7\n"));
                 assert_eq!(removed, Removed::default());
@@ -478,30 +901,73 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(
-            parse(&answer(&samples::pdf_encrypted())),
+            parse(&answer(&samples::pdf_encrypted(), Report::default())),
             Outcome::Refused(Rejection::Encrypted)
         );
         assert_eq!(
-            parse(&answer(b"%PDF-1.7\nlixo\n%%EOF\n")),
+            parse(&answer(b"%PDF-1.7\nlixo\n%%EOF\n", Report::default())),
             Outcome::Refused(Rejection::Uninspectable)
         );
+        let (_, isolation) = parse_with_isolation(&answer(
+            b"x",
+            Report {
+                user: 65534,
+                network: 7,
+            },
+        ));
+        assert_eq!(isolation.map(|i| (i.user, i.filter)), Some((65534, true)));
     }
 
     #[test]
     fn truncated_or_foreign_answers_are_failures() {
-        let full = answer(&samples::pdf("protocolo"));
+        let full = answer(&samples::pdf("protocolo"), Report::default());
         for broken in [
-            &full[..full.len() - 1],
-            &full[..HEADER.len()],
-            b"canteiro-pdf-sandbox 2\ncopia 1 0 0\nx".as_slice(),
-            b"canteiro-pdf-sandbox 1\ncopia 1\nx".as_slice(),
-            b"canteiro-pdf-sandbox 1\ncopia 1 -1 0\nx".as_slice(),
-            b"canteiro-pdf-sandbox 1\ncopia 0 0 0\n".as_slice(),
-            b"canteiro-pdf-sandbox 1\nrecusa malware\n".as_slice(),
-            b"canteiro-pdf-sandbox 1\nrecusa uninspectable\nresto".as_slice(),
-            b"".as_slice(),
+            full[..full.len() - 1].to_vec(),
+            full[..header().len()].to_vec(),
+            line("copia 1\nx"),
+            line("copia 1 -1 0\nx"),
+            line("copia 0 0 0\n"),
+            line("recusa malware\n"),
+            line("recusa uninspectable\nresto"),
+            [header(), b"copia 1 0 0\nx".to_vec()].concat(),
+            [header(), b"isolamento x 1\nrecusa uninspectable\n".to_vec()].concat(),
+            Vec::new(),
         ] {
-            assert_eq!(parse(broken), Outcome::Failed(Failure::Protocol));
+            assert_eq!(parse(&broken), Outcome::Failed(Failure::Protocol));
+        }
+        // Outra versão do protocolo ou outra compilação do programa.
+        for other in [
+            b"canteiro-pdf-sandbox 1\ncopia 1 0 0\nx".to_vec(),
+            format!("canteiro-pdf-sandbox {PROTOCOL} {} 0000000000000000\nisolamento 1 1\nrecusa uninspectable\n", env!("CARGO_PKG_VERSION")).into_bytes(),
+        ] {
+            assert_eq!(parse(&other), Outcome::Failed(Failure::Version));
+        }
+    }
+
+    #[test]
+    fn identity_accepts_only_numeric_non_root_pairs() {
+        assert_eq!(Identity::parse("65534:65534"), Some(Identity::default()));
+        assert_eq!(
+            Identity::parse("1001:1002").map(|i| (i.uid, i.gid)),
+            Some((1001, 1002))
+        );
+        for bad in ["0:0", "1000:0", "nobody", "1000", "1000:x", ""] {
+            assert_eq!(Identity::parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_deadline_counts_against_the_file() {
+        assert!(Failure::Deadline.counts_against_file());
+        assert!(Failure::Cancelled.counts_against_file());
+        for failure in [
+            Failure::Crashed,
+            Failure::Protocol,
+            Failure::Unavailable,
+            Failure::Version,
+        ] {
+            assert!(!failure.counts_against_file(), "{failure:?}");
+            assert_ne!(failure.reason(), Failure::Deadline.reason());
         }
     }
 }

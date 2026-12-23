@@ -1,0 +1,135 @@
+diff --git a/crates/application/src/auth/organizations/documents.rs b/crates/application/src/auth/organizations/documents.rs
+index 878785e..6c5dc50 100644
+--- a/crates/application/src/auth/organizations/documents.rs
++++ b/crates/application/src/auth/organizations/documents.rs
+@@ -2740,4 +2740,41 @@ mod unit {
+             .unwrap();
+         assert_eq!((png.inspected, png.postponed), (Ok(MediaFormat::Png), None));
+     }
++
++    /// Rodada 5 (revisão 010-fix4, I4): leitor isolado que devolve cópia com cadeia em
++    /// `/FontMatrix` de fonte Type 1 (carga do CVE-2024-4367). O pai precisa conferir a
++    /// tipagem da cópia de novo.
++    #[tokio::test]
++    async fn r5_parent_rechecks_copy_typing() {
++        use canteiro_domain::documents::samples;
++        use std::os::unix::fs::PermissionsExt;
++        let mut objects = samples::page_objects_for_tests();
++        objects[4] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FontMatrix [1 2 3 4 5 (0\\); alert\\('canteiro'\\))] >>".to_vec();
++        let forged = samples::pdf_from(&objects, "");
++        let mut answer = format!("canteiro-pdf-sandbox 1\ncopia {} 0 0\n", forged.len()).into_bytes();
++        answer.extend_from_slice(&forged);
++        let dir = std::env::temp_dir().join(format!("r5-forjado-{}", Uuid::new_v4()));
++        std::fs::create_dir_all(&dir).unwrap();
++        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
++        let mut script = b"#!/bin/bash\nprintf '".to_vec();
++        for b in &answer {
++            script.extend_from_slice(format!("\\x{b:02x}").as_bytes());
++        }
++        script.extend_from_slice(b"'\n");
++        let path = dir.join("forjado");
++        std::fs::write(&path, script).unwrap();
++        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
++        let files = DocumentFiles {
++            pdf: crate::pdf_sandbox::Sandbox::new(&path).unwrap(),
++            ..files_for_tests()
++        };
++        let found = inspect_async("a.pdf".into(), samples::pdf("x"), &files).await.unwrap();
++        println!(
++            "cópia forjada pelo filho: formato {:?}, entregue {}",
++            found.inspected,
++            found.served.as_deref().is_some_and(|s| s.windows(11).any(|w| w == b"/FontMatrix"))
++        );
++        std::fs::remove_dir_all(&dir).unwrap();
++        assert!(found.inspected.is_err(), "cópia com carga aceita");
++    }
+ }
+diff --git a/crates/application/src/auth/organizations/documents_tests.rs b/crates/application/src/auth/organizations/documents_tests.rs
+index 44c8d99..ecf478d 100644
+--- a/crates/application/src/auth/organizations/documents_tests.rs
++++ b/crates/application/src/auth/organizations/documents_tests.rs
+@@ -1725,3 +1725,84 @@ async fn review4_legacy_pdf_without_copy_is_never_delivered() {
+     assert_eq!(f.active_hashes(&owner, files).await.len(), 1);
+     f.close().await;
+ }
++
++/// Rodada 5 (revisão 010-fix4, I1): uma inspeção por empresa de cada vez; outra empresa
++/// não espera.
++#[tokio::test]
++#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
++async fn r5_one_inspection_per_company_and_other_companies_proceed() {
++    let f = Fixture::new(4).await;
++    let storage = Storage::new(Scanner::Structural);
++    let files = &storage.files;
++    let a = f.person("dono-a", true).await;
++    let b = f.person("dono-b", true).await;
++    let (_, aurora_a, _) = f.document_company(&a, "Construtora Alfa").await;
++    let (_, aurora_b, _) = f.document_company(&b, "Construtora Beta").await;
++    let bytes = samples::pdf("Primeiro da Alfa");
++    let upload = f
++        .start(&a, files, &pdf_send(&aurora_a, "Primeiro da Alfa"))
++        .await
++        .unwrap()
++        .upload
++        .unwrap()
++        .upload_id;
++    let ReceiveStart::Fresh(mut ticket) = f
++        .service
++        .document_receive_begin(&a.token, &upload, Some(bytes.len() as u64), Some(files))
++        .await
++        .unwrap()
++    else {
++        panic!("envio deveria aguardar arquivo");
++    };
++    ticket.write(&bytes).await.unwrap();
++    let (reached, proceed) = faults::hold_inspection();
++    let others = async {
++        reached.notified().await;
++        let second = f
++            .send(&a, files, pdf_send(&aurora_a, "Segundo da Alfa"))
++            .await
++            .unwrap()
++            .1
++            .settled;
++        let other = f
++            .send(&b, files, pdf_send(&aurora_b, "Primeiro da Beta"))
++            .await
++            .unwrap()
++            .1
++            .settled;
++        proceed.notify_one();
++        (second, other)
++    };
++    let (held, (second, other)) =
++        tokio::join!(f.service.document_receive_finish(*ticket, files), others);
++    println!("durante a inspeção do primeiro da Alfa: segundo da Alfa {second:?}, primeiro da Beta {other:?}");
++    assert!(matches!(held.unwrap().settled, Settled::Accepted { .. }));
++    assert!(matches!(other, Settled::Accepted { .. }));
++    assert_eq!(second, Settled::Quarantined, "duas inspeções simultâneas da mesma empresa");
++    f.close().await;
++}
++
++/// Rodada 5 (revisão 010-fix4, I1): cota de envios de PDF por pessoa.
++#[tokio::test]
++#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
++async fn r5_pdf_upload_quota_per_person() {
++    let f = Fixture::new(4).await;
++    let storage = Storage::new(Scanner::Structural);
++    let files = &storage.files;
++    let a = f.person("dono-a", true).await;
++    let (_, aurora, _) = f.document_company(&a, "Construtora Cota").await;
++    let mut accepted = 0;
++    let mut refused = None;
++    for n in 0..40 {
++        match f.send(&a, files, pdf_send(&aurora, &format!("Cota {n}"))).await {
++            Ok(_) => accepted += 1,
++            Err(e) => {
++                refused = Some((n, e.code().to_owned()));
++                break;
++            }
++        }
++    }
++    println!("envios de PDF iniciados na mesma hora: {accepted}; recusa: {refused:?}");
++    assert!(refused.is_some(), "nenhuma cota de PDF por pessoa");
++    f.close().await;
++}

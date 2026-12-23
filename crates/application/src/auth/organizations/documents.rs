@@ -22,9 +22,10 @@ use canteiro_domain::{
     },
 };
 use canteiro_pdf::copy::Removed;
+use canteiro_pdf::sandbox::Failure;
 use canteiro_persistence::documents::{
-    DocumentJobs, NewDocument, NewSignature, NewUpload, NewVersion, ReceivedContent,
-    StoredDocument, StoredSignature, StoredUpload, StoredVersion,
+    DocumentJobs, InspectionSlots, NewDocument, NewSignature, NewUpload, NewVersion,
+    ReceivedContent, StoredDocument, StoredSignature, StoredUpload, StoredVersion,
 };
 use chrono::Datelike;
 use sha2::{Digest, Sha256};
@@ -48,16 +49,33 @@ const DOCUMENT: &str = "document";
 const UPLOAD: &str = "document_upload";
 const SIGNATURE: &str = "document_signature";
 const LINK_DOMAIN: &str = "document-link-v1";
-/// Prazo de uma inspeção (cópia segura, verificação da cópia e verificação de
-/// segurança). Passado o prazo, a inspeção é adiada (quarentena com nova tentativa) e o
-/// leitor isolado de PDF, que tem prazo próprio menor, é morto.
-pub const INSPECTION_SECONDS: u64 = 30;
-/// Espera máxima por uma vaga de inspeção. Sem vaga, a inspeção é adiada sem contar
-/// como tentativa.
+/// Prazo de uma inspeção (cópia segura, conferência da cópia no servidor, verificação da
+/// cópia e verificação de segurança). Passado o prazo, a inspeção é adiada (quarentena
+/// com nova tentativa) e o leitor isolado de PDF é morto. Maior que o prazo do leitor
+/// isolado (25 s) somado à conferência da cópia no servidor e à verificação de
+/// segurança, para que um PDF aceito pelo leitor não seja adiado pelo prazo externo
+/// (revisão 010-fix4, m5).
+pub const INSPECTION_SECONDS: u64 = 60;
+/// Espera máxima por uma vaga de inspeção na conclusão do envio. Sem vaga, a inspeção é
+/// adiada sem contar como tentativa.
 pub const INSPECTION_QUEUE_SECONDS: u64 = 5;
-/// Inspeções que não terminaram (prazo ou falha do leitor isolado) antes de recusar o
-/// envio como impossível de verificar.
+/// Espera por vaga no serviço de tarefas, que inspeciona um envio de cada vez: vaga da
+/// empresa ocupada adia este envio e passa ao próximo, de outra empresa.
+pub const JOB_QUEUE_SECONDS: u64 = 1;
+/// Prazo da vaga de inspeção da empresa (espera, inspeção e folga). Processo que cai no
+/// meio da inspeção não prende a empresa além disso.
+const SLOT_SECONDS: i32 = 90;
+/// Nova inspeção depois de falha do servidor (leitor isolado indisponível): sem contar
+/// tentativa contra o arquivo.
+const SERVER_RETRY_SECONDS: i32 = 300;
+/// Inspeções que não terminaram no prazo antes de recusar o envio como impossível de
+/// verificar. Só prazo (e memória, que recusa na hora) contam contra o arquivo.
 pub const INSPECTION_ATTEMPTS: i32 = 3;
+/// Envios de PDF iniciados por pessoa na mesma empresa em uma hora (revisão 010-fix4,
+/// I1). Valor do produto a confirmar (docs/decisoes/0007-copia-segura-pdf.md).
+pub const PDF_UPLOADS_PER_PERSON_HOUR: i64 = 30;
+/// Envios de PDF iniciados pela empresa em uma hora.
+pub const PDF_UPLOADS_PER_COMPANY_HOUR: i64 = 120;
 
 fn storage_unavailable() -> AuthError {
     AuthError::new(
@@ -566,7 +584,7 @@ async fn settle(
     if let Some(why) = postponed {
         let attempts = upload
             .inspection_attempts
-            .saturating_add(i32::from(why == Postponed::Failed));
+            .saturating_add(i32::from(why == Postponed::Deadline));
         if attempts >= INSPECTION_ATTEMPTS {
             inspected = Err(Rejection::Uninspectable);
         } else {
@@ -575,7 +593,10 @@ async fn settle(
                 sha256: &received.sha256,
                 media_type: inspected.ok().map(MediaFormat::mime),
             };
-            let retry = backoff_seconds(attempts.max(1));
+            let retry = match why {
+                Postponed::Server(_) => SERVER_RETRY_SECONDS,
+                Postponed::Busy | Postponed::Deadline => backoff_seconds(attempts.max(1)),
+            };
             if !tx
                 .document_upload_postpone(tenant, upload.id, content, retry, attempts)
                 .await?
@@ -590,13 +611,7 @@ async fn settle(
                     .scope(Some(upload.scope_id))
                     .after("arquivo", upload.original_name.clone())
                     .after("hash", rules::hex(&received.sha256))
-                    .after(
-                        "motivo",
-                        match why {
-                            Postponed::Busy => "inspeção adiada: servidor ocupado",
-                            Postponed::Failed => "inspeção não terminou no prazo",
-                        },
-                    )
+                    .after("motivo", why.reason())
                     .after("tentativas_inspecao", attempts),
             )
             .await?;
@@ -890,14 +905,28 @@ async fn settle(
 }
 
 /// Inspeção que não terminou: o envio volta para a quarentena e é inspecionado de novo
-/// pelo serviço de tarefas (revisão 010-fix3, m6).
+/// pelo serviço de tarefas (revisões 010-fix3, m6, e 010-fix4, I3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Postponed {
-    /// Todas as vagas de inspeção ocupadas durante a espera: não conta como tentativa.
+    /// Vaga da empresa ou do servidor ocupada durante a espera: não conta como tentativa.
     Busy,
-    /// Prazo vencido ou falha do leitor isolado de PDF: conta como tentativa. Depois de
+    /// Prazo vencido: conta como tentativa contra o arquivo. Depois de
     /// [`INSPECTION_ATTEMPTS`] tentativas o envio é recusado.
-    Failed,
+    Deadline,
+    /// Falha do servidor (leitor isolado ausente, de outra versão, que caiu ou respondeu
+    /// fora do protocolo): não conta contra o arquivo e gera alerta operacional.
+    Server(Failure),
+}
+
+impl Postponed {
+    /// Motivo registrado na auditoria.
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Busy => "inspeção adiada: servidor ocupado",
+            Self::Deadline => Failure::Deadline.reason(),
+            Self::Server(failure) => failure.reason(),
+        }
+    }
 }
 
 /// Inspeção, cópia segura e verificação de segurança fora do executor assíncrono.
@@ -944,10 +973,11 @@ fn inspect_blocking(
     cancel: &AtomicBool,
 ) -> Inspected {
     use crate::pdf_sandbox::Outcome;
-    // O PDF enviado só é lido no processo filho limitado; a cópia que ele devolve é
-    // conferida de novo aqui pela verificação estrutural (a resposta do filho também
-    // não é confiável).
-    let mut failed = false;
+    // O PDF enviado só é lido no processo filho limitado. A cópia que ele devolve não é
+    // confiável: o leitor isolado confere de novo, no servidor, a lista de permissão e a
+    // tipagem ([`canteiro_pdf::copy::conforms`]) e aqui a verificação estrutural roda
+    // sobre ela.
+    let mut failed = None;
     let mut removed = Removed::default();
     let prepared = DocumentName::parse(name)
         .map_err(|_| Rejection::UnsupportedFormat)
@@ -963,21 +993,31 @@ fn inspect_blocking(
                     Outcome::Refused(rejection) => Err(rejection),
                     // Memória acima do limite: nenhum PDF aceito precisa disso.
                     Outcome::MemoryExceeded => Err(Rejection::Uninspectable),
-                    Outcome::Failed(_) => {
-                        failed = true;
+                    Outcome::Failed(failure) => {
+                        failed = Some(failure);
                         Err(Rejection::Uninspectable)
                     }
                 },
                 cancel,
             )
         });
-    if failed {
+    if let Some(failure) = failed {
+        let why = if failure.counts_against_file() {
+            Postponed::Deadline
+        } else {
+            tracing::error!(
+                target: "canteiro::alerta",
+                motivo = failure.reason(),
+                "Alerta operacional: o leitor isolado de PDF falhou por causa do servidor. O envio fica em quarentena sem contar tentativa contra o arquivo; confira a instalação do leitor."
+            );
+            Postponed::Server(failure)
+        };
         // O leitor isolado só é chamado para PDF de formato conferido.
         return (
             Ok(MediaFormat::Pdf),
             ScanOutcome::Unavailable,
             None,
-            Some(Postponed::Failed),
+            Some(why),
             Removed::default(),
         );
     }
@@ -1004,10 +1044,31 @@ fn inspect_blocking(
 /// trabalho termina de fato; o leitor isolado de PDF é morto no prazo, então a permissão
 /// volta no prazo.
 /// Inspeções simultâneas no processo: de 1 a 4, conforme os processadores.
+/// Vagas de inspeção do processo: no máximo uma por processador e uma por 2 GiB de
+/// memória da máquina (cada leitor isolado pode chegar a 1,5 GiB de espaço de
+/// endereçamento), entre 1 e 4 (revisão 010-fix4, m3).
 fn inspection_capacity() -> usize {
-    std::thread::available_parallelism()
-        .map(|n| n.get().clamp(1, 4))
-        .unwrap_or(2)
+    let processors = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2);
+    let memory = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|info| memory_slots(&info))
+        .unwrap_or(processors);
+    processors.min(memory).clamp(1, 4)
+}
+
+/// Vagas pela memória total relatada em `/proc/meminfo` (`MemTotal`, em KiB).
+fn memory_slots(info: &str) -> Option<usize> {
+    let kib: u64 = info
+        .lines()
+        .find_map(|line| line.strip_prefix("MemTotal:"))?
+        .trim()
+        .strip_suffix("kB")?
+        .trim()
+        .parse()
+        .ok()?;
+    usize::try_from(kib / (2 * 1024 * 1024)).ok()
 }
 
 fn inspection_permits() -> Arc<tokio::sync::Semaphore> {
@@ -1017,6 +1078,52 @@ fn inspection_permits() -> Arc<tokio::sync::Semaphore> {
         .clone()
 }
 
+/// Vaga de inspeção de PDF da empresa (revisão 010-fix4, I1): no máximo uma inspeção de
+/// PDF por empresa de cada vez, em todos os processos. Sem banco (testes sem base), só
+/// as vagas do processo valem.
+pub(crate) struct Gate<'a> {
+    slots: Option<&'a InspectionSlots>,
+    tenant: Uuid,
+    queue: StdDuration,
+}
+
+impl<'a> Gate<'a> {
+    fn company(slots: &'a InspectionSlots, tenant: Uuid, queue_seconds: u64) -> Self {
+        Self {
+            slots: Some(slots),
+            tenant,
+            queue: StdDuration::from_secs(queue_seconds),
+        }
+    }
+
+    #[cfg(test)]
+    fn process_only(queue: StdDuration) -> Self {
+        Self {
+            slots: None,
+            tenant: Uuid::nil(),
+            queue,
+        }
+    }
+}
+
+/// Vaga da empresa em uso; devolvida quando a inspeção termina de fato (inclusive se o
+/// chamador desistir antes). Se a devolução falhar, o prazo da vaga a libera.
+struct HeldSlot {
+    slots: InspectionSlots,
+    tenant: Uuid,
+    holder: Uuid,
+    runtime: tokio::runtime::Handle,
+}
+
+impl Drop for HeldSlot {
+    fn drop(&mut self) {
+        let (slots, tenant, holder) = (self.slots.clone(), self.tenant, self.holder);
+        self.runtime.spawn(async move {
+            let _ = slots.release(tenant, holder).await;
+        });
+    }
+}
+
 /// Inspeção sem conexão com o banco: o chamador lê e confere o envio numa transação
 /// curta, libera a conexão, inspeciona e só então abre a transação da decisão
 /// (revisão 010-fix3, I1).
@@ -1024,45 +1131,79 @@ async fn inspect_async(
     name: String,
     bytes: Vec<u8>,
     files: &DocumentFiles,
+    gate: Gate<'_>,
 ) -> Result<Inspection, AuthError> {
     inspect_within(
         name,
         bytes,
         files,
         StdDuration::from_secs(INSPECTION_SECONDS),
-        StdDuration::from_secs(INSPECTION_QUEUE_SECONDS),
+        gate,
     )
     .await
 }
 
-/// Inspeção com prazo de espera por vaga e prazo de execução. Sem vaga no prazo, ou
-/// passado o prazo de execução, a inspeção é adiada ([`Postponed`]); o leitor isolado de
-/// PDF recebe pedido de cancelamento e é morto.
+/// Inspeção com prazo de espera por vaga e prazo de execução. Sem vaga da empresa ou do
+/// processo no prazo de espera, ou passado o prazo de execução, a inspeção é adiada
+/// ([`Postponed`]); o leitor isolado de PDF recebe pedido de cancelamento e é morto.
 async fn inspect_within(
     name: String,
     bytes: Vec<u8>,
     files: &DocumentFiles,
     deadline: StdDuration,
-    queue: StdDuration,
+    gate: Gate<'_>,
 ) -> Result<Inspection, AuthError> {
     let bytes = Arc::new(bytes);
-    #[cfg(test)]
-    faults::inspection_wait().await;
-    let permit = match tokio::time::timeout(queue, inspection_permits().acquire_owned()).await {
+    let started = tokio::time::Instant::now();
+    let sniffed = rules::sniff(&bytes);
+    // Vaga da empresa, só para PDF (imagens não passam pelo leitor isolado).
+    let mut slot = None;
+    if let (Some(slots), Some(MediaFormat::Pdf)) = (gate.slots, sniffed) {
+        let holder = Uuid::new_v4();
+        loop {
+            if slots
+                .acquire(gate.tenant, holder, SLOT_SECONDS)
+                .await
+                .map_err(|_| AuthError::unavailable())?
+            {
+                slot = Some(HeldSlot {
+                    slots: slots.clone(),
+                    tenant: gate.tenant,
+                    holder,
+                    runtime: tokio::runtime::Handle::current(),
+                });
+                break;
+            }
+            if started.elapsed() >= gate.queue {
+                return Ok(Inspection::postponed(
+                    bytes,
+                    MediaFormat::Pdf,
+                    Postponed::Busy,
+                ));
+            }
+            tokio::time::sleep(StdDuration::from_millis(200)).await;
+        }
+    }
+    let remaining = gate.queue.saturating_sub(started.elapsed());
+    let permit = match tokio::time::timeout(remaining, inspection_permits().acquire_owned()).await {
         Ok(Ok(permit)) => Some(permit),
         Ok(Err(_)) => return Err(AuthError::unavailable()),
-        Err(_) => match rules::sniff(&bytes) {
+        Err(_) => match sniffed {
             Some(media) => return Ok(Inspection::postponed(bytes, media, Postponed::Busy)),
             // Formato não aceito: a recusa vem da conferência dos primeiros bytes, sem
             // leitura do conteúdo, e não precisa de vaga.
             None => None,
         },
     };
+    // Pausa de teste com as vagas já ocupadas por esta inspeção.
+    #[cfg(test)]
+    faults::inspection_wait().await;
     let cancel = Arc::new(AtomicBool::new(false));
     let task = {
         let (bytes, cancel, files) = (bytes.clone(), cancel.clone(), files.clone());
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
+            let _slot = slot;
             inspect_blocking(&name, &bytes, &files, &cancel)
         })
     };
@@ -1078,8 +1219,8 @@ async fn inspect_within(
         Ok(Err(_)) => Err(AuthError::unavailable()),
         Err(_) => {
             cancel.store(true, Ordering::Relaxed);
-            let media = rules::sniff(&bytes).ok_or_else(AuthError::unavailable)?;
-            Ok(Inspection::postponed(bytes, media, Postponed::Failed))
+            let media = sniffed.ok_or_else(AuthError::unavailable)?;
+            Ok(Inspection::postponed(bytes, media, Postponed::Deadline))
         }
     }
 }
@@ -1128,12 +1269,36 @@ fn removed_notice_names_what_this_file_lost() {
     assert!(!both.contains('\u{2014}') && !both.contains('\u{2013}'));
 }
 
-fn inspection_pending() -> AuthError {
+fn inspection_pending(why: Postponed) -> AuthError {
     AuthError::new(
         AuthErrorKind::Unavailable,
         "document_inspection_pending",
-        "A inspeção do arquivo não terminou agora porque o servidor está ocupado. Nenhuma versão foi criada e o envio continua aguardando sua decisão; tente registrar novamente em instantes.",
+        match why {
+            Postponed::Busy => {
+                "A inspeção do arquivo não começou agora porque o servidor está ocupado. Nenhuma versão foi criada e o envio continua aguardando sua decisão; tente registrar novamente em instantes."
+            }
+            Postponed::Deadline => {
+                "A inspeção do arquivo não terminou no prazo. Nenhuma versão foi criada e o envio continua aguardando sua decisão; tente registrar novamente. Depois de 3 tentativas sem terminar, descarte o envio e gere o PDF de novo no programa de origem."
+            }
+            Postponed::Server(_) => {
+                "A inspeção de PDF está indisponível no servidor agora. Nenhuma versão foi criada e o envio continua aguardando sua decisão; tente registrar novamente mais tarde."
+            }
+        },
     )
+}
+
+/// Envio em conflito cujo arquivo não terminou de ser inspecionado no prazo em todas as
+/// tentativas (revisão 010-fix4, m7).
+fn inspection_exhausted() -> AuthError {
+    AuthError::new(
+        AuthErrorKind::Conflict,
+        "document_inspection_exhausted",
+        "A inspeção deste arquivo não terminou no prazo em 3 tentativas, e ele não pode ser registrado. Descarte este envio e envie o arquivo de novo, gerado outra vez no programa de origem; a versão atual do documento continua valendo.",
+    )
+}
+
+fn pdf_quota(message: String) -> AuthError {
+    AuthError::new(AuthErrorKind::RateLimited, "document_pdf_quota", message)
 }
 
 fn scan_pending() -> AuthError {
@@ -1389,6 +1554,20 @@ impl AuthService {
                             return Err(stale());
                         }
                     }
+                    if name.extension() == Some("pdf") {
+                        let (person, company) =
+                            tx.document_pdf_uploads_last_hour(tenant, actor.id).await?;
+                        if person >= PDF_UPLOADS_PER_PERSON_HOUR {
+                            return Err(pdf_quota(format!(
+                                "Você iniciou {PDF_UPLOADS_PER_PERSON_HOUR} envios de PDF na última hora nesta empresa, o limite por pessoa. Nada foi registrado agora; aguarde alguns minutos e envie de novo. Os envios já feitos continuam sendo analisados."
+                            )));
+                        }
+                        if company >= PDF_UPLOADS_PER_COMPANY_HOUR {
+                            return Err(pdf_quota(format!(
+                                "A empresa iniciou {PDF_UPLOADS_PER_COMPANY_HOUR} envios de PDF na última hora, o limite da empresa. Nada foi registrado agora; aguarde alguns minutos e envie de novo. Os envios já feitos continuam sendo analisados."
+                            )));
+                        }
+                    }
                     if tx.document_uploads_pending(tenant, actor.id).await? >= MAX_OPEN_UPLOADS {
                         return Err(AuthError::new(
                             AuthErrorKind::Conflict,
@@ -1543,8 +1722,11 @@ impl AuthService {
                             // (revisão 010-fix3, I1); a decisão anterior não é reaproveitada.
                             // O conteúdo de um envio não muda depois de registrado: a
                             // inspeção vale se o hash for o mesmo.
+                            if upload.inspection_attempts >= INSPECTION_ATTEMPTS {
+                                return Err(inspection_exhausted());
+                            }
                             let Some((inspected_sha, inspection)) = preinspected.take() else {
-                                return Err(inspection_pending());
+                                return Err(inspection_pending(Postponed::Busy));
                             };
                             if inspected_sha != sha {
                                 return Err(not_waiting());
@@ -1557,8 +1739,8 @@ impl AuthService {
                                 postponed,
                                 removed,
                             } = inspection;
-                            if postponed.is_some() {
-                                return Err(inspection_pending());
+                            if let Some(why) = postponed {
+                                return Err(inspection_pending(why));
                             }
                             if inspected.is_ok() && scan == ScanOutcome::Unavailable {
                                 return Err(scan_pending());
@@ -2094,7 +2276,9 @@ impl AuthService {
                         .quarantined(tenant, upload_id, Some(lease), &received.sha256)
                         .await
                         .map_err(|_| storage_unavailable())?;
-                    Ok(inspect_async(upload.original_name.clone(), bytes, files).await?)
+                    let slots = self.store.inspection_slots();
+                    let gate = Gate::company(&slots, tenant, INSPECTION_QUEUE_SECONDS);
+                    Ok(inspect_async(upload.original_name.clone(), bytes, files, gate).await?)
                 }
             };
             let mut tx = self.store.begin().await?;
@@ -2204,10 +2388,29 @@ impl AuthService {
         let Some(upload) = tx
             .document_upload(tenant, upload_id, false)
             .await?
-            .filter(|u| u.created_by == actor.id && u.status == "conflict")
+            .filter(|u| {
+                u.created_by == actor.id
+                    && u.status == "conflict"
+                    && u.inspection_attempts < INSPECTION_ATTEMPTS
+            })
         else {
             return Ok(None);
         };
+        // Versão do documento conferida antes de gastar uma inspeção (revisão 010-fix4,
+        // m7): comando com versão antiga falha na transação da decisão de qualquer forma.
+        let expected = match command {
+            DocumentCommand::ResolveConflict {
+                expected_version, ..
+            } => *expected_version,
+            _ => return Ok(None),
+        };
+        let current = match upload.document_id {
+            Some(document) => tx.document(tenant, document, false).await?,
+            None => None,
+        };
+        if !current.is_some_and(|d| d.status == "active" && d.version == expected) {
+            return Ok(None);
+        }
         let now = tx.now().await?;
         let allowed = access::permitted(
             &mut tx,
@@ -2234,7 +2437,20 @@ impl AuthService {
             .quarantined(tenant, upload.id, upload.content_lease, &sha)
             .await
             .map_err(|_| storage_unavailable())?;
-        let inspection = inspect_async(upload.original_name.clone(), bytes, files).await?;
+        let slots = self.store.inspection_slots();
+        let gate = Gate::company(&slots, tenant, INSPECTION_QUEUE_SECONDS);
+        let inspection = inspect_async(upload.original_name.clone(), bytes, files, gate).await?;
+        // Prazo vencido conta contra o arquivo também aqui (revisão 010-fix4, m7), em
+        // transação própria: o comando falha, mas a tentativa fica registrada.
+        if inspection.postponed == Some(Postponed::Deadline) {
+            let mut tx = self.store.begin().await?;
+            tx.org_set_actor(actor.id).await?;
+            tx.org_set_tenant(tenant).await?;
+            let attempts = upload.inspection_attempts.saturating_add(1);
+            tx.document_upload_conflict_attempt(tenant, upload.id, &sha, attempts)
+                .await?;
+            tx.commit().await?;
+        }
         Ok(Some((sha, inspection)))
     }
 
@@ -2473,7 +2689,9 @@ impl DocumentWorker {
             .await
         {
             Ok(bytes) => {
-                Some(inspect_async(upload.original_name.clone(), bytes, &self.files).await?)
+                let slots = self.jobs.inspection_slots();
+                let gate = Gate::company(&slots, tenant, JOB_QUEUE_SECONDS);
+                Some(inspect_async(upload.original_name.clone(), bytes, &self.files, gate).await?)
             }
             Err(_) => None,
         };
@@ -2657,6 +2875,22 @@ mod unit {
         );
     }
 
+    #[test]
+    fn inspection_slots_follow_memory() {
+        assert_eq!(memory_slots("MemTotal:        3900000 kB\n"), Some(1));
+        assert_eq!(
+            memory_slots("MemFree: 1 kB\nMemTotal: 16000000 kB\n"),
+            Some(7)
+        );
+        assert_eq!(memory_slots("MemTotal: muito\n"), None);
+        assert!((1..=4).contains(&inspection_capacity()));
+    }
+
+    /// Sem vaga de empresa (sem banco), espera padrão.
+    fn any() -> Gate<'static> {
+        Gate::process_only(StdDuration::from_secs(INSPECTION_QUEUE_SECONDS))
+    }
+
     fn files_for_tests() -> DocumentFiles {
         let root = std::env::temp_dir().join(format!("canteiro-inspect-{}", Uuid::new_v4()));
         DocumentFiles {
@@ -2680,22 +2914,23 @@ mod unit {
             samples::pdf_huge_trailer(300_000),
             &files,
             StdDuration::from_millis(1),
-            StdDuration::from_secs(5),
+            Gate::process_only(StdDuration::from_secs(5)),
         )
         .await
         .unwrap();
-        assert_eq!(late.postponed, Some(Postponed::Failed));
+        assert_eq!(late.postponed, Some(Postponed::Deadline));
         assert_eq!(late.served, None);
         assert!(started.elapsed() < StdDuration::from_secs(5));
-        // Leitor isolado ausente ou quebrado: adiado, não recusado.
+        // Leitor isolado quebrado: adiado como falha do servidor, sem contar contra o
+        // arquivo (revisão 010-fix4, I3).
         let broken = DocumentFiles {
             pdf: crate::pdf_sandbox::Sandbox::new("/bin/false").unwrap(),
             ..files.clone()
         };
-        let failed = inspect_async("a.pdf".into(), samples::pdf("x"), &broken)
+        let failed = inspect_async("a.pdf".into(), samples::pdf("x"), &broken, any())
             .await
             .unwrap();
-        assert_eq!(failed.postponed, Some(Postponed::Failed));
+        assert_eq!(failed.postponed, Some(Postponed::Server(Failure::Crashed)));
         // Todas as vagas ocupadas: espera limitada e adiamento sem contar tentativa. Todas
         // as vagas, e não só as livres agora: outros testes do processo podem estar com
         // alguma e devolvê-la durante a espera.
@@ -2708,7 +2943,7 @@ mod unit {
             samples::pdf("x"),
             &files,
             StdDuration::from_secs(30),
-            StdDuration::from_millis(50),
+            Gate::process_only(StdDuration::from_millis(50)),
         )
         .await
         .unwrap();
@@ -2718,6 +2953,7 @@ mod unit {
             "a.pdf".into(),
             samples::pdf_generator_style(samples::Generator::Quartz, "x"),
             &files,
+            any(),
         )
         .await
         .unwrap();
@@ -2730,14 +2966,73 @@ mod unit {
                 .is_some_and(|copy| copy.starts_with(b"%PDF-1.7\n1 0 obj"))
         );
         // Conteúdo malicioso no original recusa o envio mesmo que a cópia o descarte.
-        let infected = inspect_async("a.pdf".into(), samples::pdf_with_eicar(), &files)
+        let infected = inspect_async("a.pdf".into(), samples::pdf_with_eicar(), &files, any())
             .await
             .unwrap();
         assert_eq!(infected.scan, ScanOutcome::Infected);
         // PNG e JPEG não passam pelo leitor isolado.
-        let png = inspect_async("a.png".into(), samples::png(4, 4), &broken)
+        let png = inspect_async("a.png".into(), samples::png(4, 4), &broken, any())
             .await
             .unwrap();
         assert_eq!((png.inspected, png.postponed), (Ok(MediaFormat::Png), None));
+    }
+
+    /// Leitor isolado de teste que responde `answer` como o filho verdadeiro, executável
+    /// pelo usuário de serviço do filho.
+    fn forged_reader(answer: &[u8]) -> (std::path::PathBuf, DocumentFiles) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("canteiro-forjado-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut script = b"#!/bin/bash\nprintf '".to_vec();
+        for b in answer {
+            script.extend_from_slice(format!("\\x{b:02x}").as_bytes());
+        }
+        script.extend_from_slice(b"'\n");
+        let path = dir.join("forjado");
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let files = DocumentFiles {
+            pdf: crate::pdf_sandbox::Sandbox::new(&path).unwrap(),
+            ..files_for_tests()
+        };
+        (dir, files)
+    }
+
+    /// Revisão 010-fix4 (I4): leitor isolado que devolve cópia com cadeia em
+    /// `/FontMatrix` de fonte Type 1 (carga do CVE-2024-4367). O servidor confere de novo a
+    /// lista de permissão e a tipagem e recusa; a mesma cópia com cabeçalho de outra versão
+    /// do leitor é falha do servidor, sem contar contra o arquivo.
+    #[tokio::test]
+    async fn r5_parent_rechecks_copy_typing() {
+        use canteiro_domain::documents::samples;
+        let mut objects = samples::page_objects_for_tests();
+        objects[4] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FontMatrix [1 2 3 4 5 (0\\); alert\\('canteiro'\\))] >>".to_vec();
+        let forged = samples::pdf_from(&objects, "");
+        let body = |head: Vec<u8>| {
+            let mut answer = head;
+            answer.extend_from_slice(b"isolamento 65534 1\n");
+            answer.extend_from_slice(format!("copia {} 0 0\n", forged.len()).as_bytes());
+            answer.extend_from_slice(&forged);
+            answer
+        };
+        let (dir, files) = forged_reader(&body(crate::pdf_sandbox::header()));
+        let found = inspect_async("a.pdf".into(), samples::pdf("x"), &files, any())
+            .await
+            .unwrap();
+        println!(
+            "cópia forjada pelo filho: formato {:?}, entregue {}",
+            found.inspected,
+            found.served.is_some()
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found.inspected, Err(Rejection::Uninspectable));
+        assert_eq!(found.served, None);
+        let (dir, files) = forged_reader(&body(b"canteiro-pdf-sandbox 1\n".to_vec()));
+        let older = inspect_async("a.pdf".into(), samples::pdf("x"), &files, any())
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(older.postponed, Some(Postponed::Server(Failure::Version)));
     }
 }

@@ -41,6 +41,12 @@
 //! durante a cópia e durante a escrita), de aninhamento e de expansão. A leitura do
 //! arquivo pelo [`lopdf`] não tem limite total de memória nem é interrompível: no
 //! servidor ela roda só no processo filho limitado de [`crate::sandbox`].
+//!
+//! A mesma regravação confere a cópia ([`conforms`]): a cópia lida pela leitura estrita
+//! de [`crate::canonical`] e regravada tem de dar exatamente os mesmos bytes. O filho
+//! confere a própria cópia e o pai confere de novo a cópia recebida (revisão 010-fix4,
+//! I4), sem o leitor completo.
+#![forbid(unsafe_code)]
 use canteiro_domain::documents::{
     MAX_EXPANDED_BYTES, MAX_PDF_STREAMS, MAX_SERVED_BYTES, Rejection, pdf,
 };
@@ -58,6 +64,81 @@ pub const MAX_STEPS: u64 = 40_000_000;
 const MAX_DEPTH: usize = 32;
 /// Intervalo, em passos, entre consultas ao pedido de cancelamento.
 const CANCEL_EVERY: u64 = 4_096;
+/// Nome no máximo, em bytes (limite de implementação da norma, anexo C da ISO 32000-1).
+pub const MAX_NAME: usize = 127;
+/// Cadeia de texto no máximo, em bytes (mesmo anexo).
+pub const MAX_TEXT: usize = 32_767;
+
+// Conjuntos fechados onde a norma enumera os valores (revisão 010-fix4, m4). Valor fora
+// do conjunto não é copiado.
+const FONT_SUBTYPES: &[&[u8]] = &[
+    b"Type0",
+    b"Type1",
+    b"MMType1",
+    b"Type3",
+    b"TrueType",
+    b"CIDFontType0",
+    b"CIDFontType2",
+];
+const FONT_PROGRAM_SUBTYPES: &[&[u8]] = &[b"Type1C", b"CIDFontType0C", b"OpenType"];
+const BASE_ENCODINGS: &[&[u8]] = &[
+    b"StandardEncoding",
+    b"MacRomanEncoding",
+    b"MacExpertEncoding",
+    b"WinAnsiEncoding",
+];
+const FONT_STRETCHES: &[&[u8]] = &[
+    b"UltraCondensed",
+    b"ExtraCondensed",
+    b"Condensed",
+    b"SemiCondensed",
+    b"Normal",
+    b"SemiExpanded",
+    b"Expanded",
+    b"ExtraExpanded",
+    b"UltraExpanded",
+];
+const INTENTS: &[&[u8]] = &[
+    b"AbsoluteColorimetric",
+    b"RelativeColorimetric",
+    b"Saturation",
+    b"Perceptual",
+];
+const BLEND_MODES: &[&[u8]] = &[
+    b"Normal",
+    b"Compatible",
+    b"Multiply",
+    b"Screen",
+    b"Overlay",
+    b"Darken",
+    b"Lighten",
+    b"ColorDodge",
+    b"ColorBurn",
+    b"HardLight",
+    b"SoftLight",
+    b"Difference",
+    b"Exclusion",
+    b"Hue",
+    b"Saturation",
+    b"Color",
+    b"Luminosity",
+];
+/// Espaços de cor que podem aparecer só como nome.
+const COLOR_SPACE_NAMES: &[&[u8]] = &[
+    b"DeviceGray",
+    b"DeviceRGB",
+    b"DeviceCMYK",
+    b"Pattern",
+    b"G",
+    b"RGB",
+    b"CMYK",
+];
+/// Nomes aceitos onde o valor pode ser nome ou função (`/TR`, `/BG`, `/UCR`...).
+const FUNCTION_NAMES: &[&[u8]] = &[b"Identity", b"Default"];
+
+fn short(name: &[u8]) -> bool {
+    name.len() <= MAX_NAME
+}
 
 /// Tipo de um valor simples, conforme a norma define para a chave. Cadeia só onde a
 /// norma pede texto; matriz só de números, com tamanho fixo quando a norma fixa.
@@ -66,14 +147,21 @@ enum Kind {
     Number,
     Integer,
     Boolean,
+    /// Nome com até [`MAX_NAME`] bytes.
     Name,
-    /// Cadeia de bytes (`/FontFamily`, `/CharSet`, `/Registry`, `/Ordering`).
+    /// Nome de um conjunto fechado da norma.
+    OneOf(&'static [&'static [u8]]),
+    /// Cadeia de bytes com até [`MAX_TEXT`] bytes (`/FontFamily`, `/CharSet`).
     Text,
+    /// Cadeia de caracteres imprimíveis com até [`MAX_NAME`] bytes (`/Registry`,
+    /// `/Ordering`).
+    Printable,
     Numbers,
     Integers,
     Booleans,
     Names,
-    NameOrNames,
+    /// `/BM`: modo de mistura ou lista de modos, do conjunto da norma.
+    BlendModes,
     NumberOrNumbers,
     /// Seis números (`/Matrix`, `/FontMatrix`).
     Matrix,
@@ -171,8 +259,8 @@ const RESOURCES: Keys = &[
     (b"ProcSet", Role::Value(Kind::Names)),
 ];
 const FONT: Keys = &[
-    (b"Type", Role::Value(Kind::Name)),
-    (b"Subtype", Role::Value(Kind::Name)),
+    (b"Type", Role::Value(Kind::OneOf(&[b"Font"]))),
+    (b"Subtype", Role::Value(Kind::OneOf(FONT_SUBTYPES))),
     (b"BaseFont", Role::Value(Kind::Name)),
     (b"FirstChar", Role::Value(Kind::Integer)),
     (b"LastChar", Role::Value(Kind::Integer)),
@@ -198,10 +286,10 @@ const FONT_TYPE3: Keys = &[
     (b"Resources", Role::Resources),
 ];
 const FONT_DESCRIPTOR: Keys = &[
-    (b"Type", Role::Value(Kind::Name)),
+    (b"Type", Role::Value(Kind::OneOf(&[b"FontDescriptor"]))),
     (b"FontName", Role::Value(Kind::Name)),
     (b"FontFamily", Role::Value(Kind::Text)),
-    (b"FontStretch", Role::Value(Kind::Name)),
+    (b"FontStretch", Role::Value(Kind::OneOf(FONT_STRETCHES))),
     (b"FontWeight", Role::Value(Kind::Number)),
     (b"Flags", Role::Value(Kind::Integer)),
     (b"FontBBox", Role::Value(Kind::Rect)),
@@ -226,22 +314,22 @@ const FONT_PROGRAM: Keys = &[
     (b"Length1", Role::Value(Kind::Integer)),
     (b"Length2", Role::Value(Kind::Integer)),
     (b"Length3", Role::Value(Kind::Integer)),
-    (b"Subtype", Role::Value(Kind::Name)),
+    (b"Subtype", Role::Value(Kind::OneOf(FONT_PROGRAM_SUBTYPES))),
 ];
 const ENCODING: Keys = &[
-    (b"Type", Role::Value(Kind::Name)),
-    (b"BaseEncoding", Role::Value(Kind::Name)),
+    (b"Type", Role::Value(Kind::OneOf(&[b"Encoding"]))),
+    (b"BaseEncoding", Role::Value(Kind::OneOf(BASE_ENCODINGS))),
     (b"Differences", Role::Value(Kind::Differences)),
 ];
 const CMAP_STREAM: Keys = &[
-    (b"Type", Role::Value(Kind::Name)),
+    (b"Type", Role::Value(Kind::OneOf(&[b"CMap"]))),
     (b"CMapName", Role::Value(Kind::Name)),
     (b"CIDSystemInfo", Role::CidSystemInfo),
     (b"WMode", Role::Value(Kind::Integer)),
 ];
 const CID_SYSTEM_INFO: Keys = &[
-    (b"Registry", Role::Value(Kind::Text)),
-    (b"Ordering", Role::Value(Kind::Text)),
+    (b"Registry", Role::Value(Kind::Printable)),
+    (b"Ordering", Role::Value(Kind::Printable)),
     (b"Supplement", Role::Value(Kind::Integer)),
 ];
 const IMAGE: Keys = &[
@@ -249,7 +337,7 @@ const IMAGE: Keys = &[
     (b"Height", Role::Value(Kind::Integer)),
     (b"ColorSpace", Role::ColorSpace),
     (b"BitsPerComponent", Role::Value(Kind::Integer)),
-    (b"Intent", Role::Value(Kind::Name)),
+    (b"Intent", Role::Value(Kind::OneOf(INTENTS))),
     (b"ImageMask", Role::Value(Kind::Boolean)),
     (b"Mask", Role::Mask),
     (b"SMask", Role::Image),
@@ -266,20 +354,20 @@ const FORM: Keys = &[
     (b"Group", Role::Group),
 ];
 const GROUP: Keys = &[
-    (b"Type", Role::Value(Kind::Name)),
-    (b"S", Role::Value(Kind::Name)),
+    (b"Type", Role::Value(Kind::OneOf(&[b"Group"]))),
+    (b"S", Role::Value(Kind::OneOf(&[b"Transparency"]))),
     (b"CS", Role::ColorSpace),
     (b"I", Role::Value(Kind::Boolean)),
     (b"K", Role::Value(Kind::Boolean)),
 ];
 const EXT_G_STATE: Keys = &[
-    (b"Type", Role::Value(Kind::Name)),
+    (b"Type", Role::Value(Kind::OneOf(&[b"ExtGState"]))),
     (b"LW", Role::Value(Kind::Number)),
     (b"LC", Role::Value(Kind::Integer)),
     (b"LJ", Role::Value(Kind::Integer)),
     (b"ML", Role::Value(Kind::Number)),
     (b"D", Role::Value(Kind::Dash)),
-    (b"RI", Role::Value(Kind::Name)),
+    (b"RI", Role::Value(Kind::OneOf(INTENTS))),
     (b"OP", Role::Value(Kind::Boolean)),
     (b"op", Role::Value(Kind::Boolean)),
     (b"OPM", Role::Value(Kind::Integer)),
@@ -293,7 +381,7 @@ const EXT_G_STATE: Keys = &[
     (b"FL", Role::Value(Kind::Number)),
     (b"SM", Role::Value(Kind::Number)),
     (b"SA", Role::Value(Kind::Boolean)),
-    (b"BM", Role::Value(Kind::NameOrNames)),
+    (b"BM", Role::Value(Kind::BlendModes)),
     (b"SMask", Role::SoftMask),
     (b"CA", Role::Value(Kind::Number)),
     (b"ca", Role::Value(Kind::Number)),
@@ -301,8 +389,8 @@ const EXT_G_STATE: Keys = &[
     (b"TK", Role::Value(Kind::Boolean)),
 ];
 const SOFT_MASK: Keys = &[
-    (b"Type", Role::Value(Kind::Name)),
-    (b"S", Role::Value(Kind::Name)),
+    (b"Type", Role::Value(Kind::OneOf(&[b"Mask"]))),
+    (b"S", Role::Value(Kind::OneOf(&[b"Alpha", b"Luminosity"]))),
     (b"G", Role::Form),
     (b"BC", Role::Value(Kind::Numbers)),
     (b"TR", Role::NameOrFunction),
@@ -320,11 +408,14 @@ const CAL: Keys = &[
     (b"Range", Role::Value(Kind::Numbers)),
 ];
 const DEVICE_N_ATTRIBUTES: Keys = &[
-    (b"Subtype", Role::Value(Kind::Name)),
+    (
+        b"Subtype",
+        Role::Value(Kind::OneOf(&[b"DeviceN", b"NChannel"])),
+    ),
     (b"Colorants", Role::Map(Inner::ColorSpace)),
 ];
 const TILING_PATTERN: Keys = &[
-    (b"Type", Role::Value(Kind::Name)),
+    (b"Type", Role::Value(Kind::OneOf(&[b"Pattern"]))),
     (b"PatternType", Role::Value(Kind::Integer)),
     (b"PaintType", Role::Value(Kind::Integer)),
     (b"TilingType", Role::Value(Kind::Integer)),
@@ -335,7 +426,7 @@ const TILING_PATTERN: Keys = &[
     (b"Matrix", Role::Value(Kind::Matrix)),
 ];
 const SHADING_PATTERN: Keys = &[
-    (b"Type", Role::Value(Kind::Name)),
+    (b"Type", Role::Value(Kind::OneOf(&[b"Pattern"]))),
     (b"PatternType", Role::Value(Kind::Integer)),
     (b"Shading", Role::Shading),
     (b"Matrix", Role::Value(Kind::Matrix)),
@@ -558,6 +649,9 @@ impl<'a> Copier<'a> {
                     let mut out = Dictionary::new();
                     for (key, item) in d.iter() {
                         self.charge(3 * key.len() + 2)?;
+                        if !short(key) {
+                            continue;
+                        }
                         if let Some(item) = self.child(item, inner.role(), depth + 1)? {
                             out.set(key.clone(), item);
                         }
@@ -577,7 +671,7 @@ impl<'a> Copier<'a> {
             Role::Font => self.font(value, depth)?,
             Role::FontDescriptor => self.typed(value, b"FontDescriptor", FONT_DESCRIPTOR, depth)?,
             Role::Encoding => match value {
-                Object::Name(_) => Some(value.clone()),
+                Object::Name(n) if short(n) => Some(value.clone()),
                 Object::Dictionary(_) => self.keyed(value, ENCODING, depth)?,
                 // CMap incorporado (fonte composta) ou mapa de glifos em fluxo.
                 Object::Stream(s) => self.stream(s, CMAP_STREAM, false, depth)?,
@@ -612,7 +706,7 @@ impl<'a> Copier<'a> {
             Role::Group => self.keyed(value, GROUP, depth)?,
             Role::ExtGState => self.keyed(value, EXT_G_STATE, depth)?,
             Role::SoftMask => match value {
-                Object::Name(_) => Some(value.clone()),
+                Object::Name(n) if n.as_slice() == b"None" => Some(value.clone()),
                 Object::Dictionary(_) => self.keyed(value, SOFT_MASK, depth)?,
                 _ => None,
             },
@@ -639,7 +733,8 @@ impl<'a> Copier<'a> {
                 _ => None,
             },
             Role::NameOrFunction => match value {
-                Object::Name(_) => Some(value.clone()),
+                Object::Name(n) if FUNCTION_NAMES.contains(&n.as_slice()) => Some(value.clone()),
+                Object::Name(_) => None,
                 _ => self.copy(value, Role::Function, depth)?,
             },
             Role::Functions => match value {
@@ -739,12 +834,22 @@ impl<'a> Copier<'a> {
             (Kind::Number, v) if number(v) => true,
             (Kind::Integer, Object::Integer(_))
             | (Kind::Boolean, Object::Boolean(_))
-            | (Kind::Name | Kind::NameOrNames, Object::Name(_))
-            | (Kind::Text, Object::String(..)) => true,
+            | (Kind::Name, Object::Name(_)) => true,
+            (Kind::OneOf(set), Object::Name(n)) => set.contains(&n.as_slice()),
+            (Kind::BlendModes, Object::Name(n)) => BLEND_MODES.contains(&n.as_slice()),
+            (Kind::Text, Object::String(t, _)) => t.len() <= MAX_TEXT,
+            (Kind::Printable, Object::String(t, _)) => {
+                short(t) && t.iter().all(|b| (0x20..=0x7e).contains(b))
+            }
             (Kind::NumberOrNumbers, v) if number(v) => true,
             _ => false,
         };
         if scalar {
+            if let Object::Name(n) = value
+                && !short(n)
+            {
+                return Ok(None);
+            }
             let size = match value {
                 Object::Name(n) => 3 * n.len() + 1,
                 Object::String(t, _) => 2 * t.len() + 2,
@@ -757,7 +862,8 @@ impl<'a> Copier<'a> {
             Kind::Numbers | Kind::NumberOrNumbers => list(self, Kind::Number, None),
             Kind::Integers => list(self, Kind::Integer, None),
             Kind::Booleans => list(self, Kind::Boolean, None),
-            Kind::Names | Kind::NameOrNames => list(self, Kind::Name, None),
+            Kind::Names => list(self, Kind::Name, None),
+            Kind::BlendModes => list(self, Kind::OneOf(BLEND_MODES), None),
             Kind::Matrix => list(self, Kind::Number, Some(6)),
             Kind::Rect => list(self, Kind::Number, Some(4)),
             Kind::Matrix3 => list(self, Kind::Number, Some(9)),
@@ -878,7 +984,7 @@ impl<'a> Copier<'a> {
     ) -> Result<Option<Object>, Rejection> {
         let Object::Array(items) = value else {
             return Ok(match value {
-                Object::Name(_) => Some(value.clone()),
+                Object::Name(n) if COLOR_SPACE_NAMES.contains(&n.as_slice()) => Some(value.clone()),
                 _ => None,
             });
         };
@@ -1442,8 +1548,18 @@ fn rewrite_with(
     if cancel.load(Ordering::Relaxed) {
         return Err(refuse());
     }
+    let copy = copy_document(&doc, cancel, max_steps)?;
+    Ok((copy, removed(&doc, cancel)?))
+}
+
+/// Regravação de um documento já lido.
+fn copy_document(
+    doc: &Document,
+    cancel: &AtomicBool,
+    max_steps: u64,
+) -> Result<Vec<u8>, Rejection> {
     let copier = Copier {
-        doc: &doc,
+        doc,
         cancel,
         steps: 0,
         max_steps,
@@ -1454,9 +1570,20 @@ fn rewrite_with(
         slots: Vec::new(),
         queue: VecDeque::new(),
     };
-    let copy = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| copier.run()))
-        .unwrap_or_else(|_| Err(refuse()))?;
-    Ok((copy, removed(&doc, cancel)?))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| copier.run()))
+        .unwrap_or_else(|_| Err(refuse()))
+}
+
+/// Confere que `copy` é uma cópia canônica que segue a lista de permissão e a tipagem
+/// (revisão 010-fix4, I4): lida pela leitura estrita de [`crate::canonical`] (sem o
+/// leitor completo) e regravada, tem de dar exatamente os mesmos bytes. Qualquer chave
+/// fora da lista, valor de outro tipo, nome fora do conjunto, objeto que não é alcançado
+/// a partir do catálogo ou forma diferente da escrita canônica muda os bytes e recusa.
+/// Usada pelo filho sobre a própria cópia e pelo pai sobre a cópia recebida.
+pub fn conforms(copy: &[u8], cancel: &AtomicBool) -> Result<(), Rejection> {
+    let doc = crate::canonical::read(copy)?;
+    let again = copy_document(&doc, cancel, MAX_STEPS)?;
+    if again == copy { Ok(()) } else { Err(refuse()) }
 }
 
 // ---------------------------------------------------------------------------

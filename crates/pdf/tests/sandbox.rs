@@ -16,6 +16,38 @@ fn sandbox() -> Sandbox {
     Sandbox::new(env!("CARGO_BIN_EXE_canteiro-pdf-sandbox")).unwrap()
 }
 
+/// Diretório de trabalho do teste que o usuário de serviço do filho consegue atravessar
+/// (o filho troca de usuário quando o teste roda como root).
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("sandbox-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    dir
+}
+
+/// Programa de teste executável pelo usuário de serviço do filho.
+fn script(dir: &std::path::Path, name: &str, body: &str) -> Sandbox {
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/bash\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Sandbox::new(path).unwrap()
+}
+
+fn root() -> bool {
+    std::fs::read_to_string("/proc/self/status")
+        .unwrap()
+        .lines()
+        .any(|l| l.starts_with("Uid:") && l.split_whitespace().nth(2) == Some("0"))
+}
+
+/// Cabeçalho e linha de isolamento como o filho verdadeiro escreve, para respostas
+/// forjadas pelos programas de teste.
+fn printf_header() -> String {
+    let header = String::from_utf8(canteiro_pdf::sandbox::header()).unwrap();
+    format!("{}isolamento 65534 1\\n", header.replace('\n', "\\n"))
+}
+
 /// Pico de memória residente do processo pai, em KiB.
 fn peak_kib() -> u64 {
     std::fs::read_to_string("/proc/self/status")
@@ -169,22 +201,14 @@ fn slow_files_are_killed_at_the_deadline_and_cancellation_kills_too() {
 fn missing_program_and_foreign_answers_are_failures() {
     assert!(Sandbox::new("/inexistente/canteiro-pdf-sandbox").is_err());
     assert!(Sandbox::new("relativo").is_err());
-    let dir = std::env::temp_dir().join(format!("canteiro-sandbox-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let script = |name: &str, body: &str| {
-        let path = dir.join(name);
-        let mut file = std::fs::File::create(&path).unwrap();
-        writeln!(file, "#!/bin/sh\n{body}").unwrap();
-        drop(file);
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-        Sandbox::new(path).unwrap()
-    };
+    let dir = scratch("respostas");
     let free = AtomicBool::new(false);
     let pdf = samples::pdf("x");
     // Resposta truncada (tamanho declarado maior que o enviado).
     let truncated = script(
+        &dir,
         "truncada",
-        "cat >/dev/null; printf 'canteiro-pdf-sandbox 1\\ncopia 100 0 0\\n%%PDF-1.7'",
+        &format!("printf '{}copia 100 0 0\\n%%PDF-1.7'", printf_header()),
     );
     assert_eq!(
         truncated.copy(&pdf, &free),
@@ -192,6 +216,7 @@ fn missing_program_and_foreign_answers_are_failures() {
     );
     // Saída sem fim: o pai para de ler no máximo permitido e mata o filho.
     let endless = script(
+        &dir,
         "sem-fim",
         "while :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; done",
     );
@@ -202,8 +227,233 @@ fn missing_program_and_foreign_answers_are_failures() {
     );
     println!("saída sem fim interrompida em {:?}", started.elapsed());
     // Término anormal.
-    let crashed = script("queda", "kill -SEGV $$");
+    let crashed = script(&dir, "queda", "kill -SEGV $$");
     assert_eq!(crashed.copy(&pdf, &free), Outcome::Failed(Failure::Crashed));
+    // Leitor de outra versão (protocolo da rodada 4, sem versão do programa).
+    let older = script(
+        &dir,
+        "anterior",
+        "printf 'canteiro-pdf-sandbox 1\\nrecusa uninspectable\\n'",
+    );
+    assert_eq!(older.copy(&pdf, &free), Outcome::Failed(Failure::Version));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Revisão 010-fix4 (I3): o programa que some depois de configurado aparece como
+/// indisponível (o canal de erro do `exec` continua aberto até o `exec`), e não como
+/// queda nem como defeito do arquivo.
+#[test]
+fn program_removed_after_configuration_is_unavailable() {
+    let dir = scratch("ausente");
+    let program = dir.join("canteiro-pdf-sandbox");
+    std::fs::copy("/bin/true", &program).unwrap();
+    let sandbox = Sandbox::new(&program).unwrap();
+    std::fs::remove_file(&program).unwrap();
+    let outcome = sandbox.copy(&samples::pdf("x"), &AtomicBool::new(false));
+    println!("programa apagado: {outcome:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(outcome, Outcome::Failed(Failure::Unavailable));
+    assert!(!Failure::Unavailable.counts_against_file());
+}
+
+/// Revisão 010-fix4 (I2): o processo filho, como o servidor o inicia, não lê o ambiente
+/// do pai (`/proc/<pai>/environ`, onde estão o endereço do banco e as chaves), não abre
+/// conexão e não lê arquivo do armazenamento. Camada 1, para qualquer programa iniciado
+/// pelo servidor como root: usuário de serviço e rede vazia. Sem root (CI comum) a camada
+/// 1 não existe e o teste só registra o limite; a camada 2 (filtro) está no teste
+/// seguinte.
+#[test]
+fn child_cannot_read_parent_environment_network_or_storage() {
+    let dir = scratch("isolamento");
+    let storage = dir.join("armazenamento");
+    std::fs::create_dir_all(&storage).unwrap();
+    std::fs::set_permissions(&storage, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let stored = storage.join("objeto");
+    std::fs::write(&stored, b"conteudo ficticio de outra empresa").unwrap();
+    std::fs::set_permissions(&stored, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let probe = script(
+        &dir,
+        "sonda",
+        "read -r port\nread -r file\n{ exec 3</proc/$PPID/environ; } 2>/dev/null && echo environ=aberto || echo environ=negado\n{ exec 4<>/dev/tcp/127.0.0.1/$port; } 2>/dev/null && echo rede=aberta || echo rede=negada\n{ exec 5<\"$file\"; } 2>/dev/null && echo arquivo=aberto || echo arquivo=negado\necho uid=$EUID",
+    );
+    let input = format!("{port}\n{}\n", stored.display());
+    let (_, answer) = probe
+        .exchange(input.as_bytes(), &AtomicBool::new(false))
+        .unwrap();
+    let text = String::from_utf8(answer.unwrap()).unwrap();
+    println!("{text}");
+    drop(listener);
+    std::fs::remove_dir_all(&dir).unwrap();
+    if !root() {
+        println!("limite: sem root o filho fica com o usuário do servidor; a barreira é o filtro");
+        return;
+    }
+    assert!(text.contains("uid=65534"), "{text}");
+    assert!(text.contains("environ=negado"), "{text}");
+    assert!(text.contains("arquivo=negado"), "{text}");
+    // A rede própria depende do núcleo permitir `unshare(CLONE_NEWNET)`.
+    let isolation = sandbox().check(false).unwrap();
+    println!("isolamento conferido: {}", isolation.describe());
+    if isolation.own_network {
+        assert!(text.contains("rede=negada"), "{text}");
+    } else {
+        println!("limite: núcleo sem rede própria para o filho; a rede é bloqueada só pelo filtro");
+    }
+}
+
+/// Programa de teste do filtro, compilado na hora (exemplo do pacote).
+fn probe() -> std::path::PathBuf {
+    let status = std::process::Command::new(env!("CARGO"))
+        .args([
+            "build",
+            "--locked",
+            "--quiet",
+            "-p",
+            "canteiro-pdf",
+            "--example",
+            "sandbox_probe",
+        ])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let bin = std::path::PathBuf::from(env!("CARGO_BIN_EXE_canteiro-pdf-sandbox"));
+    bin.parent().unwrap().join("examples").join("sandbox_probe")
+}
+
+/// Revisão 010-fix4 (I2): camada 2, o filtro de chamadas de sistema do leitor. Com o
+/// mesmo usuário do servidor (o caso sem root), o mesmo programa lê o ambiente do pai,
+/// conecta e lê o arquivo guardado sem o filtro, e é encerrado com `SIGSYS` na primeira
+/// tentativa com o filtro. Pelo servidor, com todas as camadas, também.
+#[test]
+fn system_call_filter_blocks_environment_network_and_files() {
+    use std::os::unix::process::ExitStatusExt;
+    let program = probe();
+    let dir = scratch("filtro");
+    let stored = dir.join("objeto");
+    std::fs::write(&stored, b"conteudo ficticio").unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let parent = std::process::id();
+    let operations = [
+        format!("ambiente {parent}"),
+        format!("rede {port}"),
+        format!("arquivo {}", stored.display()),
+    ];
+    let direct = |filtered: bool, operation: &str| {
+        let mut command = std::process::Command::new(&program);
+        if !filtered {
+            command.arg("sem-filtro");
+        }
+        let mut child = command
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(format!("{operation}\n").as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    for operation in &operations {
+        let open = direct(false, operation);
+        let closed = direct(true, operation);
+        println!(
+            "{operation}: sem filtro {:?} {}, com filtro {:?}",
+            open.status,
+            String::from_utf8_lossy(&open.stdout).trim(),
+            closed.status
+        );
+        assert!(String::from_utf8_lossy(&open.stdout).contains("conseguiu"));
+        assert_eq!(closed.status.signal(), Some(libc_sigsys()), "{operation}");
+    }
+    // Controle: com o filtro, a operação permitida responde normalmente.
+    let control = direct(true, "nenhuma");
+    assert!(control.status.success());
+    // Pelo servidor (limites, troca de usuário e filtro).
+    let served = Sandbox::new(&program).unwrap();
+    for operation in &operations {
+        let (status, _) = served
+            .exchange(format!("{operation}\n").as_bytes(), &AtomicBool::new(false))
+            .unwrap();
+        assert_eq!(status.signal(), Some(libc_sigsys()), "{operation}");
+    }
+    drop(listener);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Número do sinal `SIGSYS` no Linux (x86_64 e aarch64).
+fn libc_sigsys() -> i32 {
+    31
+}
+
+/// Revisão 010-fix4 (m2): um processo neto que segura a saída padrão não prende o pai.
+/// O usuário de serviço do filho não pode criar processos (com o servidor como root o
+/// limite passou a valer, porque o filho deixa de ser root): o interpretador fica tentando
+/// criar o neto até o prazo, e o pai mata e recolhe o filho no prazo. Antes, como root, o
+/// neto existia e a vaga ficava presa até ele terminar.
+#[test]
+fn grandchild_holding_output_does_not_hold_the_parent() {
+    let dir = scratch("neto");
+    let held = script(&dir, "neto", "(sleep 6) &\nexit 0").with_limits(Limits {
+        wall: Duration::from_secs(3),
+        ..Limits::default()
+    });
+    let started = Instant::now();
+    let outcome = held.copy(b"entrada", &AtomicBool::new(false));
+    let elapsed = started.elapsed();
+    println!("neto com a saída aberta: {outcome:?} em {elapsed:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(elapsed < Duration::from_millis(5500), "{elapsed:?}");
+    assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
+}
+
+/// Revisão 010-fix4 (I2): conferência de inicialização. O leitor verdadeiro responde com
+/// filtro ativo; com o servidor como root, com o usuário de serviço.
+#[test]
+fn startup_check_reports_effective_isolation() {
+    let isolation = sandbox().check(false).unwrap();
+    println!("{}", isolation.describe());
+    assert!(isolation.filter);
+    if root() {
+        assert!(isolation.other_user);
+        assert_eq!(isolation.user, 65534);
+    }
+    // Em homologação e produção o programa gravável pelo próprio usuário (o caso do
+    // diretório de compilação) não é aceito, exceto como root.
+    let strict = sandbox().check(true);
+    println!("conferência estrita: {strict:?}");
+    if root() {
+        assert!(strict.is_ok(), "{strict:?}");
+    } else {
+        assert!(strict.is_err());
+    }
+    // Programa que qualquer usuário pode alterar: recusado na conferência estrita.
+    let dir = scratch("gravavel");
+    let writable = dir.join("canteiro-pdf-sandbox");
+    std::fs::copy(env!("CARGO_BIN_EXE_canteiro-pdf-sandbox"), &writable).unwrap();
+    std::fs::set_permissions(&writable, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let open = Sandbox::new(&writable).unwrap().check(true);
+    println!("programa gravável por todos: {open:?}");
+    assert!(open.is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+    // Como root, filho configurado para continuar root: o servidor não inicia.
+    if root() {
+        let same = sandbox()
+            .with_identity(canteiro_pdf::sandbox::Identity { uid: 0, gid: 0 })
+            .check(true);
+        println!("filho como root: {same:?}");
+        assert!(same.is_err());
+    }
+    // Leitor quebrado: a conferência falha e o servidor não inicia.
+    let dir = scratch("quebrado");
+    let broken = script(&dir, "quebrado", "exit 1");
+    assert!(broken.check(false).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -212,16 +462,12 @@ fn missing_program_and_foreign_answers_are_failures() {
 /// só comandos internos do interpretador (o filho não pode criar processos).
 #[test]
 fn child_has_empty_environment_and_system_limits() {
-    let dir = std::env::temp_dir().join(format!("canteiro-sandbox-env-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("descreve");
-    std::fs::write(
-        &path,
-        "#!/bin/bash\necho \"pwd=$PWD\"\nexport -p\necho fds= /proc/self/fd/*\nprintf 'as='; ulimit -v\nprintf 'cpu='; ulimit -t\nprintf 'fsize='; ulimit -f\nprintf 'nofile='; ulimit -n\nprintf 'core='; ulimit -c\nprintf 'nproc='; ulimit -u\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let described = Sandbox::new(&path).unwrap();
+    let dir = scratch("ambiente");
+    let described = script(
+        &dir,
+        "descreve",
+        "echo \"pwd=$PWD\"\nexport -p\necho fds= /proc/self/fd/*\nprintf 'as='; ulimit -v\nprintf 'cpu='; ulimit -t\nprintf 'fsize='; ulimit -f\nprintf 'nofile='; ulimit -n\nprintf 'core='; ulimit -c\nprintf 'nproc='; ulimit -u",
+    );
     let (status, answer) = described
         .exchange(b"entrada", &AtomicBool::new(false))
         .unwrap();

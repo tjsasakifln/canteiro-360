@@ -16,7 +16,7 @@ impl From<sqlx::Error> for AuthStoreError {
 
 #[derive(Clone)]
 pub struct AuthStore {
-    database: Database,
+    pub(crate) database: Database,
 }
 #[derive(sqlx::FromRow)]
 pub struct StoredUser {

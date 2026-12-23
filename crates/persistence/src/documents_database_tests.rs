@@ -865,3 +865,60 @@ async fn postponed_inspection_keeps_the_upload_quarantined_with_its_attempts() {
     database.close().await;
     fixture.cleanup().await;
 }
+
+/// Rodada 5 da issue 10 (revisão 010-fix4, I1): vaga de inspeção de PDF por empresa.
+/// Uma por empresa, comum a todos os processos; outra empresa não espera; a vaga vencida
+/// pode ser tomada; só quem a pegou a devolve; o servidor não toca a tabela diretamente.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn inspection_slots_are_one_per_company_and_expire() {
+    let fixture = Fixture::ready().await;
+    let a = company(&fixture, "Alfa").await;
+    let b = company(&fixture, "Beta").await;
+    let database = fixture.database(limits()).await;
+    let jobs = DocumentJobs::new(database.clone());
+    let api = AuthStore::new(database.clone()).inspection_slots();
+    let worker = jobs.inspection_slots();
+    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+    assert!(api.acquire(a.tenant, first, 60).await.unwrap());
+    // Mesmo identificador renova; outro processo da mesma empresa espera.
+    assert!(api.acquire(a.tenant, first, 60).await.unwrap());
+    assert!(!worker.acquire(a.tenant, second, 60).await.unwrap());
+    assert!(worker.acquire(b.tenant, second, 60).await.unwrap());
+    // Só quem pegou devolve.
+    assert!(!worker.release(a.tenant, second).await.unwrap());
+    assert!(api.release(a.tenant, first).await.unwrap());
+    assert!(worker.acquire(a.tenant, second, 60).await.unwrap());
+    // Vaga vencida (processo que caiu) é tomada por outro.
+    sqlx::query("UPDATE canteiro.document_inspection_slots SET held_until=clock_timestamp()-interval '1 second' WHERE tenant_id=$1")
+        .bind(a.tenant).execute(&fixture.admin).await.unwrap();
+    assert!(api.acquire(a.tenant, first, 60).await.unwrap());
+    // Prazo limitado a 600 s mesmo se pedirem mais.
+    let until: f64 = sqlx::query_scalar("SELECT extract(epoch FROM held_until - clock_timestamp())::float8 FROM canteiro.document_inspection_slots WHERE tenant_id=$1")
+        .bind(b.tenant).fetch_one(&fixture.admin).await.unwrap();
+    assert!(until <= 60.0);
+    assert!(worker.acquire(b.tenant, second, 100_000).await.unwrap());
+    let until: f64 = sqlx::query_scalar("SELECT extract(epoch FROM held_until - clock_timestamp())::float8 FROM canteiro.document_inspection_slots WHERE tenant_id=$1")
+        .bind(b.tenant).fetch_one(&fixture.admin).await.unwrap();
+    assert!(until <= 600.0);
+    // O servidor não lê nem altera a tabela diretamente, mesmo no contexto da empresa.
+    let store = AuthStore::new(database.clone());
+    let mut tx = scoped(&store, a.tenant, a.owner).await;
+    assert!(
+        sqlx::query("SELECT count(*) FROM canteiro.document_inspection_slots")
+            .execute(&mut *tx.tx)
+            .await
+            .is_err()
+    );
+    drop(tx);
+    let mut tx = scoped(&store, a.tenant, a.owner).await;
+    assert!(
+        sqlx::query("DELETE FROM canteiro.document_inspection_slots")
+            .execute(&mut *tx.tx)
+            .await
+            .is_err()
+    );
+    drop(tx);
+    database.close().await;
+    fixture.cleanup().await;
+}

@@ -585,3 +585,90 @@ impl DocumentJobs {
         )
     }
 }
+
+/// Vaga de inspeção de PDF por empresa, comum a todos os processos (revisão 010-fix4,
+/// I1). Pegar e devolver são comandos curtos: nenhuma conexão fica emprestada durante a
+/// inspeção.
+#[derive(Clone)]
+pub struct InspectionSlots {
+    database: Database,
+}
+
+impl InspectionSlots {
+    /// Pega a vaga da empresa por até `seconds` segundos. Falso quando outra inspeção da
+    /// mesma empresa está com a vaga dentro do prazo.
+    pub async fn acquire(
+        &self,
+        tenant: Uuid,
+        holder: Uuid,
+        seconds: i32,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT canteiro.document_inspection_acquire($1,$2,$3)")
+                .bind(tenant)
+                .bind(holder)
+                .bind(seconds)
+                .fetch_one(&self.database.pool)
+                .await?,
+        )
+    }
+
+    /// Devolve a vaga, se ainda for deste identificador.
+    pub async fn release(&self, tenant: Uuid, holder: Uuid) -> Result<bool, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT canteiro.document_inspection_release($1,$2)")
+                .bind(tenant)
+                .bind(holder)
+                .fetch_one(&self.database.pool)
+                .await?,
+        )
+    }
+}
+
+impl DocumentJobs {
+    pub fn inspection_slots(&self) -> InspectionSlots {
+        InspectionSlots {
+            database: self.database.clone(),
+        }
+    }
+}
+
+impl crate::auth::AuthStore {
+    pub fn inspection_slots(&self) -> InspectionSlots {
+        InspectionSlots {
+            database: self.database.clone(),
+        }
+    }
+}
+
+impl AuthTransaction {
+    /// PDFs que a pessoa e a empresa começaram a enviar na última hora (revisão
+    /// 010-fix4, I1). Trava curta por empresa na transação: dois envios simultâneos não
+    /// passam juntos do limite.
+    pub async fn document_pdf_uploads_last_hour(
+        &mut self,
+        tenant: Uuid,
+        author: Uuid,
+    ) -> Result<(i64, i64), AuthStoreError> {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('canteiro.document_pdf_quota:' || $1::text, 0))")
+            .bind(tenant)
+            .execute(&mut *self.tx)
+            .await?;
+        Ok(sqlx::query_as("SELECT count(*) FILTER (WHERE created_by=$2), count(*) FROM canteiro.document_uploads WHERE tenant_id=$1 AND created_at>clock_timestamp()-interval '1 hour' AND lower(original_name) LIKE '%.pdf'")
+            .bind(tenant).bind(author).fetch_one(&mut *self.tx).await?)
+    }
+
+    /// Tentativa de inspeção que não terminou no prazo num envio em conflito (revisão
+    /// 010-fix4, m7). Só conta enquanto o envio aguarda decisão com o mesmo conteúdo.
+    pub async fn document_upload_conflict_attempt(
+        &mut self,
+        tenant: Uuid,
+        id: Uuid,
+        sha256: &[u8; 32],
+        attempts: i32,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query("UPDATE canteiro.document_uploads SET inspection_attempts=$4 WHERE tenant_id=$1 AND id=$2 AND status='conflict' AND sha256=$3")
+            .bind(tenant).bind(id).bind(sha256.to_vec()).bind(attempts.clamp(0, 10))
+            .execute(&mut *self.tx).await?.rows_affected() == 1)
+    }
+}

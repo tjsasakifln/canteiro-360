@@ -1,0 +1,266 @@
+Rodada 5 da issue 10: testes novos contra o código anterior (60662af) e contra o código corrigido.
+Código anterior: worktree destacada em 60662af com os testes novos adaptados à API de então
+(antes/rodada5_antes.rs e antes/aplicacao_antes.diff). Dados fictícios. Execução como root (uid 0),
+4 processadores, núcleo Linux 6.18.44-fc-v5705. Data UTC: 2026-12-23 08:40:31
+
+=== Código anterior 60662af: leitor isolado (I2, I3, I4, item 5 e m2) ===
+[código anterior 60662af] $ cargo test --locked -p canteiro-pdf --test rodada5_antes -- --nocapture --test-threads=1
+  
+  running 5 tests
+  test r5_answer_from_other_program_version_is_refused ... resposta com cabeçalho sem versão do programa: true
+  
+  thread 'r5_answer_from_other_program_version_is_refused' (21746) panicked at crates/pdf/tests/rodada5_antes.rs:72:5:
+  aceita sem versão do programa
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  FAILED
+  test r5_child_cannot_read_parent_environment_network_or_storage ... environ=aberto
+  rede=aberta
+  arquivo=aberto
+  
+  
+  thread 'r5_child_cannot_read_parent_environment_network_or_storage' (21747) panicked at crates/pdf/tests/rodada5_antes.rs:44:5:
+  environ=aberto
+  rede=aberta
+  arquivo=aberto
+  
+  FAILED
+  test r5_grandchild_holding_output_does_not_hold_the_parent ... neto com a saída aberta: Failed(Protocol) em 6.006713169s
+  
+  thread 'r5_grandchild_holding_output_does_not_hold_the_parent' (21751) panicked at crates/pdf/tests/rodada5_antes.rs:103:5:
+  6.006713169s
+  FAILED
+  test r5_missing_program_is_unavailable ... programa apagado: Failed(Crashed)
+  
+  thread 'r5_missing_program_is_unavailable' (21758) panicked at crates/pdf/tests/rodada5_antes.rs:60:5:
+  assertion `left == right` failed
+    left: Failed(Crashed)
+   right: Failed(Unavailable)
+  FAILED
+  test r5_names_and_texts_outside_closed_sets_are_dropped ... fonte copiada: << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>
+  
+  thread 'r5_names_and_texts_outside_closed_sets_are_dropped' (21762) panicked at crates/pdf/tests/rodada5_antes.rs:86:5:
+  subtipo fora da norma copiado
+  FAILED
+  
+  failures:
+  
+  failures:
+      r5_answer_from_other_program_version_is_refused
+      r5_child_cannot_read_parent_environment_network_or_storage
+      r5_grandchild_holding_output_does_not_hold_the_parent
+      r5_missing_program_is_unavailable
+      r5_names_and_texts_outside_closed_sets_are_dropped
+  
+  test result: FAILED. 0 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.02s
+  
+  error: test failed, to rerun pass `-p canteiro-pdf --test rodada5_antes`
+  rc=101
+
+=== Código anterior 60662af: aplicação (I1 vaga por empresa e cota, I4 conferência no pai) ===
+[código anterior 60662af] $ cargo test --locked -p canteiro-application --lib r5_ -- --ignored --nocapture --test-threads=1
+  
+  running 3 tests
+  test auth::organizations::documents::unit::r5_parent_rechecks_copy_typing ... cópia forjada pelo filho: formato Ok(Pdf), entregue true
+  
+  thread 'auth::organizations::documents::unit::r5_parent_rechecks_copy_typing' (24537) panicked at crates/application/src/auth/organizations/documents.rs:2778:9:
+  cópia com carga aceita
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  FAILED
+  test auth::organizations::tests::access_tests::documents_tests::r5_one_inspection_per_company_and_other_companies_proceed ... durante a inspeção do primeiro da Alfa: segundo da Alfa Accepted { number: 1, copied: true }, primeiro da Beta Accepted { number: 1, copied: true }
+  
+  thread 'auth::organizations::tests::access_tests::documents_tests::r5_one_inspection_per_company_and_other_companies_proceed' (24876) panicked at crates/application/src/auth/organizations/documents_tests.rs:1781:5:
+  assertion `left == right` failed: duas inspeções simultâneas da mesma empresa
+    left: Accepted { number: 1, copied: true }
+   right: Quarantined
+  FAILED
+  test auth::organizations::tests::access_tests::documents_tests::r5_pdf_upload_quota_per_person ... envios de PDF iniciados na mesma hora: 40; recusa: None
+  
+  thread 'auth::organizations::tests::access_tests::documents_tests::r5_pdf_upload_quota_per_person' (24896) panicked at crates/application/src/auth/organizations/documents_tests.rs:1806:5:
+  nenhuma cota de PDF por pessoa
+  FAILED
+  
+  failures:
+  
+  failures:
+      auth::organizations::documents::unit::r5_parent_rechecks_copy_typing
+      auth::organizations::tests::access_tests::documents_tests::r5_one_inspection_per_company_and_other_companies_proceed
+      auth::organizations::tests::access_tests::documents_tests::r5_pdf_upload_quota_per_person
+  
+  test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 99 filtered out; finished in 13.21s
+  
+  error: test failed, to rerun pass `-p canteiro-application --lib`
+  rc=101
+
+=== Código anterior 60662af: teste da rodada 4 que esta rodada muda (falha do leitor contava contra o arquivo) ===
+  
+  running 1 test
+  test auth::organizations::tests::access_tests::documents_tests::review4_failed_inspection_is_retried_then_refused ... ok
+  
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 101 filtered out; finished in 3.43s
+  
+  rc=0
+
+=== Código corrigido: leitor isolado e cópia ===
+[código corrigido] $ cargo test --locked -p canteiro-pdf -- --nocapture --test-threads=1
+  
+  running 24 tests
+  test copy::tests::amplification_by_references_is_refused_by_the_copy_size_limit ... cadeia de 11 MiB referida 10 mil vezes em chave de outro tipo (23129386 bytes): cópia de 638 bytes em 4.371557923s
+  lista de 1 milhão de inteiros referida 39 vezes em chave de outro tipo (2000947 bytes): cópia de 638 bytes em 2.147812184s
+  cadeia de 32 KiB como texto de 10 mil fontes (1515088 bytes): Err(Uninspectable) em 381.303499ms
+  lista de 1 milhão de números como larguras CID referida 39 vezes (2000916 bytes): Err(Uninspectable) em 2.701737801s
+  ok
+  test copy::tests::cancellation_and_step_budget_stop_the_work ... ok
+  test copy::tests::common_generator_styles_are_accepted_and_rewritten ... Quartz: verificação do original sozinha: Err(Uninspectable); agora: cópia aceita
+  LibreOffice: verificação do original sozinha: Err(ActiveContent); agora: cópia aceita
+  Cairo: verificação do original sozinha: Err(Uninspectable); agora: cópia aceita
+  Ghostscript: verificação do original sozinha: Err(Uninspectable); agora: cópia aceita
+  ok
+  test copy::tests::every_copy_conforms_when_read_strictly ... ok
+  test copy::tests::files_without_cross_reference_table_are_copied_with_a_single_table ... ok
+  test copy::tests::forged_copies_do_not_conform ... ok
+  test copy::tests::hostile_constructions_are_refused_or_become_clean_copies ... verificação estrutural do original (Comment): aceito (estado anterior)
+  verificação estrutural do original (String): aceito (estado anterior)
+  verificação estrutural do original (EndobjInString): aceito (estado anterior)
+  verificação estrutural do original (FalseStartxref): aceito (estado anterior)
+  B1 rodada 3: cabeçalho de objeto em comentário, sem tabela: recusado (uninspectable)
+  B1 rodada 3: cabeçalho de objeto em cadeia, sem tabela: recusado (uninspectable)
+  B1 rodada 3: .endobj. e cabeçalho em cadeia, sem tabela: recusado (uninspectable)
+  B1 rodada 3: tabela válida e %startxref falso: aceito como cópia limpa (329 bytes)
+  B1 rodada 2 (B1a): fluxo de objetos dentro de dados de imagem: aceito como cópia limpa (625 bytes)
+  B1 rodada 2 (B1a): fluxo de objetos dentro de dados de fluxo comum: aceito como cópia limpa (625 bytes)
+  rodada 1: JavaScript em fluxo de objetos compactado: aceito como cópia limpa (625 bytes)
+  rodada 1: ação com nome disfarçado por #xx: aceito como cópia limpa (625 bytes)
+  rodada 1: /AA em filtros encadeados: aceito como cópia limpa (625 bytes)
+  rodada 1: fluxo de objetos com preditor PNG: aceito como cópia limpa (625 bytes)
+  rodada 1: fluxo de objetos sem /Type: aceito como cópia limpa (625 bytes)
+  B1 rodada 2 (B1b): /Length indireto escondendo o resto do fluxo: aceito como cópia limpa (625 bytes)
+  B1 rodada 2 (B1b): /Length indireto escondendo o resto do fluxo: recusado (uninspectable)
+  B1 rodada 2 (B1b): /Length indireto escondendo o resto do fluxo: recusado (uninspectable)
+  rodada 2: arquivo incorporado e anexo em anotação: aceito como cópia limpa (625 bytes)
+  rodada 2: formulário XFA e envio de formulário: aceito como cópia limpa (625 bytes)
+  rodada 2: ação JavaScript na abertura e esquema de tópicos: aceito como cópia limpa (625 bytes)
+  ok
+  test copy::tests::hostile_files_finish_quickly_with_refusal ... muitas tabelas (7900015 bytes): 685.721742ms
+  trailer com 300 mil chaves (3600632 bytes): verificação Ok(()), cópia limpa, 2.360140368s
+  ok
+  test copy::tests::image_bytes_that_look_like_structure_are_shielded ... ok
+  test copy::tests::names_and_texts_outside_closed_sets_are_dropped ... << /Type /Catalog /Pages 2 0 R >>
+  << /Type /Pages /Kids [3 0 R] /Count 1 >>
+  << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> /ExtGState << /G1 << /RI /Perceptual >> /G2 << >> /G3 << /BM /Multiply >> >> >> /Contents 6 0 R >>
+  << /Type /Font /Encoding << /Differences [97 /a] >> /FontDescriptor << /Type /FontDescriptor /FontName /Helvetica >> >>
+  << /Type /Font /Subtype /CIDFontType2 /BaseFont /Fic /CIDSystemInfo << /Ordering <4964656E74697479> /Supplement 0 >> >>
+  << /Size 7 /Root 1 0 R >>
+  ok
+  test copy::tests::page_text_with_structure_words_is_accepted ... ok
+  test copy::tests::page_tree_cycles_and_too_many_pages_are_refused ... ok
+  test copy::tests::page_tree_is_flattened_with_inherited_attributes ... ok
+  test copy::tests::reconstruction_construction_loses_every_active_object_in_the_copy ... ok
+  test copy::tests::rewriting_the_copy_gives_the_same_copy ... ok
+  test copy::tests::stream_limit_matches_the_page_limit ... ok
+  test copy::tests::the_copy_alone_has_no_active_content_before_any_verification ... ok
+  test copy::tests::typed_values_drop_the_font_matrix_payload_and_wrong_types ... ok
+  test copy::tests::unsupported_or_damaged_files_are_refused ... ok
+  test copy::tests::whitelisted_resources_survive_and_unknown_keys_are_dropped ... ok
+  test sandbox::tests::answer_and_parse_agree ... ok
+  test sandbox::tests::identity_accepts_only_numeric_non_root_pairs ... ok
+  test sandbox::tests::only_deadline_counts_against_the_file ... ok
+  test sandbox::tests::truncated_or_foreign_answers_are_failures ... ok
+  
+  test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.09s
+  
+  
+  running 11 tests
+  test child_cannot_read_parent_environment_network_or_storage ... environ=negado
+  rede=negada
+  arquivo=negado
+  uid=65534
+  
+  isolamento conferido: usuário 65534 (diferente do servidor), rede própria vazia, filtro de chamadas de sistema ativo
+  ok
+  test child_has_empty_environment_and_system_limits ... ExitStatus(unix_wait_status(0))
+  pwd=/
+  declare -x OLDPWD
+  declare -x PWD="/"
+  declare -x SHLVL="1"
+  fds= /proc/self/fd/0 /proc/self/fd/1 /proc/self/fd/15 /proc/self/fd/2 /proc/self/fd/3
+  as=1572864
+  cpu=20
+  fsize=0
+  nofile=16
+  core=0
+  nproc=0
+  
+  ok
+  test grandchild_holding_output_does_not_hold_the_parent ... neto com a saída aberta: Failed(Deadline) em 3.005525906s
+  ok
+  test in_process_reading_aborts_the_whole_process ... ignored, demonstração manual: rodar sob prlimit --as
+  test memory_bombs_are_refused_quickly_without_touching_the_parent ... fluxo de objetos: 64 pares no deslocamento 0, lista de 30 milhões de inteiros (59202 bytes): MemoryExceeded em 9.193756054s
+  objeto direto: lista de 12 milhões de inteiros (24000675 bytes): MemoryExceeded em 9.200195331s
+  pico de memória do processo pai cresceu 0 KiB
+  ok
+  test missing_program_and_foreign_answers_are_failures ... saída sem fim interrompida em 16.158803583s
+  ok
+  test ordinary_files_are_copied_and_refusals_come_back ... ok
+  test program_removed_after_configuration_is_unavailable ... programa apagado: Failed(Unavailable)
+  ok
+  test slow_files_are_killed_at_the_deadline_and_cancellation_kills_too ... lista sem fim, 400 mil pares (956045 bytes): Failed(Deadline) em 3.010692957s
+  limite de processador de 1 s: Failed(Deadline) em 1.892679079s
+  ok
+  test startup_check_reports_effective_isolation ... usuário 65534 (diferente do servidor), rede própria vazia, filtro de chamadas de sistema ativo
+  conferência estrita: Ok(Isolation { user: 65534, other_user: true, own_network: true, filter: true })
+  programa gravável por todos: Err("O leitor isolado de PDF em /home/user/canteiro-360/target/tmp/sandbox-gravavel-2844/canteiro-pdf-sandbox pode ser alterado pelo usuário do servidor ou por outros usuários. Instale-o com dono root e permissão 0755.")
+  filho como root: Err("O leitor isolado de PDF rodou como root. Configure CANTEIRO_PDF_SANDBOX_USER com um usuário de serviço sem acesso ao armazenamento.")
+  ok
+  test system_call_filter_blocks_environment_network_and_files ... ambiente 2844: sem filtro ExitStatus(unix_wait_status(0)) ambiente: conseguiu, com filtro ExitStatus(unix_wait_status(31))
+  rede 37945: sem filtro ExitStatus(unix_wait_status(0)) rede: conseguiu, com filtro ExitStatus(unix_wait_status(31))
+  arquivo /home/user/canteiro-360/target/tmp/sandbox-filtro-2844/objeto: sem filtro ExitStatus(unix_wait_status(0)) arquivo: conseguiu, com filtro ExitStatus(unix_wait_status(31))
+  ok
+  
+  test result: ok. 10 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 48.39s
+  
+     Doc-tests canteiro_pdf
+  
+  running 0 tests
+  
+  test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+  
+  [código de saída 0]
+
+=== Código corrigido: aplicação, testes internos de inspeção ===
+[código corrigido] $ cargo test --locked -p canteiro-application --lib documents::unit -- --nocapture
+  
+  running 5 tests
+  test auth::organizations::documents::unit::only_the_safe_copy_of_a_pdf_is_ever_delivered ... ok
+  test auth::organizations::documents::unit::every_upload_status_explains_what_to_do ... ok
+  test auth::organizations::documents::unit::link_is_bound_to_version_company_session_mode_and_deadline ... ok
+  cópia forjada pelo filho: formato Err(Uninspectable), entregue false
+  test auth::organizations::documents::unit::r5_parent_rechecks_copy_typing ... ok
+  test auth::organizations::documents::unit::inspection_deadline_and_busy_queue_postpone_and_copy_is_produced_in_time ... ok
+  
+  test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 99 filtered out; finished in 0.54s
+  
+  [código de saída 0]
+
+=== Código corrigido: aplicação com PostgreSQL real (vaga por empresa, cota, mudanças durante a inspeção, tentativas) ===
+[código corrigido] $ cargo test --locked -p canteiro-application --lib r5_ review4_failed -- --ignored --nocapture --test-threads=1
+  
+  running 5 tests
+  test auth::organizations::tests::access_tests::documents_tests::r5_changes_during_inspection_win ... descarte durante a inspeção: registro Some("upload_not_waiting"), descarte Ok("Envio descartado. A versão atual do documento foi mantida.")
+  reserva vencida durante a inspeção: primeira transferência Some("upload_not_waiting")
+  outra versão durante a inspeção: rápida Accepted { number: 4, copied: false }, parada Ok(Conflict)
+  ok
+  test auth::organizations::tests::access_tests::documents_tests::r5_conflict_registration_counts_attempts_and_checks_version_first ... registro 1 com leitor lento: document_inspection_pending / A inspeção do arquivo não terminou no prazo. Nenhuma versão foi criada e o envio continua aguardando sua decisão; tente registrar novamente. Depois de 3 tentativas sem terminar, descarte o envio e gere o PDF de novo no programa de origem.
+  registro 2 com leitor lento: document_inspection_pending / A inspeção do arquivo não terminou no prazo. Nenhuma versão foi criada e o envio continua aguardando sua decisão; tente registrar novamente. Depois de 3 tentativas sem terminar, descarte o envio e gere o PDF de novo no programa de origem.
+  registro 3 com leitor lento: document_inspection_exhausted / A inspeção deste arquivo não terminou no prazo em 3 tentativas, e ele não pode ser registrado. Descarte este envio e envie o arquivo de novo, gerado outra vez no programa de origem; a versão atual do documento continua valendo.
+  depois de 3 prazos: document_inspection_exhausted / A inspeção deste arquivo não terminou no prazo em 3 tentativas, e ele não pode ser registrado. Descarte este envio e envie o arquivo de novo, gerado outra vez no programa de origem; a versão atual do documento continua valendo.
+  ok
+  test auth::organizations::tests::access_tests::documents_tests::r5_one_inspection_per_company_and_other_companies_proceed ... durante a inspeção do primeiro da Alfa: segundo da Alfa Quarantined depois de 5.139383285s, primeiro da Beta Accepted { number: 1, copied: true }
+  ok
+  test auth::organizations::tests::access_tests::documents_tests::r5_pdf_upload_quota_per_person_and_company ... cota por pessoa: document_pdf_quota / Você iniciou 30 envios de PDF na última hora nesta empresa, o limite por pessoa. Nada foi registrado agora; aguarde alguns minutos e envie de novo. Os envios já feitos continuam sendo analisados.
+  cota da empresa: document_pdf_quota / A empresa iniciou 120 envios de PDF na última hora, o limite da empresa. Nada foi registrado agora; aguarde alguns minutos e envie de novo. Os envios já feitos continuam sendo analisados.
+  ok
+  test auth::organizations::tests::access_tests::documents_tests::review4_failed_inspection_is_retried_then_refused ... ok
+  
+  test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 99 filtered out; finished in 28.15s
+  
+  [código de saída 0]

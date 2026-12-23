@@ -3,6 +3,9 @@
 //! errada, direito revogado e acesso direto por identificador.
 use super::*;
 use crate::auth::organizations::documents::faults;
+use crate::auth::organizations::documents::{
+    INSPECTION_QUEUE_SECONDS, PDF_UPLOADS_PER_COMPANY_HOUR, PDF_UPLOADS_PER_PERSON_HOUR,
+};
 use crate::files::{DocumentFiles, ObjectStore, Scanner};
 use canteiro_contracts::documents::{
     ConflictDecision, DocumentCommand, DocumentsContext, DocumentsResponse,
@@ -1492,16 +1495,35 @@ async fn review4_no_connection_is_held_while_inspecting() {
     f.close().await;
 }
 
-/// Revisão 010-fix3 (m6): falha do leitor isolado de PDF não recusa o arquivo de vez. O
-/// envio fica em quarentena e é inspecionado de novo; só depois do limite de tentativas
-/// vira recusa. Um leitor que volta a funcionar aceita o envio.
+/// Revisões 010-fix3 (m6) e 010-fix4 (I3): só a inspeção que não termina no prazo conta
+/// contra o arquivo, e o envio é recusado na terceira. Falha do servidor (leitor isolado
+/// que cai, ausente ou de outra versão) deixa o envio em quarentena sem contar tentativa,
+/// com o motivo certo na auditoria, e o envio é aceito quando o leitor volta.
 #[tokio::test]
 #[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
 async fn review4_failed_inspection_is_retried_then_refused() {
+    use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new(4).await;
     let storage = Storage::new(Scanner::Structural);
     let broken = DocumentFiles {
         pdf: crate::pdf_sandbox::Sandbox::new("/bin/false").unwrap(),
+        ..storage.files.clone()
+    };
+    // Leitor que nunca responde: só comandos internos do interpretador, porque o filho
+    // não pode criar processos.
+    let dir = std::env::temp_dir().join(format!("canteiro-lento-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let slow_program = dir.join("lento");
+    std::fs::write(&slow_program, "#!/bin/bash\nwhile :; do :; done\n").unwrap();
+    std::fs::set_permissions(&slow_program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let slow = DocumentFiles {
+        pdf: crate::pdf_sandbox::Sandbox::new(&slow_program)
+            .unwrap()
+            .with_limits(canteiro_pdf::sandbox::Limits {
+                wall: std::time::Duration::from_millis(500),
+                ..Default::default()
+            }),
         ..storage.files.clone()
     };
     let owner = f.person("dono", true).await;
@@ -1522,31 +1544,56 @@ async fn review4_failed_inspection_is_retried_then_refused() {
                 .bind(upload).execute(&admin).await.unwrap();
         }
     };
+    let reasons = |upload: &str| {
+        let upload = upload.to_owned();
+        let admin = f.admin.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT after->>'motivo' FROM canteiro.audit_events WHERE action='document_quarantined' AND entity_id=$1::uuid ORDER BY sequence",
+            )
+            .bind(upload)
+            .fetch_all(&admin)
+            .await
+            .unwrap()
+        }
+    };
     let jobs = DocumentJobs::new(f.database.clone());
     let broken_worker = DocumentWorker::new(jobs.clone(), broken.clone());
+    let slow_worker = DocumentWorker::new(jobs.clone(), slow.clone());
     let worker = DocumentWorker::new(jobs, storage.files.clone());
 
-    // Falha seguida de recuperação.
+    // Falha do servidor repetida: não conta contra o arquivo; aceito quando o leitor volta.
     let (recovers, outcome) = f
         .send(&owner, &broken, pdf_send(&aurora, "Recupera"))
         .await
         .unwrap();
     assert_eq!(outcome.settled, Settled::Quarantined);
     assert_eq!(outcome.receipt.upload.status, "quarantined");
-    assert_eq!(attempts(&recovers).await, ("quarantined".into(), 1, 0));
+    assert_eq!(attempts(&recovers).await, ("quarantined".into(), 0, 0));
+    for _ in 0..3 {
+        due(&recovers).await;
+        assert_eq!(broken_worker.run_once(10).await.unwrap().quarantined, 1);
+    }
+    assert_eq!(attempts(&recovers).await, ("quarantined".into(), 0, 0));
+    assert_eq!(
+        reasons(&recovers).await,
+        vec!["leitor isolado de PDF terminou de forma anormal"; 4]
+    );
     due(&recovers).await;
     assert_eq!(worker.run_once(10).await.unwrap().accepted, 1);
 
-    // Falha repetida: recusa só na terceira tentativa.
-    let (fails, _) = f
-        .send(&owner, &broken, pdf_send(&aurora, "Falha sempre"))
+    // Prazo vencido repetido: conta, e a recusa vem só na terceira tentativa.
+    let (fails, outcome) = f
+        .send(&owner, &slow, pdf_send(&aurora, "Falha sempre"))
         .await
         .unwrap();
+    assert_eq!(outcome.settled, Settled::Quarantined);
+    assert_eq!(attempts(&fails).await, ("quarantined".into(), 1, 0));
     due(&fails).await;
-    assert_eq!(broken_worker.run_once(10).await.unwrap().quarantined, 1);
+    assert_eq!(slow_worker.run_once(10).await.unwrap().quarantined, 1);
     assert_eq!(attempts(&fails).await, ("quarantined".into(), 2, 0));
     due(&fails).await;
-    assert_eq!(broken_worker.run_once(10).await.unwrap().rejected, 1);
+    assert_eq!(slow_worker.run_once(10).await.unwrap().rejected, 1);
     let (status, tries, _) = attempts(&fails).await;
     assert_eq!((status.as_str(), tries), ("rejected", 2));
     let rejection: String =
@@ -1556,14 +1603,10 @@ async fn review4_failed_inspection_is_retried_then_refused() {
             .await
             .unwrap();
     assert_eq!(rejection, "uninspectable");
-    let reasons: Vec<String> = sqlx::query_scalar(
-        "SELECT after->>'motivo' FROM canteiro.audit_events WHERE action='document_quarantined' AND entity_id=$1::uuid ORDER BY sequence",
-    )
-    .bind(&fails)
-    .fetch_all(&f.admin)
-    .await
-    .unwrap();
-    assert_eq!(reasons, vec!["inspeção não terminou no prazo"; 2]);
+    assert_eq!(
+        reasons(&fails).await,
+        vec!["inspeção não terminou no prazo"; 2]
+    );
     let notices: Vec<String> = sqlx::query_scalar(
         "SELECT payload->>'topic' FROM canteiro.outbox WHERE payload->>'topic' LIKE 'document_%' ORDER BY 1",
     )
@@ -1588,6 +1631,7 @@ async fn review4_failed_inspection_is_retried_then_refused() {
         outcome.settled,
         Settled::Accepted { copied: false, .. }
     ));
+    std::fs::remove_dir_all(&dir).unwrap();
     f.close().await;
 }
 
@@ -1723,5 +1767,476 @@ async fn review4_legacy_pdf_without_copy_is_never_delivered() {
     .await
     .unwrap();
     assert_eq!(f.active_hashes(&owner, files).await.len(), 1);
+    f.close().await;
+}
+
+/// Fecha o arquivo e devolve o recebimento pronto para concluir.
+async fn written_ticket(
+    f: &Fixture,
+    p: &Person,
+    files: &DocumentFiles,
+    upload: &str,
+    bytes: &[u8],
+) -> Box<crate::auth::organizations::documents::ReceiveTicket> {
+    let ReceiveStart::Fresh(mut ticket) = f
+        .service
+        .document_receive_begin(&p.token, upload, Some(bytes.len() as u64), Some(files))
+        .await
+        .unwrap()
+    else {
+        panic!("envio deveria aguardar arquivo");
+    };
+    ticket.write(bytes).await.unwrap();
+    ticket
+}
+
+/// Rodada 5 (revisão 010-fix4, I1): uma inspeção de PDF por empresa de cada vez, em
+/// qualquer processo; outra empresa não espera. A vaga vencida (processo que caiu) não
+/// prende a empresa.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn r5_one_inspection_per_company_and_other_companies_proceed() {
+    let f = Fixture::new(4).await;
+    let storage = Storage::new(Scanner::Structural);
+    let files = &storage.files;
+    let a = f.person("dono-a", true).await;
+    let b = f.person("dono-b", true).await;
+    let (alfa, aurora_a, _) = f.document_company(&a, "Construtora Alfa").await;
+    let (_, aurora_b, _) = f.document_company(&b, "Construtora Beta").await;
+    let bytes = samples::pdf("Primeiro da Alfa");
+    let upload = f
+        .start(&a, files, &pdf_send(&aurora_a, "Primeiro da Alfa"))
+        .await
+        .unwrap()
+        .upload
+        .unwrap()
+        .upload_id;
+    let ticket = written_ticket(&f, &a, files, &upload, &bytes).await;
+    let (reached, proceed) = faults::hold_inspection();
+    let others = async {
+        reached.notified().await;
+        let started = std::time::Instant::now();
+        let second = f
+            .send(&a, files, pdf_send(&aurora_a, "Segundo da Alfa"))
+            .await
+            .unwrap();
+        let waited = started.elapsed();
+        let other = f
+            .send(&b, files, pdf_send(&aurora_b, "Primeiro da Beta"))
+            .await
+            .unwrap()
+            .1
+            .settled;
+        proceed.notify_one();
+        (second, waited, other)
+    };
+    let (held, ((second, second_outcome), waited, other)) =
+        tokio::join!(f.service.document_receive_finish(*ticket, files), others);
+    println!(
+        "durante a inspeção do primeiro da Alfa: segundo da Alfa {:?} depois de {waited:?}, primeiro da Beta {other:?}",
+        second_outcome.settled
+    );
+    assert!(matches!(held.unwrap().settled, Settled::Accepted { .. }));
+    assert!(matches!(other, Settled::Accepted { .. }));
+    assert_eq!(second_outcome.settled, Settled::Quarantined);
+    assert!(waited >= std::time::Duration::from_secs(INSPECTION_QUEUE_SECONDS));
+    let reason: String = sqlx::query_scalar(
+        "SELECT after->>'motivo' FROM canteiro.audit_events WHERE action='document_quarantined' AND entity_id=$1::uuid",
+    )
+    .bind(&second)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(reason, "inspeção adiada: servidor ocupado");
+    let tries: i32 = sqlx::query_scalar(
+        "SELECT inspection_attempts FROM canteiro.document_uploads WHERE id=$1::uuid",
+    )
+    .bind(&second)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(tries, 0, "vaga ocupada não conta contra o arquivo");
+    // A vaga foi devolvida: nenhuma fica presa depois da inspeção.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let held_slots: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM canteiro.document_inspection_slots")
+            .fetch_one(&f.admin)
+            .await
+            .unwrap();
+    assert_eq!(held_slots, 0);
+
+    // Vaga de um processo que caiu: presa por outro identificador, só até vencer.
+    let tenant: Uuid = Uuid::parse_str(&alfa).unwrap();
+    sqlx::query("INSERT INTO canteiro.document_inspection_slots VALUES ($1, $2, clock_timestamp() + interval '1 hour')")
+        .bind(tenant).bind(Uuid::new_v4()).execute(&f.admin).await.unwrap();
+    let (_, blocked) = f
+        .send(&a, files, pdf_send(&aurora_a, "Terceiro da Alfa"))
+        .await
+        .unwrap();
+    assert_eq!(blocked.settled, Settled::Quarantined);
+    sqlx::query("UPDATE canteiro.document_inspection_slots SET held_until=clock_timestamp()-interval '1 second' WHERE tenant_id=$1")
+        .bind(tenant).execute(&f.admin).await.unwrap();
+    let (_, freed) = f
+        .send(&a, files, pdf_send(&aurora_a, "Quarto da Alfa"))
+        .await
+        .unwrap();
+    assert!(matches!(freed.settled, Settled::Accepted { .. }));
+
+    // Fila do serviço de tarefas justa entre empresas: a primeira de cada empresa vem antes.
+    sqlx::query("UPDATE canteiro.document_uploads SET status='quarantined', scan_available_at=clock_timestamp()-interval '1 minute' WHERE status='quarantined'")
+        .execute(&f.admin).await.unwrap();
+    for n in 0..3 {
+        f.send(
+            &a,
+            &storage.with(Scanner::Unavailable),
+            pdf_send(&aurora_a, &format!("Fila Alfa {n}")),
+        )
+        .await
+        .unwrap();
+    }
+    f.send(
+        &b,
+        &storage.with(Scanner::Unavailable),
+        pdf_send(&aurora_b, "Fila Beta"),
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE canteiro.document_uploads SET scan_available_at=clock_timestamp()-interval '1 second' WHERE status='quarantined'")
+        .execute(&f.admin).await.unwrap();
+    let order: Vec<Uuid> =
+        sqlx::query_scalar("SELECT tenant_id FROM canteiro.document_scans_ready(2)")
+            .fetch_all(&f.admin)
+            .await
+            .unwrap();
+    assert_eq!(order.len(), 2);
+    assert_ne!(order[0], order[1], "fila tomada por uma empresa");
+    f.close().await;
+}
+
+/// Rodada 5 (revisão 010-fix4, I1): cota de envios de PDF por pessoa e por empresa,
+/// conferida no servidor ao abrir o envio. Imagens não entram na cota de PDF.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn r5_pdf_upload_quota_per_person_and_company() {
+    let f = Fixture::new(4).await;
+    let storage = Storage::new(Scanner::Structural);
+    let files = &storage.files;
+    let a = f.person("dono-a", true).await;
+    let (company, aurora, _) = f.document_company(&a, "Construtora Cota").await;
+    let tenant = Uuid::parse_str(&company).unwrap();
+    // Envios antigos da mesma pessoa, já concluídos, simulados diretamente.
+    let fill = |count: i64, author: Option<Uuid>| {
+        let admin = f.admin.clone();
+        let scope = Uuid::parse_str(&aurora).unwrap();
+        async move {
+            let owner: Uuid = match author {
+                Some(id) => id,
+                None => sqlx::query_scalar(
+                    "SELECT created_by FROM canteiro.document_uploads WHERE tenant_id=$1 LIMIT 1",
+                )
+                .bind(tenant)
+                .fetch_one(&admin)
+                .await
+                .unwrap(),
+            };
+            sqlx::query("INSERT INTO canteiro.document_uploads (tenant_id, id, scope_id, title, category, description, created_by, original_name, declared_size, status, expires_at, rejection, finished_at) SELECT $1, gen_random_uuid(), $2, 'Envio antigo', 'memorial', 'Envio fictício anterior', $3, 'antigo.pdf', 100, 'rejected', clock_timestamp() + interval '1 hour', 'uninspectable', clock_timestamp() FROM generate_series(1, $4::bigint)")
+                .bind(tenant).bind(scope).bind(owner).bind(count).execute(&admin).await.unwrap();
+        }
+    };
+    f.send(&a, files, pdf_send(&aurora, "Primeiro"))
+        .await
+        .unwrap();
+    fill(PDF_UPLOADS_PER_PERSON_HOUR - 2, None).await;
+    // Mesma chave de operação repetida não conta duas vezes.
+    let key = Uuid::new_v4();
+    let keyed = |text: &str| Send {
+        key: Some(key),
+        ..pdf_send(&aurora, text)
+    };
+    f.start(&a, files, &keyed("Ultimo")).await.unwrap();
+    assert!(f.start(&a, files, &keyed("Ultimo")).await.unwrap().replayed);
+    let refused = f
+        .start(&a, files, &pdf_send(&aurora, "Excedente"))
+        .await
+        .unwrap_err();
+    println!(
+        "cota por pessoa: {} / {}",
+        refused.code(),
+        refused.message()
+    );
+    assert_eq!(refused.code(), "document_pdf_quota");
+    assert!(refused.message().contains("limite por pessoa"));
+    assert!(!refused.message().contains('\u{2014}') && !refused.message().contains('\u{2013}'));
+    // Imagem não entra na cota de PDF.
+    f.start(
+        &a,
+        files,
+        &Send {
+            name: "foto.png",
+            bytes: samples::png(4, 4),
+            ..pdf_send(&aurora, "")
+        },
+    )
+    .await
+    .unwrap();
+    // Cota da empresa: outra pessoa, já com a empresa no limite.
+    let c = f.person("colega", false).await;
+    f.join_access_company(&a, &c, &company).await;
+    f.give_access(&a, &c, &aurora, Role::Inspector, "0", false)
+        .await;
+    let author: Uuid = sqlx::query_scalar(
+        "SELECT created_by FROM canteiro.document_uploads WHERE tenant_id=$1 LIMIT 1",
+    )
+    .bind(tenant)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    fill(
+        PDF_UPLOADS_PER_COMPANY_HOUR - PDF_UPLOADS_PER_PERSON_HOUR,
+        Some(author),
+    )
+    .await;
+    let refused = f
+        .start(&c, files, &pdf_send(&aurora, "Da colega"))
+        .await
+        .unwrap_err();
+    println!(
+        "cota da empresa: {} / {}",
+        refused.code(),
+        refused.message()
+    );
+    assert_eq!(refused.code(), "document_pdf_quota");
+    assert!(refused.message().contains("limite da empresa"));
+    // Outra empresa não é afetada.
+    let b = f.person("dono-b", true).await;
+    let (_, aurora_b, _) = f.document_company(&b, "Construtora Livre").await;
+    f.start(&b, files, &pdf_send(&aurora_b, "Livre"))
+        .await
+        .unwrap();
+    f.close().await;
+}
+
+/// Rodada 5 (revisão 010-fix4, m6): o que muda durante a inspeção vence a inspeção.
+/// Envio descartado, reserva vencida e retomada por outra transferência, e outra versão
+/// registrada antes do fim: nenhum registra versão com dados antigos.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn r5_changes_during_inspection_win() {
+    let f = Fixture::new(4).await;
+    let storage = Storage::new(Scanner::Structural);
+    let files = &storage.files;
+    let owner = f.person("dono", true).await;
+    let (_, aurora, _) = f.document_company(&owner, "Construtora Durante").await;
+    f.send(&owner, files, pdf_send(&aurora, "Base"))
+        .await
+        .unwrap();
+
+    // Descarte durante a inspeção do registro de um envio em conflito.
+    let (late, _) = f.conflicted(&owner, files, &aurora, "Descartado").await;
+    let (reached, proceed) = faults::hold_inspection();
+    let abandon = async {
+        reached.notified().await;
+        let state = f.docs(&owner, None, None).await;
+        let result = f
+            .doc_command(
+                &owner,
+                files,
+                DocumentCommand::ResolveConflict {
+                    context: dcontext(&state),
+                    upload_id: late.clone(),
+                    decision: ConflictDecision::Abandon,
+                    expected_version: state.state.documents[0].version,
+                },
+                None,
+            )
+            .await;
+        proceed.notify_one();
+        result
+    };
+    let (registered, abandoned) = tokio::join!(f.resolve(&owner, files, &late), abandon);
+    println!(
+        "descarte durante a inspeção: registro {:?}, descarte {:?}",
+        registered.as_ref().err().map(|e| e.code()),
+        abandoned.as_ref().map(|r| r.message.clone())
+    );
+    abandoned.unwrap();
+    refused_doc(registered, "upload_not_waiting");
+    let version = f.docs(&owner, None, None).await.state.documents[0].version;
+
+    // Reserva vencida durante a inspeção e retomada por outra transferência.
+    let bytes = samples::pdf("Reserva vencida");
+    let document = f.docs(&owner, None, None).await.state.documents[0].clone();
+    let upload = f
+        .start(
+            &owner,
+            files,
+            &Send {
+                document: Some((&document.id, document.version)),
+                bytes: bytes.clone(),
+                ..pdf_send(&aurora, "")
+            },
+        )
+        .await
+        .unwrap()
+        .upload
+        .unwrap()
+        .upload_id;
+    let ticket = written_ticket(&f, &owner, files, &upload, &bytes).await;
+    let (reached, proceed) = faults::hold_inspection();
+    let retake = async {
+        reached.notified().await;
+        sqlx::query("UPDATE canteiro.document_uploads SET receive_until=clock_timestamp()-interval '1 second' WHERE id=$1::uuid")
+            .bind(&upload).execute(&f.admin).await.unwrap();
+        let again = written_ticket(&f, &owner, files, &upload, &bytes).await;
+        proceed.notify_one();
+        again
+    };
+    let (first, again) = tokio::join!(f.service.document_receive_finish(*ticket, files), retake);
+    println!(
+        "reserva vencida durante a inspeção: primeira transferência {:?}",
+        first.as_ref().err().map(|e| e.code())
+    );
+    refused_doc(first.map(|_| ()), "upload_not_waiting");
+    assert_eq!(
+        f.docs(&owner, None, None).await.state.documents[0].version,
+        version
+    );
+    let second = f
+        .service
+        .document_receive_finish(*again, files)
+        .await
+        .unwrap();
+    assert!(matches!(second.settled, Settled::Accepted { .. }));
+
+    // Outra versão registrada durante a inspeção: este envio vira conflito.
+    let document = f.docs(&owner, None, None).await.state.documents[0].clone();
+    let slow_bytes = samples::pdf("Mais lento");
+    let slow = f
+        .start(
+            &owner,
+            files,
+            &Send {
+                document: Some((&document.id, document.version)),
+                bytes: slow_bytes.clone(),
+                ..pdf_send(&aurora, "")
+            },
+        )
+        .await
+        .unwrap()
+        .upload
+        .unwrap()
+        .upload_id;
+    let ticket = written_ticket(&f, &owner, files, &slow, &slow_bytes).await;
+    let (reached, proceed) = faults::hold_inspection();
+    let quicker = async {
+        reached.notified().await;
+        // Imagem não usa a vaga de PDF da empresa, presa pela inspeção parada.
+        let outcome = f
+            .send(
+                &owner,
+                files,
+                Send {
+                    document: Some((&document.id, document.version)),
+                    name: "foto.png",
+                    bytes: samples::png(6, 6),
+                    ..pdf_send(&aurora, "")
+                },
+            )
+            .await
+            .unwrap()
+            .1
+            .settled;
+        proceed.notify_one();
+        outcome
+    };
+    let (held, quick) = tokio::join!(f.service.document_receive_finish(*ticket, files), quicker);
+    println!(
+        "outra versão durante a inspeção: rápida {quick:?}, parada {:?}",
+        held.as_ref().map(|o| o.settled)
+    );
+    assert!(matches!(quick, Settled::Accepted { .. }));
+    assert_eq!(held.unwrap().settled, Settled::Conflict);
+    f.close().await;
+}
+
+/// Rodada 5 (revisão 010-fix4, m7): no registro de um envio em conflito, versão antiga
+/// falha antes de gastar inspeção, e prazo vencido conta tentativa; na terceira o envio
+/// não pode mais ser registrado e a mensagem diz o que fazer.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn r5_conflict_registration_counts_attempts_and_checks_version_first() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new(4).await;
+    let storage = Storage::new(Scanner::Structural);
+    let files = &storage.files;
+    let owner = f.person("dono", true).await;
+    let (_, aurora, _) = f.document_company(&owner, "Construtora Conflito").await;
+    f.send(&owner, files, pdf_send(&aurora, "Base"))
+        .await
+        .unwrap();
+    let (late, _) = f.conflicted(&owner, files, &aurora, "Lento").await;
+    let dir = std::env::temp_dir().join(format!("canteiro-lento-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = dir.join("lento");
+    std::fs::write(&program, "#!/bin/bash\nwhile :; do :; done\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let slow = DocumentFiles {
+        pdf: crate::pdf_sandbox::Sandbox::new(&program)
+            .unwrap()
+            .with_limits(canteiro_pdf::sandbox::Limits {
+                wall: std::time::Duration::from_millis(500),
+                ..Default::default()
+            }),
+        ..storage.files.clone()
+    };
+    let tries = || async {
+        sqlx::query_scalar::<_, i32>(
+            "SELECT inspection_attempts FROM canteiro.document_uploads WHERE id=$1::uuid",
+        )
+        .bind(&late)
+        .fetch_one(&f.admin)
+        .await
+        .unwrap()
+    };
+    // Versão antiga: recusa sem inspeção.
+    let state = f.docs(&owner, None, None).await;
+    let stale = f
+        .doc_command(
+            &owner,
+            &slow,
+            DocumentCommand::ResolveConflict {
+                context: dcontext(&state),
+                upload_id: late.clone(),
+                decision: ConflictDecision::Register,
+                expected_version: state.state.documents[0].version - 1,
+            },
+            None,
+        )
+        .await;
+    refused_doc(stale, "version_conflict");
+    assert_eq!(tries().await, 0);
+    for n in 1..=3 {
+        let error = f.resolve(&owner, &slow, &late).await.unwrap_err();
+        println!(
+            "registro {n} com leitor lento: {} / {}",
+            error.code(),
+            error.message()
+        );
+        let expected = if n < 3 {
+            "document_inspection_pending"
+        } else {
+            "document_inspection_exhausted"
+        };
+        assert_eq!(error.code(), expected);
+        assert_eq!(tries().await, n);
+    }
+    // Mesmo com o leitor normal, o envio esgotado não é inspecionado de novo.
+    let error = f.resolve(&owner, files, &late).await.unwrap_err();
+    assert_eq!(tries().await, 3);
+    println!("depois de 3 prazos: {} / {}", error.code(), error.message());
+    assert_eq!(error.code(), "document_inspection_exhausted");
+    assert!(error.message().contains("Descarte este envio"));
+    std::fs::remove_dir_all(&dir).unwrap();
     f.close().await;
 }
