@@ -151,8 +151,15 @@ A migração `0017_document_inspection_limits.sql` (rodada 6 da revisão da issu
 - em `document_uploads`, `inspection_failures` (falhas seguidas do servidor, de 0 a 10) e `inspection_held_at` (suspensão para a operação, só com o envio em quarentena; o envio suspenso tem `scan_available_at` infinito e sai da fila e da contagem de envios em andamento);
 - `document_inspection_person_slots`, uma vaga de inspeção de PDF por pessoa somando todas as empresas, com RLS forçada e sem privilégio para o papel de execução;
 - novas `document_inspection_acquire(envio, identificador)`, `document_inspection_renew(identificador)` e `document_inspection_release(identificador)` (`SECURITY DEFINER`): usam a empresa da sessão (`canteiro.tenant_id`), tomam a pessoa do próprio envio, pegam a vaga da empresa e a da pessoa juntas ou nenhuma e têm prazo fixo de 90 segundos; as versões antigas, que recebiam empresa e prazo de até 600 segundos, foram removidas;
-- `document_pdf_uploads_by_actor(cota)`, que conta os envios de PDF da última hora da pessoa da sessão em todas as empresas e diz quando o próximo cabe na cota, e `document_inspections_held(máximo)`, que lista os envios suspensos para o `canteiro-jobs`;
+- `document_pdf_uploads_by_actor(cota)`, que conta os envios de PDF da última hora da pessoa da sessão em todas as empresas e diz quando o próximo cabe na cota, e `document_inspections_held(máximo)`, que listava os envios suspensos para o `canteiro-jobs` (removida na 0020);
 - índices `(tenant_id, created_at)` e `(created_by, created_at)` em `document_uploads` para as cotas. A conferência da cota toma a trava consultiva da pessoa e depois a da empresa, nessa ordem, na transação de abertura do envio.
+
+A migração `0020_document_inspection_hold.sql` (rodada 7 da revisão da issue 10, 010-fix6) acrescenta:
+
+- em `document_uploads`, `inspection_hold_deadline`, prazo fixo de 7 dias da suspensão, obrigatório com `inspection_held_at`. O envio suspenso tem `scan_available_at` igual ao prazo e conta nos envios em andamento (as notas da 0017 sobre `scan_available_at` infinito e fora da contagem deixaram de valer); os suspensos anteriores à migração recebem prazo de 7 dias contados da suspensão registrada;
+- o gatilho de transições de `document_uploads` passa a aceitar `quarantined` para `abandoned` (descarte pela pessoa) e para `expired` (fim do prazo) só quando o envio está suspenso;
+- `document_inspections_held` é removida: o papel de execução, comum à API e ao `canteiro-jobs`, não lista nem retoma suspensos. A retomada é o comando `canteiro-jobs --retomar-suspensos`, com a credencial de operação (`CANTEIRO_MIGRATION_DATABASE_URL`, dona do esquema), que passa pela política `owner_maintenance` e grava a auditoria na mesma transação de cada envio;
+- `document_inspection_acquire` passa a devolver o motivo (`ok`, `company`, `person` ou `unavailable`), para que a espera pela vaga da própria pessoa seja tratada como fila e não como servidor ocupado, e `document_inspection_renew` só devolve verdadeiro quando as duas vagas, da empresa e da pessoa, foram renovadas.
 
 ## Cadastros (issue 11)
 

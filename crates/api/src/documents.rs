@@ -235,6 +235,8 @@ async fn content(
                         Settled::Quarantined => StatusCode::ACCEPTED,
                         Settled::Conflict => StatusCode::CONFLICT,
                         Settled::Rejected(_) => StatusCode::UNPROCESSABLE_ENTITY,
+                        // Só o serviço de tarefas encerra suspensos; não ocorre aqui.
+                        Settled::Expired => StatusCode::CONFLICT,
                     };
                     sandboxed((status, Json(outcome.receipt)).into_response())
                 }

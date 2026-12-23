@@ -80,6 +80,8 @@ struct Fixture {
     db: String,
     owner: String,
     runtime: String,
+    /// Credencial de operação (dono do esquema), usada pelos comandos do operador.
+    migrator: DatabaseSettings,
 }
 struct Person {
     id: Uuid,
@@ -159,6 +161,7 @@ impl Fixture {
             db,
             owner,
             runtime,
+            migrator,
         }
     }
     async fn close(self) {

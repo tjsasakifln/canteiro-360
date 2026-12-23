@@ -628,6 +628,97 @@ async fn documents_upload_versions_preview_and_safe_delivery_work_in_the_browser
     let mobile = layout(&browser, &h, "preview", 360).await?;
     let desktop = layout(&browser, &h, "preview", 1280).await?;
 
+    // 6. Envio de PDF com a inspeção suspensa por falha do servidor (revisão 010-fix6,
+    // I1 e m4). A interface não produz a suspensão sozinha: o envio é aberto pela API e
+    // levado à suspensão pelo papel do serviço de tarefas, como o leitor quebrado faria.
+    let held_state = api_state(&h, &session, &scope, "").await?;
+    let org = held_state
+        .state
+        .organization
+        .as_ref()
+        .ok_or("organization")?;
+    let held_bytes = samples::pdf("Memorial ficticio com inspecao suspensa");
+    let opened = h
+        .http
+        .post(format!("{}/api/documentos/comando", h.app_url))
+        .header("cookie", format!("{SESSION_COOKIE}={session}"))
+        .header("origin", &h.app_url)
+        .header("x-csrf-token", &held_state.csrf)
+        .json(&json!({"command":"start_upload","context":{"organization_id":org.id,"context_version":held_state.state.context_version},"scope_id":scope,"document_id":null,"expected_version":null,"title":"Memorial com inspeção suspensa","category":"memorial","description":"Arquivo fictício cuja inspeção foi suspensa","file_name":"memorial-suspenso.pdf","size":held_bytes.len()}))
+        .send()
+        .await?;
+    assert_eq!(opened.status(), 200);
+    let opened: DocumentsResponse = opened.json().await?;
+    let held_id = opened.upload.ok_or("upload")?.upload_id;
+    let tenant: uuid::Uuid = org.id.parse()?;
+    let upload: uuid::Uuid = held_id.parse()?;
+    let jobs = canteiro_persistence::documents::DocumentJobs::new(h.database.clone());
+    let mut tx = jobs.begin(tenant).await.map_err(|e| format!("{e:?}"))?;
+    let digest = <sha2::Sha256 as sha2::Digest>::digest(&held_bytes);
+    assert!(
+        tx.document_upload_begin_receive(tenant, upload, uuid::Uuid::new_v4(), 60)
+            .await
+            .map_err(|e| format!("{e:?}"))?
+    );
+    assert!(
+        tx.document_upload_postpone(
+            tenant,
+            upload,
+            canteiro_persistence::documents::ReceivedContent {
+                size: i64::try_from(held_bytes.len())?,
+                sha256: &digest,
+                media_type: Some("application/pdf"),
+            },
+            0,
+            0,
+            4,
+            Some(7 * 86_400),
+        )
+        .await
+        .map_err(|e| format!("{e:?}"))?
+    );
+    tx.commit().await.map_err(|e| format!("{e:?}"))?;
+    browser
+        .navigate(&format!("{}/documentos", h.app_url))
+        .await?;
+    ready(&browser).await?;
+    browser
+        .wait(
+            "return !!document.querySelector('#documents-uploads .documents-discard');",
+            WAIT,
+        )
+        .await?;
+    let held_explanation = browser
+        .execute("return [...document.querySelectorAll('#documents-uploads > li')].find(li=>li.querySelector('.documents-discard')).querySelector('.documents-explanation').innerText;")
+        .await?
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        held_explanation.contains("só recomeça se a equipe de operação")
+            && held_explanation.contains("conta no seu limite"),
+        "held explanation: {held_explanation}"
+    );
+    assert!(!held_explanation.contains('\u{2014}') && !held_explanation.contains('\u{2013}'));
+    let discard_label = browser
+        .attribute("#documents-uploads .documents-discard", "aria-label")
+        .await?;
+    assert_eq!(
+        discard_label,
+        json!("Descartar o envio de memorial-suspenso.pdf")
+    );
+    let held_mobile = layout(&browser, &h, "held", 360).await?;
+    let held_desktop = layout(&browser, &h, "held", 1280).await?;
+    press(&browser, "#documents-uploads .documents-discard").await?;
+    let discarded = feedback(&browser).await?;
+    assert!(discarded.contains("Envio descartado"), "{discarded}");
+    browser
+        .wait(
+            "return !document.querySelector('#documents-uploads .documents-discard');",
+            WAIT,
+        )
+        .await?;
+
     let logs = browser.logs().await?;
     let severe: Vec<&Value> = logs
         .as_array()
@@ -670,7 +761,13 @@ async fn documents_upload_versions_preview_and_safe_delivery_work_in_the_browser
                 "contentDisposition":preview_headers["content-disposition"].to_str()?,
             },
             "layout":{"360":mobile,"1280":desktop},
-            "screenshots":["documents-refused-360.png","documents-versions-1280.png","documents-preview-360.png","documents-preview-1280.png"]
+            "heldUpload":{
+                "explanation":held_explanation,
+                "discardLabel":discard_label,
+                "discardMessage":discarded,
+                "layout":{"360":held_mobile,"1280":held_desktop}
+            },
+            "screenshots":["documents-refused-360.png","documents-versions-1280.png","documents-preview-360.png","documents-preview-1280.png","documents-held-360.png","documents-held-1280.png"]
         }),
     )?;
     browser.close().await?;

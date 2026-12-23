@@ -80,6 +80,14 @@ target/release/canteiro-jobs
 
 `--once` processa um lote de mensagens prontas, reexamina até 20 arquivos em quarentena cujo prazo chegou (somente com `CANTEIRO_OBJECT_ROOT` definido, a mesma raiz da API), encerra envios de documento vencidos e descarta respostas guardadas vencidas. Sem `CANTEIRO_OBJECT_ROOT`, o processo avisa e não toca em arquivos. Sem argumentos, o processo repete o lote a cada 5 segundos quando não há trabalho e encerra com o sinal do sistema, terminando o lote em andamento. As regras de reserva, tentativas e deduplicação estão no [guia de auditoria e concorrência](auditoria-concorrencia.md#saída-transacional).
 
+Nem a inicialização nem `--once` devolvem à inspeção os envios de PDF suspensos por falhas seguidas do leitor isolado ([documentos](documentos.md)). Depois de corrigir o leitor, o operador os retoma com um comando próprio, que confere o leitor como o serviço faria e usa a credencial de operação, a mesma das migrações:
+
+```sh
+CANTEIRO_MIGRATION_DATABASE_URL=... target/release/canteiro-jobs --retomar-suspensos "leitor de PDF reinstalado na versão 0.1.0"
+```
+
+O motivo, de 3 a 200 caracteres, vai para a auditoria de cada envio retomado, com a origem do comando. Envios suspensos há mais de 7 dias não são retomados: o serviço os encerra como "não foi possível inspecionar" e a pessoa precisa enviar de novo. O papel de execução não lista nem retoma suspensos.
+
 ## 4. Configuração e segredos
 
 | Entrada | Desenvolvimento | Homologação |
@@ -89,11 +97,11 @@ target/release/canteiro-jobs
 | `CANTEIRO_BIND_ADDR` | Sobrescreve somente o endereço público de escuta | Mesma regra |
 | `CANTEIRO_SITE_ROOT` | Diretório dos arquivos compilados, padrão `target/site` | Caminho do artefato da mesma versão |
 | `CANTEIRO_DATABASE_URL` | Conexão externa da identidade de execução | Conexão de outro banco e outra identidade, próprios da homologação |
-| `CANTEIRO_MIGRATION_DATABASE_URL` | Somente no processo de migração | Somente no processo de migração da homologação |
+| `CANTEIRO_MIGRATION_DATABASE_URL` | Somente no processo de migração e em `canteiro-jobs --retomar-suspensos` | Somente no processo de migração da homologação e no comando do operador |
 | `CANTEIRO_OBJECT_ROOT` | Diretório privado (0700, caminho absoluto) dos documentos enviados; sem ele, envios e downloads ficam suspensos | Volume privado e com cópia de segurança, compartilhado somente entre API e `canteiro-jobs` |
 | `CANTEIRO_DOCUMENT_SCAN` | `structural` (padrão) ou `unavailable` para ensaiar quarentena | Registrar o verificador usado; liberação comercial exige antivírus real ([decisão 0003](decisoes/0003-documentos.md)) |
 | `CANTEIRO_PDF_SANDBOX` | Opcional: caminho absoluto do leitor isolado de PDF; padrão `canteiro-pdf-sandbox` ao lado do executável (gerado por `cargo xtask build`). Sem o programa, API e `canteiro-jobs` não iniciam | Mesmo artefato da versão, sem permissão de escrita para o usuário do serviço ([documentos](documentos.md#processo-isolado)) |
-| `CANTEIRO_PDF_SANDBOX_USER` | Opcional: `uid:gid` numéricos, diferentes de zero, do usuário de serviço do leitor isolado quando API ou `canteiro-jobs` rodam como `root`; padrão `65534:65534`. Esse usuário não pode ter acesso ao armazenamento nem ao ambiente do serviço, e precisa conseguir atravessar o diretório do programa e executá-lo. Em qualquer ambiente, API e `canteiro-jobs` não iniciam se o filho continuar inspecionável por outros processos do mesmo usuário. Com `CANTEIRO_ENV` diferente de `development`, também não iniciam se o filtro de chamadas de sistema não for instalado ou, como `root`, se o filho não trocar de usuário ou não tiver rede própria (o contêiner precisa permitir `unshare(CLONE_NEWNET)`). Cada PDF usa dois leitores em sequência (cópia e conferência), cada um com até 1,5 GiB de espaço de endereçamento, até 4 inspeções ao mesmo tempo por processo | Usuário de serviço dedicado; programa com dono `root` e permissão 0755 ([documentos](documentos.md#processo-isolado)) |
+| `CANTEIRO_PDF_SANDBOX_USER` | Opcional: `uid:gid` numéricos, diferentes de zero, do usuário de serviço do leitor isolado quando API ou `canteiro-jobs` rodam como `root`; padrão `65534:65534`. Esse usuário não pode ter acesso ao armazenamento nem ao ambiente do serviço, e precisa conseguir atravessar o diretório do programa e executá-lo. Em qualquer ambiente, API e `canteiro-jobs` não iniciam se o filho continuar inspecionável por outros processos do mesmo usuário. Com `CANTEIRO_ENV` diferente de `development`, também não iniciam se o filtro de chamadas de sistema não for instalado, se o programa for legível pelo grupo ou por outros, ou, como `root`, se o usuário for o `nobody` (65534), se o filho não trocar de usuário ou não tiver rede própria (o contêiner precisa permitir `unshare(CLONE_NEWNET)`); a rede própria é conferida também em cada inspeção. Cada PDF usa dois leitores em sequência (cópia e conferência), cada um com até 1,5 GiB de espaço de endereçamento, até 4 inspeções ao mesmo tempo por processo | Usuário de serviço dedicado, diferente de `nobody`; programa com dono `root` e permissão 0711 ([documentos](documentos.md#processo-isolado)) |
 
 As bases públicas estão em `config/development.toml` e `config/homologation.toml`. Ambientes não reconhecidos são recusados. A fundação ainda não habilita o ambiente de produção.
 

@@ -462,6 +462,21 @@ impl Documents {
         );
     }
 
+    /// Descarta o próprio envio com a inspeção suspensa (revisão 010-fix6, I1).
+    pub fn discard(self, upload: String) {
+        let Some(context) = self.context() else {
+            return;
+        };
+        self.send(
+            DocumentCommand::DiscardUpload {
+                context,
+                upload_id: upload,
+            },
+            true,
+            |_, _| {},
+        );
+    }
+
     pub fn sign(self) {
         let (Some(context), Some(detail)) = (self.context(), self.detail()) else {
             return;

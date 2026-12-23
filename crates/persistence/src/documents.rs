@@ -35,6 +35,9 @@ pub struct StoredUpload {
     pub inspection_failures: i32,
     /// Envio suspenso para a operação depois do limite de falhas do servidor.
     pub inspection_held: bool,
+    /// Fim do prazo da suspensão (7 dias da primeira suspensão), mantido quando o
+    /// operador retoma o envio (revisão 010-fix6, I1).
+    pub inspection_hold_deadline: Option<DateTime<Utc>>,
     pub scan_lease: Option<Uuid>,
     /// Transferência cujo arquivo ficou guardado; vazio em envios anteriores à migração 9.
     pub content_lease: Option<Uuid>,
@@ -179,7 +182,7 @@ pub struct NewSignature<'a> {
     pub recorded_by: Uuid,
 }
 
-const UPLOAD_SELECT: &str = "SELECT u.id,u.scope_id,u.document_id,u.expected_document_version,u.title,u.category,u.description,u.original_name,u.declared_size,u.status,u.receive_lease,u.receive_attempts,u.received_size,u.sha256,u.media_type,u.rejection,u.scanner,u.scan_attempts,u.inspection_attempts,u.inspection_failures,(u.inspection_held_at IS NOT NULL) AS inspection_held,u.scan_lease,u.content_lease,u.version_id,v.number AS version_number,u.created_by,u.created_at,u.expires_at,u.finished_at,(u.receive_until IS NOT NULL AND u.receive_until>clock_timestamp()) AS receive_live,(u.expires_at<=clock_timestamp()) AS past_deadline FROM canteiro.document_uploads u LEFT JOIN canteiro.document_versions v ON v.tenant_id=u.tenant_id AND v.id=u.version_id";
+const UPLOAD_SELECT: &str = "SELECT u.id,u.scope_id,u.document_id,u.expected_document_version,u.title,u.category,u.description,u.original_name,u.declared_size,u.status,u.receive_lease,u.receive_attempts,u.received_size,u.sha256,u.media_type,u.rejection,u.scanner,u.scan_attempts,u.inspection_attempts,u.inspection_failures,(u.inspection_held_at IS NOT NULL) AS inspection_held,u.inspection_hold_deadline,u.scan_lease,u.content_lease,u.version_id,v.number AS version_number,u.created_by,u.created_at,u.expires_at,u.finished_at,(u.receive_until IS NOT NULL AND u.receive_until>clock_timestamp()) AS receive_live,(u.expires_at<=clock_timestamp()) AS past_deadline FROM canteiro.document_uploads u LEFT JOIN canteiro.document_versions v ON v.tenant_id=u.tenant_id AND v.id=u.version_id";
 const DOCUMENT_SELECT: &str = "SELECT d.id,d.scope_id,d.title,d.category,d.current_version_id,d.current_number,d.status,d.withdrawn_reason,d.version,d.created_by,a.email AS author_email,d.created_at,d.updated_at,v.sha256 AS current_sha256,v.media_type AS current_media_type,v.size_bytes AS current_size FROM canteiro.documents d JOIN canteiro.document_versions v ON v.tenant_id=d.tenant_id AND v.id=d.current_version_id LEFT JOIN canteiro_auth.users a ON a.id=d.created_by";
 const VERSION_SELECT: &str = "SELECT v.id,v.document_id,v.number,v.sha256,v.size_bytes,v.media_type,v.original_name,v.description,v.storage_key,v.served_sha256,v.served_size,v.served_storage_key,v.scanner,v.created_by,a.email AS author_email,v.received_at,v.accepted_at,d.scope_id,d.status AS document_status,d.current_version_id FROM canteiro.document_versions v JOIN canteiro.documents d ON d.tenant_id=v.tenant_id AND d.id=v.document_id LEFT JOIN canteiro_auth.users a ON a.id=v.created_by";
 
@@ -245,13 +248,14 @@ impl AuthTransaction {
     }
 
     /// Envios em andamento da pessoa, para o limite por pessoa e empresa. Envio suspenso
-    /// por falha do servidor não ocupa vaga da pessoa (revisão 010-fix5, I1).
+    /// por falha do servidor também conta (revisão 010-fix6, I1): ele ocupa a quarentena
+    /// até ser descartado pela pessoa, retomado pelo operador ou encerrado no prazo.
     pub async fn document_uploads_pending(
         &mut self,
         tenant: Uuid,
         author: Uuid,
     ) -> Result<i64, AuthStoreError> {
-        Ok(sqlx::query_scalar("SELECT count(*) FROM canteiro.document_uploads WHERE tenant_id=$1 AND created_by=$2 AND status IN ('open','receiving','quarantined','conflict') AND (status<>'open' OR expires_at>clock_timestamp()) AND inspection_held_at IS NULL")
+        Ok(sqlx::query_scalar("SELECT count(*) FROM canteiro.document_uploads WHERE tenant_id=$1 AND created_by=$2 AND status IN ('open','receiving','quarantined','conflict') AND (status<>'open' OR expires_at>clock_timestamp())")
             .bind(tenant).bind(author).fetch_one(&mut *self.tx).await?)
     }
 
@@ -313,7 +317,10 @@ impl AuthTransaction {
     /// Inspeção que não terminou (prazo, falha do leitor isolado ou todas as vagas de
     /// inspeção ocupadas): o envio fica em quarentena para nova inspeção. O formato só é
     /// gravado quando já conhecido; o contador de verificação não muda. Com `hold`, o
-    /// envio sai da fila e fica suspenso para a operação (revisão 010-fix5, I1).
+    /// envio fica suspenso (revisões 010-fix5, I1, e 010-fix6, I1): sai da inspeção até o
+    /// fim do prazo da suspensão, `hold_seconds` depois da primeira suspensão (o prazo não
+    /// recomeça quando o operador retoma e o envio é suspenso de novo). No fim do prazo o
+    /// serviço de tarefas o pega só para encerrá-lo.
     #[allow(clippy::too_many_arguments)]
     pub async fn document_upload_postpone(
         &mut self,
@@ -323,28 +330,25 @@ impl AuthTransaction {
         retry_seconds: i32,
         inspection_attempts: i32,
         inspection_failures: i32,
-        hold: bool,
+        hold: Option<i32>,
     ) -> Result<bool, AuthStoreError> {
-        Ok(sqlx::query("UPDATE canteiro.document_uploads SET status='quarantined',content_lease=COALESCE(content_lease,receive_lease),received_size=$3,sha256=$4,media_type=COALESCE(media_type,$5),scan_available_at=CASE WHEN $9 THEN 'infinity'::timestamptz ELSE clock_timestamp()+($6::integer * interval '1 second') END,inspection_attempts=$7,inspection_failures=$8,inspection_held_at=CASE WHEN $9 THEN clock_timestamp() END,scan_lease=NULL,scan_until=NULL,receive_lease=NULL,receive_until=NULL WHERE tenant_id=$1 AND id=$2 AND status IN ('receiving','quarantined')")
+        Ok(sqlx::query("UPDATE canteiro.document_uploads SET status='quarantined',content_lease=COALESCE(content_lease,receive_lease),received_size=$3,sha256=$4,media_type=COALESCE(media_type,$5),inspection_hold_deadline=CASE WHEN $9::integer IS NULL THEN inspection_hold_deadline ELSE COALESCE(inspection_hold_deadline,clock_timestamp()+($9::integer * interval '1 second')) END,scan_available_at=CASE WHEN $9::integer IS NULL THEN clock_timestamp()+($6::integer * interval '1 second') ELSE COALESCE(inspection_hold_deadline,clock_timestamp()+($9::integer * interval '1 second')) END,inspection_attempts=$7,inspection_failures=$8,inspection_held_at=CASE WHEN $9::integer IS NOT NULL THEN clock_timestamp() END,scan_lease=NULL,scan_until=NULL,receive_lease=NULL,receive_until=NULL WHERE tenant_id=$1 AND id=$2 AND status IN ('receiving','quarantined')")
             .bind(tenant).bind(id).bind(content.size).bind(content.sha256.to_vec())
             .bind(content.media_type).bind(retry_seconds.clamp(0, 86_400)).bind(inspection_attempts.clamp(0, 10))
-            .bind(inspection_failures.clamp(0, 10)).bind(hold)
+            .bind(inspection_failures.clamp(0, 10)).bind(hold.map(|s| s.clamp(60, 30 * 86_400)))
             .execute(&mut *self.tx).await?.rows_affected() == 1)
     }
 
-    /// Envio suspenso de volta à fila, sem falhas acumuladas, quando o serviço de tarefas
-    /// inicia com o leitor isolado conferido (revisão 010-fix5, I1).
-    pub async fn document_upload_resume(
+    /// Envio suspenso cujo prazo terminou (revisão 010-fix6, I1): encerrado como
+    /// "não foi possível inspecionar" (situação `expired`, com o conteúdo descrito), sem
+    /// recusa do arquivo. Só com o prazo vencido e o envio ainda suspenso.
+    pub async fn document_upload_expire_held(
         &mut self,
         tenant: Uuid,
         id: Uuid,
-    ) -> Result<Option<StoredUpload>, AuthStoreError> {
-        let resumed = sqlx::query("UPDATE canteiro.document_uploads SET inspection_held_at=NULL,inspection_failures=0,scan_available_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2 AND status='quarantined' AND inspection_held_at IS NOT NULL")
-            .bind(tenant).bind(id).execute(&mut *self.tx).await?.rows_affected() == 1;
-        if !resumed {
-            return Ok(None);
-        }
-        self.document_upload(tenant, id, false).await
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query("UPDATE canteiro.document_uploads SET status='expired',inspection_held_at=NULL,scan_available_at=NULL,scan_lease=NULL,scan_until=NULL,receive_lease=NULL,receive_until=NULL,finished_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2 AND status='quarantined' AND inspection_held_at IS NOT NULL AND inspection_hold_deadline<=clock_timestamp()")
+            .bind(tenant).bind(id).execute(&mut *self.tx).await?.rows_affected() == 1)
     }
 
     /// Verificado, mas outra versão foi registrada antes: aguarda decisão da pessoa.
@@ -396,12 +400,15 @@ impl AuthTransaction {
             .bind(tenant).bind(id).bind(expected).execute(&mut *self.tx).await?.rows_affected() == 1)
     }
 
+    /// Descarte pela pessoa: envio aguardando arquivo, em conflito ou suspenso por falha
+    /// do servidor (revisão 010-fix6, I1). O suspenso sai da quarentena sem ser
+    /// inspecionado.
     pub async fn document_upload_abandon(
         &mut self,
         tenant: Uuid,
         id: Uuid,
     ) -> Result<bool, AuthStoreError> {
-        Ok(sqlx::query("UPDATE canteiro.document_uploads SET status='abandoned',receive_lease=NULL,receive_until=NULL,finished_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2 AND status IN ('open','conflict')")
+        Ok(sqlx::query("UPDATE canteiro.document_uploads SET status='abandoned',receive_lease=NULL,receive_until=NULL,inspection_held_at=NULL,scan_available_at=NULL,scan_lease=NULL,scan_until=NULL,finished_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2 AND (status IN ('open','conflict') OR (status='quarantined' AND inspection_held_at IS NOT NULL))")
             .bind(tenant).bind(id).execute(&mut *self.tx).await?.rows_affected() == 1)
     }
 
@@ -603,16 +610,6 @@ impl DocumentJobs {
         )
     }
 
-    /// Envios suspensos para a operação, de todas as empresas, sem conteúdo.
-    pub async fn held(&self, limit: i32) -> Result<Vec<(Uuid, Uuid)>, AuthStoreError> {
-        Ok(
-            sqlx::query_as("SELECT tenant_id,id FROM canteiro.document_inspections_held($1)")
-                .bind(limit)
-                .fetch_all(&self.database.pool)
-                .await?,
-        )
-    }
-
     /// Reserva o envio para um verificador, com prazo. Outro verificador não o pega.
     pub async fn claim(
         &self,
@@ -638,6 +635,16 @@ impl DocumentJobs {
                 .await?,
         )
     }
+}
+
+/// Resultado do pedido de vaga de inspeção de PDF.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotGrant {
+    Granted,
+    /// Outra inspeção da empresa está com a vaga (ou a sessão não alcança o envio).
+    CompanyBusy,
+    /// Outra inspeção da mesma pessoa, em qualquer empresa, está com a vaga.
+    PersonBusy,
 }
 
 /// Vagas de inspeção de PDF da empresa e da autora do envio, comuns a todos os
@@ -671,24 +678,36 @@ impl InspectionSlots {
         Ok(done)
     }
 
-    /// Pega as vagas da empresa e da autora do envio `upload`, por 90 s. Falso quando
-    /// outra inspeção da mesma empresa ou da mesma pessoa (em qualquer empresa) está com
-    /// a vaga dentro do prazo.
+    /// Pega as vagas da empresa e da autora do envio `upload`, por 90 s, as duas ou
+    /// nenhuma. Sem vaga, diz se a espera é pela própria pessoa (outra inspeção dela, em
+    /// qualquer empresa) ou pela empresa (revisão 010-fix6, m5).
     pub async fn acquire(
         &self,
         tenant: Uuid,
         upload: Uuid,
         holder: Uuid,
-    ) -> Result<bool, AuthStoreError> {
-        self.call(
-            tenant,
-            "SELECT canteiro.document_inspection_acquire($1,$2)",
-            (upload, Some(holder)),
-        )
-        .await
+    ) -> Result<SlotGrant, AuthStoreError> {
+        let mut tx = self.database.pool.begin().await?;
+        sqlx::query("SELECT set_config('canteiro.tenant_id',$1,true), set_config('canteiro.actor_id','',true)")
+            .bind(tenant.to_string())
+            .execute(&mut *tx)
+            .await?;
+        let grant: String =
+            sqlx::query_scalar("SELECT canteiro.document_inspection_acquire($1,$2)")
+                .bind(upload)
+                .bind(holder)
+                .fetch_one(&mut *tx)
+                .await?;
+        tx.commit().await?;
+        Ok(match grant.as_str() {
+            "ok" => SlotGrant::Granted,
+            "person" => SlotGrant::PersonBusy,
+            _ => SlotGrant::CompanyBusy,
+        })
     }
 
-    /// Estende as vagas por mais 90 s, se ainda forem deste identificador.
+    /// Estende as vagas por mais 90 s, se ainda forem deste identificador. Verdadeiro só
+    /// quando as duas (empresa e pessoa) continuam dele (revisão 010-fix6, m2).
     pub async fn renew(&self, tenant: Uuid, holder: Uuid) -> Result<bool, AuthStoreError> {
         self.call(
             tenant,
@@ -783,4 +802,65 @@ impl AuthTransaction {
             .bind(tenant).bind(id).bind(sha256.to_vec()).bind(attempts.clamp(0, 10))
             .execute(&mut *self.tx).await?.rows_affected() == 1)
     }
+}
+
+/// Retomada de envios suspensos por comando do operador (revisão 010-fix6, I1), com a
+/// credencial de operação (a mesma das migrações), que o servidor HTTP e o laço do
+/// `canteiro-jobs` não recebem. Cada envio suspenso, de qualquer empresa, com o prazo da
+/// suspensão ainda aberto, volta à fila sem falhas acumuladas, numa transação própria com
+/// o registro `document_inspection_resumed` na auditoria da empresa, com o motivo
+/// informado pelo operador. O prazo da suspensão não recomeça. Devolve quantos voltaram.
+pub async fn resume_held_inspections(
+    migrator: &crate::DatabaseSettings,
+    reason: &str,
+) -> Result<u64, crate::PersistenceError> {
+    use sqlx::Connection;
+    let operation = crate::error::operation_id();
+    let reason = reason.trim();
+    if !(3..=200).contains(&reason.chars().count()) || reason.chars().any(char::is_control) {
+        return Err(crate::PersistenceError::new(
+            crate::PersistenceErrorKind::InvalidInput,
+            operation,
+        ));
+    }
+    let sql = |e: sqlx::Error| crate::PersistenceError::from_sql(&e, operation);
+    let mut connection = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        sqlx::PgConnection::connect_with(&migrator.options()),
+    )
+    .await
+    .map_err(|_| crate::PersistenceError::new(crate::PersistenceErrorKind::Timeout, operation))?
+    .map_err(sql)?;
+    let command = Uuid::new_v4();
+    let mut resumed = 0;
+    loop {
+        let mut tx = connection.begin().await.map_err(sql)?;
+        sqlx::raw_sql("SET LOCAL search_path = pg_catalog; SET LOCAL lock_timeout = '5s'; SET LOCAL statement_timeout = '30s'")
+            .execute(&mut *tx)
+            .await
+            .map_err(sql)?;
+        let done: Option<Uuid> = sqlx::query_scalar(
+            "WITH due AS (SELECT tenant_id, id FROM canteiro.document_uploads \
+               WHERE status='quarantined' AND inspection_held_at IS NOT NULL AND inspection_hold_deadline>clock_timestamp() \
+               ORDER BY inspection_held_at, id LIMIT 1 FOR UPDATE SKIP LOCKED), \
+             resumed AS (UPDATE canteiro.document_uploads u SET inspection_held_at=NULL, inspection_failures=0, scan_available_at=clock_timestamp() \
+               FROM due WHERE u.tenant_id=due.tenant_id AND u.id=due.id RETURNING u.tenant_id, u.id, u.scope_id, u.original_name) \
+             INSERT INTO canteiro.audit_events(tenant_id, id, origin, operation_id, scope_id, entity_type, entity_id, action, reason, after) \
+             SELECT r.tenant_id, gen_random_uuid(), 'job', $1, r.scope_id, 'document_upload', r.id, 'document_inspection_resumed', $2, \
+               jsonb_build_object('arquivo', r.original_name, 'motivo', 'inspeção retomada por comando do operador', 'origem', 'canteiro-jobs --retomar-suspensos') \
+             FROM resumed r RETURNING entity_id",
+        )
+        .bind(command)
+        .bind(reason)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(sql)?;
+        tx.commit().await.map_err(sql)?;
+        match done {
+            Some(_) => resumed += 1,
+            None => break,
+        }
+    }
+    connection.close().await.map_err(sql)?;
+    Ok(resumed)
 }

@@ -4,8 +4,9 @@
 use super::*;
 use crate::auth::organizations::documents::faults;
 use crate::auth::organizations::documents::{
-    INSPECTION_QUEUE_SECONDS, PDF_UPLOADS_PER_COMPANY_HOUR, PDF_UPLOADS_PER_PERSON_EVERYWHERE_HOUR,
-    PDF_UPLOADS_PER_PERSON_HOUR, SERVER_RETRIES,
+    HOLD_SECONDS, INSPECTION_QUEUE_SECONDS, PDF_UPLOADS_PER_COMPANY_HOUR,
+    PDF_UPLOADS_PER_PERSON_EVERYWHERE_HOUR, PDF_UPLOADS_PER_PERSON_HOUR, SERVER_RETRIES,
+    ScanSummary,
 };
 use crate::files::{DocumentFiles, ObjectStore, Scanner};
 use canteiro_contracts::documents::{
@@ -1850,7 +1851,14 @@ async fn r5_one_inspection_per_company_and_other_companies_proceed() {
     .fetch_one(&f.admin)
     .await
     .unwrap();
-    assert_eq!(reason, "inspeção adiada: servidor ocupado");
+    // O segundo envio da Alfa é da mesma pessoa: desde a rodada 7 (revisão 010-fix6, m5)
+    // a espera pela vaga dela é a fila da pessoa, não "servidor ocupado". A vaga da
+    // empresa com outra pessoa (`CompanyBusy`) é conferida no teste de persistência
+    // `inspection_slots_are_one_per_company_and_person_and_expire`.
+    assert_eq!(
+        reason,
+        "inspeção na fila: outro PDF da mesma pessoa está sendo inspecionado"
+    );
     let tries: i32 = sqlx::query_scalar(
         "SELECT inspection_attempts FROM canteiro.document_uploads WHERE id=$1::uuid",
     )
@@ -2263,12 +2271,13 @@ fn reader_script(name: &str, body: &str) -> (std::path::PathBuf, crate::pdf_sand
     (dir, sandbox)
 }
 
-/// Rodada 6 (revisão 010-fix5, I1 e I2): leitor encerrado pelo sistema (SIGKILL sem
-/// pedido do servidor, como o limitador de memória do núcleo) não conta contra o
-/// arquivo. A falha do servidor volta com espera crescente e limite: depois de
-/// `SERVER_RETRIES` voltas o envio fica suspenso para a operação, continua em
-/// quarentena, sai da fila, não ocupa vaga da pessoa, grava só duas linhas de auditoria
-/// e volta para a fila quando o serviço de tarefas inicia com o leitor conferido.
+/// Rodadas 6 e 7 (revisões 010-fix5, I1 e I2, e 010-fix6, I1 e m4): leitor encerrado
+/// pelo sistema (SIGKILL sem pedido do servidor, como o limitador de memória do núcleo)
+/// não conta contra o arquivo. A falha do servidor volta com espera crescente e limite:
+/// depois de `SERVER_RETRIES` voltas o envio fica suspenso, continua em quarentena, sai
+/// da inspeção, conta nos envios em andamento da pessoa e grava só duas linhas de
+/// auditoria. Nem o serviço de tarefas iniciando de novo nem rodadas seguidas o
+/// retomam: só o comando do operador, auditado com o motivo.
 #[tokio::test]
 #[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
 async fn r6_server_failures_are_limited_then_held_and_resumed() {
@@ -2351,9 +2360,12 @@ async fn r6_server_failures_are_limited_then_held_and_resumed() {
         "depois de {SERVER_RETRIES} voltas: {status}, tentativas {tries}, falhas {failures}, suspenso {held}"
     );
     assert_eq!(
-        (status.as_str(), tries, failures, held, wait),
-        ("quarantined", 0, SERVER_RETRIES + 1, true, -1.0)
+        (status.as_str(), tries, failures, held),
+        ("quarantined", 0, SERVER_RETRIES + 1, true)
     );
+    // Fora da fila até o fim do prazo de 7 dias.
+    let week = f64::from(HOLD_SECONDS);
+    assert!(wait > week - 60.0 && wait <= week, "{wait}");
     assert_eq!(killed_worker.run_once(10).await.unwrap().quarantined, 0);
     let recorded = audits(&upload).await;
     println!("auditoria: {recorded:?}");
@@ -2375,19 +2387,206 @@ async fn r6_server_failures_are_limited_then_held_and_resumed() {
     println!("{}", view.explanation);
     assert!(
         view.explanation
-            .contains("suspensa por uma falha do servidor")
+            .contains("leitor de PDF do servidor falhou repetidamente")
     );
-    let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM canteiro.document_uploads WHERE created_by=(SELECT created_by FROM canteiro.document_uploads WHERE id=$1::uuid) AND status='quarantined' AND inspection_held_at IS NULL")
-        .bind(&upload).fetch_one(&f.admin).await.unwrap();
-    assert_eq!(pending, 0);
-    // Serviço de tarefas iniciado com o leitor conferido: volta para a fila e é aceito.
-    assert_eq!(worker.resume_held().await.unwrap(), 1);
-    assert_eq!(worker.resume_held().await.unwrap(), 0);
+    assert!(view.explanation.contains("conta no seu limite"));
+    assert!(view.discardable);
+    // Revisão 010-fix6 (I1): conta nos envios em andamento da pessoa.
+    let tenant =
+        Uuid::parse_str(&dcontext(&f.docs(&owner, None, None).await).organization_id).unwrap();
+    let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM canteiro.document_uploads WHERE tenant_id=$1 AND created_by=$2 AND status IN ('open','receiving','quarantined')")
+        .bind(tenant).bind(owner.id).fetch_one(&f.admin).await.unwrap();
+    assert_eq!(pending, 1);
+    // Um serviço de tarefas novo com o leitor bom, em rodadas seguidas (como `--once`),
+    // não retoma o suspenso.
+    let fresh = DocumentWorker::new(DocumentJobs::new(f.database.clone()), storage.files.clone());
+    for _ in 0..2 {
+        assert_eq!(fresh.run_once(10).await.unwrap(), ScanSummary::default());
+    }
+    assert!(row(&upload).await.3, "continua suspenso");
+    // Só o operador retoma, com a credencial de operação e o motivo na auditoria.
+    assert_eq!(
+        canteiro_persistence::documents::resume_held_inspections(
+            &f.migrator,
+            "leitor de PDF reinstalado"
+        )
+        .await
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        canteiro_persistence::documents::resume_held_inspections(
+            &f.migrator,
+            "leitor de PDF reinstalado"
+        )
+        .await
+        .unwrap(),
+        0
+    );
     assert_eq!(worker.run_once(10).await.unwrap().accepted, 1);
     let recorded = audits(&upload).await;
     assert_eq!(recorded.len(), 3, "{recorded:?}");
     assert_eq!(recorded[2].0, "document_inspection_resumed");
     assert_eq!(row(&upload).await.0, "accepted");
+    std::fs::remove_dir_all(&dir).unwrap();
+    f.close().await;
+}
+
+/// Rodada 7 (revisão 010-fix6, I1): a pessoa descarta o envio suspenso (com repetição
+/// segura e sem alcance de outra empresa), e o suspenso sem retomada é encerrado no fim
+/// do prazo como "não foi possível inspecionar", sem recusa por defeito, com aviso à
+/// pessoa, auditoria e o arquivo apagado da quarentena.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn r7_held_uploads_are_discarded_by_the_person_or_expire() {
+    let f = Fixture::new(4).await;
+    let storage = Storage::new(Scanner::Structural);
+    let (dir, killed) = reader_script("morto", "kill -KILL $$");
+    let killed = DocumentFiles {
+        pdf: killed,
+        ..storage.files.clone()
+    };
+    let owner = f.person("dono", true).await;
+    let stranger = f.person("estranho", true).await;
+    let (_, aurora, _) = f.document_company(&owner, "Construtora Suspensa").await;
+    f.document_company(&stranger, "Construtora de Outra Pessoa")
+        .await;
+    let jobs = DocumentJobs::new(f.database.clone());
+    let killed_worker = DocumentWorker::new(jobs.clone(), killed.clone());
+    let worker = DocumentWorker::new(jobs, storage.files.clone());
+    let hold = |name: &'static str| {
+        let (f, killed, killed_worker, aurora, owner) =
+            (&f, &killed, &killed_worker, &aurora, &owner);
+        async move {
+            let (upload, _) = f.send(owner, killed, pdf_send(aurora, name)).await.unwrap();
+            sqlx::query("UPDATE canteiro.document_uploads SET inspection_failures=$2, scan_available_at=clock_timestamp()-interval '1 second' WHERE id=$1::uuid")
+                .bind(&upload).bind(SERVER_RETRIES).execute(&f.admin).await.unwrap();
+            assert_eq!(killed_worker.run_once(10).await.unwrap().quarantined, 1);
+            let held: bool = sqlx::query_scalar("SELECT inspection_held_at IS NOT NULL FROM canteiro.document_uploads WHERE id=$1::uuid")
+                .bind(&upload).fetch_one(&f.admin).await.unwrap();
+            assert!(held);
+            upload
+        }
+    };
+    let discarded = hold("Suspenso descartado").await;
+    let lapsed = hold("Suspenso vencido").await;
+    assert_eq!(storage.files_in("quarantine"), 2);
+    let discard = |upload: &str, state: &DocumentsResponse| DocumentCommand::DiscardUpload {
+        context: dcontext(state),
+        upload_id: upload.to_owned(),
+    };
+    // Outra pessoa, de outra empresa, não alcança o envio.
+    let theirs = f.docs(&stranger, None, None).await;
+    refused_doc(
+        f.doc_command(
+            &stranger,
+            &storage.files,
+            discard(&discarded, &theirs),
+            None,
+        )
+        .await,
+        "document_unavailable",
+    );
+    // Envio que não está suspenso não é descartado por este comando: nem o aceito nem o
+    // que está em quarentena aguardando nova inspeção.
+    let (accepted, _) = f
+        .send(&owner, &storage.files, pdf_send(&aurora, "Aceito"))
+        .await
+        .unwrap();
+    let (waiting, _) = f
+        .send(
+            &owner,
+            &killed,
+            pdf_send(&aurora, "Em quarentena sem suspensão"),
+        )
+        .await
+        .unwrap();
+    let state = f.docs(&owner, Some(&aurora), None).await;
+    for upload in [&accepted, &waiting] {
+        refused_doc(
+            f.doc_command(&owner, &storage.files, discard(upload, &state), None)
+                .await,
+            "upload_not_waiting",
+        );
+    }
+    let key = Uuid::new_v4();
+    let done = f
+        .doc_command(
+            &owner,
+            &storage.files,
+            discard(&discarded, &state),
+            Some(key),
+        )
+        .await
+        .unwrap();
+    println!("descarte: {}", done.message);
+    assert!(done.message.contains("Envio descartado"));
+    let again = f
+        .doc_command(
+            &owner,
+            &storage.files,
+            discard(&discarded, &state),
+            Some(key),
+        )
+        .await
+        .unwrap();
+    assert_eq!(again.message, done.message, "repetição segura");
+    let status = |upload: &str| {
+        let (upload, admin) = (upload.to_owned(), f.admin.clone());
+        async move {
+            sqlx::query_as::<_, (String, bool, bool)>("SELECT status, inspection_held_at IS NOT NULL, rejection IS NOT NULL FROM canteiro.document_uploads WHERE id=$1::uuid")
+                .bind(upload).fetch_one(&admin).await.unwrap()
+        }
+    };
+    assert_eq!(status(&discarded).await, ("abandoned".into(), false, false));
+    assert_eq!(status(&waiting).await, ("quarantined".into(), false, false));
+    assert_eq!(storage.files_in("quarantine"), 2);
+    // Antes do prazo, o serviço de tarefas não toca o suspenso (o outro envio em
+    // quarentena só volta em 5 minutos).
+    assert_eq!(worker.run_once(10).await.unwrap(), ScanSummary::default());
+    // Fim do prazo: encerrado sem inspeção.
+    sqlx::query("UPDATE canteiro.document_uploads SET inspection_hold_deadline=clock_timestamp()-interval '1 second', scan_available_at=clock_timestamp()-interval '1 second' WHERE id=$1::uuid")
+        .bind(&lapsed).execute(&f.admin).await.unwrap();
+    let summary = worker.run_once(10).await.unwrap();
+    println!("rodada no fim do prazo: {summary:?}");
+    assert_eq!(summary.held_expired, 1);
+    assert_eq!(summary.rejected + summary.accepted, 0);
+    assert_eq!(status(&lapsed).await, ("expired".into(), false, false));
+    assert_eq!(
+        storage.files_in("quarantine"),
+        1,
+        "sobra só o envio aguardando inspeção"
+    );
+    let actions: Vec<String> = sqlx::query_scalar(
+        "SELECT action FROM canteiro.audit_events WHERE entity_id=$1::uuid ORDER BY sequence",
+    )
+    .bind(&lapsed)
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        actions.last().map(String::as_str),
+        Some("document_inspection_expired")
+    );
+    let topics: Vec<String> = sqlx::query_scalar(
+        "SELECT payload->>'topic' FROM canteiro.outbox WHERE payload->>'topic'='document_inspection_expired'",
+    )
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(topics.len(), 1);
+    let view = f
+        .docs(&owner, Some(&aurora), None)
+        .await
+        .state
+        .uploads
+        .into_iter()
+        .find(|u| u.id == lapsed)
+        .expect("envio listado");
+    println!("{}", view.explanation);
+    assert!(view.explanation.contains("Não foi possível inspecionar"));
+    assert!(view.explanation.contains("não foi considerado defeituoso"));
+    assert!(!view.discardable);
     std::fs::remove_dir_all(&dir).unwrap();
     f.close().await;
 }
@@ -2435,6 +2634,20 @@ async fn r6_one_inspection_per_person_across_companies() {
             .unwrap()
             .1
             .settled;
+        // Revisão 010-fix6 (m5): o segundo PDF da mesma pessoa espera na fila dela, com
+        // mensagem própria; uma segunda espera não grava outra linha na auditoria.
+        assert!(
+            outcome.receipt.message.contains("entrou na fila"),
+            "{}",
+            outcome.receipt.message
+        );
+        sqlx::query("UPDATE canteiro.document_uploads SET scan_available_at=clock_timestamp()-interval '1 second' WHERE id=$1::uuid")
+            .bind(&same_person).execute(&f.admin).await.unwrap();
+        let again = DocumentWorker::new(DocumentJobs::new(f.database.clone()), files.clone())
+            .run_once(10)
+            .await
+            .unwrap();
+        assert_eq!(again.quarantined, 1, "{again:?}");
         proceed.notify_one();
         (same_person, outcome.settled, waited, other)
     };
@@ -2447,14 +2660,26 @@ async fn r6_one_inspection_per_person_across_companies() {
     assert_eq!(outcome, Settled::Quarantined);
     assert!(waited >= std::time::Duration::from_secs(INSPECTION_QUEUE_SECONDS));
     assert!(matches!(other, Settled::Accepted { .. }));
-    let reason: String = sqlx::query_scalar(
+    let reasons: Vec<String> = sqlx::query_scalar(
         "SELECT after->>'motivo' FROM canteiro.audit_events WHERE action='document_quarantined' AND entity_id=$1::uuid",
+    )
+    .bind(&same_person)
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    println!("auditoria do envio na fila da pessoa: {reasons:?}");
+    assert_eq!(
+        reasons,
+        vec!["inspeção na fila: outro PDF da mesma pessoa está sendo inspecionado".to_owned()]
+    );
+    let tries: i32 = sqlx::query_scalar(
+        "SELECT inspection_attempts FROM canteiro.document_uploads WHERE id=$1::uuid",
     )
     .bind(&same_person)
     .fetch_one(&f.admin)
     .await
     .unwrap();
-    assert_eq!(reason, "inspeção adiada: servidor ocupado");
+    assert_eq!(tries, 0, "espera na fila não conta como tentativa");
     // Depois da inspeção, a mesma pessoa volta a ter vaga.
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let (_, freed) = f

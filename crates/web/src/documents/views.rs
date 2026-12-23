@@ -134,6 +134,13 @@ pub(super) fn UploadsPanel() -> impl IntoView {
                                 view! { <button type="button" class="secondary-button documents-compare" disabled=move || d.busy.get()
                                     on:click=move |_| d.open_document(document.clone())>"Comparar com a versão atual"</button> }
                             })}
+                            {u.discardable.then(|| {
+                                let upload = u.id.clone();
+                                let file = u.file_name.clone();
+                                view! { <button type="button" class="secondary-button documents-discard" disabled=move || d.busy.get()
+                                    aria-label=format!("Descartar o envio de {file}")
+                                    on:click=move |_| d.discard(upload.clone())>"Descartar este envio"</button> }
+                            })}
                         </li>
                     </For>
                 </ul>

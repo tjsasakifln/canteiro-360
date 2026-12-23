@@ -3,7 +3,9 @@
 use super::*;
 use crate::{
     auth::{AuthStore, AuthTransaction},
-    documents::{DocumentJobs, NewDocument, NewSignature, NewUpload, NewVersion, ReceivedContent},
+    documents::{
+        DocumentJobs, NewDocument, NewSignature, NewUpload, NewVersion, ReceivedContent, SlotGrant,
+    },
 };
 
 const TABLES: [&str; 4] = [
@@ -812,7 +814,7 @@ async fn postponed_inspection_keeps_the_upload_quarantined_with_its_attempts() {
     let upload = open_upload(&mut tx, &a, None).await;
     let hash = sha(80);
     assert!(
-        tx.document_upload_postpone(a.tenant, upload, content(&hash), 30, 1, 0, false)
+        tx.document_upload_postpone(a.tenant, upload, content(&hash), 30, 1, 0, None)
             .await
             .unwrap()
     );
@@ -841,7 +843,7 @@ async fn postponed_inspection_keeps_the_upload_quarantined_with_its_attempts() {
     // Nova inspeção adiada a partir da quarentena; contador limitado a 10.
     let mut tx = scoped(&store, a.tenant, a.owner).await;
     assert!(
-        tx.document_upload_postpone(a.tenant, upload, content(&hash), 0, 99, 0, false)
+        tx.document_upload_postpone(a.tenant, upload, content(&hash), 0, 99, 0, None)
             .await
             .unwrap()
     );
@@ -862,6 +864,30 @@ async fn postponed_inspection_keeps_the_upload_quarantined_with_its_attempts() {
         Some("23514")
     );
     tx.commit().await.unwrap();
+    // Revisão 010-fix6 (I1): a quarentena comum não é descartada nem encerrada sem
+    // inspeção; essas saídas são só da quarentena suspensa.
+    for status in ["abandoned", "expired"] {
+        let mut tx = scoped(&store, a.tenant, a.owner).await;
+        assert!(!tx.document_upload_abandon(a.tenant, upload).await.unwrap());
+        assert!(
+            !tx.document_upload_expire_held(a.tenant, upload)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            attempt(
+                &mut tx,
+                &format!(
+                    "UPDATE canteiro.document_uploads SET status='{status}', scan_available_at=NULL, finished_at=clock_timestamp() WHERE id='{upload}'"
+                ),
+            )
+            .await
+            .as_deref(),
+            Some("42501"),
+            "{status}"
+        );
+        drop(tx);
+    }
     database.close().await;
     fixture.cleanup().await;
 }
@@ -929,17 +955,47 @@ async fn inspection_slots_are_one_per_company_and_person_and_expire() {
             .unwrap()
         }
     };
-    assert!(api.acquire(a.tenant, a1, first).await.unwrap());
-    // Mesmo identificador continua com as vagas; outro envio da mesma empresa espera.
-    assert!(api.acquire(a.tenant, a1, first).await.unwrap());
-    assert!(!worker.acquire(a.tenant, a2, second).await.unwrap());
+    // Envio de outra pessoa na empresa Alfa (gravado pelo administrador do teste).
+    let other_in_a: Uuid = sqlx::query_scalar("INSERT INTO canteiro.document_uploads (tenant_id, id, scope_id, title, category, description, created_by, original_name, declared_size, expires_at) VALUES ($1, gen_random_uuid(), $2, 'Outro envio', 'memorial', 'Envio fictício de outra pessoa', $3, 'outro.pdf', 100, clock_timestamp() + interval '1 hour') RETURNING id")
+        .bind(a.tenant).bind(a.scope).bind(c.owner).fetch_one(&fixture.admin).await.unwrap();
+    assert_eq!(
+        api.acquire(a.tenant, a1, first).await.unwrap(),
+        SlotGrant::Granted
+    );
+    // Mesmo identificador continua com as vagas. Outro envio da mesma pessoa espera pela
+    // própria pessoa (revisão 010-fix6, m5), na mesma empresa ou em outra; o de outra
+    // pessoa na mesma empresa espera pela empresa.
+    assert_eq!(
+        api.acquire(a.tenant, a1, first).await.unwrap(),
+        SlotGrant::Granted
+    );
+    assert_eq!(
+        worker.acquire(a.tenant, a2, second).await.unwrap(),
+        SlotGrant::PersonBusy
+    );
+    assert_eq!(
+        worker
+            .acquire(a.tenant, other_in_a, Uuid::new_v4())
+            .await
+            .unwrap(),
+        SlotGrant::CompanyBusy
+    );
     // Mesma pessoa em outra empresa espera, e a vaga da outra empresa não fica presa.
-    assert!(!worker.acquire(b.tenant, b1, second).await.unwrap());
+    assert_eq!(
+        worker.acquire(b.tenant, b1, second).await.unwrap(),
+        SlotGrant::PersonBusy
+    );
     assert_eq!(held("document_inspection_slots", b.tenant).await, 0);
     // Outra pessoa em outra empresa não espera.
-    assert!(worker.acquire(c.tenant, c1, third).await.unwrap());
+    assert_eq!(
+        worker.acquire(c.tenant, c1, third).await.unwrap(),
+        SlotGrant::Granted
+    );
     // Envio de outra empresa não pega vaga nenhuma na empresa da sessão.
-    assert!(!worker.acquire(a.tenant, b1, Uuid::new_v4()).await.unwrap());
+    assert_ne!(
+        worker.acquire(a.tenant, b1, Uuid::new_v4()).await.unwrap(),
+        SlotGrant::Granted
+    );
     // Só quem pegou devolve, e só na empresa da sessão.
     assert!(!worker.release(a.tenant, second).await.unwrap());
     assert!(!worker.release(b.tenant, first).await.unwrap());
@@ -952,11 +1008,33 @@ async fn inspection_slots_are_one_per_company_and_person_and_expire() {
     assert!(until > 80.0 && until <= 90.0, "{until}");
     assert!(api.release(a.tenant, first).await.unwrap());
     assert_eq!(held("document_inspection_person_slots", a.tenant).await, 0);
-    assert!(worker.acquire(b.tenant, b1, second).await.unwrap());
+    assert_eq!(
+        worker.acquire(b.tenant, b1, second).await.unwrap(),
+        SlotGrant::Granted
+    );
+    // Revisão 010-fix6 (m2): vaga da pessoa vencida e tomada por outra inspeção dela
+    // (renovação atrasada): a renovação diz que a vaga foi perdida, mesmo com a da
+    // empresa ainda sendo deste identificador.
+    sqlx::query("UPDATE canteiro.document_inspection_person_slots SET holder=gen_random_uuid() WHERE holder=$1")
+        .bind(second).execute(&fixture.admin).await.unwrap();
+    assert!(!worker.renew(b.tenant, second).await.unwrap());
+    assert!(worker.release(b.tenant, second).await.unwrap());
+    sqlx::query("DELETE FROM canteiro.document_inspection_person_slots WHERE person_id=$1")
+        .bind(a.owner)
+        .execute(&fixture.admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        worker.acquire(b.tenant, b1, second).await.unwrap(),
+        SlotGrant::Granted
+    );
     // Vaga vencida da pessoa (processo que caiu) é tomada em outra empresa.
     sqlx::query("UPDATE canteiro.document_inspection_person_slots SET held_until=clock_timestamp()-interval '1 second'")
         .execute(&fixture.admin).await.unwrap();
-    assert!(api.acquire(a.tenant, a1, first).await.unwrap());
+    assert_eq!(
+        api.acquire(a.tenant, a1, first).await.unwrap(),
+        SlotGrant::Granted
+    );
     let until: f64 = sqlx::query_scalar("SELECT max(extract(epoch FROM held_until - clock_timestamp()))::float8 FROM canteiro.document_inspection_slots")
         .fetch_one(&fixture.admin).await.unwrap();
     assert!(until <= 90.0, "{until}");
@@ -990,11 +1068,14 @@ async fn inspection_slots_are_one_per_company_and_person_and_expire() {
     fixture.cleanup().await;
 }
 
-/// Rodada 6 da issue 10 (revisão 010-fix5, I1): envio suspenso por falhas do servidor
-/// sai da fila, não ocupa vaga da pessoa e volta para a fila sem falhas acumuladas.
+/// Rodadas 6 e 7 da issue 10 (revisões 010-fix5, I1, e 010-fix6, I1): envio suspenso
+/// por falhas do servidor sai da inspeção até o prazo fixo de 7 dias, conta nos envios em
+/// andamento da pessoa, só volta por comando do operador (com a credencial de operação;
+/// o papel de execução não lista nem retoma suspensos), pode ser descartado e, no fim do
+/// prazo, volta à fila só para ser encerrado sem recusa do arquivo.
 #[tokio::test]
 #[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
-async fn held_uploads_leave_the_queue_and_the_person_limit() {
+async fn held_uploads_count_wait_for_the_operator_and_expire() {
     let fixture = Fixture::ready().await;
     let a = company(&fixture, "Suspensa").await;
     let database = fixture.database(limits()).await;
@@ -1002,35 +1083,45 @@ async fn held_uploads_leave_the_queue_and_the_person_limit() {
     let jobs = DocumentJobs::new(database.clone());
     let mut tx = scoped(&store, a.tenant, a.owner).await;
     let upload = open_upload(&mut tx, &a, None).await;
+    let discarded = open_upload(&mut tx, &a, None).await;
     let hash = sha(90);
     assert_eq!(
         tx.document_uploads_pending(a.tenant, a.owner)
             .await
             .unwrap(),
-        1
+        2
     );
-    assert!(
-        tx.document_upload_postpone(a.tenant, upload, content(&hash), 0, 0, 4, true)
-            .await
-            .unwrap()
-    );
+    for id in [upload, discarded] {
+        assert!(
+            tx.document_upload_postpone(a.tenant, id, content(&hash), 0, 0, 4, Some(7 * 86_400))
+                .await
+                .unwrap()
+        );
+    }
+    // Suspensos continuam contando no limite da pessoa.
     assert_eq!(
         tx.document_uploads_pending(a.tenant, a.owner)
             .await
             .unwrap(),
-        0
+        2
     );
     tx.commit().await.unwrap();
     assert!(jobs.ready(10).await.unwrap().is_empty());
-    assert_eq!(jobs.held(10).await.unwrap(), vec![(a.tenant, upload)]);
     let row = || {
-        sqlx::query_as::<_, (String, i32, bool, bool)>(
-            "SELECT status, inspection_failures, inspection_held_at IS NOT NULL, scan_available_at = 'infinity' FROM canteiro.document_uploads WHERE id=$1",
+        sqlx::query_as::<_, (String, i32, bool, f64, f64)>(
+            "SELECT status, inspection_failures, inspection_held_at IS NOT NULL, extract(epoch FROM scan_available_at - clock_timestamp())::float8, extract(epoch FROM inspection_hold_deadline - clock_timestamp())::float8 FROM canteiro.document_uploads WHERE id=$1",
         )
         .bind(upload)
         .fetch_one(&fixture.admin)
     };
-    assert_eq!(row().await.unwrap(), ("quarantined".into(), 4, true, true));
+    let (status, failures, held, available, deadline) = row().await.unwrap();
+    assert_eq!((status.as_str(), failures, held), ("quarantined", 4, true));
+    let week = 7.0 * 86_400.0;
+    assert!(deadline > week - 60.0 && deadline <= week, "{deadline}");
+    assert!(
+        (available - deadline).abs() < 1.0,
+        "fora da fila até o prazo"
+    );
     // Suspensão só em quarentena: o banco recusa outra situação com a marca.
     let mut tx = scoped(&store, a.tenant, a.owner).await;
     assert_eq!(
@@ -1045,22 +1136,119 @@ async fn held_uploads_leave_the_queue_and_the_person_limit() {
         Some("23514")
     );
     drop(tx);
+    // O papel de execução não tem mais a lista de suspensos de todas as empresas.
     let mut tx = jobs.begin(a.tenant).await.unwrap();
-    let resumed = tx.document_upload_resume(a.tenant, upload).await.unwrap();
-    assert!(resumed.is_some_and(|u| !u.inspection_held && u.inspection_failures == 0));
     assert!(
-        tx.document_upload_resume(a.tenant, upload)
+        sqlx::query("SELECT * FROM canteiro.document_inspections_held(10)")
+            .execute(&mut *tx.tx)
+            .await
+            .is_err()
+    );
+    drop(tx);
+    // A pessoa descarta um dos suspensos: sai da quarentena e do limite.
+    let mut tx = scoped(&store, a.tenant, a.owner).await;
+    assert!(
+        tx.document_upload_abandon(a.tenant, discarded)
             .await
             .unwrap()
-            .is_none()
+    );
+    assert!(
+        !tx.document_upload_abandon(a.tenant, discarded)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        tx.document_uploads_pending(a.tenant, a.owner)
+            .await
+            .unwrap(),
+        1
+    );
+    // Antes do prazo, o encerramento não acontece.
+    assert!(
+        !tx.document_upload_expire_held(a.tenant, upload)
+            .await
+            .unwrap()
     );
     tx.commit().await.unwrap();
+    // Retomada pelo operador: motivo obrigatório, credencial de operação, auditoria.
+    assert!(
+        crate::documents::resume_held_inspections(&fixture.migrator, " ")
+            .await
+            .is_err()
+    );
     assert_eq!(
-        row().await.unwrap(),
-        ("quarantined".into(), 0, false, false)
+        crate::documents::resume_held_inspections(&fixture.migrator, "leitor reinstalado")
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        crate::documents::resume_held_inspections(&fixture.migrator, "leitor reinstalado")
+            .await
+            .unwrap(),
+        0
+    );
+    let (status, failures, held, available, after) = row().await.unwrap();
+    assert_eq!((status.as_str(), failures, held), ("quarantined", 0, false));
+    assert!(available <= 0.0);
+    assert!(
+        (after - deadline).abs() < 5.0,
+        "o prazo da suspensão não recomeça"
     );
     assert_eq!(jobs.ready(10).await.unwrap(), vec![(a.tenant, upload)]);
-    assert!(jobs.held(10).await.unwrap().is_empty());
+    let recorded: (String, String, Option<String>) = sqlx::query_as(
+        "SELECT reason, origin, after->>'origem' FROM canteiro.audit_events WHERE tenant_id=$1 AND entity_id=$2 AND action='document_inspection_resumed'",
+    )
+    .bind(a.tenant)
+    .bind(upload)
+    .fetch_one(&fixture.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        recorded,
+        (
+            "leitor reinstalado".into(),
+            "job".into(),
+            Some("canteiro-jobs --retomar-suspensos".into())
+        )
+    );
+    // Suspenso de novo: mantém o prazo original. Vencido o prazo, volta à fila só para o
+    // encerramento como "não foi possível inspecionar" (expired com o conteúdo descrito).
+    let mut tx = scoped(&store, a.tenant, a.owner).await;
+    assert!(
+        tx.document_upload_postpone(a.tenant, upload, content(&hash), 0, 0, 4, Some(7 * 86_400))
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+    let (_, _, held, _, again) = row().await.unwrap();
+    assert!(held && (again - deadline).abs() < 5.0, "{again} {deadline}");
+    sqlx::query("UPDATE canteiro.document_uploads SET inspection_hold_deadline=clock_timestamp()-interval '1 second', scan_available_at=clock_timestamp()-interval '1 second' WHERE id=$1")
+        .bind(upload).execute(&fixture.admin).await.unwrap();
+    assert_eq!(
+        crate::documents::resume_held_inspections(&fixture.migrator, "leitor reinstalado")
+            .await
+            .unwrap(),
+        0,
+        "o operador não retoma suspenso vencido"
+    );
+    assert_eq!(jobs.ready(10).await.unwrap(), vec![(a.tenant, upload)]);
+    let mut tx = jobs.begin(a.tenant).await.unwrap();
+    assert!(
+        tx.document_upload_expire_held(a.tenant, upload)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+    let (status, sha_kept): (String, bool) = sqlx::query_as(
+        "SELECT status, sha256 IS NOT NULL AND rejection IS NULL FROM canteiro.document_uploads WHERE id=$1",
+    )
+    .bind(upload)
+    .fetch_one(&fixture.admin)
+    .await
+    .unwrap();
+    assert_eq!((status.as_str(), sha_kept), ("expired", true));
+    assert!(jobs.ready(10).await.unwrap().is_empty());
     database.close().await;
     fixture.cleanup().await;
 }

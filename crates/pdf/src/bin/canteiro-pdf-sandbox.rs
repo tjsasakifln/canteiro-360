@@ -6,10 +6,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Alocador do sistema com teto de memória viva. Ao passar do teto próprio, o processo
 /// termina na hora com [`MEMORY_EXIT`](canteiro_pdf::sandbox::MEMORY_EXIT), atribuído ao
-/// arquivo. Quando o sistema nega memória abaixo do teto (máquina sem memória,
-/// contabilidade estrita, espaço de endereçamento fragmentado), termina com
+/// arquivo. Quando o sistema devolve memória nula, o alocador confere o que tem mapeado
+/// contra o espaço de endereçamento imposto pelo pai
+/// ([`memory_denied`](canteiro_pdf::sandbox::memory_denied)): perto do limite, é o
+/// limite do arquivo que se esgotou (o mesmo código 86); bem abaixo dele, o sistema negou
+/// memória e o código é
 /// [`SYSTEM_MEMORY_EXIT`](canteiro_pdf::sandbox::SYSTEM_MEMORY_EXIT), falha do servidor
-/// (revisão 010-fix5, I2). Em ambos os casos sem desenrolar a pilha.
+/// (revisões 010-fix5, I2, e 010-fix6, I2). Em todos os casos sem desenrolar a pilha.
 struct Bounded;
 
 static LIVE: AtomicUsize = AtomicUsize::new(0);
@@ -23,9 +26,11 @@ fn exit(code: i32) -> ! {
     }
 }
 
-/// O sistema negou memória: a conta viva já foi conferida abaixo do teto em `reserve`.
-fn exhausted() -> ! {
-    exit(canteiro_pdf::sandbox::SYSTEM_MEMORY_EXIT)
+/// O sistema devolveu memória nula ao pedido de `size` bytes: a conta viva já foi
+/// conferida abaixo do teto em `reserve`; resta saber se o limite imposto pelo pai se
+/// esgotou.
+fn exhausted(size: usize) -> ! {
+    exit(canteiro_pdf::sandbox::memory_denied(size))
 }
 
 fn reserve(size: usize) {
@@ -44,7 +49,7 @@ unsafe impl GlobalAlloc for Bounded {
         // SAFETY: contrato de `GlobalAlloc::alloc` repassado sem mudança.
         let pointer = unsafe { System.alloc(layout) };
         if pointer.is_null() {
-            exhausted();
+            exhausted(layout.size());
         }
         pointer
     }
@@ -54,7 +59,7 @@ unsafe impl GlobalAlloc for Bounded {
         // SAFETY: contrato de `GlobalAlloc::alloc_zeroed` repassado sem mudança.
         let pointer = unsafe { System.alloc_zeroed(layout) };
         if pointer.is_null() {
-            exhausted();
+            exhausted(layout.size());
         }
         pointer
     }
@@ -74,7 +79,7 @@ unsafe impl GlobalAlloc for Bounded {
         // SAFETY: contrato de `GlobalAlloc::realloc` repassado sem mudança.
         let pointer = unsafe { System.realloc(pointer, layout, new_size) };
         if pointer.is_null() {
-            exhausted();
+            exhausted(new_size);
         }
         pointer
     }

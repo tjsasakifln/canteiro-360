@@ -1,0 +1,24 @@
+fmt: código 0, 1 s
+check: código 0, 2 s
+clippy: código 0, 18 s
+clippy-wasm: código 0, 0 s
+native: código 0, 138 s
+persistence: código 0, 16 s
+application: código 101, 523 s
+migrate: código 0, 1 s
+http: código 0, 326 s
+build: código 0, 228 s
+budget: código 0, 1 s
+e2e-documents: código 0, 23 s
+e2e-parties: código 0, 28 s
+e2e-access: código 0, 62 s
+e2e-history: código 0, 54 s
+e2e-organizations: código 0, 51 s
+e2e-portfolio: código 0, 26 s
+e2e-projects: código 0, 68 s
+deny: código 1, 2 s
+application: a execução acima falhou em 1 teste (r5, expectativa antiga de m5); registro preservado em application-primeira-execucao.log; repetida abaixo depois da correção do teste
+fmt-2: código 0, 1 s
+clippy-2: código 0, 3 s
+application (repetida): código 0, 520 s
+FIM

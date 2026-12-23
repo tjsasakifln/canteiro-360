@@ -136,6 +136,7 @@ pub(crate) fn action_label(action: &str) -> &'static str {
         "document_quarantined" => "Arquivo mantido em quarentena",
         "document_inspection_held" => "Inspeção de arquivo suspensa por falha do servidor",
         "document_inspection_resumed" => "Inspeção de arquivo retomada",
+        "document_inspection_expired" => "Envio encerrado sem inspeção ao fim da suspensão",
         "document_upload_conflict" => "Envio em conflito com versão mais nova",
         "document_upload_rejected" => "Arquivo recusado na verificação",
         "document_upload_abandoned" => "Envio de documento descartado",

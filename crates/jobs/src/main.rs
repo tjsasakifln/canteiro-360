@@ -6,13 +6,13 @@ use canteiro_application::{
     jobs::{Dispatcher, DispatcherConfig, InternalCourier},
 };
 use canteiro_persistence::{
-    Database, DatabaseEnvironment, DatabaseSettings, TransactionLimits, documents::DocumentJobs,
+    Database, DatabaseEnvironment, DatabaseSettings, TransactionLimits,
+    documents::{DocumentJobs, resume_held_inspections},
     history::OutboxWorker,
 };
 use std::{error::Error, process::ExitCode, time::Duration};
 
-const USAGE: &str =
-    "Use canteiro-jobs --check, canteiro-jobs --once ou canteiro-jobs (execução contínua).";
+const USAGE: &str = "Use canteiro-jobs --check, canteiro-jobs --once, canteiro-jobs (execução contínua) ou canteiro-jobs --retomar-suspensos \"<motivo>\" (operador, com a credencial de operação).";
 /// Intervalo entre lotes quando a fila está vazia.
 const IDLE: Duration = Duration::from_secs(5);
 /// Arquivos em quarentena verificados por rodada.
@@ -25,6 +25,10 @@ enum Mode {
     Check,
     Once,
     Loop,
+    /// Comando do operador: devolve à fila os envios de PDF suspensos por falha do
+    /// servidor, com o motivo informado (revisão 010-fix6, I1). Nunca roda sozinho, nem
+    /// na inicialização nem em `--once`.
+    Resume(String),
 }
 
 fn mode(args: &[String]) -> Option<Mode> {
@@ -32,8 +36,34 @@ fn mode(args: &[String]) -> Option<Mode> {
         [] => Some(Mode::Loop),
         [one] if one == "--check" => Some(Mode::Check),
         [one] if one == "--once" => Some(Mode::Once),
+        [one, reason] if one == "--retomar-suspensos" => Some(Mode::Resume(reason.clone())),
         _ => None,
     }
+}
+
+/// Retomada pelo operador: confere o leitor isolado de PDF como o serviço faria e só então
+/// devolve à fila os envios suspensos, com a credencial de operação
+/// (`CANTEIRO_MIGRATION_DATABASE_URL`). O papel de execução comum à API e ao serviço de
+/// tarefas não lista nem retoma suspensos.
+async fn resume(reason: &str) -> Result<(), Box<dyn Error + Send + Sync>> {
+    environment()?;
+    if DocumentFiles::from_env()?.is_none() {
+        return Err("Informe CANTEIRO_OBJECT_ROOT: a retomada exige o leitor isolado de PDF conferido como no serviço.".into());
+    }
+    let operator = DatabaseSettings::from_external_url(
+        &std::env::var("CANTEIRO_MIGRATION_DATABASE_URL")
+            .map_err(|_| "Injete a credencial de operação (CANTEIRO_MIGRATION_DATABASE_URL) para retomar envios suspensos.")?,
+    )?;
+    let resumed = resume_held_inspections(&operator, reason).await.map_err(|_| {
+        "A retomada não foi concluída. Informe um motivo de 3 a 200 caracteres e confira a credencial de operação; os envios já retomados ficam registrados na auditoria de cada empresa."
+    })?;
+    tracing::warn!(
+        retomados = resumed,
+        motivo = reason,
+        "envios de PDF suspensos por falha do servidor devolvidos à fila por comando do operador"
+    );
+    println!("Envios de PDF suspensos devolvidos à fila de inspeção: {resumed}.");
+    Ok(())
 }
 
 fn environment() -> Result<DatabaseEnvironment, Box<dyn Error + Send + Sync>> {
@@ -83,7 +113,13 @@ fn main() -> ExitCode {
         Ok(runtime) => runtime,
         Err(_) => return ExitCode::FAILURE,
     };
-    match runtime.block_on(run(mode)) {
+    let work = async {
+        match &mode {
+            Mode::Resume(reason) => resume(reason).await,
+            _ => run(mode).await,
+        }
+    };
+    match runtime.block_on(work) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
@@ -101,19 +137,12 @@ async fn run(mode: Mode) -> Result<(), Box<dyn Error + Send + Sync>> {
         DispatcherConfig::default(),
     );
     let documents = match DocumentFiles::from_env()? {
-        Some(files) => {
-            let worker = DocumentWorker::new(DocumentJobs::new(database.clone()), files);
-            // O leitor isolado acabou de passar pela conferência: envios suspensos por
-            // falha do servidor voltam para a fila (revisão 010-fix5, I1).
-            let resumed = worker.resume_held().await?;
-            if resumed > 0 {
-                tracing::warn!(
-                    retomados = resumed,
-                    "envios de PDF suspensos por falha do servidor voltaram para a fila de inspeção"
-                );
-            }
-            Some(worker)
-        }
+        // Envios suspensos por falha do servidor não voltam aqui: nem a inicialização nem
+        // `--once` os retomam (revisão 010-fix6, I1); só `--retomar-suspensos`.
+        Some(files) => Some(DocumentWorker::new(
+            DocumentJobs::new(database.clone()),
+            files,
+        )),
         None => {
             tracing::warn!(
                 "CANTEIRO_OBJECT_ROOT ausente: arquivos em quarentena não serão verificados"
@@ -131,6 +160,7 @@ async fn run(mode: Mode) -> Result<(), Box<dyn Error + Send + Sync>> {
                 conflicts = scanned.conflicts,
                 failed = scanned.failed,
                 expired = scanned.expired,
+                held_expired = scanned.held_expired,
                 "verificação de documentos"
             );
         }
@@ -154,7 +184,10 @@ async fn run(mode: Mode) -> Result<(), Box<dyn Error + Send + Sync>> {
         // Um lote em andamento termina antes do encerramento; a reserva protege o restante.
         if let Some(documents) = &documents {
             match documents.run_once(SCAN_BATCH).await {
-                Ok(s) if s.accepted + s.rejected + s.conflicts + s.failed > 0 || s.expired > 0 => {
+                Ok(s)
+                    if s.accepted + s.rejected + s.conflicts + s.failed + s.held_expired > 0
+                        || s.expired > 0 =>
+                {
                     tracing::info!(
                         accepted = s.accepted,
                         rejected = s.rejected,
@@ -162,6 +195,7 @@ async fn run(mode: Mode) -> Result<(), Box<dyn Error + Send + Sync>> {
                         conflicts = s.conflicts,
                         failed = s.failed,
                         expired = s.expired,
+                        held_expired = s.held_expired,
                         "verificação de documentos"
                     );
                 }
@@ -222,5 +256,11 @@ mod tests {
         assert_eq!(mode(&["--once".into()]), Some(Mode::Once));
         assert_eq!(mode(&["--other".into()]), None);
         assert_eq!(mode(&["--once".into(), "--check".into()]), None);
+        // Revisão 010-fix6 (I1): a retomada exige o comando e o motivo, nunca implícita.
+        assert_eq!(
+            mode(&["--retomar-suspensos".into(), "leitor reinstalado".into()]),
+            Some(Mode::Resume("leitor reinstalado".into()))
+        );
+        assert_eq!(mode(&["--retomar-suspensos".into()]), None);
     }
 }

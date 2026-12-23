@@ -1,0 +1,22 @@
+    Finished `test` profile [unoptimized] target(s) in 0.23s
+     Running tests/auth.rs (target/debug/deps/auth-25b7dd2430120ae9)
+
+running 15 tests
+test access::scoped_access_http_mutations_require_explicit_current_rights_and_versions ... ok
+test access::scoped_access_http_rejects_forged_identity_csrf_and_old_sessions ... ok
+test csrf_origin_cookie_rotation_and_revocation_are_enforced_over_http ... ok
+test documents::document_http_serves_files_without_execution_and_never_exposes_rejected_ones ... ok
+test history::history_http_replays_by_key_returns_conflict_comparison_and_exports_authorized_report ... ok
+test organizations::organization_http_enforces_origin_cookie_csrf_and_private_error_responses ... ok
+test organizations::organization_http_rejects_anonymous_invalid_inputs_and_revoked_identity ... ok
+test organizations::organization_http_requires_confirmed_mfa_and_serves_only_current_company_export ... ok
+test parties::parties_http_search_stays_out_of_the_address_and_never_matches_cpf ... ok
+test parties::parties_http_validates_documents_hides_other_companies_and_exports_text ... ok
+test portfolio::portfolio_http_revalidates_coordinates_and_allocation_and_hides_other_companies ... ok
+test portfolio::portfolio_http_same_company_work_without_access_is_not_found ... ok
+test projects::projects_http_requires_csrf_and_key_and_hides_other_companies ... ok
+test public_account_responses_and_recovery_timing_do_not_disclose_existence ... ok
+test reset_is_atomic_private_and_never_logs_in_over_http ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 325.28s
+

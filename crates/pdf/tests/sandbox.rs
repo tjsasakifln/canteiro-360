@@ -460,9 +460,58 @@ fn strict_check_requires_own_network_as_root() {
     let lenient = shared.check(false);
     let strict = shared.check(true);
     println!("rede do servidor: desenvolvimento {lenient:?}, estrita {strict:?}");
+    // Revisão 010-fix6 (m6): no modo estrito a rede própria é conferida em cada
+    // execução, não só na inicialização. Fora dele, a mesma resposta é aceita.
+    let free = AtomicBool::new(false);
+    let each = shared.clone().strict(true).copy(b"%PDF-1.7\n", &free);
+    let once = shared.copy(b"%PDF-1.7\n", &free);
+    println!("rede do servidor em cada execução: estrita {each:?}, desenvolvimento {once:?}");
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(lenient.is_ok_and(|i| !i.own_network));
     assert!(strict.is_err());
+    assert_eq!(each, Outcome::Failed(Failure::Unavailable));
+    assert_eq!(once, Outcome::Refused(Rejection::Uninspectable));
+}
+
+/// Revisão 010-fix6 (m8): os dois filhos dividem um orçamento. Programa de teste que leva
+/// 2 s na cópia e 1,5 s na conferência (espera ativa com comandos internos do
+/// interpretador: o filho não pode criar processos), com prazo de 3 s: antes, a conferência recebia
+/// outros 3 s e a cópia era aceita; agora recebe o que sobrou e a inspeção vence o prazo.
+#[test]
+fn both_children_share_one_budget() {
+    let dir = scratch("orcamento");
+    let header = printf_header();
+    let slow = script(
+        &dir,
+        "lento",
+        &format!(
+            "pause() {{ local end=$(( ${{EPOCHREALTIME/./}} + $1 )); while (( ${{EPOCHREALTIME/./}} < end )); do :; done; }}\nif [ \"$1\" = conferir ]; then pause 1500000; printf '{header}conforme 5\\n'; else pause 2000000; printf '{header}copia 5 0 0\\nabcde'; fi"
+        ),
+    )
+    .with_limits(Limits {
+        wall: Duration::from_secs(3),
+        ..Limits::default()
+    });
+    let started = Instant::now();
+    let outcome = slow.copy(b"%PDF-1.7\n", &AtomicBool::new(false));
+    let elapsed = started.elapsed();
+    let roomy = slow
+        .clone()
+        .with_limits(Limits {
+            wall: Duration::from_secs(6),
+            ..Limits::default()
+        })
+        .copy(b"%PDF-1.7\n", &AtomicBool::new(false));
+    println!(
+        "cópia 2 s e conferência 1,5 s: prazo 3 s {outcome:?} em {elapsed:?}; prazo 6 s {roomy:?}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(outcome, Outcome::Failed(Failure::Deadline));
+    assert!(elapsed < Duration::from_millis(3600), "{elapsed:?}");
+    assert!(
+        matches!(roomy, Outcome::Copied(ref c, _) if c == b"abcde"),
+        "{roomy:?}"
+    );
 }
 
 /// Revisão 010-fix4 (m2): um processo neto que segura a saída padrão não prende o pai.
@@ -500,14 +549,41 @@ fn startup_check_reports_effective_isolation() {
         assert!(isolation.other_user);
         assert_eq!(isolation.user, 65534);
     }
-    // Em homologação e produção o programa gravável pelo próprio usuário (o caso do
-    // diretório de compilação) não é aceito, exceto como root.
+    // Em homologação e produção o programa do diretório de compilação (legível por
+    // todos e, fora de root, do próprio usuário) não é aceito (revisão 010-fix6, m1).
     let strict = sandbox().check(true);
-    println!("conferência estrita: {strict:?}");
+    println!("conferência estrita do programa de compilação: {strict:?}");
+    assert!(strict.is_err());
     if root() {
-        assert!(strict.is_ok(), "{strict:?}");
-    } else {
-        assert!(strict.is_err());
+        // Instalado com dono root e permissão 0711, com usuário de serviço dedicado:
+        // aceito. Com o `nobody` compartilhado: recusado.
+        let dir = scratch("instalado");
+        let installed = dir.join("canteiro-pdf-sandbox");
+        std::fs::copy(env!("CARGO_BIN_EXE_canteiro-pdf-sandbox"), &installed).unwrap();
+        std::fs::set_permissions(&installed, std::fs::Permissions::from_mode(0o711)).unwrap();
+        let dedicated = canteiro_pdf::sandbox::Identity {
+            uid: 65533,
+            gid: 65533,
+        };
+        let accepted = Sandbox::new(&installed)
+            .unwrap()
+            .with_identity(dedicated)
+            .check(true);
+        let shared = Sandbox::new(&installed).unwrap().check(true);
+        std::fs::set_permissions(&installed, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let readable = Sandbox::new(&installed)
+            .unwrap()
+            .with_identity(dedicated)
+            .check(true);
+        println!(
+            "0711 com usuário dedicado: {accepted:?}; 0711 com nobody: {shared:?}; 0755: {readable:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        let accepted = accepted.unwrap();
+        assert_eq!(accepted.user, 65533);
+        assert!(accepted.other_user && accepted.own_network && !accepted.dumpable);
+        assert!(shared.is_err_and(|e| e.contains("nobody")));
+        assert!(readable.is_err_and(|e| e.contains("0711")));
     }
     // Programa que qualquer usuário pode alterar: recusado na conferência estrita.
     let dir = scratch("gravavel");
@@ -589,12 +665,14 @@ fn in_process_reading_aborts_the_whole_process() {
     );
 }
 
-/// Revisão 010-fix5 (I2): memória negada pelo sistema abaixo do teto próprio do filho
-/// (aqui, espaço de endereçamento de 160 MiB) é falha do servidor, que não conta contra o
-/// arquivo; antes virava recusa imediata por memória. Uma lista de 1 milhão de larguras
-/// cabe no teto próprio e é aceita com os limites normais.
+/// Revisão 010-fix6 (I2), no lugar do ensaio de 160 MiB da rodada 6: o espaço de
+/// endereçamento é o limite que o pai impõe ao arquivo. Esgotado (aqui, 160 MiB), é recusa
+/// por memória (código 86), não falha do servidor. A falha do servidor (código 88) só vale
+/// quando o alocador prova que o mapeado estava bem abaixo do limite: aqui, o sistema
+/// nega dados (`RLIMIT_DATA` de 160 MiB) com o espaço de endereçamento normal de 1,5 GiB.
+/// Uma lista de 1 milhão de larguras cabe nos limites normais e é aceita.
 #[test]
-fn memory_denied_by_the_system_is_not_a_refusal() {
+fn address_space_imposed_by_the_parent_counts_against_the_file() {
     let _heavy = HEAVY.lock().unwrap_or_else(|e| e.into_inner());
     let mut objects = samples::page_objects_for_tests();
     let mut font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 0 /LastChar 999999 /Widths [".to_vec();
@@ -607,8 +685,14 @@ fn memory_denied_by_the_system_is_not_a_refusal() {
         ..Limits::default()
     });
     let outcome = tight.copy(&original, &AtomicBool::new(false));
-    println!("espaço de endereçamento de 160 MiB, teto próprio de 768 MiB: {outcome:?}");
-    assert_eq!(outcome, Outcome::Failed(Failure::SystemMemory));
+    let denied = sandbox()
+        .with_data_limit_for_tests(160 * 1024 * 1024)
+        .copy(&original, &AtomicBool::new(false));
+    println!(
+        "espaço de endereçamento de 160 MiB imposto pelo pai: {outcome:?}; sistema negando dados a 160 MiB com espaço de 1,5 GiB: {denied:?}"
+    );
+    assert_eq!(outcome, Outcome::MemoryExceeded);
+    assert_eq!(denied, Outcome::Failed(Failure::SystemMemory));
     assert!(!Failure::SystemMemory.counts_against_file());
     let normal = sandbox().copy(&original, &AtomicBool::new(false));
     assert!(matches!(normal, Outcome::Copied(..)), "{normal:?}");

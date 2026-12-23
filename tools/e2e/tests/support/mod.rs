@@ -37,6 +37,10 @@ pub struct Harness {
     pub environment: Value,
     #[allow(dead_code)] // Shared harness: only the authentication suite consumes its mail fixture.
     pub auth: canteiro_application::auth::AuthService,
+    /// Banco da execução com o papel de execução, para preparar situações que a interface
+    /// não produz sozinha (por exemplo, envio de PDF com a inspeção suspensa).
+    #[allow(dead_code)] // Only the documents suite prepares state directly.
+    pub database: canteiro_persistence::Database,
 }
 
 impl Harness {
@@ -95,7 +99,7 @@ impl Harness {
         .await?;
         let party_key = std::env::var("CANTEIRO_PARTY_DATA_KEY")
             .map_err(|_| "Inject an ephemeral CANTEIRO_PARTY_DATA_KEY (id:base64url) for the fixture database")?;
-        let auth = canteiro_application::auth::AuthService::new(database, auth_key)
+        let auth = canteiro_application::auth::AuthService::new(database.clone(), auth_key)
             .await?
             .with_party_keys(canteiro_application::auth::PartyDataKeys::parse(
                 &party_key, None,
@@ -159,6 +163,7 @@ impl Harness {
             http,
             environment,
             auth,
+            database,
         })
     }
 }

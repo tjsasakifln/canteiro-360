@@ -1,0 +1,150 @@
+## I1a: suspenso entra na inspeção comum, sem encerramento no prazo
+$ cargo test --locked -p canteiro-application --lib -- --ignored --exact auth::organizations::tests::access_tests::documents_tests::r7_held_uploads_are_discarded_by_the_person_or_expire
+arquivo mutado: crates/application/src/auth/organizations/documents.rs
+resultado: FALHOU (esperado) (código 101)
+test auth::organizations::tests::access_tests::documents_tests::r7_held_uploads_are_discarded_by_the_person_or_expire ... FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::r7_held_uploads_are_discarded_by_the_person_or_expire' (12709) panicked at crates/application/src/auth/organizations/documents_tests.rs:2532:5:
+assertion `left == right` failed
+  left: 0
+ right: 1
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 123 filtered out; finished in 3.96s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+
+## I1b: suspenso fora da contagem de envios em andamento (rodada 6)
+$ cargo test --locked -p canteiro-persistence --lib -- --ignored held_uploads_count_wait_for_the_operator_and_expire
+arquivo mutado: crates/persistence/src/documents.rs
+resultado: FALHOU (esperado) (código 101)
+test database_tests::documents::held_uploads_count_wait_for_the_operator_and_expire ... FAILED
+thread 'database_tests::documents::held_uploads_count_wait_for_the_operator_and_expire' (13221) panicked at crates/persistence/src/documents_database_tests.rs:1102:5:
+assertion `left == right` failed
+  left: 0
+ right: 2
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 61 filtered out; finished in 0.40s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`
+
+## I1c: descarte aceito para envio que não está suspenso
+$ cargo test --locked -p canteiro-application --lib -- --ignored --exact auth::organizations::tests::access_tests::documents_tests::r7_held_uploads_are_discarded_by_the_person_or_expire
+arquivo mutado: crates/application/src/auth/organizations/documents.rs
+resultado: NAO FALHOU (código 0)
+test auth::organizations::tests::access_tests::documents_tests::r7_held_uploads_are_discarded_by_the_person_or_expire ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 123 filtered out; finished in 3.73s
+
+## I2: memória negada abaixo do limite imposto sempre vira falha do servidor (rodada 6)
+$ cargo test --locked -p canteiro-pdf --test sandbox address_space_imposed_by_the_parent_counts_against_the_file
+arquivo mutado: crates/pdf/src/sandbox.rs
+resultado: FALHOU (esperado) (código 101)
+test address_space_imposed_by_the_parent_counts_against_the_file ... FAILED
+thread 'address_space_imposed_by_the_parent_counts_against_the_file' (13957) panicked at crates/pdf/tests/sandbox.rs:694:5:
+assertion `left == right` failed
+  left: Failed(SystemMemory)
+ right: MemoryExceeded
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 5.44s
+error: test failed, to rerun pass `-p canteiro-pdf --test sandbox`
+
+## m1a: programa legível por outros aceito no modo estrito
+$ cargo test --locked -p canteiro-pdf --test sandbox startup_check_reports_effective_isolation
+arquivo mutado: crates/pdf/src/sandbox.rs
+resultado: FALHOU (esperado) (código 101)
+test startup_check_reports_effective_isolation ... FAILED
+thread 'startup_check_reports_effective_isolation' (14257) panicked at crates/pdf/tests/sandbox.rs:586:9:
+assertion failed: readable.is_err_and(|e| e.contains("0711"))
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.04s
+error: test failed, to rerun pass `-p canteiro-pdf --test sandbox`
+
+## m2: renovação verdadeira com uma vaga só (rodada 6)
+$ cargo test --locked -p canteiro-persistence --lib -- --ignored inspection_slots_are_one_per_company_and_person_and_expire
+arquivo mutado: crates/persistence/migrations/0020_document_inspection_hold.sql
+resultado: FALHOU (esperado) (código 101)
+test database_tests::documents::inspection_slots_are_one_per_company_and_person_and_expire ... FAILED
+thread 'database_tests::documents::inspection_slots_are_one_per_company_and_person_and_expire' (14559) panicked at crates/persistence/src/documents_database_tests.rs:1020:5:
+assertion failed: !worker.renew(b.tenant, second).await.unwrap()
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 61 filtered out; finished in 0.52s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`
+
+## m3: minuto sem arredondamento e primeira cota cheia (rodada 6)
+$ cargo test --locked -p canteiro-application --lib pdf_quota_shows_the_latest_reopening_rounded_up
+arquivo mutado: crates/application/src/auth/organizations/documents.rs
+resultado: FALHOU (esperado) (código 101)
+test auth::organizations::documents::unit::pdf_quota_shows_the_latest_reopening_rounded_up ... FAILED
+thread 'auth::organizations::documents::unit::pdf_quota_shows_the_latest_reopening_rounded_up' (15134) panicked at crates/application/src/auth/organizations/documents.rs:3311:9:
+assertion failed: refusal.message().contains("a partir de 10/03/2026 12:41")
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 123 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+
+## m4: texto antigo do suspenso ("não conta no seu limite")
+$ cargo test --locked -p canteiro-application --lib every_upload_status_explains_what_to_do
+arquivo mutado: crates/application/src/auth/organizations/documents.rs
+resultado: FALHOU (esperado) (código 101)
+test auth::organizations::documents::unit::every_upload_status_explains_what_to_do ... FAILED
+thread 'auth::organizations::documents::unit::every_upload_status_explains_what_to_do' (15416) panicked at crates/application/src/auth/organizations/documents.rs:3284:17:
+assertion failed: !view.explanation.contains("não conta")
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 123 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+
+## m5: espera pela vaga da pessoa registrada a cada adiamento
+$ cargo test --locked -p canteiro-application --lib -- --ignored --exact auth::organizations::tests::access_tests::documents_tests::r6_one_inspection_per_person_across_companies
+arquivo mutado: crates/application/src/auth/organizations/documents.rs
+resultado: FALHOU (esperado) (código 101)
+test auth::organizations::tests::access_tests::documents_tests::r6_one_inspection_per_person_across_companies ... FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::r6_one_inspection_per_person_across_companies' (15701) panicked at crates/application/src/auth/organizations/documents_tests.rs:2647:5:
+assertion `left == right` failed
+  left: ["inspeção na fila: outro PDF da mesma pessoa está sendo inspecionado", "inspeção na fila: outro PDF da mesma pessoa está sendo inspecionado"]
+ right: ["inspeção na fila: outro PDF da mesma pessoa está sendo inspecionado"]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 123 filtered out; finished in 10.30s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+
+## m6: rede própria conferida só na inicialização (rodada 6)
+$ cargo test --locked -p canteiro-pdf --test sandbox strict_check_requires_own_network_as_root
+arquivo mutado: crates/pdf/src/sandbox.rs
+resultado: FALHOU (esperado) (código 101)
+test strict_check_requires_own_network_as_root ... FAILED
+thread 'strict_check_requires_own_network_as_root' (16214) panicked at crates/pdf/tests/sandbox.rs:472:5:
+assertion `left == right` failed
+  left: Refused(Uninspectable)
+ right: Failed(Unavailable)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.03s
+error: test failed, to rerun pass `-p canteiro-pdf --test sandbox`
+
+## m8a: segundo filho com o prazo inteiro (rodada 6)
+$ cargo test --locked -p canteiro-pdf --test sandbox both_children_share_one_budget
+arquivo mutado: crates/pdf/src/sandbox.rs
+resultado: FALHOU (esperado) (código 101)
+test both_children_share_one_budget ... FAILED
+thread 'both_children_share_one_budget' (16514) panicked at crates/pdf/tests/sandbox.rs:509:5:
+assertion `left == right` failed
+  left: Copied([97, 98, 99, 100, 101], Removed { markups: 0, signatures: 0 })
+ right: Failed(Deadline)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 7.02s
+error: test failed, to rerun pass `-p canteiro-pdf --test sandbox`
+
+## m8b: prazo externo conta contra o arquivo (rodada 6)
+$ cargo test --locked -p canteiro-application --lib inspection_deadline_and_busy_queue_postpone_and_copy_is_produced_in_time
+arquivo mutado: crates/application/src/auth/organizations/documents.rs
+resultado: FALHOU (esperado) (código 101)
+test auth::organizations::documents::unit::inspection_deadline_and_busy_queue_postpone_and_copy_is_produced_in_time ... FAILED
+thread 'auth::organizations::documents::unit::inspection_deadline_and_busy_queue_postpone_and_copy_is_produced_in_time' (16984) panicked at crates/application/src/auth/organizations/documents.rs:3420:9:
+assertion `left == right` failed
+  left: Some(Deadline)
+ right: Some(Server(Cancelled))
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 123 filtered out; finished in 0.47s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+
+## I1c (repetida, teste corrigido)
+Na primeira execução acima a mutação não falhou porque o teste só tentava descartar um envio aceito, nunca uma quarentena sem suspensão. O teste foi corrigido para tentar também o envio em quarentena aguardando nova inspeção, e as mutações foram repetidas.
+
+### só a conferência da aplicação
+$ cargo test --locked -p canteiro-application --lib -- --ignored --exact auth::organizations::tests::access_tests::documents_tests::r7_held_uploads_are_discarded_by_the_person_or_expire
+resultado: NAO FALHOU (código 0)
+test auth::organizations::tests::access_tests::documents_tests::r7_held_uploads_are_discarded_by_the_person_or_expire ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 123 filtered out; finished in 3.60s
+
+### aplicação e função do banco juntas (resta o gatilho da 0020)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --exact auth::organizations::tests::access_tests::documents_tests::r7_held_uploads_are_discarded_by_the_person_or_expire
+resultado: FALHOU (esperado) (código 101)
+test auth::organizations::tests::access_tests::documents_tests::r7_held_uploads_are_discarded_by_the_person_or_expire ... FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::r7_held_uploads_are_discarded_by_the_person_or_expire' (18975) panicked at crates/application/src/auth/organizations/documents_tests.rs:86:13:
+  left: "unavailable"
+ right: "upload_not_waiting"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 123 filtered out; finished in 3.68s
+
+conclusão: as 12 mutações são detectadas (11 na primeira passagem e I1c na repetição). Em I1c a conferência da aplicação sozinha é redundante com a da função do banco (defesa em profundidade); retiradas as duas, o gatilho da 0020 ainda recusa (erro "unavailable") e o teste falha, como esperado.

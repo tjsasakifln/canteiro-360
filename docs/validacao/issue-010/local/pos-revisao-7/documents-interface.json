@@ -1,0 +1,235 @@
+{
+  "acceptedMessage": "Arquivo aprovado e registrado como versão 1. O PDF foi convertido para uma cópia segura: ficam as páginas, sem scripts, anexos, formulários, ligações, comentários e marcadores. Assinaturas digitais embutidas no PDF não valem na cópia, que é o arquivo baixado; guarde o original assinado com você se precisar dele.",
+  "browser": {
+    "browser": "156.0.8078.80",
+    "driver": "156.0.8078.80 (fb096c0011f9d50f0a264a9376420cdea9c421e3-refs/branch-heads/8078@{#1705})",
+    "platform": "linux"
+  },
+  "browserNetworkRefusals": 1,
+  "downloadHeaders": {
+    "cacheControl": "no-store",
+    "contentDisposition": "attachment; filename=\"projeto-executivo-r2.pdf\"; filename*=UTF-8''projeto-executivo-r2.pdf",
+    "contentType": "application/pdf",
+    "csp": "sandbox; default-src 'none'",
+    "nosniff": "nosniff"
+  },
+  "environment": {
+    "apiBinaryBytes": 47882200,
+    "architecture": "x86_64",
+    "availableParallelism": 4,
+    "browserCommandVersion": "Google Chrome for Testing 156.0.8078.80",
+    "cpu": "model name\t: Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "driverCommandVersion": "ChromeDriver 156.0.8078.80 (fb096c0011f9d50f0a264a9376420cdea9c421e3-refs/branch-heads/8078@{#1705})",
+    "executorNote": "Shared execution environment; this record does not assert exclusive CPU allocation or physical mobile testing.",
+    "memory": "MemTotal:       16473148 kB",
+    "os": "linux",
+    "startedAtUnixMs": 1798038596769,
+    "wasmBinaryBytes": 4703355
+  },
+  "heldUpload": {
+    "discardLabel": "Descartar o envio de memorial-suspenso.pdf",
+    "discardMessage": "Envio descartado. O arquivo saiu da quarentena e nada foi registrado; ele deixou de contar nos seus envios em andamento.",
+    "explanation": "A inspeção deste arquivo está suspensa porque o leitor de PDF do servidor falhou repetidamente com ele. Ele continua em quarentena e não pode ser aberto nem baixado. A inspeção só recomeça se a equipe de operação a retomar; sem isso, o envio é encerrado em 30/12/2026 12:11 sem registrar o arquivo. Este envio conta no seu limite de envios em andamento. Se precisar do documento, descarte este envio, gere o PDF de novo no programa de origem e envie em outro envio.",
+    "layout": {
+      "1280": {
+        "fields": [
+          {
+            "id": "documents-scope",
+            "label": true
+          },
+          {
+            "id": "documents-title",
+            "label": true
+          },
+          {
+            "id": "documents-category",
+            "label": true
+          },
+          {
+            "id": "documents-description",
+            "label": true
+          },
+          {
+            "id": "documents-file",
+            "label": true
+          }
+        ],
+        "ids": [],
+        "scroll": 1265,
+        "width": 1280
+      },
+      "360": {
+        "fields": [
+          {
+            "id": "documents-scope",
+            "label": true
+          },
+          {
+            "id": "documents-title",
+            "label": true
+          },
+          {
+            "id": "documents-category",
+            "label": true
+          },
+          {
+            "id": "documents-description",
+            "label": true
+          },
+          {
+            "id": "documents-file",
+            "label": true
+          }
+        ],
+        "ids": [],
+        "scroll": 360,
+        "width": 360
+      }
+    }
+  },
+  "layout": {
+    "1280": {
+      "fields": [
+        {
+          "id": "documents-scope",
+          "label": true
+        },
+        {
+          "id": "documents-title",
+          "label": true
+        },
+        {
+          "id": "documents-category",
+          "label": true
+        },
+        {
+          "id": "documents-description",
+          "label": true
+        },
+        {
+          "id": "documents-file",
+          "label": true
+        },
+        {
+          "id": "documents-sig-version",
+          "label": true
+        },
+        {
+          "id": "documents-sig-kind",
+          "label": true
+        },
+        {
+          "id": "documents-sig-name",
+          "label": true
+        },
+        {
+          "id": "documents-sig-role",
+          "label": true
+        },
+        {
+          "id": "documents-sig-date",
+          "label": true
+        },
+        {
+          "id": "documents-sig-hash",
+          "label": true
+        },
+        {
+          "id": "documents-withdraw-reason",
+          "label": true
+        }
+      ],
+      "ids": [],
+      "scroll": 1265,
+      "width": 1280
+    },
+    "360": {
+      "fields": [
+        {
+          "id": "documents-scope",
+          "label": true
+        },
+        {
+          "id": "documents-title",
+          "label": true
+        },
+        {
+          "id": "documents-category",
+          "label": true
+        },
+        {
+          "id": "documents-description",
+          "label": true
+        },
+        {
+          "id": "documents-file",
+          "label": true
+        },
+        {
+          "id": "documents-sig-version",
+          "label": true
+        },
+        {
+          "id": "documents-sig-kind",
+          "label": true
+        },
+        {
+          "id": "documents-sig-name",
+          "label": true
+        },
+        {
+          "id": "documents-sig-role",
+          "label": true
+        },
+        {
+          "id": "documents-sig-date",
+          "label": true
+        },
+        {
+          "id": "documents-sig-hash",
+          "label": true
+        },
+        {
+          "id": "documents-withdraw-reason",
+          "label": true
+        }
+      ],
+      "ids": [],
+      "scroll": 360,
+      "width": 360
+    }
+  },
+  "objectsStored": 5,
+  "previewHeaders": {
+    "contentDisposition": "inline; filename=\"fundacao.png\"; filename*=UTF-8''fundacao.png",
+    "contentType": "image/png"
+  },
+  "progressObserved": [
+    100,
+    0
+  ],
+  "quarantineFiles": 0,
+  "refusalMessage": "O PDF não foi aceito: está protegido por senha e não pode ser verificado. Envie uma cópia sem proteção. Os campos foram mantidos; escolha outro arquivo e envie de novo.",
+  "rejectedExplanation": "O PDF não foi aceito: está protegido por senha e não pode ser verificado. Envie uma cópia sem proteção.",
+  "screenshots": [
+    "documents-refused-360.png",
+    "documents-versions-1280.png",
+    "documents-preview-360.png",
+    "documents-preview-1280.png",
+    "documents-held-360.png",
+    "documents-held-1280.png"
+  ],
+  "status": "passed",
+  "versions": [
+    {
+      "active": "true",
+      "hash": "d43574d158f4f3dccaecbfdd820f0d947964e8387284117583cf63155db3c67d",
+      "preview": false
+    },
+    {
+      "active": "false",
+      "hash": "72e31992b5cdf3e0e80785591454f951ef081f90db3d5549d811e2f2132bbc9a",
+      "preview": false
+    }
+  ]
+}

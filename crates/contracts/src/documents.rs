@@ -48,6 +48,12 @@ pub enum DocumentCommand {
         /// Versão atual do documento que a pessoa conferiu antes de decidir.
         expected_version: i64,
     },
+    /// Descarta um envio próprio cuja inspeção foi suspensa por falha do servidor
+    /// (revisão 010-fix6, I1). O arquivo sai da quarentena sem ser registrado.
+    DiscardUpload {
+        context: DocumentsContext,
+        upload_id: String,
+    },
     RegisterSignature {
         context: DocumentsContext,
         document_id: String,
@@ -79,6 +85,7 @@ impl DocumentCommand {
         match self {
             Self::StartUpload { context, .. }
             | Self::ResolveConflict { context, .. }
+            | Self::DiscardUpload { context, .. }
             | Self::RegisterSignature { context, .. }
             | Self::Withdraw { context, .. }
             | Self::IssueLink { context, .. } => context,
@@ -181,6 +188,9 @@ pub struct UploadView {
     pub conflict: bool,
     /// Aguarda o arquivo: o mesmo envio aceita nova tentativa de transferência.
     pub awaiting_file: bool,
+    /// Inspeção suspensa por falha do servidor: a pessoa pode descartar o envio.
+    #[serde(default)]
+    pub discardable: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

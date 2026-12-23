@@ -451,6 +451,9 @@ impl DocumentFiles {
         let strict = environment
             .as_deref()
             .is_some_and(|env| env != "development");
+        // Revisão 010-fix6 (m6): no modo estrito a rede própria do filho é conferida em
+        // cada execução, não só aqui.
+        let pdf = pdf.strict(strict);
         let isolation = pdf.check(strict)?;
         // O modo da conferência vai para o registro (revisão 010-fix5, m3): uma
         // homologação que esqueça CANTEIRO_ENV aparece como desenvolvimento.
