@@ -27,6 +27,8 @@ pub struct DispatcherConfig {
     pub batch: i32,
     pub lease_seconds: i32,
     pub max_attempts: i32,
+    /// Empresas por página na varredura da caixa de pendências.
+    pub sweep_page: i32,
 }
 impl Default for DispatcherConfig {
     fn default() -> Self {
@@ -34,6 +36,7 @@ impl Default for DispatcherConfig {
             batch: 50,
             lease_seconds: LEASE_SECONDS,
             max_attempts: MAX_ATTEMPTS,
+            sweep_page: 200,
         }
     }
 }
@@ -101,6 +104,8 @@ pub struct RunSummary {
 pub struct SweepSummary {
     pub reminders: u32,
     pub withdrawn: u32,
+    /// Empresas cuja varredura falhou neste ciclo; as demais seguiram.
+    pub failed: u32,
 }
 
 #[derive(Deserialize)]
@@ -382,18 +387,46 @@ impl<C: Courier> Dispatcher<C> {
 
     /// Varredura da caixa de pendências: retira itens que deixaram de valer e grava os
     /// lembretes do dia. Repetir no mesmo dia não grava de novo.
+    ///
+    /// Revisão 015, M-1: percorre todas as empresas em páginas pelo identificador; a falha
+    /// de uma empresa é registrada e não impede as seguintes. Só a falha ao listar as
+    /// empresas interrompe o ciclo.
     pub async fn sweep_inbox(&self) -> Result<SweepSummary, AuthStoreError> {
         let mut out = SweepSummary::default();
-        for tenant in self.worker.inbox_tenants(200).await? {
-            let mut tx = self.worker.transaction(tenant).await?;
-            let (reminders, withdrawn) = sweep_tenant(&mut tx, tenant)
-                .await
-                .map_err(|_| AuthStoreError)?;
-            tx.commit().await?;
-            out.reminders += reminders;
-            out.withdrawn += withdrawn;
+        let page = self.config.sweep_page.clamp(1, 1_000);
+        let mut after = None;
+        loop {
+            let tenants = self.worker.inbox_tenants(after, page).await?;
+            let Some(last) = tenants.last().copied() else {
+                break;
+            };
+            for tenant in &tenants {
+                match self.sweep_one(*tenant).await {
+                    Ok((reminders, withdrawn)) => {
+                        out.reminders += reminders;
+                        out.withdrawn += withdrawn;
+                    }
+                    Err(_) => {
+                        out.failed += 1;
+                        tracing::warn!(tenant = %tenant, "varredura de pendências desta empresa adiada para o próximo ciclo");
+                    }
+                }
+            }
+            if tenants.len() < usize::try_from(page).unwrap_or(usize::MAX) {
+                break;
+            }
+            after = Some(last);
         }
         Ok(out)
+    }
+
+    async fn sweep_one(&self, tenant: Uuid) -> Result<(u32, u32), AuthStoreError> {
+        let mut tx = self.worker.transaction(tenant).await?;
+        let counts = sweep_tenant(&mut tx, tenant)
+            .await
+            .map_err(|_| AuthStoreError)?;
+        tx.commit().await?;
+        Ok(counts)
     }
 
     /// Descarta respostas guardadas vencidas das chaves de operação.

@@ -2142,9 +2142,15 @@ impl AuthService {
                     .after("fundamento", kind.label()),
                 )
                 .await?;
-                inbox::exception_requested(tx, tenant, scope.id, new_id, actor.id).await?;
+                let deciders =
+                    inbox::exception_requested(tx, tenant, scope.id, new_id, actor.id).await?;
                 Ok((
-                    "Pedido de exceção gravado. Outra pessoa, com o ato Aprovar exceção técnica nesta referência, decide; até lá a exigência continua pendente.".into(),
+                    if deciders == 0 {
+                        "Pedido de exceção gravado, mas ninguém pode decidir agora: nenhuma outra pessoa sem ligação com você tem o ato Aprovar exceção técnica nesta referência. Peça ao administrador esse vínculo para alguém; até a decisão a exigência continua pendente."
+                    } else {
+                        "Pedido de exceção gravado. Outra pessoa, com o ato Aprovar exceção técnica nesta referência, decide; até lá a exigência continua pendente."
+                    }
+                    .into(),
                     Some(new_id),
                 ))
             }

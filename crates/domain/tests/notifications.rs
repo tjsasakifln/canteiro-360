@@ -136,7 +136,9 @@ fn priority_orders_by_deadline_then_impact() {
     ];
     list.sort_by_key(|(_, f)| priority_key(f, today));
     let order: Vec<&str> = list.iter().map(|(n, _)| *n).collect();
-    assert_eq!(order, ["B", "E", "C", "A", "D"]);
+    // Revisão 015, M-5: a aprovação essencial sem prazo (A) vem antes da tarefa não
+    // essencial com prazo próximo (C).
+    assert_eq!(order, ["B", "E", "A", "C", "D"]);
 }
 
 #[test]
@@ -214,4 +216,28 @@ fn essential_items_are_not_muted_and_only_notices_are_dismissed() {
         let text = error.to_string();
         assert!(!text.contains('—') && !text.contains('–'), "{text}");
     }
+}
+
+/// Revisão 015, M-5: aprovação essencial sem prazo fica acima de acompanhamento
+/// informativo que vence em poucos dias; essencial com prazo próximo continua antes.
+#[test]
+fn review_015_essential_without_deadline_comes_before_non_essential_due_soon() {
+    let today = day("2027-03-12");
+    let item = |category, impact, due: Option<&str>, created| PriorityFacts {
+        category,
+        impact,
+        due: due.map(day),
+        created,
+    };
+    let invitation = item(Category::Deadline, Impact::Low, Some("2027-03-15"), 1);
+    let approval = item(Category::Approval, Impact::High, None, 2);
+    let license = item(Category::Deadline, Impact::High, Some("2027-03-15"), 3);
+    assert!(priority_key(&approval, today) < priority_key(&invitation, today));
+    assert!(priority_key(&license, today) < priority_key(&approval, today));
+    assert_eq!(group_title(&license, today), "Próximos 7 dias");
+    assert_eq!(group_title(&approval, today), "Essenciais sem prazo");
+    assert_eq!(
+        group_title(&invitation, today),
+        "Próximos 7 dias, não essenciais"
+    );
 }

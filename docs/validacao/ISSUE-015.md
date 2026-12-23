@@ -124,9 +124,55 @@ Também revisado:
 
 ## Limites que permanecem
 
-- Revisão adversarial independente ainda não feita sobre este commit.
+- A revisão adversarial independente foi feita depois deste registro; os achados e as correções estão na seção "Correção da revisão independente 015", abaixo.
 - O papel de execução pode incluir itens para qualquer pessoa da empresa e define `canteiro.actor_id`. A proteção do banco é contra erro da aplicação, não contra uso indevido da credencial.
 - As leituras da caixa gravam o limite de requisições (`canteiro_auth.rate_limits`), como as demais rotas. "Sem efeito" refere-se aos dados da empresa e da caixa.
 - Canal externo (e-mail) não ligado. Fuso fixo de São Paulo.
 - PostgreSQL 16.15 local, diferente do 17.7 da CI.
 - Os avisos de `cargo deny` continuam pendentes de decisão própria.
+
+## Correção da revisão independente 015
+
+Objeto testado: árvore de trabalho sobre o commit base `da35d51` (registrado em `issue-015/local/pos-revisao/base.txt`), com a migração nova `0027_inbox_review.sql`. As migrações 0001 a 0026 não foram editadas. Commit da correção: "fix: corrigir achados da revisão da issue 15", logo após este registro.
+
+### Testes escritos antes e falha contra o código anterior
+
+Os testes novos foram escritos antes das correções e executados contra o código do commit base. Registros com URLs mascaradas:
+
+| Registro | Resultado antes | O que falhou |
+|---|---|---|
+| `pos-revisao/antes-app.log` | 1 aprovado, 4 falharam | I-1: o item encerrado mostrou "Obra Fictícia Pendências" a quem perdeu o acesso; I-2: o histórico mostrou o recado a quem só consulta; M-1: a varredura parou com erro de armazenamento na empresa travada; M-4: texto antigo "ou item informativo". O teste de M-3 já passava: o comportamento estava certo, faltava o teste |
+| `pos-revisao/antes-db.log` | 0 aprovado, 1 falhou | M-2: o papel de execução gravou aprovação com `essential=false` |
+| `pos-revisao/antes-domain.log` | 3 aprovados, 2 falharam | M-5: aprovação essencial sem prazo abaixo de informativo com prazo; a ordem antiga do teste existente |
+
+### Achados, correções e testes
+
+| Achado | Correção | Teste |
+|---|---|---|
+| I-1. Item encerrado mostrava obra, número, e-mail e motivo a quem perdeu acesso | Encerrados passam pela mesma elegibilidade dos abertos. Sem acesso à origem, a pessoa vê só título genérico ("Pendência retirada", "Pendência encaminhada", "Aviso lido" ou "Pendência encerrada") e "Os detalhes não aparecem porque o seu acesso à origem mudou.", sem destino, recado, motivo, candidatos nem ocorrências (decisão 0013, N9) | Aplicação: `review_015_closed_items_hide_source_data_after_access_is_lost` |
+| I-2. Histórico protegido mostrava recado, e-mail de quem encaminhou e identificador de quem recebeu | Eventos da caixa: autor aparece como "Pessoa com a pendência" para quem não é parte nem administrador completo; o recado sai para quem não é parte; "Encaminhado para" mostra o e-mail só às partes e ao administrador completo; rótulos legíveis para categoria, silenciada e motivo (N14) | Aplicação: `review_015_history_hides_forward_note_and_people_from_viewers` |
+| M-1. Varredura limitada às 200 primeiras empresas, erro de uma travava as demais e, em `--once`, a entrega | Empresas paginadas por identificador (`inbox_sweep_tenants_after`), itens abertos paginados por (criação, id), erro isolado por empresa e contado em `failed`; em `--once`, a falha da varredura não impede a entrega (N16) | Aplicação: `review_015_sweep_pages_through_companies_and_isolates_a_failure` (página de 1 empresa, uma empresa travada) |
+| M-2. Banco conferia menos do que o cabeçalho dizia | 0027: CHECK de `essential` pela categoria e impacto; gatilho de inclusão exige item aberto, versão 1, uma ocorrência, sem silenciar, fechar ou encaminhar, e `forwarded_by` igual à própria pessoa | Banco, com o papel de execução: `review_015_inbox_insert_keeps_essential_and_initial_state_coherent` |
+| M-3. Critério 1 testado só pela chave de operação; N1 descrevia soma de ocorrências que não acontece | Teste chama o produtor duas vezes para a mesma origem; N1 corrigida: repetir o evento não muda nada, a soma fica para produtores com vários eventos por dever | Aplicação: `review_015_same_producer_event_twice_creates_one_item_and_one_notice` |
+| M-4. Textos diferentes do que acontece | Aviso não enviado explica só a categoria silenciada; dica de encaminhamento própria para o acompanhamento de administrador; "Silenciar avisos informativos"; retirada distingue acesso mudado de origem cancelada; motivo substituído nos encerrados; N10 diz que o aviso inclui o nome da empresa | Aplicação: `review_015_texts_match_what_happens` (aviso não enviado e dica do acompanhamento de administrador); encerrados em `review_015_closed_items_hide_source_data_after_access_is_lost`; navegador: capturas `pos-revisao/capturas/inbox-admin-1280.png` e `inbox-approval-360.png`, abertas e conferidas |
+| M-5. Informativo com prazo acima de aprovação essencial sem prazo | Grupo "Essenciais sem prazo" antes dos não essenciais com prazo; grupo "Próximos 7 dias, não essenciais". Ordem pendente de confirmação em N4 | Domínio: `review_015_essential_without_deadline_comes_before_non_essential_due_soon`; o teste existente `priority_orders_by_deadline_then_impact` mudou de ordem esperada por esta correção, com comentário |
+| M-6. Responsabilidade fixada no evento | Documentado em 0013 (N15) e `notificacoes.md`: a varredura não cria itens para novos titulares nem para fatos anteriores à 0025. Quem pede exceção sem decisor recebe mensagem que diz isso e como resolver | Documentação. A mensagem para quem pede sem decisor foi conferida por leitura do código, sem teste automatizado próprio |
+| M-7. Validação afirmava mais que os testes | (a) Delegação: um sentido (quem recebeu de quem pede) é testado na caixa; o outro sentido usa a mesma função `delegation_peers`, testada na issue 14, sem teste próprio na caixa. (b) Ressalva em `notificacoes.md`: membro da empresa do link com outra empresa selecionada recebe 409 com o nome da empresa, sem revelar o item. (c) Esta seção usa só o `resumo.txt` da execução abaixo, toda sobre a mesma árvore | Documentação |
+
+### Resultados (execução única de `pos-revisao/resumo.txt`, mesma árvore de trabalho)
+
+| Etapa | Resultado |
+|---|---|
+| `cargo fmt --check`, `cargo xtask check` | aprovados |
+| clippy SSR e WASM com `-D warnings` | aprovados |
+| `cargo test --workspace` | 329 aprovados, 0 falhas, 221 ignorados (exigem banco ou navegador e rodam abaixo) |
+| Persistência com banco (`--ignored`) | 80 aprovados, 0 falhas |
+| Aplicação com banco (`--ignored --test-threads=1`) | 103 aprovados, 0 falhas |
+| Migração da base de desenvolvimento com a 0027 | aprovada |
+| `cargo xtask build` | aprovado |
+| HTTP (`canteiro-api --test auth`) | 18 aprovados |
+| Navegador: pendências, histórico, obrigações técnicas, empresas, catálogos | 5 roteiros aprovados |
+| `cargo xtask budget` | WASM 811591 de 1048576 B, JS 9264 B, CSS 14727 B |
+| `cargo deny check` | falha só em `advisories`, os mesmos avisos já pendentes de decisão própria; bans, licenses e sources aprovados |
+
+PostgreSQL 16.15 local, diferente do 17.7 da CI.

@@ -212,14 +212,19 @@ impl AuthTransaction {
     }
 
     /// Itens abertos da empresa, para a varredura.
+    /// Itens abertos em páginas pela ordem de criação, depois do item `after`.
     pub async fn inbox_open(
         &mut self,
         tenant: Uuid,
+        after: Option<(DateTime<Utc>, Uuid)>,
         limit: i64,
     ) -> Result<Vec<StoredInboxItem>, AuthStoreError> {
-        Ok(sqlx::query_as(concat!("SELECT ", item_columns!(), " FROM canteiro.inbox_items WHERE tenant_id=$1 AND status='open' ORDER BY created_at,id LIMIT $2"))
+        let (at, id) = after.unzip();
+        Ok(sqlx::query_as(concat!("SELECT ", item_columns!(), " FROM canteiro.inbox_items WHERE tenant_id=$1 AND status='open' AND ($3::timestamptz IS NULL OR (created_at,id) > ($3,$4)) ORDER BY created_at,id LIMIT $2"))
             .bind(tenant)
             .bind(limit.clamp(1, 5_000))
+            .bind(at)
+            .bind(id)
             .fetch_all(&mut *self.tx)
             .await?)
     }

@@ -1,0 +1,30 @@
+running 5 tests
+test essential_items_are_not_muted_and_only_notices_are_dismissed ... ok
+test reminders_send_only_the_current_stage_once_a_day ... ok
+test review_015_essential_without_deadline_comes_before_non_essential_due_soon ... FAILED
+test priority_orders_by_deadline_then_impact ... FAILED
+test urgency_counts_civil_days_across_month_year_and_leap_day ... ok
+
+failures:
+
+---- review_015_essential_without_deadline_comes_before_non_essential_due_soon stdout ----
+
+thread 'review_015_essential_without_deadline_comes_before_non_essential_due_soon' (11521) panicked at crates/domain/tests/notifications.rs:235:5:
+assertion failed: priority_key(&approval, today) < priority_key(&invitation, today)
+
+---- priority_orders_by_deadline_then_impact stdout ----
+
+thread 'priority_orders_by_deadline_then_impact' (11519) panicked at crates/domain/tests/notifications.rs:141:5:
+assertion `left == right` failed
+  left: ["B", "E", "C", "A", "D"]
+ right: ["B", "E", "A", "C", "D"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    priority_orders_by_deadline_then_impact
+    review_015_essential_without_deadline_comes_before_non_essential_due_soon
+
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p canteiro-domain --test notifications`

@@ -1,0 +1,43 @@
+    Finished `test` profile [unoptimized] target(s) in 0.14s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_application-d0130158ddbeab71)
+
+running 5 tests
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::inbox_tests::review_015_closed_items_hide_source_data_after_access_is_lost ... FAILED
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::inbox_tests::review_015_history_hides_forward_note_and_people_from_viewers ... FAILED
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::inbox_tests::review_015_same_producer_event_twice_creates_one_item_and_one_notice ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::inbox_tests::review_015_sweep_pages_through_companies_and_isolates_a_failure ... FAILED
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::inbox_tests::review_015_texts_match_what_happens ... FAILED
+
+failures:
+
+---- auth::organizations::tests::access_tests::documents_tests::technical_tests::inbox_tests::review_015_closed_items_hide_source_data_after_access_is_lost stdout ----
+
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::inbox_tests::review_015_closed_items_hide_source_data_after_access_is_lost' (10628) panicked at crates/application/src/auth/organizations/inbox_tests.rs:936:13:
+Obra Fictícia Pendências em [{"id":"e0b45b77-409e-4935-a7e5-3c245b7fcb2d","version":2,"link":"/pendencias/c067472c-3f1b-432e-bbc3-8e9cd4f684e7/e0b45b77-409e-4935-a7e5-3c245b7fcb2d","category":"approval","category_label":"Aprovações","impact_label":"Impacto alto","essential":true,"title":"Exceção técnica aguardando sua decisão","context":"Obra: Obra Fictícia Pendências","reason":"Você tem Aprovar exceção técnica nesta referência e não pediu a exceção.","due_text":"Sem prazo definido","group":"Sem prazo próximo","occurrences_text":null,"forwarded_text":null,"recorded_text":"Registrada na sua caixa em 23/12/2026.","communication_text":"Aviso na fila de envio.","communication_state":"queued","destination":"/obrigacoes-tecnicas?referencia=97397421-7f28-437c-add1-d50c608754de","destination_label":"Abrir Obrigações técnicas para decidir","status":"withdrawn","status_label":"Retirada","muted":false,"can_mute":false,"mute_note":"Este aviso é essencial porque bloqueia uma decisão ou um prazo. Você pode encaminhá-lo, mas não silenciá-lo.","can_dismiss":false,"can_forward":false,"forward_candidates":[],"forward_hint":null}]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- auth::organizations::tests::access_tests::documents_tests::technical_tests::inbox_tests::review_015_history_hides_forward_note_and_people_from_viewers stdout ----
+
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::inbox_tests::review_015_history_hides_forward_note_and_people_from_viewers' (10659) panicked at crates/application/src/auth/organizations/inbox_tests.rs:993:9:
+Confira antes da medição, o fornecedor fictício está atrasado em [{"sequence":22,"recorded_at":"2026-12-23T23:03:17.735704+00:00","occurred_at":"2026-12-23T23:03:17.735332+00:00","late":false,"author":"rev15-i2-tecnico-f406dd10-bf02-472a-98f0-e2174ec88bcb@example.test","origin":"Aplicação","action":"inbox_forwarded","action_label":"Pendência encaminhada","entity_label":"Pendência","entity_id":"7b824fb5-06f7-4618-b530-65282f6d14f9","version":2,"previous_version":1,"reason":"","changes":[{"label":"observacao","before":"","after":"Confira antes da medição, o fornecedor fictício está atrasado"},{"label":"para","before":"","after":"e2ba5b60-fa70-49d0-a9dc-d107c26a769a"}],"hash_prefix":"f1a47aa14d70"}]
+
+---- auth::organizations::tests::access_tests::documents_tests::technical_tests::inbox_tests::review_015_sweep_pages_through_companies_and_isolates_a_failure stdout ----
+
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::inbox_tests::review_015_sweep_pages_through_companies_and_isolates_a_failure' (10724) panicked at crates/application/src/auth/organizations/inbox_tests.rs:1046:46:
+called `Result::unwrap()` on an `Err` value: AuthStoreError
+
+---- auth::organizations::tests::access_tests::documents_tests::technical_tests::inbox_tests::review_015_texts_match_what_happens stdout ----
+
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::inbox_tests::review_015_texts_match_what_happens' (10775) panicked at crates/application/src/auth/organizations/inbox_tests.rs:1116:5:
+Sem aviso enviado: categoria silenciada nas suas preferências ou item informativo.
+
+
+failures:
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::inbox_tests::review_015_closed_items_hide_source_data_after_access_is_lost
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::inbox_tests::review_015_history_hides_forward_note_and_people_from_viewers
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::inbox_tests::review_015_sweep_pages_through_companies_and_isolates_a_failure
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::inbox_tests::review_015_texts_match_what_happens
+
+test result: FAILED. 1 passed; 4 failed; 0 ignored; 0 measured; 147 filtered out; finished in 18.38s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`

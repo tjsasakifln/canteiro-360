@@ -414,6 +414,10 @@ fn field_label(key: &str) -> String {
         "linhas_com_problema" => "Linhas com problema".into(),
         "conversao" => "Conversão".into(),
         "pessoa" => "Pessoa".into(),
+        "para" => "Encaminhado para".into(),
+        "observacao" => "Recado do encaminhamento".into(),
+        "categoria" => "Categoria".into(),
+        "silenciada" => "Silenciada".into(),
         other => other.replace('_', " "),
     }
 }
@@ -472,6 +476,10 @@ pub(crate) struct Reader {
     /// Referências em que a pessoa gere obrigações técnicas ou aprova exceção técnica:
     /// só nelas o autor dos atos técnicos aparece com e-mail (revisão 014, M-4; T9).
     technical: BTreeSet<Uuid>,
+    /// Quem lê, para saber se é parte de um item da caixa de pendências (revisão 015, I-2).
+    actor: Uuid,
+    /// E-mails dos membros, para mostrar a quem foi encaminhado sem o identificador interno.
+    emails: BTreeMap<Uuid, String>,
 }
 
 impl Reader {
@@ -508,11 +516,29 @@ impl Reader {
             .filter(|s| readable.as_ref().is_none_or(|r| r.contains(&s.id)))
             .map(|s| (s.id, s.name))
             .collect();
+        let emails = tx
+            .inbox_members(tenant)
+            .await?
+            .into_iter()
+            .map(|m| (m.user_id, m.email))
+            .collect();
         Ok(Self {
             full,
             contracts,
             technical,
+            actor,
+            emails,
         })
+    }
+
+    /// Quem encaminhou ou recebeu um item da caixa de pendências.
+    fn inbox_party(&self, event: &StoredAuditEvent) -> bool {
+        event.actor_id == Some(self.actor)
+            || parse(event.after.as_deref())
+                .get("para")
+                .and_then(Value::as_str)
+                .and_then(|v| Uuid::parse_str(v).ok())
+                == Some(self.actor)
     }
 
     /// Autor do evento conforme o acesso de quem lê.
@@ -524,6 +550,14 @@ impl Reader {
             && event.actor_email.is_some()
         {
             return "Equipe técnica da referência".into();
+        }
+        // Atos da caixa de pendências são pessoais: quem não é parte não vê o e-mail.
+        if event.action.starts_with("inbox_")
+            && !self.full
+            && event.actor_email.is_some()
+            && !self.inbox_party(event)
+        {
+            return "Pessoa com a pendência".into();
         }
         author(event)
     }
@@ -559,6 +593,14 @@ fn field_value(key: &str, value: Option<&Value>, contract_link: bool, reader: &R
         "tipo" => AssetKind::parse(t).map(|v| v.label().to_owned()),
         "posse" => Tenure::parse(t).map(|v| v.label().to_owned()),
         "origem_coordenada" => CoordinateOrigin::parse(t).map(|v| v.label().to_owned()),
+        "categoria" => {
+            canteiro_domain::notifications::Category::parse(t).map(|v| v.label().to_owned())
+        }
+        "motivo" => match t {
+            "access_revoked" => Some("O acesso da pessoa mudou".to_owned()),
+            "source_cancelled" => Some("A origem foi cancelada ou mudou".to_owned()),
+            _ => None,
+        },
         "latitude" | "longitude" => t
             .parse::<canteiro_domain::decimal::ExactDecimal>()
             .ok()
@@ -570,7 +612,25 @@ fn field_value(key: &str, value: Option<&Value>, contract_link: bool, reader: &R
 
 fn changes(event: &StoredAuditEvent, reader: &Reader) -> Vec<ChangeView> {
     let before = parse(event.before.as_deref());
-    let after = parse(event.after.as_deref());
+    let mut after = parse(event.after.as_deref());
+    // Revisão 015, I-2: o recado só aparece a quem encaminhou ou recebeu; a pessoa que
+    // recebeu aparece pelo e-mail, só para as partes e o administrador com segundo fator.
+    if event.action == "inbox_forwarded" {
+        let party = reader.inbox_party(event);
+        if !party {
+            after.remove("observacao");
+        }
+        match after.remove("para") {
+            Some(Value::String(to)) if party || reader.full => {
+                let shown = Uuid::parse_str(&to)
+                    .ok()
+                    .and_then(|u| reader.emails.get(&u).cloned())
+                    .unwrap_or_else(|| "Pessoa sem vínculo com a empresa".into());
+                after.insert("para".into(), Value::String(shown));
+            }
+            _ => {}
+        }
+    }
     let contract_link = [&before, &after]
         .iter()
         .any(|m| m.get("tipo_vinculo").and_then(Value::as_str) == Some("Contrato"));

@@ -190,3 +190,98 @@ async fn inbox_same_event_in_two_transactions_is_recorded_once() {
     assert_eq!(total, 1);
     database.close().await;
 }
+
+/// Revisão 015, M-2: o papel de execução não grava item com "essencial" incoerente com a
+/// categoria e o impacto, nem item que já nasce fechado, encaminhado em nome de outra
+/// pessoa, com ocorrências somadas ou em versão diferente de 1.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn review_015_inbox_insert_keeps_essential_and_initial_state_coherent() {
+    let fixture = Fixture::ready().await;
+    let a = company(&fixture, "Pendencias inclusao").await;
+    let p = member(&fixture, a.tenant, "inclusao-destino").await;
+    let q = member(&fixture, a.tenant, "inclusao-autor").await;
+    let r = member(&fixture, a.tenant, "inclusao-terceiro").await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let ta = a.tenant;
+    let insert = |category: &str,
+                  impact: &str,
+                  essential: bool,
+                  extra_cols: &str,
+                  extra_vals: &str| {
+        format!(
+            "INSERT INTO canteiro.inbox_items(tenant_id,id,recipient_id,duty_key,category,impact,essential,source_type,source_id{extra_cols}) VALUES('{ta}','{}','{p}','invitation:{}:follow','{category}','{impact}',{essential},'invitation','{}'{extra_vals})",
+            Uuid::new_v4(),
+            Uuid::new_v4().simple(),
+            Uuid::new_v4()
+        )
+    };
+    let mut tx = scoped(&store, ta, q).await;
+    // Essencial incoerente: aprovação, bloqueio ou prazo alto gravados como não essenciais,
+    // e informativo gravado como essencial.
+    for (category, impact, essential) in [
+        ("approval", "normal", false),
+        ("task", "blocking", false),
+        ("deadline", "high", false),
+        ("notice", "low", true),
+    ] {
+        assert_eq!(
+            attempt(&mut tx, &insert(category, impact, essential, "", ""))
+                .await
+                .as_deref(),
+            Some("23514"),
+            "{category} {impact} {essential}"
+        );
+    }
+    // Estado inicial: aberto, versão 1, uma ocorrência, sem fechamento.
+    for (cols, vals) in [
+        (
+            ",status,closed_reason,closed_at",
+            ",'resolved','source_resolved',clock_timestamp()",
+        ),
+        (",version", ",2"),
+        (",occurrences", ",3"),
+        (",muted", ",true"),
+    ] {
+        assert!(
+            attempt(&mut tx, &insert("deadline", "normal", false, cols, vals))
+                .await
+                .is_some(),
+            "{cols}"
+        );
+    }
+    // Encaminhamento em nome de outra pessoa (r) recusado; em nome de quem grava (q), aceito.
+    assert_eq!(
+        attempt(
+            &mut tx,
+            &insert(
+                "deadline",
+                "normal",
+                false,
+                ",forwarded_by,forward_note",
+                &format!(",'{r}','Recado fictício'")
+            )
+        )
+        .await
+        .as_deref(),
+        Some("42501")
+    );
+    run(
+        &mut tx,
+        &insert(
+            "deadline",
+            "normal",
+            false,
+            ",forwarded_by,forward_note",
+            &format!(",'{q}','Recado fictício'"),
+        ),
+    )
+    .await;
+    // Coerentes passam.
+    run(&mut tx, &insert("approval", "high", true, "", "")).await;
+    run(&mut tx, &insert("deadline", "high", true, "", "")).await;
+    run(&mut tx, &insert("notice", "low", false, "", "")).await;
+    tx.commit().await.unwrap();
+    database.close().await;
+}

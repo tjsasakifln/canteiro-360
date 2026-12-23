@@ -49,6 +49,8 @@ pub struct InboxItemView {
     pub can_dismiss: bool,
     pub can_forward: bool,
     pub forward_candidates: Vec<Choice>,
+    /// Por que não há a quem encaminhar, quando o item poderia ser encaminhado.
+    pub forward_hint: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -64,6 +66,8 @@ pub struct PreferenceView {
     pub quiet: bool,
     pub version: i64,
     pub note: String,
+    /// Texto da opção de silenciar.
+    pub toggle_label: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]

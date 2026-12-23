@@ -881,3 +881,290 @@ async fn inbox_decider_linked_to_the_requester_by_delegation_is_left_out() {
     );
     f.close().await;
 }
+
+/// Texto inteiro de uma lista de itens, para procurar dados que não podem aparecer.
+fn all_text(items: &[InboxItemView]) -> String {
+    serde_json::to_string(items).unwrap()
+}
+
+/// Revisão 015, I-1: depois da varredura, o item retirado por perda de acesso aparece em
+/// "Encerradas recentemente" sem obra, número do registro, destino nem motivo antigo.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn review_015_closed_items_hide_source_data_after_access_is_lost() {
+    let f = Fixture::new(6).await;
+    let (a, g, _t, r, _v, work, rg, gg) = f.inbox_company("rev15-i1").await;
+    let today = f.tc_state(&g, Some(&work), None, None).await.unwrap().today;
+    let exception = f.request(&g, &work).await;
+    f.record(
+        &g,
+        &work,
+        RecordKind::License,
+        "LIC-2026-9915",
+        "",
+        &[Activity::Execution],
+        &shift(&today, -30),
+        &shift(&today, 3),
+        "",
+    )
+    .await
+    .unwrap();
+    assert!(all_text(&f.open_items(&r).await).contains("Obra Fictícia Pendências"));
+    assert!(all_text(&f.open_items(&g).await).contains("LIC-2026-9915"));
+    for grant in [&rg, &gg] {
+        f.access_command(
+            &a,
+            AccessCommand::RevokeGrant {
+                context: f.current_scope(&a).await,
+                grant_id: grant.id.clone(),
+                grant_version: grant.version,
+            },
+        )
+        .await
+        .unwrap();
+    }
+    let swept = f.sweep().await;
+    assert!(swept.withdrawn >= 2, "{swept:?}");
+    for (p, leaked) in [
+        (
+            &r,
+            vec![
+                "Obra Fictícia Pendências",
+                exception.as_str(),
+                work.as_str(),
+                "obrigacoes-tecnicas",
+                "Aprovar exceção técnica",
+            ],
+        ),
+        (
+            &g,
+            vec![
+                "Obra Fictícia Pendências",
+                "LIC-2026-9915",
+                work.as_str(),
+                "obrigacoes-tecnicas",
+                "Gerir obrigações técnicas",
+            ],
+        ),
+    ] {
+        let closed = f.inbox(p).await.closed;
+        assert!(!closed.is_empty(), "{}", p.email);
+        let text = all_text(&closed);
+        for l in leaked {
+            assert!(!text.contains(l), "{l} em {text}");
+        }
+        assert!(
+            closed
+                .iter()
+                .all(|i| i.destination.is_none() && i.forwarded_text.is_none())
+        );
+        assert!(
+            closed.iter().any(|i| i.status_label.contains("acesso")),
+            "{text}"
+        );
+    }
+    f.close().await;
+}
+
+/// Revisão 015, I-2: quem só consulta a obra não vê no histórico o recado do
+/// encaminhamento, o e-mail de quem encaminhou nem o identificador de quem recebeu. Quem
+/// é parte do item vê o recado com rótulos legíveis.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn review_015_history_hides_forward_note_and_people_from_viewers() {
+    let f = Fixture::new(6).await;
+    let (_a, g, t, r, v, work, _, _) = f.inbox_company("rev15-i2").await;
+    f.request(&g, &work).await;
+    let item = f
+        .open_items(&t)
+        .await
+        .into_iter()
+        .find(|i| i.category == "approval")
+        .unwrap();
+    let note = "Confira antes da medição, o fornecedor fictício está atrasado";
+    f.ix(
+        &t,
+        InboxCommand::Forward {
+            context: f.ictx(&t).await,
+            item_id: item.id.clone(),
+            item_version: item.version,
+            to_user_id: r.id.to_string(),
+            note: note.into(),
+        },
+    )
+    .await
+    .unwrap();
+    let forwarded = |p: &Person| {
+        let token = p.token.clone();
+        let service = &f.service;
+        async move {
+            service
+                .history_context(&token, None, false)
+                .await
+                .unwrap()
+                .state
+                .events
+                .into_iter()
+                .filter(|e| e.action.starts_with("inbox_"))
+                .collect::<Vec<_>>()
+        }
+    };
+    let seen = forwarded(&v).await;
+    let text = serde_json::to_string(&seen).unwrap();
+    for leaked in [
+        note,
+        t.email.as_str(),
+        &r.id.to_string(),
+        r.email.as_str(),
+        "observacao",
+    ] {
+        assert!(!text.contains(leaked), "{leaked} em {text}");
+    }
+    let own = forwarded(&r).await;
+    let event = own.iter().find(|e| e.action == "inbox_forwarded").unwrap();
+    let labels: Vec<&str> = event.changes.iter().map(|c| c.label.as_str()).collect();
+    assert!(labels.contains(&"Encaminhado para"), "{labels:?}");
+    assert!(labels.contains(&"Recado do encaminhamento"), "{labels:?}");
+    let to = event
+        .changes
+        .iter()
+        .find(|c| c.label == "Encaminhado para")
+        .unwrap();
+    assert_eq!(to.after, r.email);
+    assert!(serde_json::to_string(event).unwrap().contains(note));
+    f.close().await;
+}
+
+/// Revisão 015, M-1: a varredura percorre todas as empresas em páginas e uma empresa com
+/// falha não impede as outras.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn review_015_sweep_pages_through_companies_and_isolates_a_failure() {
+    let f = Fixture::new(8).await;
+    let mut tenants = vec![];
+    for label in ["rev15-m1a", "rev15-m1b", "rev15-m1c"] {
+        let (a, g, _t, _r, _v, work, rg, _) = f.inbox_company(label).await;
+        f.request(&g, &work).await;
+        f.access_command(
+            &a,
+            AccessCommand::RevokeGrant {
+                context: f.current_scope(&a).await,
+                grant_id: rg.id.clone(),
+                grant_version: rg.version,
+            },
+        )
+        .await
+        .unwrap();
+        tenants.push(Uuid::parse_str(&f.ictx(&a).await.organization_id).unwrap());
+    }
+    let sweep = |page: i32| {
+        Dispatcher::new(
+            OutboxWorker::new(f.database.clone()),
+            Recorder::default(),
+            DispatcherConfig {
+                sweep_page: page,
+                ..DispatcherConfig::default()
+            },
+        )
+    };
+    // Um item aberto da primeira empresa fica travado por outra transação: a varredura dela
+    // falha por tempo de espera e as demais seguem.
+    let mut lock = f.admin.begin().await.unwrap();
+    sqlx::query(
+        "SELECT 1 FROM canteiro.inbox_items WHERE tenant_id=$1 AND status='open' FOR UPDATE",
+    )
+    .bind(tenants[0])
+    .fetch_all(&mut *lock)
+    .await
+    .unwrap();
+    let first = sweep(1).sweep_inbox().await.unwrap();
+    assert_eq!(first.withdrawn, 2, "{first:?}");
+    assert_eq!(first.failed, 1, "{first:?}");
+    lock.rollback().await.unwrap();
+    let second = sweep(1).sweep_inbox().await.unwrap();
+    assert_eq!((second.withdrawn, second.failed), (1, 0), "{second:?}");
+    f.close().await;
+}
+
+/// Revisão 015, M-3: chamar o produtor duas vezes para a mesma origem, em duas
+/// transações, não cria segundo item nem segundo aviso.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn review_015_same_producer_event_twice_creates_one_item_and_one_notice() {
+    let f = Fixture::new(6).await;
+    let (_a, g, t, r, _v, work, _, _) = f.inbox_company("rev15-m3").await;
+    let exception = Uuid::parse_str(&f.request(&g, &work).await).unwrap();
+    let tenant = Uuid::parse_str(&f.ictx(&g).await.organization_id).unwrap();
+    let scope = Uuid::parse_str(&work).unwrap();
+    let count = || async {
+        (
+            f.icount(&format!("SELECT count(*) FROM canteiro.inbox_items WHERE source_id='{exception}'")).await,
+            f.icount(&format!("SELECT count(*) FROM canteiro.outbox o JOIN canteiro.inbox_items i ON i.id::text=o.payload->>'item_id' WHERE i.source_id='{exception}'")).await,
+        )
+    };
+    let before = count().await;
+    assert_eq!(before, (2, 2));
+    for _ in 0..2 {
+        let store = canteiro_persistence::auth::AuthStore::new(f.database.clone());
+        let mut tx = store.begin().await.unwrap();
+        tx.org_set_actor(g.id).await.unwrap();
+        tx.org_set_tenant(tenant).await.unwrap();
+        super::inbox::exception_requested(&mut tx, tenant, scope, exception, g.id)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    assert_eq!(count().await, before);
+    assert!(
+        f.open_items(&t)
+            .await
+            .iter()
+            .all(|i| i.occurrences_text.is_none())
+    );
+    assert_eq!(f.open_items(&r).await.len(), 1);
+    f.close().await;
+}
+
+/// Revisão 015, M-4: texto da comunicação sem aviso e dica de encaminhamento do convite.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn review_015_texts_match_what_happens() {
+    let f = Fixture::new(6).await;
+    let (a, _g, _t, _r, _v, _work, _, _) = f.inbox_company("rev15-m4").await;
+    let ctx = f.ictx(&a).await;
+    f.ix(
+        &a,
+        InboxCommand::SetPreference {
+            context: ctx,
+            category: "deadline".into(),
+            quiet: true,
+            expected_version: 0,
+        },
+    )
+    .await
+    .unwrap();
+    let invited = f.person("rev15-m4-convidada", true).await;
+    f.invite(&a, &invited, OrganizationRole::Member).await;
+    let item = f
+        .open_items(&a)
+        .await
+        .into_iter()
+        .find(|i| i.title == "Convite aguardando aceite")
+        .unwrap();
+    assert_eq!(item.communication_state, "none");
+    assert!(
+        !item.communication_text.contains("informativo"),
+        "{}",
+        item.communication_text
+    );
+    let hint = item.forward_hint.clone().unwrap_or_default();
+    assert!(hint.contains("administrador"), "{hint}");
+    assert!(!hint.contains("permissão necessária"), "{hint}");
+    let prefs = f.inbox(&a).await.preferences;
+    assert!(
+        prefs
+            .iter()
+            .all(|p| !p.toggle_label.contains("avisos não essenciais de avisos"))
+    );
+    f.close().await;
+}

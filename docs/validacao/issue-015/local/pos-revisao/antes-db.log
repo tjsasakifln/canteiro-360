@@ -1,0 +1,24 @@
+   Compiling canteiro-persistence v0.1.0 (/home/user/canteiro-360/crates/persistence)
+    Finished `test` profile [unoptimized] target(s) in 1.94s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_persistence-8936845893b919c2)
+
+running 1 test
+test database_tests::technical::inbox::review_015_inbox_insert_keeps_essential_and_initial_state_coherent ... FAILED
+
+failures:
+
+---- database_tests::technical::inbox::review_015_inbox_insert_keeps_essential_and_initial_state_coherent stdout ----
+
+thread 'database_tests::technical::inbox::review_015_inbox_insert_keeps_essential_and_initial_state_coherent' (11211) panicked at crates/persistence/src/inbox_database_tests.rs:225:9:
+assertion `left == right` failed: approval normal false
+  left: None
+ right: Some("23514")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    database_tests::technical::inbox::review_015_inbox_insert_keeps_essential_and_initial_state_coherent
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 83 filtered out; finished in 0.56s
+
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

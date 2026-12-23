@@ -100,7 +100,7 @@ pub async fn migrate(
         GRANT SELECT, INSERT ON canteiro.inbox_items, canteiro.inbox_events, canteiro.notification_preferences TO {role}; \
         GRANT UPDATE (status, closed_reason, closed_at, forwarded_to, forwarded_by, forward_note, muted, occurrences, last_event_at, due_on, version) ON canteiro.inbox_items TO {role}; \
         GRANT UPDATE (quiet, version, updated_at) ON canteiro.notification_preferences TO {role}; \
-        GRANT EXECUTE ON FUNCTION canteiro.inbox_sweep_tenants(integer) TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.inbox_sweep_tenants(integer), canteiro.inbox_sweep_tenants_after(uuid, integer) TO {role}; \
         GRANT SELECT, INSERT ON canteiro.cost_catalogs, canteiro.catalog_editions, canteiro.catalog_imports, canteiro.catalog_unit_conversions, canteiro.catalog_import_rows TO {role}; \
         GRANT UPDATE (name, source_name, license_kind, license_holder, license_reference, license_url, license_accessed_on, license_valid_until, staleness_months, version, updated_by, updated_at) ON canteiro.cost_catalogs TO {role}; \
         GRANT UPDATE (status, published_at, published_by, published_import_id, item_count, content_hash, withdrawn_at, withdrawn_by, withdrawn_reason, version, updated_by, updated_at) ON canteiro.catalog_editions TO {role}; \

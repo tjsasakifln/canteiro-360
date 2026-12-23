@@ -180,18 +180,12 @@ pub struct PriorityFacts {
     pub created: i64,
 }
 
-/// Chave de ordenação: vencidas, hoje, próximos 7 dias, essenciais sem prazo, demais com
-/// prazo, sem prazo; depois o impacto, o prazo e a criação.
+/// Chave de ordenação: vencidas, hoje, essenciais nos próximos 7 dias, essenciais sem
+/// prazo, demais nos próximos 7 dias, prazo distante, sem prazo; depois o impacto, o prazo
+/// e a criação. Revisão 015, M-5: um essencial sem prazo (aprovação que bloqueia) não fica
+/// abaixo de um acompanhamento informativo só porque este tem data.
 pub fn priority_key(item: &PriorityFacts, today: CivilDate) -> (u8, u8, Option<CivilDate>, i64) {
-    let essential = is_essential(item.category, item.impact);
-    let bucket = match urgency(item.due, today) {
-        Urgency::Overdue { .. } => 0,
-        Urgency::DueToday => 1,
-        Urgency::DueSoon { .. } => 2,
-        Urgency::NoDeadline if essential => 3,
-        Urgency::Later { .. } => 4,
-        Urgency::NoDeadline => 5,
-    };
+    let bucket = bucket(item, today);
     let impact = match item.impact {
         Impact::Blocking => 0,
         Impact::High => 1,
@@ -199,6 +193,31 @@ pub fn priority_key(item: &PriorityFacts, today: CivilDate) -> (u8, u8, Option<C
         Impact::Low => 3,
     };
     (bucket, impact, item.due, item.created)
+}
+
+fn bucket(item: &PriorityFacts, today: CivilDate) -> u8 {
+    let essential = is_essential(item.category, item.impact);
+    match urgency(item.due, today) {
+        Urgency::Overdue { .. } => 0,
+        Urgency::DueToday => 1,
+        Urgency::DueSoon { .. } if essential => 2,
+        Urgency::NoDeadline if essential => 3,
+        Urgency::DueSoon { .. } => 4,
+        Urgency::Later { .. } => 5,
+        Urgency::NoDeadline => 6,
+    }
+}
+
+/// Grupo da lista em que o item aparece, na ordem da chave de prioridade.
+pub fn group_title(item: &PriorityFacts, today: CivilDate) -> &'static str {
+    match bucket(item, today) {
+        0 => "Vencidas",
+        1 => "Vencem hoje",
+        2 => "Próximos 7 dias",
+        3 => "Essenciais sem prazo",
+        4 => "Próximos 7 dias, não essenciais",
+        _ => "Sem prazo próximo",
+    }
 }
 
 /// Etapas de comunicação de um item com prazo.

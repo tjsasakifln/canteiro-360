@@ -452,10 +452,16 @@ impl OutboxWorker {
         self.begin(tenant).await
     }
 
-    /// Empresas com itens abertos na caixa de pendências, sem conteúdo.
-    pub async fn inbox_tenants(&self, limit: i32) -> Result<Vec<Uuid>, AuthStoreError> {
+    /// Empresas com itens abertos na caixa de pendências, sem conteúdo, em páginas pela
+    /// ordem do identificador, depois de `after` (revisão 015, M-1).
+    pub async fn inbox_tenants(
+        &self,
+        after: Option<Uuid>,
+        limit: i32,
+    ) -> Result<Vec<Uuid>, AuthStoreError> {
         Ok(
-            sqlx::query_scalar("SELECT tenant_id FROM canteiro.inbox_sweep_tenants($1)")
+            sqlx::query_scalar("SELECT tenant_id FROM canteiro.inbox_sweep_tenants_after($1, $2)")
+                .bind(after)
                 .bind(limit)
                 .fetch_all(&self.database.pool)
                 .await?,

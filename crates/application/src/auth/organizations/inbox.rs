@@ -320,14 +320,15 @@ pub(super) async fn invitation_accepted(
 }
 
 /// Pedido de exceção técnica: cobra quem pode decidir, sem quem pediu nem quem está
-/// ligado a essa pessoa por delegação.
+/// ligado a essa pessoa por delegação. Devolve quantas pessoas foram cobradas, para avisar
+/// quem pede quando ninguém pode decidir agora (revisão 015, M-6).
 pub(super) async fn exception_requested(
     tx: &mut AuthTransaction,
     tenant: Uuid,
     scope: Uuid,
     exception: Uuid,
     requester: Uuid,
-) -> Result<(), AuthError> {
+) -> Result<usize, AuthError> {
     let now = tx.now().await?;
     let rights = access::rights(tx, tenant).await?;
     let excluded = [requester];
@@ -358,7 +359,7 @@ pub(super) async fn exception_requested(
         Some(requester),
     )
     .await?;
-    Ok(())
+    Ok(people.len())
 }
 
 pub(super) async fn exception_decided(
@@ -555,11 +556,40 @@ pub(crate) async fn sweep_tenant(
     let mut reminders = 0;
     let today = day(&tx.technical_today().await?).ok_or_else(AuthError::unavailable)?;
     let gate = Gate::load(tx, tenant).await?;
-    let items = tx.inbox_open(tenant, 5_000).await?;
+    let mut prefs: BTreeMap<Uuid, BTreeSet<String>> = BTreeMap::new();
+    // Revisão 015, M-1: itens em páginas, sem teto de 5.000 por empresa.
+    let mut after = None;
+    loop {
+        let items = tx.inbox_open(tenant, after, SWEEP_ITEMS).await?;
+        let Some(last) = items.last() else {
+            break;
+        };
+        after = Some((last.created_at, last.id));
+        let full = items.len() >= usize::try_from(SWEEP_ITEMS).unwrap_or(usize::MAX);
+        let (r, w) = sweep_page(tx, tenant, &gate, &items, today, &mut prefs).await?;
+        reminders += r;
+        withdrawn += w;
+        if !full {
+            break;
+        }
+    }
+    Ok((reminders, withdrawn))
+}
+
+const SWEEP_ITEMS: i64 = 2_000;
+
+async fn sweep_page(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    gate: &Gate,
+    items: &[StoredInboxItem],
+    today: CivilDate,
+    prefs: &mut BTreeMap<Uuid, BTreeSet<String>>,
+) -> Result<(u32, u32), AuthError> {
+    let (mut reminders, mut withdrawn) = (0, 0);
     let ids: Vec<Uuid> = items.iter().map(|i| i.id).collect();
     let deliveries = tx.inbox_deliveries(tenant, &ids).await?;
-    let mut prefs: BTreeMap<Uuid, BTreeSet<String>> = BTreeMap::new();
-    for item in &items {
+    for item in items {
         if !gate.deliverable(item) {
             let reason = if gate.source_open(item) {
                 "access_revoked"
@@ -660,7 +690,7 @@ fn communication(item: &StoredInboxItem, deliveries: &[StoredDelivery]) -> (Stri
     match own {
         None => (
             "none".into(),
-            "Sem aviso enviado: categoria silenciada nas suas preferências ou item informativo."
+            "Sem aviso enviado: a categoria estava silenciada nas suas preferências quando o item foi registrado. O item está na caixa."
                 .into(),
         ),
         Some(d) if d.status == "delivered" => (
@@ -769,6 +799,12 @@ async fn view(
     let (state, communication_text) = communication(item, deliveries);
     let status = ItemStatus::parse(&item.status).unwrap_or(ItemStatus::Withdrawn);
     let open = status == ItemStatus::Open;
+    // O motivo de ser da pessoa só vale para o item aberto (revisão 015, M-4).
+    let reason = if open {
+        reason
+    } else {
+        closed_reason_text(status, item.closed_reason.as_deref()).to_owned()
+    };
     let candidates = if open && category != Category::Notice {
         gate.candidates(item)
             .into_iter()
@@ -795,7 +831,16 @@ async fn view(
         context,
         reason,
         due_text: urgency.text(due),
-        group: urgency.group().1.into(),
+        group: rules::group_title(
+            &PriorityFacts {
+                category,
+                impact,
+                due,
+                created: item.created_at.timestamp(),
+            },
+            today,
+        )
+        .into(),
         occurrences_text: (item.occurrences > 1).then(|| {
             format!(
                 "Repetido {} vezes; última ocorrência em {}.",
@@ -824,7 +869,10 @@ async fn view(
             ItemStatus::Open if item.muted => "Aberta, lembretes silenciados",
             ItemStatus::Open => "Aberta",
             ItemStatus::Resolved => "Resolvida",
-            ItemStatus::Withdrawn => "Retirada",
+            ItemStatus::Withdrawn if item.closed_reason.as_deref() == Some("access_revoked") => {
+                "Retirada porque o seu acesso mudou"
+            }
+            ItemStatus::Withdrawn => "Retirada porque a origem foi cancelada ou mudou",
             ItemStatus::Forwarded => "Encaminhada",
             ItemStatus::Dismissed => "Lida",
         }
@@ -839,8 +887,50 @@ async fn view(
         },
         can_dismiss: open && category == Category::Notice,
         can_forward: open && category != Category::Notice,
+        forward_hint: (open && category != Category::Notice && candidates.is_empty()).then(|| {
+            if item.admin_only {
+                "Só outro administrador da empresa pode receber este acompanhamento, e não há outro administrador agora."
+            } else {
+                "Ninguém mais pode resolver este item agora. Para encaminhar, um administrador precisa dar a outra pessoa a permissão necessária."
+            }
+            .to_owned()
+        }),
         forward_candidates: candidates,
     })
+}
+
+fn closed_reason_text(status: ItemStatus, reason: Option<&str>) -> &'static str {
+    match (status, reason) {
+        (ItemStatus::Resolved, _) => "A origem foi resolvida na tela do módulo.",
+        (ItemStatus::Withdrawn, Some("access_revoked")) => {
+            "Você deixou de ter o acesso que este item pedia."
+        }
+        (ItemStatus::Withdrawn, _) => "A origem foi cancelada ou deixou de pedir esta ação.",
+        (ItemStatus::Forwarded, _) => "Você encaminhou este item a outra pessoa.",
+        _ => "Você marcou este aviso como lido.",
+    }
+}
+
+/// Item encerrado de quem perdeu o acesso à origem: sem obra, número, e-mail, destino,
+/// recado nem motivo antigo (revisão 015, I-1).
+fn redacted(full: InboxItemView) -> InboxItemView {
+    InboxItemView {
+        title: match full.status.as_str() {
+            "withdrawn" => "Pendência retirada",
+            "forwarded" => "Pendência encaminhada",
+            "dismissed" => "Aviso lido",
+            _ => "Pendência encerrada",
+        }
+        .into(),
+        context: "Os detalhes não aparecem porque o seu acesso à origem mudou.".into(),
+        destination: None,
+        destination_label: String::new(),
+        forwarded_text: None,
+        occurrences_text: None,
+        forward_candidates: vec![],
+        forward_hint: None,
+        ..full
+    }
 }
 
 fn preference_views(
@@ -855,6 +945,13 @@ fn preference_views(
                 label: c.label().into(),
                 quiet: saved.is_some_and(|p| p.quiet),
                 version: saved.map_or(0, |p| p.version),
+                toggle_label: match c {
+                    Category::Notice => "Silenciar avisos informativos".into(),
+                    other => format!(
+                        "Silenciar avisos não essenciais de {}",
+                        other.label().to_lowercase()
+                    ),
+                },
                 note: match c {
                     Category::Approval => "Aprovações são essenciais: continuam gerando aviso mesmo com a categoria silenciada.",
                     Category::Deadline => "Prazos que bloqueiam uma etapa ou de impacto alto continuam gerando aviso.",
@@ -937,10 +1034,15 @@ async fn inbox_state(tx: &mut AuthTransaction, actor: &Actor) -> Result<InboxSta
         }
     }
     state.groups = groups;
+    // Revisão 015, I-1: o item encerrado só mostra título, contexto e destino a quem ainda
+    // tem acesso à origem; os demais recebem um texto genérico.
     for item in items.iter().filter(|i| i.status != "open") {
-        state
-            .closed
-            .push(view(tx, tenant, item, &gate, &labels, &deliveries, today).await?);
+        let full = view(tx, tenant, item, &gate, &labels, &deliveries, today).await?;
+        state.closed.push(if gate.person_eligible(item, actor.id) {
+            full
+        } else {
+            redacted(full)
+        });
     }
     state.preferences = preference_views(&tx.inbox_preferences(tenant, actor.id).await?);
     Ok(state)

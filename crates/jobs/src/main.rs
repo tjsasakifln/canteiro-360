@@ -217,12 +217,16 @@ async fn run(mode: Mode) -> Result<(), Box<dyn Error + Send + Sync>> {
                 "verificação de documentos"
             );
         }
-        let swept = dispatcher.sweep_inbox().await?;
-        tracing::info!(
-            reminders = swept.reminders,
-            withdrawn = swept.withdrawn,
-            "varredura de pendências"
-        );
+        // Revisão 015, M-1: a falha da varredura não impede a entrega dos avisos.
+        match dispatcher.sweep_inbox().await {
+            Ok(swept) => tracing::info!(
+                reminders = swept.reminders,
+                withdrawn = swept.withdrawn,
+                failed = swept.failed,
+                "varredura de pendências"
+            ),
+            Err(_) => tracing::warn!("varredura de pendências adiada; a entrega segue"),
+        }
         let summary = dispatcher.run_once().await?;
         let purged = dispatcher.purge_results().await?;
         tracing::info!(
@@ -264,9 +268,10 @@ async fn run(mode: Mode) -> Result<(), Box<dyn Error + Send + Sync>> {
         }
         if rounds.is_multiple_of(SWEEP_EVERY) {
             match dispatcher.sweep_inbox().await {
-                Ok(s) if s.reminders + s.withdrawn > 0 => tracing::info!(
+                Ok(s) if s.reminders + s.withdrawn + s.failed > 0 => tracing::info!(
                     reminders = s.reminders,
                     withdrawn = s.withdrawn,
+                    failed = s.failed,
                     "varredura de pendências"
                 ),
                 Ok(_) => {}

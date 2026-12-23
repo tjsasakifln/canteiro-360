@@ -159,9 +159,7 @@ fn item_card(item: InboxItemView, linked: bool) -> AnyView {
     let open = item.status == "open";
     let essential = item.essential;
     let can_forward = item.can_forward && !item.forward_candidates.is_empty();
-    let forward_hint = (item.can_forward && item.forward_candidates.is_empty()).then_some(
-        "Ninguém mais pode resolver este item agora. Para encaminhar, um administrador precisa dar a outra pessoa a permissão necessária.",
-    );
+    let forward_hint = item.forward_hint.clone();
     let for_forward = item.clone();
     let (mute_id, dismiss_id) = (id.clone(), id.clone());
     let muted = item.muted;
@@ -239,7 +237,7 @@ fn forward_panel() -> AnyView {
                     <textarea id="inbox-forward-note" maxlength="500"
                         prop:value=move || b.forward_note.get()
                         on:input=move |event| b.forward_note.set(event_target_value(&event))></textarea>
-                    <p class="field-hint">"A pessoa vê o recado na caixa dela. Não inclua senha nem dado pessoal desnecessário."</p>
+                    <p class="field-hint">"A pessoa vê o recado na caixa dela. No histórico, ele aparece só para você e para quem recebe. Não inclua senha nem dado pessoal desnecessário."</p>
                 </div>
                 <div class="form-actions">
                     <button type="submit" id="inbox-forward-submit" class="primary-button" disabled=move || b.busy.get()>"Encaminhar"</button>
@@ -286,7 +284,7 @@ fn preference(p: PreferenceView) -> AnyView {
             <label for=target class="inbox-preference">
                 <input type="checkbox" id=id prop:checked=quiet disabled=move || b.busy.get()
                     on:change=move |_| b.set_quiet(category.clone(), !quiet, version)/>
-                {format!("Silenciar avisos não essenciais de {}", p.label.to_lowercase())}
+                {p.toggle_label.clone()}
             </label>
             <p class="field-hint">{p.note}</p>
         </li>
