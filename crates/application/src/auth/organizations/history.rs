@@ -245,6 +245,8 @@ pub(crate) fn action_label(action: &str) -> &'static str {
         "budget_edit_released" => "Edição da planilha concluída",
         "budget_sheet_changed" => "Planilha do orçamento alterada",
         "budget_items_deleted" => "Serviços excluídos da planilha",
+        "budget_revision_created" => "Nova revisão do orçamento criada",
+        "budget_sheet_prices_updated" => "Preços da planilha atualizados por fator ou índice",
         "budget_undone" => "Alteração da planilha desfeita",
         "budget_schedule_set" => "Cronograma orçamentário definido",
         "budget_schedule_percents" => "Percentuais do cronograma alterados",
@@ -499,6 +501,25 @@ fn field_label(key: &str) -> String {
         "celulas" => "Percentuais alterados".into(),
         "grupos" => "Grupos".into(),
         "responsavel_tecnico" => "Responsável técnico".into(),
+        "versao_origem" => "Versão da revisão de origem".into(),
+        "modo_revisao" => "Como a revisão foi criada".into(),
+        "motivo_revisao" => "Motivo da nova revisão".into(),
+        "niveis_copiados" => "Níveis copiados".into(),
+        "servicos_copiados" => "Serviços copiados".into(),
+        "percentuais_cronograma" => "Percentuais do cronograma copiados".into(),
+        "precos_alterados" => "Preços alterados pela edição".into(),
+        "edicao_referencia" => "Edição de referência".into(),
+        "politica_atualizacao" => "Política de atualização de preços".into(),
+        "base_atualizacao" => "Base da atualização".into(),
+        "fator" => "Fator".into(),
+        "indice" => "Índice".into(),
+        "competencia_precos" => "Competência dos preços novos".into(),
+        "motivo_atualizacao" => "Motivo da atualização".into(),
+        "alcance" => "Alcance".into(),
+        "linhas_atingidas" => "Linhas atingidas".into(),
+        "total_linhas_antes" => "Total das linhas antes".into(),
+        "total_linhas_depois" => "Total das linhas depois".into(),
+        "acumulado" => "Sobre preço já atualizado nesta revisão".into(),
         other => other.replace('_', " "),
     }
 }
@@ -704,6 +725,13 @@ fn field_value(key: &str, value: Option<&Value>, contract_link: bool, reader: &R
         "politica_orcamento" if t == "C360-ORCAMENTO-1" => {
             Some("Política de orçamento do Canteiro 360, versão 1".to_owned())
         }
+        "politica_atualizacao" if t == "C360-ATUALIZACAO-1" => {
+            Some("Política de atualização de preços do Canteiro 360, versão 1".to_owned())
+        }
+        "fator" => t
+            .parse::<canteiro_domain::decimal::ExactDecimal>()
+            .ok()
+            .map(|v| canteiro_contracts::forms::format_decimal_pt_br(&v.to_string())),
         "nivel" => canteiro_domain::budget::NodeKind::parse(t).map(|v| v.label().to_owned()),
         "modo_colagem" => match t {
             "move" => Some("Recortar e colar na mesma revisão".to_owned()),
@@ -715,7 +743,12 @@ fn field_value(key: &str, value: Option<&Value>, contract_link: bool, reader: &R
         "calendario" => {
             canteiro_domain::budget::SchedulePolicy::parse(t).map(|v| v.label().to_owned())
         }
-        "total" | "total_linha" | "acrescimo" | "reducao" => t
+        "total"
+        | "total_linha"
+        | "acrescimo"
+        | "reducao"
+        | "total_linhas_antes"
+        | "total_linhas_depois" => t
             .parse::<canteiro_domain::decimal::ExactDecimal>()
             .ok()
             .and_then(|v| v.fixed_text(2).ok())
@@ -744,7 +777,10 @@ fn manager_act(action: &str) -> bool {
     ["budget_edit_", "budget_sheet", "budget_schedule_"]
         .iter()
         .any(|p| action.starts_with(p))
-        || matches!(action, "budget_items_deleted" | "budget_undone")
+        || matches!(
+            action,
+            "budget_items_deleted" | "budget_undone" | "budget_revision_created"
+        )
 }
 const REASON_MASK: &str = "Registrado; visível ao administrador";
 
@@ -1483,6 +1519,8 @@ mod unit {
             "budget_edit_released",
             "budget_sheet_changed",
             "budget_items_deleted",
+            "budget_revision_created",
+            "budget_sheet_prices_updated",
             "budget_undone",
             "budget_schedule_set",
             "budget_schedule_percents",

@@ -1,0 +1,15 @@
+Regra desligada: cronograma-linhagem
+SQL acrescentado ao fim da migração em banco descartável:
+CREATE OR REPLACE FUNCTION canteiro.guard_budget_schedule_lineage() RETURNS trigger LANGUAGE plpgsql AS $f$BEGIN IF TG_OP = 'DELETE' THEN RETURN OLD; END IF; RETURN NEW; END$f$;
+1f0f65d6eb6478df062f6e489cbd4ca2ce91abe251b5babb2b9d197346b7df7d  crates/persistence/src/budget_revisions_database_tests.rs
+thread 'database_tests::technical::catalogs::compositions::budgets::revisions::revisions_and_price_updates_hold_against_direct_sql' (30082) panicked at crates/persistence/src/budget_revisions_database_tests.rs:355:9:
+assertion `left == right` failed: INSERT INTO canteiro.budget_schedules(tenant_id,revision_id,start_date,duration_days,updated_by) VALUES('db7be3bf-2ce2-44fc-a866-b013720105b6','c8066bb2-0971-4999-aabd-82da105883ad','2026-03-02',60,'323e5822-a6f9-4dcc-8929-d50fd0da1bd0')
+  left: None
+ right: Some("23514: Na criação da revisão, o cronograma é o da revisão de origem.")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+--
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 98 filtered out; finished in 0.80s
+
+error: test failed, to rerun pass `-p canteiro-persistence --lib`
+migração restaurada

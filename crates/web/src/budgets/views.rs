@@ -317,6 +317,89 @@ const SCHEDULE: &[Spec] = &[
         Kind::Area,
     ),
 ];
+fn bases(_: Budgets) -> Vec<(String, String)> {
+    vec![
+        ("factor".into(), "Fator informado".into()),
+        ("index".into(), "Índice com data-base e competência".into()),
+    ]
+}
+fn scopes(_: Budgets) -> Vec<(String, String)> {
+    vec![
+        ("selection".into(), "Serviços marcados na planilha".into()),
+        ("all".into(), "Todos os serviços da revisão".into()),
+    ]
+}
+fn revision_editions(t: Budgets) -> Vec<(String, String)> {
+    choose(
+        t.revision()
+            .and_then(|r| r.new_revision)
+            .map(|n| n.editions)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|o| (o.id, o.label)),
+        "Escolha a edição",
+    )
+}
+const NEW_REVISION: &[Spec] = &[
+    Spec(
+        "ob-nr-reason",
+        "Motivo da nova revisão",
+        "De 10 a 500 caracteres. Quem consulta o orçamento também lê; não escreva dados pessoais.",
+        Kind::Area,
+    ),
+    Spec(
+        "ob-nr-edition",
+        "Edição de catálogo com os preços novos",
+        "Só para criar com preços atualizados. Serviço com o mesmo código e a mesma unidade na edição recebe o preço dela; os demais mantêm o preço.",
+        Kind::Choice(revision_editions),
+    ),
+];
+const PRICES: &[Spec] = &[
+    Spec(
+        "ob-pu-basis",
+        "Base da atualização",
+        "",
+        Kind::Choice(bases),
+    ),
+    Spec(
+        "ob-pu-factor",
+        "Fator",
+        "Para fator informado: maior que zero e até 10, com até 10 casas. Exemplo: 1,10 aumenta 10%.",
+        Kind::Number,
+    ),
+    Spec(
+        "ob-pu-index",
+        "Nome do índice",
+        "Para índice: o fator é o índice da competência dividido pelo da data-base, com 10 casas.",
+        Kind::Text,
+    ),
+    Spec("ob-pu-base", "Índice na data-base", "", Kind::Number),
+    Spec(
+        "ob-pu-base-month",
+        "Mês da data-base",
+        "MM/AAAA.",
+        Kind::Text,
+    ),
+    Spec("ob-pu-current", "Índice na competência", "", Kind::Number),
+    Spec(
+        "ob-pu-month",
+        "Competência dos preços novos",
+        "MM/AAAA.",
+        Kind::Text,
+    ),
+    Spec(
+        "ob-pu-scope",
+        "Serviços atingidos",
+        "Todos os serviços exige uma confirmação a mais na prévia.",
+        Kind::Choice(scopes),
+    ),
+    Spec(
+        "ob-pu-reason",
+        "Motivo",
+        "De 10 a 500 caracteres. Quem consulta o orçamento também lê; não escreva dados pessoais.",
+        Kind::Area,
+    ),
+];
 const FIND: &[Spec] = &[Spec(
     "ob-find",
     "Localizar serviço",
@@ -565,15 +648,142 @@ fn revision_panel() -> AnyView {
                             on:click=move |_| t.release_edit()>"Concluir edição"</button>
                     </div>
                 </div>
+                {lineage_view(&r)}
                 {pending_view(&r)}
                 {confirm_view()}
+                {change_preview_view()}
                 {find_view(&r)}
                 {sheet_table(&r, editing)}
                 {edit_item_view()}
                 {if editing { tools_view(&r) } else { ().into_any() }}
             </section>
+            {new_revision_view(&r)}
             {files_view(&r, editing)}
             {schedule_view(&r, editing)}
+            {price_updates_view(&r)}
+        }
+        .into_any()
+    })
+    .into_any()
+}
+
+/// Origem da revisão (issue 20).
+fn lineage_view(r: &RevisionDetail) -> AnyView {
+    let Some(l) = r.lineage.clone() else {
+        return ().into_any();
+    };
+    let edition = (!l.edition.is_empty()).then(|| format!(" Edição de referência: {}.", l.edition));
+    view! {
+        <p id="ob-lineage" class="history-meta">
+            {format!("Criada a partir da revisão {}: {}, por {} em {}.{} Motivo: {}", l.source_sequence, l.mode_label.to_lowercase(), l.author, l.created_at, edition.unwrap_or_default(), l.reason)}
+        </p>
+    }
+    .into_any()
+}
+
+/// Nova revisão desta variação: duplicar mantendo preços ou criar com preços atualizados.
+fn new_revision_view(r: &RevisionDetail) -> AnyView {
+    let t = ob();
+    let Some(n) = r.new_revision.clone() else {
+        return ().into_any();
+    };
+    let catalog = !n.editions.is_empty();
+    view! {
+        <section class="documents-card" aria-labelledby="ob-nr-title">
+            <h2 id="ob-nr-title" tabindex="-1">{format!("Nova revisão desta variação (revisão {})", n.next_sequence)}</h2>
+            <p class="field-hint">{format!("Parte da revisão {} na versão {}. A revisão {} continua como está. Para outra obra do contrato, use Criar variação.", r.sequence, n.source_version, r.sequence)}</p>
+            <p id="ob-nr-blocked" class="ct-warning" role="note" hidden=n.allowed>{n.blocked_reason.clone()}</p>
+            <form novalidate=true hidden=!n.allowed on:submit=move |e: ev::SubmitEvent| { e.prevent_default(); t.preview_revision("duplicate"); }>
+                <div class="documents-grid">
+                    {spec_view(&NEW_REVISION[0])}
+                    {catalog.then(|| spec_view(&NEW_REVISION[1]))}
+                </div>
+                <div class="form-actions">
+                    <button id="ob-nr-duplicate" type="submit" class="primary-button" disabled=move || t.busy.get()>"Ver prévia: duplicar mantendo preços"</button>
+                    <button id="ob-nr-update" type="button" class="secondary-button" hidden=!catalog disabled=move || t.busy.get()
+                        on:click=move |_| t.preview_revision("update")>"Ver prévia: criar com preços atualizados"</button>
+                </div>
+            </form>
+        </section>
+    }
+    .into_any()
+}
+
+/// Atualizações de preço registradas nesta revisão.
+fn price_updates_view(r: &RevisionDetail) -> AnyView {
+    if r.price_updates.is_empty() {
+        return ().into_any();
+    }
+    view! {
+        <section class="documents-card" aria-labelledby="ob-pu-history-title">
+            <h2 id="ob-pu-history-title">"Atualizações de preço desta revisão"</h2>
+            <ul id="ob-pu-history" class="documents-list">
+                {r.price_updates.iter().map(|u| {
+                    let base = if u.index.is_empty() { format!("{}: {}", u.basis_label, u.factor) } else { format!("{}: {}; fator {}", u.basis_label, u.index, u.factor) };
+                    view! {
+                        <li>
+                            <p class="documents-name"><strong>{format!("{} em {}", u.author, u.created_at)}</strong>{u.undone.then_some(" (desfeita)")}</p>
+                            <p class="history-meta">{format!("{base}. Competência {}. {}: {} linha(s). Total dessas linhas {} para {}.{}", u.reference_month, u.scope_label, u.lines, u.total_before, u.total_after, if u.accumulated { " Sobre preço já atualizado nesta revisão." } else { "" })}</p>
+                            <p class="history-meta">{format!("Motivo: {}", u.reason)}</p>
+                        </li>
+                    }
+                }).collect_view()}
+            </ul>
+        </section>
+    }
+    .into_any()
+}
+
+/// Prévia calculada no servidor: nada foi gravado até confirmar.
+fn change_preview_view() -> AnyView {
+    let t = ob();
+    (move || {
+        let Some((p, _)) = t.preview.get() else {
+            return ().into_any();
+        };
+        let check = |id: &'static str, label: String, shown: bool| {
+            shown.then(|| view! {
+                <div class="field ob-check"><input type="checkbox" id=id prop:checked=move || t.get(id) == "1"
+                    on:change=move |e| t.set(id, if event_target_checked(&e) { "1".into() } else { String::new() })/>
+                    <label for=id>{label}</label></div>
+            })
+        };
+        let omitted = p.lines_omitted;
+        view! {
+            <section id="ob-preview" class="ob-preview" aria-labelledby="ob-preview-title">
+                <h3 id="ob-preview-title" tabindex="-1">{p.title.clone()}</h3>
+                <p class="field-hint">"Nada foi gravado ainda. Confira as linhas e confirme."</p>
+                <ul class="cp-lines">{p.summary.iter().map(|x| view! { <li>{x.clone()}</li> }).collect_view()}</ul>
+                <p id="ob-preview-totals" class="ob-total"><span>"Total antes e depois"</span>
+                    <strong>{format!("{} para {} (diferença {})", p.total_before, p.total_after, p.difference)}</strong></p>
+                <p class="history-meta">{format!("{} linha(s) com preço alterado e {} sem mudança.", p.affected, p.unchanged)}</p>
+                {p.warnings.iter().map(|w| view! { <p class="ct-warning" role="note">{w.clone()}</p> }).collect_view()}
+                <div class="tc-table-wrap" tabindex="0" role="region" aria-label="Linhas da prévia">
+                    <table id="ob-preview-lines" class="tc-table">
+                        <thead><tr>
+                            <th scope="col">"Código"</th><th scope="col">"Descrição"</th><th scope="col">"Un."</th><th scope="col">"Quantidade"</th>
+                            <th scope="col">"Preço antes"</th><th scope="col">"Preço depois"</th><th scope="col">"Total antes"</th><th scope="col">"Total depois"</th><th scope="col">"Observação"</th>
+                        </tr></thead>
+                        <tbody>{p.lines.iter().map(|l| view! {
+                            <tr data-code=l.code.clone() data-changed=l.changed.to_string()>
+                                <td>{l.code.clone()}</td><td>{l.description.clone()}</td><td>{l.unit.clone()}</td>
+                                <td class="ct-price">{l.quantity.clone()}</td><td class="ct-price">{l.price_before.clone()}</td>
+                                <td class="ct-price">{l.price_after.clone()}</td><td class="ct-price">{l.total_before.clone()}</td>
+                                <td class="ct-price">{l.total_after.clone()}</td><td>{l.note.clone()}</td>
+                            </tr>
+                        }).collect_view()}</tbody>
+                    </table>
+                </div>
+                <p class="history-meta" hidden=omitted == 0>{format!("Mais {omitted} linha(s) entram na conta e não aparecem aqui.")}</p>
+                {check("ob-pv-all", format!("Confirmo aplicar a todos os {} serviços desta revisão.", p.all_count), p.needs_all_confirmation)}
+                {check("ob-pv-acc", format!("Confirmo aplicar o novo fator sobre {} serviço(s) já atualizado(s) nesta revisão.", p.accumulated_count), p.needs_accumulate_confirmation)}
+                <div class="form-actions">
+                    <button id="ob-preview-confirm" type="button" class="primary-button" disabled=move || t.busy.get() on:click=move |_| t.confirm_preview()>
+                        {if p.kind == "revision" { "Confirmar e criar a revisão" } else { "Confirmar e atualizar os preços" }}
+                    </button>
+                    <button id="ob-preview-cancel" type="button" class="secondary-button" on:click=move |_| t.cancel_preview()>"Cancelar"</button>
+                </div>
+            </section>
         }
         .into_any()
     })
@@ -954,6 +1164,7 @@ fn tools_view(r: &RevisionDetail) -> AnyView {
         {tool("Incluir serviço digitado", form("ob-it-submit", "Incluir serviço", ADD_ITEM, move || t.add_item()))}
         {catalog.then(|| tool("Incluir pelo código do catálogo", form("ob-ci-submit", "Incluir do catálogo", CATALOG_ITEM, move || t.add_catalog_item())))}
         {tool("Colar linhas de uma planilha", form("ob-pr-submit", "Colar linhas", PASTE_ROWS, move || t.paste_rows()))}
+        {tool("Atualizar preços por fator ou índice", form("ob-pu-submit", "Ver prévia da atualização", PRICES, move || t.preview_prices()))}
         {tool("Renomear nível", form("ob-rn-submit", "Renomear", RENAME_NODE, move || t.rename_node()))}
         {tool("Mover nível", form("ob-mv-submit", "Mover", MOVE_NODE, move || t.move_node()))}
         {tool("Excluir nível vazio", form("ob-dn-submit", "Excluir nível", DELETE_NODE, move || t.delete_node()))}

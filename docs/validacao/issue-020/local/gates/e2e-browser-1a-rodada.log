@@ -1,0 +1,23 @@
+   Compiling canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Finished `test` profile [unoptimized] target(s) in 0.45s
+     Running tests/browser.rs (target/debug/deps/browser-80c7956b2e54a753)
+
+running 2 tests
+Error: "Element not reachable by Tab: #foundation-details-toggle"
+test rendered_page_hydrates_and_recovers_with_keyboard ... FAILED
+Lab result: {"cache":"cold","clsP75":0.0,"controlledInteractionP75Ms":23.5,"hydrationP75Ms":2383.300000011921,"lcpP75Ms":876.0,"n":20,"profile":"desktop"}
+test initial_route_performance_desktop_and_mobile has been running for over 60 seconds
+Lab result: {"cache":"warm","clsP75":0.0,"controlledInteractionP75Ms":23.900000005960464,"hydrationP75Ms":2361.3999999910593,"lcpP75Ms":872.0,"n":20,"profile":"desktop"}
+Lab result: {"cache":"cold","clsP75":0.0,"controlledInteractionP75Ms":23.099999994039536,"hydrationP75Ms":2383.79999999702,"lcpP75Ms":872.0,"n":20,"profile":"mobile"}
+Lab result: {"cache":"warm","clsP75":0.0,"controlledInteractionP75Ms":22.900000005960464,"hydrationP75Ms":2341.20000000298,"lcpP75Ms":868.0,"n":20,"profile":"mobile"}
+Performance acceptance passed; evidence: /home/user/canteiro-360/target/evidence
+test initial_route_performance_desktop_and_mobile ... ok
+
+failures:
+
+failures:
+    rendered_page_hydrates_and_recovers_with_keyboard
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 230.84s
+
+error: test failed, to rerun pass `-p canteiro-e2e --test browser`

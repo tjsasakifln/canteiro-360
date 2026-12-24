@@ -2,6 +2,7 @@
 //! O chamador fornece contexto já autorizado no servidor; isto não autentica usuários.
 pub mod access;
 pub mod auth;
+pub mod budget_revisions;
 pub mod budget_sheets;
 pub mod budgets;
 pub mod catalogs;

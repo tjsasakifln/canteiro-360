@@ -1,0 +1,215 @@
+{
+  "all": "Prévia da atualização de preços (fator informado)\nNada foi gravado ainda. Confira as linhas e confirme.\nFator informado: 1,1.\nCompetência dos preços novos: 04/2026. Alcance: todos os serviços da revisão, 3 linha(s) atingida(s).\nPreço novo = preço atual × fator, arredondado a 6 casas; total da linha truncado a 2 casas.\nTotal antes e depois\nR$ 320,00 para R$ 352,00 (diferença R$ 32,00)\n3 linha(s) com preço alterado e 0 sem mudança.\n2 serviço(s) já receberam atualização de preço nesta revisão; o novo fator se soma ao anterior.\nCódigo Descrição Un. Quantidade Preço antes Preço depois Total antes Total depois Observação\nP-03 Serviço fictício P-03 m² 1 R$ 100,00 R$ 110,00 R$ 100,00 R$ 110,00\nP-02 Serviço fictício P-02 m² 1 R$ 110,00 R$ 121,00 R$ 110,00 R$ 121,00\nP-01 Serviço fictício P-01 m² 1 R$ 110,00 R$ 121,00 R$ 110,00 R$ 121,00\nConfirmo aplicar a todos os 3 serviços desta revisão.\nConfirmo aplicar o novo fator sobre 2 serviço(s) já atualizado(s) nesta revisão.\nConfirmar e atualizar os preços\nCancelar",
+  "copy": "Prévia da revisão 2\nNada foi gravado ainda. Confira as linhas e confirme.\nNova revisão 2 da variação, a partir da revisão 1 na versão 8.\nModo: Duplicada mantendo preços.\nCopia 2 nível(is), 3 serviço(s) e o cronograma. A revisão 1 não muda.\nTotal antes e depois\nR$ 352,00 para R$ 352,00 (diferença R$ 0,00)\n0 linha(s) com preço alterado e 3 sem mudança.\nCódigo Descrição Un. Quantidade Preço antes Preço depois Total antes Total depois Observação\nP-03 Serviço fictício P-03 m² 1 R$ 110,00 R$ 110,00 R$ 110,00 R$ 110,00 Preço mantido\nP-02 Serviço fictício P-02 m² 1 R$ 121,00 R$ 121,00 R$ 121,00 R$ 121,00 Preço mantido\nP-01 Serviço fictício P-01 m² 1 R$ 121,00 R$ 121,00 R$ 121,00 R$ 121,00 Preço mantido\nConfirmar e criar a revisão\nCancelar",
+  "copy_layout": {
+    "fields": [
+      {
+        "id": "ob-hd-title",
+        "label": true
+      },
+      {
+        "id": "ob-hd-nature",
+        "label": true
+      },
+      {
+        "id": "ob-hd-professional",
+        "label": true
+      },
+      {
+        "id": "ob-find",
+        "label": true
+      },
+      {
+        "id": "ob-nr-reason",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 360,
+    "width": 360
+  },
+  "history": "budgets-rev-editor-r4sbv4pko5_vwzij3atwgxuuebjkzukxdu7stbqaqcs@example.invalid em 24/12/2026 às 11:02\nFator informado: 1,1. Competência 04/2026. Todos os serviços da revisão: 3 linha(s). Total dessas linhas R$ 320,00 para R$ 352,00. Sobre preço já atualizado nesta revisão.\nMotivo: Reajuste fictício geral\nbudgets-rev-editor-r4sbv4pko5_vwzij3atwgxuuebjkzukxdu7stbqaqcs@example.invalid em 24/12/2026 às 11:02\nFator informado: 1,1. Competência 03/2026. Serviços marcados: 2 linha(s). Total dessas linhas R$ 200,00 para R$ 220,00.\nMotivo: Reajuste fictício combinado",
+  "lineage": "Criada a partir da revisão 1: duplicada mantendo preços, por budgets-rev-editor-r4sbv4pko5_vwzij3atwgxuuebjkzukxdu7stbqaqcs@example.invalid em 24/12/2026 às 11:02. Motivo: Nova rodada fictícia de preços",
+  "logs": [
+    {
+      "level": "SEVERE",
+      "message": "http://127.0.0.1:40093/api/orcamentos/comando?orcamento=3838237c-21d2-474c-ad91-cdcefe935da9&revisao=c152f7b4-63d6-40ec-9c95-c1d8e194559f - Failed to load resource: the server responded with a status of 409 (Conflict)",
+      "source": "network",
+      "timestamp": 1798120940508
+    }
+  ],
+  "messages": {
+    "created": "Revisão 2 criada a partir da revisão 1, com os mesmos preços. Total R$ 352,00 (origem R$ 352,00). A revisão 1 continua como estava. A edição da nova revisão fica reservada para você por 5 minutos.",
+    "refused": "Aplicar a todos os 3 serviços da revisão exige confirmação própria. Marque a confirmação na prévia e confirme de novo. Nada foi gravado.",
+    "updated": "Preços atualizados em 2 serviço(s) com fator 1,1. Total dessas linhas: R$ 220,00 (antes R$ 200,00). Para voltar, use Desfazer."
+  },
+  "preview": {
+    "fields": [
+      {
+        "id": "ob-hd-title",
+        "label": true
+      },
+      {
+        "id": "ob-hd-nature",
+        "label": true
+      },
+      {
+        "id": "ob-hd-professional",
+        "label": true
+      },
+      {
+        "id": "ob-find",
+        "label": true
+      },
+      {
+        "id": "",
+        "label": true
+      },
+      {
+        "id": "",
+        "label": true
+      },
+      {
+        "id": "",
+        "label": true
+      },
+      {
+        "id": "ob-nd-kind",
+        "label": true
+      },
+      {
+        "id": "ob-nd-parent",
+        "label": true
+      },
+      {
+        "id": "ob-nd-title",
+        "label": true
+      },
+      {
+        "id": "ob-nd-group",
+        "label": true
+      },
+      {
+        "id": "ob-it-node",
+        "label": true
+      },
+      {
+        "id": "ob-it-code",
+        "label": true
+      },
+      {
+        "id": "ob-it-description",
+        "label": true
+      },
+      {
+        "id": "ob-it-unit",
+        "label": true
+      },
+      {
+        "id": "ob-it-quantity",
+        "label": true
+      },
+      {
+        "id": "ob-it-price",
+        "label": true
+      },
+      {
+        "id": "ob-pr-node",
+        "label": true
+      },
+      {
+        "id": "ob-pr-text",
+        "label": true
+      },
+      {
+        "id": "ob-pu-basis",
+        "label": true
+      },
+      {
+        "id": "ob-pu-factor",
+        "label": true
+      },
+      {
+        "id": "ob-pu-index",
+        "label": true
+      },
+      {
+        "id": "ob-pu-base",
+        "label": true
+      },
+      {
+        "id": "ob-pu-base-month",
+        "label": true
+      },
+      {
+        "id": "ob-pu-current",
+        "label": true
+      },
+      {
+        "id": "ob-pu-month",
+        "label": true
+      },
+      {
+        "id": "ob-pu-scope",
+        "label": true
+      },
+      {
+        "id": "ob-pu-reason",
+        "label": true
+      },
+      {
+        "id": "ob-rn-node",
+        "label": true
+      },
+      {
+        "id": "ob-rn-title",
+        "label": true
+      },
+      {
+        "id": "ob-mv-node",
+        "label": true
+      },
+      {
+        "id": "ob-mv-parent",
+        "label": true
+      },
+      {
+        "id": "ob-dn-node",
+        "label": true
+      },
+      {
+        "id": "ob-source",
+        "label": true
+      },
+      {
+        "id": "ob-imp-file",
+        "label": true
+      },
+      {
+        "id": "ob-imp-convention",
+        "label": true
+      },
+      {
+        "id": "ob-sc-start",
+        "label": true
+      },
+      {
+        "id": "ob-sc-days",
+        "label": true
+      },
+      {
+        "id": "ob-sc-policy",
+        "label": true
+      },
+      {
+        "id": "ob-sc-reason",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 360,
+    "width": 360
+  },
+  "selection": "Prévia da atualização de preços (fator informado)\nNada foi gravado ainda. Confira as linhas e confirme.\nFator informado: 1,1.\nCompetência dos preços novos: 03/2026. Alcance: serviços marcados, 2 linha(s) atingida(s).\nPreço novo = preço atual × fator, arredondado a 6 casas; total da linha truncado a 2 casas.\nTotal antes e depois\nR$ 200,00 para R$ 220,00 (diferença R$ 20,00)\n2 linha(s) com preço alterado e 0 sem mudança.\nCódigo Descrição Un. Quantidade Preço antes Preço depois Total antes Total depois Observação\nP-02 Serviço fictício P-02 m² 1 R$ 100,00 R$ 110,00 R$ 100,00 R$ 110,00\nP-01 Serviço fictício P-01 m² 1 R$ 100,00 R$ 110,00 R$ 100,00 R$ 110,00\nConfirmar e atualizar os preços\nCancelar",
+  "viewer_lineage": "Criada a partir da revisão 1: duplicada mantendo preços, por Gestor do orçamento em 24/12/2026 às 11:02. Motivo: Nova rodada fictícia de preços"
+}

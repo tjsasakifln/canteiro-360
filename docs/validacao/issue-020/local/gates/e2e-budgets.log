@@ -1,0 +1,27 @@
+   Compiling canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Finished `test` profile [unoptimized] target(s) in 4.16s
+     Running tests/budgets.rs (target/debug/deps/budgets-7cd1e6140e76b1e1)
+
+running 3 tests
+planilha: passo 1
+planilha: passo 2
+planilha: passo 3
+planilha: passo 4
+test budget_sheet_files_work_in_the_browser ... ok
+orçamentos: passo 1
+orçamentos: passo 2
+revisões: passo 1
+revisões: passo 2
+orçamentos: passo 2b
+revisões: passo 3
+revisões: passo 4
+orçamentos: passo 3
+test budget_revisions_and_price_updates_work_in_the_browser ... ok
+orçamentos: passo 3b
+orçamentos: passo 3c
+test budgets_work_in_the_browser has been running for over 60 seconds
+orçamentos: passo 4
+test budgets_work_in_the_browser ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 78.48s
+

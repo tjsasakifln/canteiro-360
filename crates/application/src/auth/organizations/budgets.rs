@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
+mod revisions;
 mod sheet_files;
 pub use sheet_files::{BudgetSheetWorker, SheetExportFile, SheetReadSummary};
 
@@ -1050,6 +1051,8 @@ async fn revision_detail(
         (vec![], None)
     };
     let export = sheet_files::export_view(&sheet)?;
+    let (lineage, price_updates, new_revision) =
+        Box::pin(revisions::revision_extras(tx, reach, b, r, edit)).await?;
     Ok(RevisionDetail {
         id: r.id.to_string(),
         sequence: r.sequence,
@@ -1060,7 +1063,7 @@ async fn revision_detail(
         locked_reason: if editable {
             String::new()
         } else {
-            "Esta revisão não está em conferência ou já está vinculada a contrato; fica só para consulta.".into()
+            "Esta revisão não está em conferência ou já está vinculada a contrato; fica só para consulta. Para mudar preço ou escopo, crie uma nova revisão desta variação, duplicando ou com preços atualizados.".into()
         },
         version: r.version,
         allocation,
@@ -1078,6 +1081,9 @@ async fn revision_detail(
         imports,
         import,
         export,
+        lineage: lineage.map(Box::new),
+        price_updates,
+        new_revision: new_revision.map(Box::new),
     })
 }
 
@@ -1108,6 +1114,7 @@ fn act(command: &BudgetCommand) -> &'static str {
         BudgetCommand::ReleaseEdit { .. } => "budget.edit_release",
         BudgetCommand::Sheet { change, .. } => change.act(),
         BudgetCommand::Import { step, .. } => step.act(),
+        BudgetCommand::CreateRevision { .. } => "budget.revision_create",
     }
 }
 
@@ -1264,6 +1271,23 @@ impl AuthService {
                 ..BudgetsResponse::default()
             });
         }
+        // Prévia de nova revisão ou de atualização de preços: mesmas conferências, nada é
+        // gravado e não há chave de operação.
+        if revisions::is_preview(&command) {
+            let checked = authorize(&mut tx, &actor, &reach, &command).await?;
+            let preview = Box::pin(revisions::preview(
+                &mut tx, &actor, &reach, &command, checked,
+            ))
+            .await?;
+            let state = budgets_state(&mut tx, &actor, query).await?;
+            tx.commit().await?;
+            return Ok(BudgetsResponse {
+                state,
+                csrf: self.csrf(token),
+                preview: Some(Box::new(preview)),
+                ..BudgetsResponse::default()
+            });
+        }
         let operation_key = operation_key.ok_or_else(key_required)?;
         let checked = authorize(&mut tx, &actor, &reach, &command).await?;
         let act = act(&command);
@@ -1280,6 +1304,7 @@ impl AuthService {
                 message: result.replay_text(),
                 replayed: true,
                 subject: result.subject.clone(),
+                preview: None,
             });
         }
         let (message, subject, scope) = apply(&mut tx, &actor, &reach, &command, checked).await?;
@@ -1307,6 +1332,7 @@ impl AuthService {
             message,
             replayed: false,
             subject: result.subject,
+            preview: None,
         })
     }
 }
@@ -1362,6 +1388,19 @@ async fn authorize(
                 false,
             )
             .await?
+        }
+        // Nova revisão parte de qualquer revisão da variação, inclusive aprovada ou
+        // vinculada; a origem fica travada até o fim da transação.
+        C::CreateRevision {
+            source_revision_id, ..
+        } => {
+            let found = target(tx, reach, None, Some(uuid(source_revision_id)?), true).await?;
+            if let Some(b) = &found.0
+                && !editor(tx, actor, reach, b.id).await?
+            {
+                return Err(edit_denied());
+            }
+            found
         }
         C::OpenEdit { revision_id, .. }
         | C::ReleaseEdit { revision_id, .. }
@@ -1834,6 +1873,14 @@ async fn apply(
             let message = sheet_change(tx, actor, reach, &b, &r, change).await?;
             Ok((message, Some(b.id), Some(b.id)))
         }
+        C::CreateRevision { .. } => {
+            let b = checked.budget.ok_or_else(unavailable_budget)?;
+            let r = checked.revision.ok_or_else(unavailable_budget)?;
+            Box::pin(revisions::create_revision(
+                tx, actor, reach, &b, &r, command,
+            ))
+            .await
+        }
         C::Import {
             lease_id,
             expected_version,
@@ -1917,6 +1964,19 @@ async fn sheet_change(
     let summary: String;
     let message: String;
     match change {
+        S::UpdatePrices { .. } => {
+            return Box::pin(revisions::update_prices(
+                tx,
+                actor,
+                tenant,
+                b,
+                r,
+                &sheet,
+                change,
+                before_total,
+            ))
+            .await;
+        }
         S::AddNode {
             kind,
             parent_id,
@@ -2850,6 +2910,7 @@ async fn finish_sheet(
         SheetChange::Linearize { .. } => "budget_schedule_linearized",
         SheetChange::ZeroSchedule { .. } => "budget_schedule_zeroed",
         SheetChange::DeleteItems { .. } => "budget_items_deleted",
+        SheetChange::UpdatePrices { .. } => "budget_sheet_prices_updated",
         _ => "budget_sheet_changed",
     };
     let mut draft = AuditDraft::new(action, "budget_revision", Some(r.id))

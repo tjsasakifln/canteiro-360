@@ -262,7 +262,7 @@ async fn budgets_creation_reading_and_variations_hold_against_direct_sql() {
         .await
         .as_deref(),
         Some("23514"),
-        "nova revisão fica para a issue 20"
+        "nova revisão sem revisão de origem (issue 20)"
     );
     tx.commit().await.unwrap();
     // Quem consulta não inclui variação; gestor só pelo administrador e com vínculo de edição.
@@ -902,7 +902,7 @@ async fn each_reachable_budget_rule_refuses_with_its_own_message() {
             format!(
                 "UPDATE canteiro.budget_revisions SET state='approved' WHERE tenant_id='{t}' AND id='{revision}'"
             ),
-            "23514: Situação, sequência e vínculo de contrato da revisão não mudam nesta etapa.",
+            "23514: Situação, sequência, origem e vínculo de contrato da revisão não mudam nesta etapa.",
         ),
     ] {
         assert_eq!(
@@ -1244,3 +1244,6 @@ async fn budget_review_fixes_hold_in_the_database_against_direct_sql() {
 
 #[path = "budget_sheets_database_tests.rs"]
 mod sheets;
+
+#[path = "budget_revisions_database_tests.rs"]
+mod revisions;

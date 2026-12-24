@@ -54,8 +54,12 @@ async fn account(h: &Harness, label: &str, mfa: bool) -> TestResult<AccountFixtu
         )
         .await?;
     let mut code = None;
+    // Os testes deste arquivo rodam em paralelo: cada um só consome as próprias mensagens.
     for message in h.auth.pending_mail(25).await? {
-        if message.email == email && message.kind == "verify_email" {
+        if message.email != email {
+            continue;
+        }
+        if message.kind == "verify_email" {
             code = Some(message.token.clone());
         }
         h.auth.mark_mail_delivered(&message.id).await?;
@@ -1252,6 +1256,414 @@ async fn budget_sheet_files_work_in_the_browser() -> TestResult {
                 "ready":ready_effect,"imported":imported},
             "rejected":rejected,"problems":problems,"counts":counts,"export":export,"download":fetched,
             "layouts":{"queue":queue,"preview":preview,"done":done},"logs":logs}),
+    )?;
+    Ok(())
+}
+
+/// Estado que a etapa seguinte do fluxo ainda não grava (aprovação da revisão), simulado
+/// com o superusuário local só nesta transação. Exige `CANTEIRO_E2E_ADMIN_DATABASE_URL`.
+async fn approve(revision: &str) -> TestResult {
+    let url = std::env::var("CANTEIRO_E2E_ADMIN_DATABASE_URL").map_err(|_| {
+        "Defina CANTEIRO_E2E_ADMIN_DATABASE_URL com o superusuário da base descartável de desenvolvimento"
+    })?;
+    let id = uuid::Uuid::parse_str(revision)?;
+    let mut connection = <sqlx::PgConnection as sqlx::Connection>::connect(&url).await?;
+    let mut tx = sqlx::Connection::begin(&mut connection).await?;
+    sqlx::query("SET LOCAL session_replication_role = replica")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE canteiro.budget_revisions SET state='approved' WHERE id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn rev_of(h: &Harness, p: &AccountFixture, budget: &str) -> TestResult<RevisionDetail> {
+    Ok(h.auth
+        .budgets_context(
+            &p.session,
+            &BudgetQuery {
+                budget: Some(budget.to_owned()),
+                ..BudgetQuery::default()
+            },
+        )
+        .await?
+        .state
+        .budget
+        .ok_or("budget")?
+        .revision
+        .ok_or("revision")?)
+}
+async fn on_sheet(
+    h: &Harness,
+    p: &AccountFixture,
+    budget: &str,
+    lease: &str,
+    change: SheetChange,
+) -> TestResult {
+    let r = rev_of(h, p, budget).await?;
+    brun(
+        h,
+        p,
+        BudgetCommand::Sheet {
+            context: bcontext(h, p).await?,
+            revision_id: r.id,
+            lease_id: lease.to_owned(),
+            expected_version: r.version,
+            change,
+        },
+    )
+    .await?;
+    Ok(())
+}
+async fn preview_open(browser: &Browser) -> TestResult<String> {
+    browser
+        .wait("return !!document.getElementById('ob-preview');", WAIT)
+        .await?;
+    browser.text("#ob-preview").await
+}
+async fn price_is(browser: &Browser, code: &str, price: &str) -> TestResult {
+    browser
+        .wait(
+            &format!(
+                "return [...document.querySelectorAll('#ob-sheet tr[data-code=\"{code}\"] td')].some(td=>td.innerText.trim()==={});",
+                serde_json::to_string(price)?
+            ),
+            WAIT,
+        )
+        .await
+}
+
+/// Issue 20 no navegador: atualizar preço por fator só nos serviços marcados, com prévia;
+/// todos os serviços com confirmação própria; revisão aprovada travada; nova revisão
+/// duplicando preços, com origem visível e e-mail do autor oculto para quem só consulta.
+#[tokio::test]
+#[ignore = "requires built SSR/WASM server, PostgreSQL and WebDriver"]
+async fn budget_revisions_and_price_updates_work_in_the_browser() -> TestResult {
+    let h = Harness::start("budget-revisions-interface").await?;
+    let a = account(&h, "rev-admin", true).await?;
+    let e = account(&h, "rev-editor", true).await?;
+    let v = account(&h, "rev-view", false).await?;
+    let company_id = company(&h, &a, "Construtora Fictícia Revisões Navegador").await?;
+    for x in [&e, &v] {
+        join(&h, &a, x, &company_id).await?;
+    }
+    let work = new_scope(&h, &a, ScopeKind::Work, "Obra fictícia de revisões", None).await?;
+    let contract = new_scope(
+        &h,
+        &a,
+        ScopeKind::Contract,
+        "Contrato fictício de revisões",
+        Some(work.clone()),
+    )
+    .await?;
+    let budget_scope = new_scope(
+        &h,
+        &a,
+        ScopeKind::Budget,
+        "Orçamento fictício de revisões",
+        Some(contract.clone()),
+    )
+    .await?;
+    grant(
+        &h,
+        &a,
+        &e,
+        &budget_scope,
+        AccessRole::Budgeter,
+        vec![AccessAction::View, AccessAction::EditBudget],
+    )
+    .await?;
+    grant(
+        &h,
+        &a,
+        &v,
+        &budget_scope,
+        AccessRole::Viewer,
+        vec![AccessAction::View],
+    )
+    .await?;
+    let group_kind = brun(
+        &h,
+        &a,
+        BudgetCommand::CreateServiceGroup {
+            context: bcontext(&h, &a).await?,
+            code: "REV".into(),
+            name: "Serviços fictícios".into(),
+        },
+    )
+    .await?
+    .subject
+    .ok_or("group")?;
+    let budget = brun(
+        &h,
+        &a,
+        BudgetCommand::CreateBudget {
+            context: bcontext(&h, &a).await?,
+            scope_id: budget_scope.clone(),
+            nature: "work".into(),
+            title: "Reforma fictícia com revisões".into(),
+            work_id: work.clone(),
+            variation_name: "Bloco único".into(),
+        },
+    )
+    .await?
+    .subject
+    .ok_or("budget")?;
+    brun(
+        &h,
+        &a,
+        BudgetCommand::AddManager {
+            context: bcontext(&h, &a).await?,
+            budget_id: budget.clone(),
+            user_email: e.email.clone(),
+        },
+    )
+    .await?;
+    // Planilha montada pelo serviço: grupo, etapa e três serviços de R$ 100,00.
+    let r1 = rev_of(&h, &e, &budget).await?;
+    brun(
+        &h,
+        &e,
+        BudgetCommand::OpenEdit {
+            context: bcontext(&h, &e).await?,
+            revision_id: r1.id.clone(),
+        },
+    )
+    .await?;
+    let lease = rev_of(&h, &e, &budget)
+        .await?
+        .allocation
+        .and_then(|x| x.lease_id)
+        .ok_or("lease")?;
+    on_sheet(
+        &h,
+        &e,
+        &budget,
+        &lease,
+        SheetChange::AddNode {
+            kind: "group".into(),
+            parent_id: None,
+            title: "Serviços".into(),
+            service_group_id: Some(group_kind),
+        },
+    )
+    .await?;
+    let group = rev_of(&h, &e, &budget)
+        .await?
+        .rows
+        .into_iter()
+        .find(|x| x.title == "Serviços")
+        .ok_or("group row")?
+        .id;
+    on_sheet(
+        &h,
+        &e,
+        &budget,
+        &lease,
+        SheetChange::AddNode {
+            kind: "stage".into(),
+            parent_id: Some(group),
+            title: "Etapa única".into(),
+            service_group_id: None,
+        },
+    )
+    .await?;
+    let stage = rev_of(&h, &e, &budget)
+        .await?
+        .rows
+        .into_iter()
+        .find(|x| x.title == "Etapa única")
+        .ok_or("stage row")?
+        .id;
+    for code in ["P-01", "P-02", "P-03"] {
+        on_sheet(
+            &h,
+            &e,
+            &budget,
+            &lease,
+            SheetChange::AddItem {
+                node_id: stage.clone(),
+                code: code.into(),
+                description: format!("Serviço fictício {code}"),
+                unit: "m²".into(),
+                quantity: "1".into(),
+                unit_price: "100".into(),
+            },
+        )
+        .await?;
+    }
+    let browser = Browser::start(&h).await?;
+    let query = format!("?orcamento={budget}");
+    eprintln!("revisões: passo 1");
+    // 1. Fator 1,10 só nos dois serviços marcados, com prévia antes de gravar.
+    open(&h, &browser, &e, &query).await?;
+    browser
+        .wait(
+            "return document.getElementById('ob-allocation')?.dataset.editing==='true';",
+            WAIT,
+        )
+        .await?;
+    total_is(&browser, "R$ 300,00").await?;
+    mark(&browser, "P-01").await?;
+    mark(&browser, "P-02").await?;
+    tool(&browser, "Atualizar preços por fator ou índice").await?;
+    browser.fill("#ob-pu-factor", "1,10").await?;
+    browser.fill("#ob-pu-month", "03/2026").await?;
+    browser
+        .fill("#ob-pu-reason", "Reajuste fictício combinado")
+        .await?;
+    press(&browser, "#ob-pu-submit").await?;
+    let selection = preview_open(&browser).await?;
+    assert!(
+        selection.contains("R$ 200,00 para R$ 220,00") && selection.contains("Nada foi gravado"),
+        "{selection}"
+    );
+    assert_eq!(
+        browser
+            .execute("return document.querySelectorAll('#ob-preview-lines tbody tr').length;")
+            .await?,
+        2
+    );
+    total_is(&browser, "R$ 300,00").await?;
+    let preview_report = layout(&browser, &h, "revisoes-previa-fator", 360).await?;
+    layout(&browser, &h, "revisoes-previa-fator", 1280).await?;
+    press(&browser, "#ob-preview-confirm").await?;
+    let updated = feedback(&browser).await?;
+    assert!(updated.contains("2 serviço(s)"), "{updated}");
+    total_is(&browser, "R$ 320,00").await?;
+    price_is(&browser, "P-01", "R$ 110,00").await?;
+    price_is(&browser, "P-03", "R$ 100,00").await?;
+    eprintln!("revisões: passo 2");
+    // 2. Todos os serviços: a prévia pede confirmação própria e do acúmulo.
+    tool(&browser, "Atualizar preços por fator ou índice").await?;
+    pick(&browser, "#ob-pu-scope", "all").await?;
+    browser.fill("#ob-pu-factor", "1,10").await?;
+    browser.fill("#ob-pu-month", "04/2026").await?;
+    browser
+        .fill("#ob-pu-reason", "Reajuste fictício geral")
+        .await?;
+    press(&browser, "#ob-pu-submit").await?;
+    let all = preview_open(&browser).await?;
+    assert!(
+        all.contains("todos os 3 serviços") && all.contains("já atualizado"),
+        "{all}"
+    );
+    press(&browser, "#ob-preview-confirm").await?;
+    let refused = feedback(&browser).await?;
+    assert!(
+        refused.contains("exige confirmação própria") && refused.contains("Nada foi gravado"),
+        "{refused}"
+    );
+    assert!(
+        browser
+            .execute("return !!document.getElementById('ob-preview');")
+            .await?
+            == true,
+        "a prévia continua na tela"
+    );
+    total_is(&browser, "R$ 320,00").await?;
+    browser.click("#ob-pv-all").await?;
+    browser.click("#ob-pv-acc").await?;
+    layout(&browser, &h, "revisoes-previa-todos", 360).await?;
+    layout(&browser, &h, "revisoes-previa-todos", 1280).await?;
+    press(&browser, "#ob-preview-confirm").await?;
+    feedback(&browser).await?;
+    total_is(&browser, "R$ 352,00").await?;
+    price_is(&browser, "P-01", "R$ 121,00").await?;
+    let history = browser.text("#ob-pu-history").await?;
+    assert!(
+        history.contains("Todos os serviços da revisão: 3 linha(s)"),
+        "{history}"
+    );
+    eprintln!("revisões: passo 3");
+    // 3. Revisão aprovada fica travada e oferece nova revisão; duplicar mantém os preços.
+    approve(&r1.id).await?;
+    open(&h, &browser, &e, &query).await?;
+    let locked = browser.text(".ob-summary").await?;
+    assert!(locked.contains("crie uma nova revisão"), "{locked}");
+    assert_eq!(
+        browser
+            .execute("return document.getElementById('ob-edit').hidden;")
+            .await?,
+        true
+    );
+    browser
+        .fill("#ob-nr-reason", "Nova rodada fictícia de preços")
+        .await?;
+    press(&browser, "#ob-nr-duplicate").await?;
+    let copy = preview_open(&browser).await?;
+    assert!(
+        copy.contains("Nova revisão 2") && copy.contains("A revisão 1 não muda"),
+        "{copy}"
+    );
+    let copy_report = layout(&browser, &h, "revisoes-previa-nova", 360).await?;
+    layout(&browser, &h, "revisoes-previa-nova", 1280).await?;
+    press(&browser, "#ob-preview-confirm").await?;
+    let created = feedback(&browser).await?;
+    assert!(
+        created.contains("Revisão 2 criada") && created.contains("continua como estava"),
+        "{created}"
+    );
+    browser.wait("return (document.getElementById('ob-sheet-title')?.innerText||'').includes('revisão 2');", WAIT).await?;
+    total_is(&browser, "R$ 352,00").await?;
+    let lineage = browser.text("#ob-lineage").await?;
+    assert!(
+        lineage.contains("revisão 1") && lineage.contains(&e.email),
+        "{lineage}"
+    );
+    layout(&browser, &h, "revisoes-nova", 360).await?;
+    layout(&browser, &h, "revisoes-nova", 1280).await?;
+    eprintln!("revisões: passo 4");
+    // 4. Quem só consulta vê a origem sem o e-mail de quem criou.
+    let r2 = h
+        .auth
+        .budgets_context(
+            &e.session,
+            &BudgetQuery {
+                budget: Some(budget.clone()),
+                ..BudgetQuery::default()
+            },
+        )
+        .await?
+        .state
+        .budget
+        .ok_or("budget")?
+        .variations[0]
+        .revisions
+        .iter()
+        .find(|x| x.sequence == 2)
+        .ok_or("r2")?
+        .id
+        .clone();
+    open(
+        &h,
+        &browser,
+        &v,
+        &format!("?orcamento={budget}&revisao={r2}"),
+    )
+    .await?;
+    let seen = browser.text("#ob-lineage").await?;
+    assert!(
+        seen.contains("Gestor do orçamento") && !seen.contains(&e.email),
+        "{seen}"
+    );
+    assert_eq!(
+        browser
+            .execute("return !!document.getElementById('ob-nr-title');")
+            .await?,
+        false
+    );
+    layout(&browser, &h, "revisoes-consulta", 360).await?;
+    layout(&browser, &h, "revisoes-consulta", 1280).await?;
+    let logs = browser.logs().await?;
+    browser.close().await?;
+    write_json(
+        &h.evidence.join("budget-revisions-interface.json"),
+        &json!({"messages":{"updated":updated,"refused":refused,"created":created},"selection":selection,"all":all,
+            "copy":copy,"history":history,"lineage":lineage,"viewer_lineage":seen,"preview":preview_report,"copy_layout":copy_report,"logs":logs}),
     )?;
     Ok(())
 }

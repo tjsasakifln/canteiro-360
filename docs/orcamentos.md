@@ -39,6 +39,17 @@ Decisões pendentes de confirmação em [0017](decisoes/0017-planilhas-orcamenta
 - **Reenviar:** o mesmo arquivo com o lote ainda aberto abre o mesmo lote. Reenviar o arquivo corrigido depois de importar não duplica: as linhas já gravadas aparecem como sem mudança. A importação nunca exclui serviços.
 - **Guarda:** as linhas lidas do arquivo ficam só enquanto o lote está aberto; ao importar, descartar ou recusar, são apagadas e ficam o resumo e o histórico. Lote aberto há mais de 30 dias é encerrado: envie o arquivo de novo. O nome do arquivo de lote decidido some da lista depois de 30 dias.
 
+## Novas revisões e atualização de preços (issue 20)
+
+Decisões pendentes de confirmação em [0018](decisoes/0018-revisoes-precos.md); contas em [calculos.md](regras/calculos.md) §3.3. ORC07, ORC21 e ORC22 vêm do SICOP (SIC-001, pp. 17 a 22, 52 a 54; SIC-027, pp. 3 a 5) só como a existência das operações.
+
+- **Nova revisão ou nova variação:** nova revisão é a próxima versão da mesma obra; para outra obra do contrato, use Criar variação. Só há uma revisão em conferência por variação: enquanto ela existe, altere-a diretamente.
+- **Duplicar mantendo preços:** a nova revisão recebe todos os níveis, serviços e o cronograma com os mesmos preços.
+- **Criar revisão com preços atualizados:** escolha uma edição de catálogo disponibilizada. Cada serviço com o mesmo código na mesma unidade recebe o preço da edição; os demais ficam como estavam, com o motivo na prévia.
+- **Prévia:** antes de gravar, a tela mostra cada linha antes e depois, o total antes e depois e a diferença. Nada é gravado até confirmar; se algo mudou depois da prévia, a confirmação é recusada e a prévia é refeita. A revisão de origem não muda, e a nova nasce em conferência, sem aprovação. Quem consulta vê de qual revisão ela partiu, o modo e o motivo; o e-mail de quem criou só aparece para quem altera o orçamento.
+- **Atualizar preços por fator ou índice:** com a edição aberta, informe o fator (até 10) ou o índice (nome, base, mês-base, valor e mês da competência), a competência dos preços novos e o motivo, e escolha os serviços marcados ou todos os serviços da revisão. Todos exige marcar a confirmação na prévia; aplicar de novo a serviço já atualizado acumula os reajustes e exige outra confirmação. A atualização pode ser desfeita pelo Desfazer enquanto nada mudou depois. O histórico de atualizações fica abaixo da planilha.
+- **Revisão aprovada ou vinculada a contrato:** fica só para consulta; para mudar preço ou escopo, crie uma nova revisão.
+
 ## Erros e trabalho preservado
 
 Todo erro aparece no topo da área de trabalho, diz o motivo e como resolver, e nada é gravado. Os campos preenchidos continuam na tela, também quando a reserva venceu ou outra pessoa gravou antes (versão antiga). Nesse caso, atualize a planilha e repita.

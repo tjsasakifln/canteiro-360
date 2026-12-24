@@ -75,6 +75,18 @@ Decisão do produto, pendente de confirmação ([0016](../decisoes/0016-orcament
 - Períodos: término exclusivo = início + prazo; cadência mensal pela política do cronograma, com períodos de 30 dias (`DIAS_FIXOS_SICOP`) como padrão e meses civis (`CALENDARIO_CIVIL`) como adaptação registrada (§9).
 - Exibição: valores em reais com 2 casas e milhar com ponto; quantidades e preços com as casas informadas; nenhum valor passa por ponto flutuante.
 
+### 3.3 Política `C360-ATUALIZACAO-1` (issue 20)
+
+Decisão do produto, pendente de confirmação ([0018](../decisoes/0018-revisoes-precos.md)); complementa `C360-ORCAMENTO-1` sem alterá-la. Vale para a nova revisão com preços atualizados e para a atualização por fator ou índice na revisão em conferência. ORC07, ORC21 e ORC22 dão só a existência das operações; os números abaixo são do produto.
+
+- Duplicar: preço e quantidade de cada linha ficam iguais; o total da linha é recalculado por §3.2 e, portanto, também fica igual.
+- Copiar com atualização: o preço novo é o preço da edição de catálogo escolhida para o mesmo código na mesma unidade, sem conversão; sem código ou com outra unidade, o preço fica como estava. Exemplo do critério: preço 10 na origem e 11 na edição: duplicar mostra 10, copiar atualizado mostra 11.
+- Fator informado: maior que 0 e no máximo 10, até 10 casas. Fator por índice: `arredondar10(índice da competência ÷ índice-base)`, empate afastando de zero; base e competência maiores que 0, até 10 casas. Exemplo: 2 ÷ 3 = 0,6666666667.
+- Preço novo: `arredondar6(preço × fator)`, empate afastando de zero, aplicado uma só vez sobre o produto exato. Total da linha: `truncar2(quantidade × preço novo)` (§3.2). Exemplo: 100 × 1,10 = 110,00; 0,01 × 1,5 = 0,015, total da linha de quantidade 1 truncado a R$ 0,01.
+- Ordem: o fator é arredondado primeiro (no índice), depois o preço, e só então o total da linha. Exemplos: 0,335 × 1,0000015 = 0,3350005025, preço 0,335001; empate 0,000001 × 1,5 = 0,0000015, preço 0,000002; quantidade 1.000.000 com esse preço dá R$ 2,00, e não `truncar2(1.000.000 × 0,0000015)` = R$ 1,50. Somas de totais antes e depois são exatas.
+- Acúmulo: aplicar outro fator a linha já atualizada usa o preço já arredondado como base (sem recompor o fator acumulado); 100 × 1,10 × 1,10 = 121,00.
+- Preço novo acima do limite aceito para preço unitário é recusado, nunca truncado (exemplo do teste: 99.999.999.999.999,999999 × 10).
+
 ## 4. Medição por preço unitário
 
 Para cada item e segmento econômico com preço fixado:

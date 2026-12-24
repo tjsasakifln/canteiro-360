@@ -1,0 +1,23 @@
+    Finished `test` profile [unoptimized] target(s) in 0.17s
+     Running tests/browser.rs (target/debug/deps/browser-80c7956b2e54a753)
+
+running 2 tests
+Lab result: {"cache":"cold","clsP75":0.0,"controlledInteractionP75Ms":21.600000008940697,"hydrationP75Ms":2384.79999999702,"lcpP75Ms":880.0,"n":20,"profile":"desktop"}
+test initial_route_performance_desktop_and_mobile has been running for over 60 seconds
+test rendered_page_hydrates_and_recovers_with_keyboard has been running for over 60 seconds
+Lab result: {"cache":"warm","clsP75":0.0,"controlledInteractionP75Ms":24.900000005960464,"hydrationP75Ms":2381.5999999940395,"lcpP75Ms":876.0,"n":20,"profile":"desktop"}
+Lab result: {"cache":"cold","clsP75":0.0,"controlledInteractionP75Ms":24.299999997019768,"hydrationP75Ms":2377.0,"lcpP75Ms":868.0,"n":20,"profile":"mobile"}
+Lab result: {"cache":"warm","clsP75":0.0,"controlledInteractionP75Ms":29.100000008940697,"hydrationP75Ms":2380.0,"lcpP75Ms":864.0,"n":20,"profile":"mobile"}
+Performance acceptance passed; evidence: /home/user/canteiro-360/target/evidence
+test initial_route_performance_desktop_and_mobile ... ok
+Error: "Element not reachable by Tab: #foundation-details-toggle"
+test rendered_page_hydrates_and_recovers_with_keyboard ... FAILED
+
+failures:
+
+failures:
+    rendered_page_hydrates_and_recovers_with_keyboard
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 231.50s
+
+error: test failed, to rerun pass `-p canteiro-e2e --test browser`

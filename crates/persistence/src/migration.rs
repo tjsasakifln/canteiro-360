@@ -133,6 +133,8 @@ pub async fn migrate(
         GRANT UPDATE (excluded) ON canteiro.budget_sheet_import_rows TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.budget_sheet_imports_waiting(integer), canteiro.budget_sheet_imports_expire(integer), canteiro.budget_sheet_lease() TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.composition_cost(uuid, uuid, integer, numeric, integer), canteiro.pricing_round_ratio(numeric, numeric, integer) TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.budget_price_updates, canteiro.budget_price_update_lines TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.budget_revision_creating(uuid) TO {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \

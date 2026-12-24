@@ -1,0 +1,15 @@
+Regra desligada: leitura-historico-precos
+SQL acrescentado ao fim da migração em banco descartável:
+DROP POLICY budget_reader ON canteiro.budget_price_updates; DROP POLICY budget_reader ON canteiro.budget_price_update_lines;
+1f0f65d6eb6478df062f6e489cbd4ca2ce91abe251b5babb2b9d197346b7df7d  crates/persistence/src/budget_revisions_database_tests.rs
+thread 'database_tests::technical::catalogs::compositions::budgets::revisions::revisions_and_price_updates_hold_against_direct_sql' (845) panicked at crates/persistence/src/budget_revisions_database_tests.rs:741:9:
+assertion `left == right` failed: 146fac26-a16f-47ea-9bcb-b3277738a84c
+  left: 1
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+--
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 98 filtered out; finished in 1.04s
+
+error: test failed, to rerun pass `-p canteiro-persistence --lib`
+migração restaurada

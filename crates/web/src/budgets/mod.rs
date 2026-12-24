@@ -22,8 +22,13 @@ pub fn BudgetsPage() -> impl IntoView {
     let import = query
         .with_untracked(|q| q.get("importacao"))
         .filter(|v| v.len() == 36);
+    // A revisão aberta também vem do endereço (issue 20: link para a nova revisão).
+    let revision = query
+        .with_untracked(|q| q.get("revisao"))
+        .filter(|v| v.len() == 36);
     t.view.update(|v| {
         v.import = import.filter(|_| opened.is_some());
+        v.revision = revision.filter(|_| opened.is_some());
         v.budget = opened;
     });
     Effect::new(move |_| t.load(false));

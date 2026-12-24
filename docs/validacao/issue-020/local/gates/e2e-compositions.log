@@ -1,0 +1,14 @@
+   Compiling canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Finished `test` profile [unoptimized] target(s) in 0.93s
+     Running tests/compositions.rs (target/debug/deps/compositions-868f9048fbcb4fd1)
+
+running 1 test
+composições: passo 1
+composições: passo 2
+composições: passo 3
+composições: passo 4
+composições: passo 5
+test compositions_work_in_the_browser ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 49.55s
+

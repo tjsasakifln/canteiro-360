@@ -1,0 +1,16 @@
+Regra desligada: servico-predecessor
+SQL acrescentado ao fim da migração em banco descartável:
+    IF NEW.predecessor_item_id IS NOT NULL OR creating THEN
+1f0f65d6eb6478df062f6e489cbd4ca2ce91abe251b5babb2b9d197346b7df7d  crates/persistence/src/budget_revisions_database_tests.rs
+Trecho trocado por:     IF false THEN
+thread 'database_tests::technical::catalogs::compositions::budgets::revisions::revisions_and_price_updates_hold_against_direct_sql' (29629) panicked at crates/persistence/src/budget_revisions_database_tests.rs:355:9:
+assertion `left == right` failed: INSERT INTO canteiro.budget_items(tenant_id,id,revision_id,node_id,position,code,description,unit,quantity,unit_price,line_total,origin_kind,created_by,predecessor_item_id) VALUES('87ab3249-d802-456e-86b1-fa4c066a9646','9a7ecbe8-7510-4c63-8f82-1fd3faf72656','941a7c69-1321-4a2c-82cd-4317792a3b07','5c060f9b-2c38-4a53-95ab-99314b44b16e',2,'SRV-2','Serviço fictício','m²',2,100,200,'manual','7becac73-9c92-4abf-a6eb-b70cc5ad38c3',NULL)
+  left: None
+ right: Some("23514: Na criação da revisão, cada serviço vem da revisão de origem.")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+--
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 98 filtered out; finished in 0.83s
+
+error: test failed, to rerun pass `-p canteiro-persistence --lib`
+migração restaurada

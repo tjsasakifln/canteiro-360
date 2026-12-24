@@ -1,0 +1,10 @@
+   Compiling canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Finished `test` profile [unoptimized] target(s) in 0.69s
+     Running tests/calculations.rs (target/debug/deps/calculations-83975e00028fc05a)
+
+running 2 tests
+test independent_vectors_match_native_and_real_browser_wasm ... ok
+test previews_are_readable_keyboard_operable_and_preserve_invalid_input ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.17s
+

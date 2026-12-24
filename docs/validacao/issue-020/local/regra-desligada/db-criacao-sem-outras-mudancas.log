@@ -1,0 +1,15 @@
+Regra desligada: criacao-sem-outras-mudancas
+SQL acrescentado ao fim da migração em banco descartável:
+CREATE OR REPLACE FUNCTION canteiro.guard_budget_creating() RETURNS trigger LANGUAGE plpgsql AS $f$BEGIN IF TG_OP = 'DELETE' THEN RETURN OLD; END IF; RETURN NEW; END$f$;
+1f0f65d6eb6478df062f6e489cbd4ca2ce91abe251b5babb2b9d197346b7df7d  crates/persistence/src/budget_revisions_database_tests.rs
+thread 'database_tests::technical::catalogs::compositions::budgets::revisions::revisions_and_price_updates_hold_against_direct_sql' (30531) panicked at crates/persistence/src/budget_revisions_database_tests.rs:355:9:
+assertion `left == right` failed: INSERT INTO canteiro.budget_operations(tenant_id,id,revision_id,kind,summary,actor_id,from_version,to_version,inverse) VALUES('c00a8767-4eec-4c7a-8503-511d53865315','51a64657-a832-4a1a-95a2-d677ff53b031','b6f9ce3d-633a-4d0d-bd4f-245bfdaf9873','prices_update','Operação fictícia','478a2663-121d-4a4c-a88d-c7add1a4cb79',1,2,'null')
+  left: None
+ right: Some("23514: A revisão criada agora não muda na mesma operação; altere depois, com a reserva de edição.")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+--
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 98 filtered out; finished in 0.84s
+
+error: test failed, to rerun pass `-p canteiro-persistence --lib`
+migração restaurada

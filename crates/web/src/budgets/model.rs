@@ -73,6 +73,8 @@ pub(super) struct Budgets {
     pub editing: RwSignal<Option<String>>,
     /// Pedido de confirmação pendente: código do servidor e o comando a repetir.
     pub confirm: RwSignal<Option<(String, String)>>,
+    /// Prévia de nova revisão ou de atualização de preços e o comando a confirmar.
+    pub preview: RwSignal<Option<(ChangePreview, BudgetCommand)>>,
     owner: RwSignal<Option<(String, String)>>,
     key: StoredValue<Option<(String, String)>>,
     pending: StoredValue<Option<BudgetCommand>>,
@@ -103,6 +105,7 @@ impl Budgets {
             cells: RwSignal::new(BTreeMap::new()),
             editing: RwSignal::new(None),
             confirm: RwSignal::new(None),
+            preview: RwSignal::new(None),
             owner: RwSignal::new(None),
             key: StoredValue::new(None),
             pending: StoredValue::new(None),
@@ -229,6 +232,9 @@ impl Budgets {
         if error.code == "budget_unavailable" {
             self.view.set(View::default());
         }
+        if error.code == "preview_changed" {
+            self.preview.set(None);
+        }
         if canteiro_contracts::budgets::CONFIRMATION_CODES.contains(&error.code.as_str()) {
             self.pending.set_value(command);
             self.confirm
@@ -246,6 +252,8 @@ impl Budgets {
                 | "revision_locked"
                 | "budget_forbidden"
                 | "undo_unavailable"
+                | "preview_changed"
+                | "revision_in_preparation"
         );
         self.message.set(String::new());
         self.error.set(Some(error));
@@ -386,6 +394,7 @@ impl Budgets {
         let active = self.active.get_value();
         let opens = matches!(command, BudgetCommand::CreateBudget { .. });
         let imports = matches!(command, BudgetCommand::Import { .. });
+        let creates = matches!(&command, BudgetCommand::CreateRevision { preview_hash, .. } if !preview_hash.is_empty());
         let path = format!("{endpoint}{}", self.query());
         leptos::task::spawn_local(async move {
             let result =
@@ -404,7 +413,17 @@ impl Budgets {
                     }
                     let message = response.message.clone();
                     let subject = response.subject.clone();
+                    let preview = response.preview.clone();
                     self.accept(response);
+                    let previewed = preview.is_some();
+                    self.preview.set(preview.map(|p| (*p, command.clone())));
+                    if previewed {
+                        later(|| super::focus("ob-preview-title"));
+                    }
+                    if let Some(subject) = subject.clone().filter(|_| creates) {
+                        self.view.update(|v| v.revision = Some(subject));
+                        self.load(false);
+                    }
                     if let Some(after) = after {
                         after(self);
                     }
@@ -489,6 +508,163 @@ impl Budgets {
                 |t: Self| t.selected.set(BTreeSet::new())
             }),
         );
+    }
+    // Nova revisão e atualização de preços: prévia do servidor, depois confirmação.
+
+    pub fn preview_revision(self, mode: &'static str) {
+        let (Some(context), Some(r)) = (self.context(), self.revision()) else {
+            return;
+        };
+        let edition_id = if mode == "update" {
+            let e = self.take("ob-nr-edition");
+            if e.is_empty() {
+                self.local_error(
+                    "Escolha a edição de catálogo com os preços novos.",
+                    "ob-nr-edition",
+                );
+                return;
+            }
+            e
+        } else {
+            String::new()
+        };
+        self.send(
+            BudgetCommand::CreateRevision {
+                context,
+                source_revision_id: r.id,
+                expected_version: r.version,
+                mode: mode.into(),
+                edition_id,
+                reason: self.take("ob-nr-reason"),
+                preview_hash: String::new(),
+            },
+            None,
+            None,
+        );
+    }
+    pub fn preview_prices(self) {
+        let basis = Some(self.take("ob-pu-basis"))
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "factor".into());
+        let scope = Some(self.take("ob-pu-scope"))
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "selection".into());
+        let item_ids: Vec<String> = if scope == "selection" {
+            self.selected.get_untracked().into_iter().collect()
+        } else {
+            vec![]
+        };
+        if scope == "selection" && item_ids.is_empty() {
+            self.local_error(
+                "Marque na planilha os serviços a atualizar ou escolha todos os serviços da revisão.",
+                "ob-pu-scope",
+            );
+            return;
+        }
+        self.sheet(
+            SheetChange::UpdatePrices {
+                basis,
+                factor: self.take("ob-pu-factor"),
+                index_name: self.take("ob-pu-index"),
+                index_base: self.take("ob-pu-base"),
+                index_current: self.take("ob-pu-current"),
+                base_month: self.take("ob-pu-base-month"),
+                reference_month: self.take("ob-pu-month"),
+                reason: self.take("ob-pu-reason"),
+                scope,
+                item_ids,
+                confirm_all: false,
+                confirm_accumulate: false,
+                preview_hash: String::new(),
+            },
+            None,
+            None,
+        );
+    }
+    pub fn confirm_preview(self) {
+        let Some((p, command)) = self.preview.get_untracked() else {
+            return;
+        };
+        let all = self.take("ob-pv-all") == "1";
+        let accumulate = self.take("ob-pv-acc") == "1";
+        let command = match command {
+            BudgetCommand::CreateRevision {
+                context,
+                source_revision_id,
+                expected_version,
+                mode,
+                edition_id,
+                reason,
+                ..
+            } => BudgetCommand::CreateRevision {
+                context,
+                source_revision_id,
+                expected_version,
+                mode,
+                edition_id,
+                reason,
+                preview_hash: p.hash.clone(),
+            },
+            BudgetCommand::Sheet {
+                context,
+                revision_id,
+                lease_id,
+                expected_version,
+                change:
+                    SheetChange::UpdatePrices {
+                        basis,
+                        factor,
+                        index_name,
+                        index_base,
+                        index_current,
+                        base_month,
+                        reference_month,
+                        reason,
+                        scope,
+                        item_ids,
+                        ..
+                    },
+            } => BudgetCommand::Sheet {
+                context,
+                revision_id,
+                lease_id,
+                expected_version,
+                change: SheetChange::UpdatePrices {
+                    basis,
+                    factor,
+                    index_name,
+                    index_base,
+                    index_current,
+                    base_month,
+                    reference_month,
+                    reason,
+                    scope,
+                    item_ids,
+                    confirm_all: all,
+                    confirm_accumulate: accumulate,
+                    preview_hash: p.hash.clone(),
+                },
+            },
+            _ => return,
+        };
+        self.send(
+            command,
+            Some("ob-pv-"),
+            Some(|t: Self| {
+                t.clear("ob-pu-");
+                t.clear("ob-nr-");
+                t.selected.set(BTreeSet::new());
+            }),
+        );
+    }
+    pub fn cancel_preview(self) {
+        self.preview.set(None);
+        self.vals
+            .update(|m| m.retain(|k, _| !k.starts_with("ob-pv-")));
+        self.error.set(None);
+        self.message
+            .set("Nada foi gravado. A planilha continua como estava.".into());
+        later(|| super::focus("ob-feedback"));
     }
     pub fn cancel_pending(self) {
         self.pending.set_value(None);

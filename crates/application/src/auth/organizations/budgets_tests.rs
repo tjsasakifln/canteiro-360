@@ -1816,3 +1816,6 @@ async fn review_018_manager_data_levels_origin_confirmation_and_variation_race()
 
 #[path = "budget_sheets_tests.rs"]
 mod budget_sheets_tests;
+
+#[path = "budget_revisions_tests.rs"]
+mod budget_revisions_tests;

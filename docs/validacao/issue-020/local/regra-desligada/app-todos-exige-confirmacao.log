@@ -1,0 +1,15 @@
+Conferência da aplicação desligada: todos-exige-confirmacao
+Trecho: if plan.scope == PriceScope::All && !confirm_all {
+Trocado por: if false && !confirm_all {
+5c3b2e309a00d390cdb8ffd8998e69d31bb3417b4219c4ab718effd052d53ce7  crates/application/src/auth/organizations/budget_revisions_tests.rs
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_revisions_tests::factor_and_index_update_only_the_chosen_lines_of_the_revision_in_preparation ... FAILED
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_revisions_tests::new_revisions_duplicate_or_update_prices_and_never_touch_the_source ... ok
+
+failures:
+--
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_revisions_tests::factor_and_index_update_only_the_chosen_lines_of_the_revision_in_preparation' (4565) panicked at crates/application/src/auth/organizations/budget_revisions_tests.rs:722:5:
+unexpected successful authorization
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+--
+error: test failed, to rerun pass `-p canteiro-application --lib`
+arquivo restaurado

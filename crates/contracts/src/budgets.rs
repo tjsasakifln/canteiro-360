@@ -118,6 +118,28 @@ pub enum SheetChange {
     ZeroSchedule {
         group_ids: Vec<String>,
     },
+    /// Atualização de preços por fator ou índice (issue 20, ORC21 e ORC22). Sem
+    /// `preview_hash` o servidor só devolve a prévia; com ele, grava se a prévia não mudou.
+    UpdatePrices {
+        /// `factor` ou `index`.
+        basis: String,
+        factor: String,
+        index_name: String,
+        index_base: String,
+        index_current: String,
+        /// `MM/AAAA`.
+        base_month: String,
+        reference_month: String,
+        reason: String,
+        /// `selection` ou `all`.
+        scope: String,
+        item_ids: Vec<String>,
+        /// Confirmação de aplicar a todos os serviços da revisão.
+        confirm_all: bool,
+        /// Confirmação de aplicar outro fator a serviço já atualizado nesta revisão.
+        confirm_accumulate: bool,
+        preview_hash: String,
+    },
 }
 
 impl SheetChange {
@@ -138,6 +160,7 @@ impl SheetChange {
             Self::SetPercents { .. } => "budget.schedule_percents",
             Self::Linearize { .. } => "budget.schedule_linearize",
             Self::ZeroSchedule { .. } => "budget.schedule_zero",
+            Self::UpdatePrices { .. } => "budget.prices_update",
         }
     }
 }
@@ -209,6 +232,20 @@ pub enum BudgetCommand {
         lease_id: String,
         expected_version: i64,
         change: SheetChange,
+    },
+    /// Nova revisão temporal da mesma variação (issue 20, ORC07): duplicar mantendo preços
+    /// ou copiar com preços da edição escolhida. Sem `preview_hash` o servidor só devolve a
+    /// prévia; com ele, cria se a prévia não mudou. A revisão de origem não muda.
+    CreateRevision {
+        context: BudgetsContext,
+        source_revision_id: String,
+        expected_version: i64,
+        /// `duplicate` ou `update`.
+        mode: String,
+        /// Edição de catálogo disponibilizada, só para `update`.
+        edition_id: String,
+        reason: String,
+        preview_hash: String,
     },
     /// Importação de planilha em CSV ou XLSX (issue 19).
     Import {
@@ -289,6 +326,7 @@ impl BudgetCommand {
             | Self::RenewEdit { context, .. }
             | Self::ReleaseEdit { context, .. }
             | Self::Sheet { context, .. }
+            | Self::CreateRevision { context, .. }
             | Self::Import { context, .. } => context,
         }
     }
@@ -481,6 +519,91 @@ pub struct RevisionDetail {
     pub import: Option<ImportPreview>,
     /// Número de serviços e total que a exportação leva.
     pub export: ExportView,
+    /// De onde veio esta revisão (issue 20); ausente na primeira revisão da variação.
+    pub lineage: Option<Box<LineageView>>,
+    /// Atualizações de preço registradas nesta revisão, da mais recente para a mais antiga.
+    pub price_updates: Vec<PriceUpdateView>,
+    /// Criar nova revisão a partir desta: só para gestor com vínculo de edição.
+    pub new_revision: Option<Box<NewRevisionView>>,
+}
+
+/// Origem da revisão: revisão de origem, como foi criada, por quê, por quem e quando.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct LineageView {
+    pub source_sequence: i32,
+    pub mode_label: String,
+    pub edition: String,
+    pub reason: String,
+    pub author: String,
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct PriceUpdateView {
+    pub id: String,
+    pub created_at: String,
+    pub author: String,
+    pub basis_label: String,
+    pub factor: String,
+    pub index: String,
+    pub reference_month: String,
+    pub reason: String,
+    pub scope_label: String,
+    pub lines: i32,
+    pub total_before: String,
+    pub total_after: String,
+    pub accumulated: bool,
+    pub undone: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct NewRevisionView {
+    pub allowed: bool,
+    pub blocked_reason: String,
+    pub next_sequence: i32,
+    pub source_version: i64,
+    /// Edições de catálogo disponibilizadas, para copiar com preços atualizados.
+    pub editions: Vec<OptionView>,
+}
+
+/// Linha da prévia de cópia ou atualização de preços.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ChangeLine {
+    pub code: String,
+    pub description: String,
+    pub unit: String,
+    pub quantity: String,
+    pub price_before: String,
+    pub price_after: String,
+    pub total_before: String,
+    pub total_after: String,
+    pub changed: bool,
+    pub note: String,
+}
+
+/// Prévia calculada no servidor antes de gravar; confirmar reenvia o comando com `hash`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ChangePreview {
+    /// `revision` ou `prices`.
+    pub kind: String,
+    pub title: String,
+    pub summary: Vec<String>,
+    /// Alteradas primeiro, até o limite exibido.
+    pub lines: Vec<ChangeLine>,
+    pub lines_omitted: u32,
+    pub affected: u32,
+    pub unchanged: u32,
+    pub total_before: String,
+    pub total_after: String,
+    pub difference: String,
+    pub warnings: Vec<String>,
+    /// Ação em todos os serviços: exige confirmação própria.
+    pub needs_all_confirmation: bool,
+    pub all_count: u32,
+    /// Serviços já atualizados nesta revisão: aplicar outro fator exige confirmação.
+    pub needs_accumulate_confirmation: bool,
+    pub accumulated_count: u32,
+    pub hash: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -608,4 +731,6 @@ pub struct BudgetsResponse {
     pub message: String,
     pub replayed: bool,
     pub subject: Option<String>,
+    /// Prévia de nova revisão ou de atualização de preços; nada foi gravado.
+    pub preview: Option<Box<ChangePreview>>,
 }

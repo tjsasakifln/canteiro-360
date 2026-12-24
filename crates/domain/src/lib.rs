@@ -6,6 +6,7 @@ mod values;
 
 pub mod access;
 pub mod budget;
+pub mod budget_revision;
 pub mod calendar;
 pub mod catalog;
 pub mod composition;

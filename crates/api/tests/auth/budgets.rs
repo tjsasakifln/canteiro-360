@@ -242,6 +242,44 @@ async fn budgets_http_reads_need_a_session_and_commands_need_csrf_key_and_lease(
         budgets(&f, &a, &path).await.json()["state"]["budget"]["revision"]["version"],
         1
     );
+    // Issue 20: nova revisão e atualização de preços pelo mesmo comando. Sem CSRF: recusado
+    // antes de tudo, inclusive a prévia; prévia sem chave chega às regras (revisão 1 em
+    // conferência); campo desconhecido e outra empresa: recusados sem gravar.
+    let now = budgets(&f, &a, &path).await.json();
+    let ctx = json!({"organization_id": now["state"]["organization"]["id"], "context_version": now["state"]["context_version"]});
+    let new_revision = json!({"command":"create_revision","context":ctx,"source_revision_id":revision,"expected_version":1,
+        "mode":"duplicate","edition_id":"","reason":"Revisão fictícia pela internet","preview_hash":""});
+    let no_csrf = bsend(&f, &a, None, None, &new_revision).await;
+    assert_eq!(no_csrf.status, StatusCode::FORBIDDEN, "{}", no_csrf.text);
+    let preview = bsend(&f, &a, Some(&csrf), None, &new_revision).await;
+    assert_eq!(preview.status, StatusCode::CONFLICT, "{}", preview.text);
+    assert_eq!(preview.json()["code"], "revision_in_preparation");
+    let mut extra = new_revision.clone();
+    extra["state"] = json!("approved");
+    let unknown = bsend(&f, &a, Some(&csrf), None, &extra).await;
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST, "{}", unknown.text);
+    let prices = json!({"command":"sheet","context":ctx,"revision_id":revision,"lease_id":Uuid::new_v4(),"expected_version":1,
+        "change":{"change":"update_prices","basis":"factor","factor":"1,10","index_name":"","index_base":"","index_current":"",
+            "base_month":"","reference_month":"03/2026","reason":"Reajuste fictício pela internet","scope":"all","item_ids":[],
+            "confirm_all":true,"confirm_accumulate":true,"preview_hash":""}});
+    let no_csrf = bsend(&f, &a, None, None, &prices).await;
+    assert_eq!(no_csrf.status, StatusCode::FORBIDDEN, "{}", no_csrf.text);
+    let no_lease = bsend(&f, &a, Some(&csrf), None, &prices).await;
+    assert_eq!(no_lease.json()["code"], "edit_lost", "{}", no_lease.text);
+    let other = budgets(&f, &b, "").await.json();
+    let bctx = json!({"organization_id": other["state"]["organization"]["id"], "context_version": other["state"]["context_version"]});
+    let mut cross = new_revision.clone();
+    cross["context"] = bctx;
+    let cross = bsend(&f, &b, Some(other["csrf"].as_str().unwrap()), None, &cross).await;
+    assert_eq!(cross.status, StatusCode::NOT_FOUND, "{}", cross.text);
+    assert_eq!(cross.json()["code"], "budget_unavailable");
+    assert_eq!(
+        budgets(&f, &a, &path).await.json()["state"]["budget"]["variations"][0]["revisions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     // Outra empresa, inexistente e malformado: a mesma resposta, sem conteúdo.
     let foreign = budgets(&f, &b, &path).await;
     let missing = budgets(&f, &a, &format!("?orcamento={}", Uuid::new_v4())).await;

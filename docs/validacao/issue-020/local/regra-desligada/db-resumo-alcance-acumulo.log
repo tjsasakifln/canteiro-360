@@ -1,0 +1,15 @@
+Regra desligada: resumo-alcance-acumulo
+SQL acrescentado ao fim da migração em banco descartável:
+CREATE OR REPLACE FUNCTION canteiro.check_budget_price_update() RETURNS trigger LANGUAGE plpgsql AS $f$BEGIN RETURN NULL; END$f$;
+1f0f65d6eb6478df062f6e489cbd4ca2ce91abe251b5babb2b9d197346b7df7d  crates/persistence/src/budget_revisions_database_tests.rs
+thread 'database_tests::technical::catalogs::compositions::budgets::revisions::revisions_and_price_updates_hold_against_direct_sql' (396) panicked at crates/persistence/src/budget_revisions_database_tests.rs:608:9:
+assertion `left == right` failed
+  left: None
+ right: Some("23514: O resumo da atualização de preços confere com as linhas.")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+--
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 98 filtered out; finished in 0.96s
+
+error: test failed, to rerun pass `-p canteiro-persistence --lib`
+migração restaurada

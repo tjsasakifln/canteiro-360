@@ -35,4 +35,12 @@
 #ob-imp-problems { color: #991b1b; }
 .ob-import-lines ul { margin: 0; padding-left: 1rem; }
 .ob-import-lines tr[data-action="rejected"] td { background: #fef2f2; }
+/* Nova revisão e atualização de preços (issue 20). */
+#ob-preview-lines { min-width: 56rem; }
+#ob-preview-lines td { vertical-align: top; }
+#ob-preview-lines .ct-price { white-space: nowrap; font-variant-numeric: tabular-nums; }
+#ob-preview-lines tr[data-changed="true"] td { background: #f0fdf4; }
+.ob-check { display: flex; align-items: flex-start; gap: .5rem; }
+.ob-check input { min-width: 1.25rem; min-height: 1.25rem; margin-top: .15rem; }
+#ob-lineage { margin: .25rem 0 .5rem; overflow-wrap: anywhere; }
 @media (max-width: 480px) { .ob-total strong { font-size: 1.15rem; } .ob-sheet td.ob-title { min-width: 9rem; } }

@@ -1,0 +1,26 @@
+   Compiling canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Finished `test` profile [unoptimized] target(s) in 2.39s
+     Running tests/budgets.rs (target/debug/deps/budgets-7cd1e6140e76b1e1)
+
+running 3 tests
+Error: "Missing verification fixture"
+test budgets_work_in_the_browser ... FAILED
+planilha: passo 1
+planilha: passo 2
+planilha: passo 3
+planilha: passo 4
+test budget_sheet_files_work_in_the_browser ... ok
+revisões: passo 1
+revisões: passo 2
+revisões: passo 3
+revisões: passo 4
+test budget_revisions_and_price_updates_work_in_the_browser ... ok
+
+failures:
+
+failures:
+    budgets_work_in_the_browser
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 36.72s
+
+error: test failed, to rerun pass `-p canteiro-e2e --test budgets`
