@@ -1,0 +1,9 @@
+Regra desligada: own_import sem autor vê tudo; teste sheet_queue_acts
+test database_tests::technical::catalogs::compositions::budgets::sheets::sheet_queue_acts_only_for_the_author_with_its_own_lease ... FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::sheets::sheet_queue_acts_only_for_the_author_with_its_own_lease' (4538) panicked at crates/persistence/src/budget_sheets_database_tests.rs:382:5:
+regras que não valeram:
+sem autor: lê o lote: Ok(1)
+sem autor: lê o lote: Ok(1)
+sem autor, com a reserva vigente: lê o lote: Ok(1)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 97 filtered out; finished in 0.84s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

@@ -1189,6 +1189,14 @@ async fn budget_sheet_files_work_in_the_browser() -> TestResult {
         browser.property("#ob-imp-convention", "value").await?,
         "pt_br"
     );
+    // Revisão 019, M8: o relatório completo da prévia é oferecido para baixar.
+    let report = browser.property("#ob-imp-report", "href").await?;
+    assert!(
+        report
+            .as_str()
+            .is_some_and(|r| r.contains("/api/orcamentos/planilha/previa?lote=")),
+        "{report}"
+    );
     layout(&browser, &h, "importacao-pronta", 360).await?;
     layout(&browser, &h, "importacao-pronta", 1280).await?;
     press(&browser, "#ob-imp-confirm").await?;

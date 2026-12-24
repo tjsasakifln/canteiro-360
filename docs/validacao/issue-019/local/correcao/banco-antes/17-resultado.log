@@ -1,0 +1,7 @@
+Regra desligada: linhas de lote sem a política do lote (0033); teste sheet_imports_hold
+test database_tests::technical::catalogs::compositions::budgets::sheets::sheet_imports_hold_against_direct_sql ... FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::sheets::sheet_imports_hold_against_direct_sql' (11830) panicked at crates/persistence/src/budget_sheets_database_tests.rs:195:9:
+  left: 2
+ right: 0
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 97 filtered out; finished in 0.79s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

@@ -1,0 +1,138 @@
+/// Instrução do papel de execução: linhas alteradas ou o código da recusa.
+async fn changed(tx: &mut AuthTransaction, sql: &str) -> Result<u64, String> {
+    sqlx::raw_sql("SAVEPOINT sheet_statement")
+        .execute(&mut *tx.tx)
+        .await
+        .unwrap();
+    let result = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+        .execute(&mut *tx.tx)
+        .await;
+    sqlx::raw_sql("ROLLBACK TO SAVEPOINT sheet_statement")
+        .execute(&mut *tx.tx)
+        .await
+        .unwrap();
+    match result {
+        Ok(done) => Ok(done.rows_affected()),
+        Err(e) => Err(e
+            .as_database_error()
+            .and_then(|d| d.code().map(|c| c.into_owned()))
+            .unwrap_or_else(|| e.to_string())),
+    }
+}
+
+/// Transação do papel de execução com autor (vazio = "sem autor") e reserva de leitura.
+async fn as_reader(
+    store: &AuthStore,
+    tenant: Uuid,
+    actor: Option<Uuid>,
+    lease: Option<Uuid>,
+) -> AuthTransaction {
+    let mut tx = scoped(store, tenant, actor.unwrap_or(tenant)).await;
+    sqlx::query(
+        "SELECT set_config('canteiro.actor_id',$1,true), set_config('canteiro.sheet_lease',$2,true)",
+    )
+    .bind(actor.map(|a| a.to_string()).unwrap_or_default())
+    .bind(lease.map(|l| l.to_string()).unwrap_or_default())
+    .execute(&mut *tx.tx)
+    .await
+    .unwrap();
+    tx
+}
+
+/// Revisão 019, I4: sem autor, o papel de execução não lê lote nenhum, não grava linhas
+/// nem tira da fila; a leitura só vale em nome de quem enviou e com a reserva vigente
+/// da própria transação; o resumo SHA-256 confere com o arquivo. Escrito só com SQL
+/// direto, para valer contra a migração 0033 (prova "antes") e contra a 0034.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn sheet_queue_acts_only_for_the_author_with_its_own_lease() {
+    let fixture = Fixture::ready().await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let p = plant(&fixture, &store, "Fila da planilha").await;
+    let t = p.tenant;
+    let (_, revision) = created(&fixture, &store, &p).await;
+    let editor_session = session(&fixture, p.editor).await;
+    let import = Uuid::new_v4();
+    // sha256("abc")
+    let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let mut tx = scoped(&store, t, p.editor).await;
+    run(&mut tx, &lease_sql(&p, revision, p.editor, editor_session)).await;
+    run(
+        &mut tx,
+        &import_sql(&p, import, revision, p.editor, abc, "queued"),
+    )
+    .await;
+    // Arquivo com o resumo de outro arquivo.
+    let forged = changed(
+        &mut tx,
+        &import_sql(&p, Uuid::new_v4(), revision, p.editor, &sha(7), "queued"),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let mut wrong: Vec<String> = vec![];
+    let mut check = |label: &str, got: Result<u64, String>, ok: &[Result<u64, String>]| {
+        if !ok.contains(&got) {
+            wrong.push(format!("{label}: {got:?}"));
+        }
+    };
+    let refused = || Err::<u64, String>("42501".into());
+    check("resumo SHA-256 de outro arquivo", forged, &[Err("23514".into())]);
+    // A reserva da leitura feita como a fila faria (sem gatilhos, pelo superusuário).
+    let lease = Uuid::new_v4();
+    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.budget_sheet_imports SET lease='{lease}',lease_until=clock_timestamp()+interval '60 seconds',attempts=1 WHERE tenant_id='{t}' AND id='{import}'; COMMIT")).await;
+    let row = |line: u32| {
+        format!("INSERT INTO canteiro.budget_sheet_import_rows(tenant_id,import_id,line,cells) VALUES('{t}','{import}',{line},'[{{\"s\":\"forjada\"}}]')")
+    };
+    let ready = format!("UPDATE canteiro.budget_sheet_imports SET status='ready',content=NULL,header_line=1,titles='[]',mapping='{{}}',row_count=0,lease=NULL,lease_until=NULL,processed_at=clock_timestamp() WHERE tenant_id='{t}' AND id='{import}'");
+    // Sem autor: não vê lote nem linhas, não reserva, não grava, não tira da fila.
+    for reading in [None, Some(Uuid::new_v4()), Some(lease)] {
+        let mut tx = as_reader(&store, t, None, reading).await;
+        let label = if reading == Some(lease) {
+            "sem autor, com a reserva vigente"
+        } else {
+            "sem autor"
+        };
+        check(
+            &format!("{label}: lê o lote"),
+            changed(&mut tx, &format!("SELECT 1 FROM canteiro.budget_sheet_imports WHERE tenant_id='{t}'")).await,
+            &[Ok(0)],
+        );
+        check(
+            &format!("{label}: reserva de novo"),
+            changed(&mut tx, &format!("UPDATE canteiro.budget_sheet_imports SET lease='{}',lease_until=clock_timestamp()+interval '60 seconds' WHERE tenant_id='{t}' AND id='{import}'", Uuid::new_v4())).await,
+            &[Ok(0), refused()],
+        );
+        check(
+            &format!("{label}: grava linha"),
+            changed(&mut tx, &row(2)).await,
+            &[refused()],
+        );
+        check(
+            &format!("{label}: marca pronto"),
+            changed(&mut tx, &ready).await,
+            &[Ok(0), refused()],
+        );
+        drop(tx);
+    }
+    // Outra pessoa da empresa, com a reserva vigente: nada.
+    let mut tx = as_reader(&store, t, Some(p.viewer), Some(lease)).await;
+    check("outra pessoa grava linha", changed(&mut tx, &row(2)).await, &[refused()]);
+    check("outra pessoa marca pronto", changed(&mut tx, &ready).await, &[Ok(0), refused()]);
+    drop(tx);
+    // Em nome de quem enviou, com outra reserva: nada; com a reserva vigente: grava.
+    let mut tx = as_reader(&store, t, Some(p.editor), Some(Uuid::new_v4())).await;
+    check("autor com outra reserva grava linha", changed(&mut tx, &row(2)).await, &[refused()]);
+    check("autor com outra reserva marca pronto", changed(&mut tx, &ready).await, &[refused()]);
+    drop(tx);
+    let mut tx = as_reader(&store, t, Some(p.editor), Some(lease)).await;
+    check("leitura do autor grava linha", changed(&mut tx, &row(2)).await, &[Ok(1)]);
+    check(
+        "pronto sem contar a linha lida",
+        changed(&mut tx, &format!("{};{}", row(2), ready)).await,
+        &[Err("23514".into())],
+    );
+    drop(tx);
+    assert!(wrong.is_empty(), "regras que não valeram:\n{}", wrong.join("\n"));
+    fixture.cleanup().await;
+}

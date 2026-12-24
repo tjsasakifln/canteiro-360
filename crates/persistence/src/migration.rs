@@ -129,9 +129,9 @@ pub async fn migrate(
         GRANT DELETE ON canteiro.budget_schedule_periods, canteiro.budget_schedule_cells TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.budget_actor(), canteiro.budget_grant(uuid, text), canteiro.budget_editor(uuid), canteiro.budget_sheet_writable(uuid), canteiro.budget_revision_visible(uuid, uuid), canteiro.budget_visible(uuid, uuid) TO {role}; \
         GRANT SELECT, INSERT ON canteiro.budget_sheet_imports, canteiro.budget_sheet_import_rows TO {role}; \
-        GRANT UPDATE (status, content, sheet_name, header_line, titles, mapping, convention, row_count, failure_code, failure_message, lease, lease_until, attempts, processed_at, applied_operation_id, applied_version, applied_summary, decided_by, decided_at) ON canteiro.budget_sheet_imports TO {role}; \
+        GRANT UPDATE (status, content, sheet_name, header_line, titles, mapping, convention, row_count, failure_code, failure_message, lease, lease_until, attempts, processed_at, applied_operation_id, applied_version, applied_summary, decided_by, decided_at, sheet_notes) ON canteiro.budget_sheet_imports TO {role}; \
         GRANT UPDATE (excluded) ON canteiro.budget_sheet_import_rows TO {role}; \
-        GRANT EXECUTE ON FUNCTION canteiro.budget_sheet_imports_ready(integer) TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.budget_sheet_imports_waiting(integer), canteiro.budget_sheet_imports_expire(integer), canteiro.budget_sheet_lease() TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.composition_cost(uuid, uuid, integer, numeric, integer), canteiro.pricing_round_ratio(numeric, numeric, integer) TO {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \

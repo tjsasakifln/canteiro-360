@@ -1,0 +1,63 @@
+    Finished `test` profile [unoptimized] target(s) in 0.49s
+     Running tests/hostile.rs (target/debug/deps/hostile-ea0b91fd51dfc02d)
+
+running 4 tests
+
+running 1 test
+test shared_strings_cannot_multiply_the_file_in_memory ... test external_links_by_defined_name_part_or_dde_are_recognized ... FAILED
+test row_numbers_and_sheet_name_outside_the_format_refuse_the_file ... FAILED
+test numbers_outside_the_spreadsheet_format_refuse_the_file ... FAILED
+
+thread 'shared_strings_cannot_multiply_the_file_in_memory' (8795) panicked at crates/spreadsheet/tests/hostile.rs:156:5:
+assertion `left == right` failed
+  left: Ok(13050)
+ right: Err(TooLarge)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    shared_strings_cannot_multiply_the_file_in_memory
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 9.74s
+
+test shared_strings_cannot_multiply_the_file_in_memory ... FAILED
+
+failures:
+
+---- external_links_by_defined_name_part_or_dde_are_recognized stdout ----
+
+thread 'external_links_by_defined_name_part_or_dde_are_recognized' (8790) panicked at crates/spreadsheet/tests/hostile.rs:225:5:
+assertion failed: !formula_external(&plain, RELS, &[], "SOMA(HIDDEN_RANGE)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- row_numbers_and_sheet_name_outside_the_format_refuse_the_file stdout ----
+
+thread 'row_numbers_and_sheet_name_outside_the_format_refuse_the_file' (8792) panicked at crates/spreadsheet/tests/hostile.rs:179:9:
+assertion `left == right` failed: <row r="5"><c r="A5"><v>1</v></c></row><row r="5"><c r="A5"><v>2</v></c></row>
+  left: Ok(2)
+ right: Err(Malformed)
+
+---- numbers_outside_the_spreadsheet_format_refuse_the_file stdout ----
+
+thread 'numbers_outside_the_spreadsheet_format_refuse_the_file' (8791) panicked at crates/spreadsheet/tests/hostile.rs:103:9:
+assertion `left == right` failed: 1E-2147483648
+  left: Ok(Number("1E-2147483648"))
+ right: Err(Malformed)
+
+---- shared_strings_cannot_multiply_the_file_in_memory stdout ----
+
+thread 'shared_strings_cannot_multiply_the_file_in_memory' (8793) panicked at crates/spreadsheet/tests/hostile.rs:31:5:
+processo filho de shared_strings_cannot_multiply_the_file_in_memory: exit status: 101
+
+
+failures:
+    external_links_by_defined_name_part_or_dde_are_recognized
+    numbers_outside_the_spreadsheet_format_refuse_the_file
+    row_numbers_and_sheet_name_outside_the_format_refuse_the_file
+    shared_strings_cannot_multiply_the_file_in_memory
+
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.74s
+
+error: test failed, to rerun pass `-p canteiro-spreadsheet --test hostile`

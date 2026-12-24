@@ -1,0 +1,17 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/comp-orig.rs	2026-12-24 10:45:30.394680978 +0000
++++ crates/application/src/auth/organizations/compositions.rs	2026-12-24 10:45:30.414492072 +0000
+@@ -2043,7 +2043,13 @@
+         Ok(p) => p,
+         Err(e) => return Ok(Err(format!("Composição {}: {e}", book.code(composition)))),
+     };
+-    let hash = input_hash(&hash_inputs(&mut calc, composition, revision, set));
++    let hash = input_hash(&{
++        let mut v = hash_inputs(&mut calc, composition, revision, set);
++        v["lines"] = serde_json::json!(memory.lines.iter().map(|l| serde_json::json!({
++            "position": l.position, "formula": l.formula, "conversion": l.conversion,
++        })).collect::<Vec<_>>());
++        v
++    });
+     let recorded = RecordedMemory { memory, price };
+     let text = serde_json::to_string(&recorded).map_err(|_| AuthError::unavailable())?;
+     let stored = StoredCalculation {

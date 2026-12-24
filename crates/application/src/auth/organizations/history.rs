@@ -640,6 +640,20 @@ impl Reader {
         {
             return "Pessoa com a pendência".into();
         }
+        // Revisão 019 da correção 018, M1: quem não é administrador com segundo fator não
+        // vê o e-mail de quem edita a planilha, o cronograma ou os lotes de importação do
+        // orçamento, nem de quem a exporta, salvo os próprios atos; vê a função.
+        if manager_act(&event.action)
+            && !self.full
+            && event.actor_email.is_some()
+            && event.actor_id != Some(self.actor)
+        {
+            return if event.action == "budget_sheet_exported" {
+                "Pessoa com acesso ao orçamento".into()
+            } else {
+                MANAGER_MASK.into()
+            };
+        }
         author(event)
     }
 
@@ -723,6 +737,15 @@ fn field_value(key: &str, value: Option<&Value>, contract_link: bool, reader: &R
 }
 
 const MANAGER_MASK: &str = "Gestor do orçamento";
+
+/// Atos sobre a planilha do orçamento: edição, cronograma e importação, só do gestor, e
+/// exportação, de quem lê o orçamento.
+fn manager_act(action: &str) -> bool {
+    ["budget_edit_", "budget_sheet", "budget_schedule_"]
+        .iter()
+        .any(|p| action.starts_with(p))
+        || matches!(action, "budget_items_deleted" | "budget_undone")
+}
 const REASON_MASK: &str = "Registrado; visível ao administrador";
 
 fn changes(event: &StoredAuditEvent, reader: &Reader) -> Vec<ChangeView> {

@@ -111,3 +111,35 @@ Capturas em [capturas](issue-019/local/capturas/), em 360 e 1280 px: `fila` (lot
 - Arquivos reais de clientes e arquivos exportados pelo SICOP: o formato aceito é o do produto, sem promessa de compatibilidade universal (ORC27).
 - Leitores de tela reais; a verificação é por teclado, rótulos e nomes acessíveis no navegador automatizado.
 - O seletor de arquivo do navegador aparece no idioma do Chrome de teste ("Choose File"); o texto vem do navegador, não do produto.
+
+## Correção da revisão 019
+
+Objeto testado: a árvore de trabalho sobre `1445375` com a migração `0034_budget_sheet_review.sql` e as correções abaixo; o commit da correção registra a versão. O texto acima continua como registro da entrega original. Pontos que ele afirmava a mais (revisão 019, M7): "a leitura com a reserva de outro leitor não grava" era conferido pela consulta da persistência, não pelo banco (corrigido por P19); "as células lidas ficam guardadas, visíveis só para quem enviou" não valia por SQL direto e não tinha prazo (corrigido por P19 e P20); a mensagem "10 MiB, inclusive descompactado" era falsa (corrigida); o tempo por passo não foi medido.
+
+Provas "antes" em [correcao/antes](issue-019/local/correcao/antes/): cada arquivo de teste usado está copiado ao lado do resultado, com o SHA-256 em `arquivos.sha256`, e foi rodado sobre `1445375` sem a correção.
+
+| Achado | O que foi feito | Teste e prova antes |
+|---|---|---|
+| B1 expoente extremo | número só no formato `[+-]dígitos[.dígitos][E±1 a 3 dígitos]` na leitura; expoente lido em 64 bits, acima de 40 rejeita a célula | `hostile_exponents_and_long_mantissas_are_refused_without_panic` (unidade) e `stored_hostile_numbers_reach_preview_exclude_and_confirm_without_panic` (célula guardada pela prévia, Excluir e Confirmar); antes: pânico "attempt to negate with overflow" nos dois |
+| I1 amplificação | limites de textos compartilhados (1.000.000) e de texto nas células (16 MiB, contado antes de copiar); lista de excluídas com teto de 800; mensagem corrigida | `shared_strings_cannot_multiply_the_file_in_memory` em processo próprio: pico de memória 13 MiB, limite do teste 160 MiB; antes: leitura aceita |
+| I2 Total | Total lido sem escala nem limite de dígitos, só aviso | `informative_total_with_many_digits_only_warns`; antes: linha rejeitada |
+| I3 guarda | P20 | `sheet_import_retention_holds_in_the_database` (função nova; não existe antes) |
+| I4 fila sem autor | P19 | `sheet_queue_acts_only_for_the_author_with_its_own_lease`; antes: 15 regras não valeram (sem autor lia, reservava, gravava e marcava pronto; SHA-256 de outro arquivo aceito) |
+| M1 valor recusado pelo banco | leitor confere linhas crescentes, faixa e nome da aba; gravação recusada vira recusa do lote | `row_numbers_and_sheet_name_outside_the_format_refuse_the_file` (antes: linha repetida aceita) e `Saved::Refused` no teste de guarda |
+| M2 vínculo externo | P22 | `external_links_by_defined_name_part_or_dde_are_recognized` (antes: `SOMA(HIDDEN_RANGE)` tratado como vínculo) e `budget_sheet_files_never_run_formulas_or_macros` |
+| M3 `#` depois do cabeçalho | linhas são dados | `hash_codes_after_the_header_are_data_rows`, `hash_rows_after_the_header_are_kept_by_the_reader`; antes: linhas sumiam |
+| M4 reserva de 15 dígitos | lida nas duas convenções | ida e volta XLSX com ponto decimal; antes: rejeitada |
+| M5 duplo envio | volta ao ponto de salvamento e devolve o lote aberto | `double_upload_of_the_same_file_opens_the_same_lot` passa antes e depois: os envios já se enfileiram pela trava da reserva de edição; a correção cobre o caso se a trava mudar |
+| M6 aplicação forjada | P25 | `applied_imports_and_revision_leases_hold_in_the_database`; antes: total forjado e operação reaproveitada aceitos |
+| M8 conteúdo não revisável | P24, link "Baixar o relatório completo da prévia (CSV)" | `hidden_rows_are_warned_and_the_full_preview_report_is_downloadable` (aviso, relatório, recusa a consulta, administrador e outra empresa) e o navegador confere o link; API nova, sem versão antes |
+| 018 M1 e-mail do gestor | autor mostrado como "Gestor do orçamento" a quem não é administrador completo | `review_018_manager_data_levels_origin_confirmation_and_variation_race` com ato do gestor inativado; antes: e-mail visível |
+| 018 M2 reserva por SQL | P26 | `applied_imports_and_revision_leases_hold_in_the_database` e `sheet_changes_need_manager_grant_live_lease_and_a_new_version` (quem só consulta não reserva); antes: as três formas aceitas |
+| 018 M3 prova do hash | variante refeita com a montagem antiga das linhas (fórmula e conversão em texto) e o prefixo `v3` mantido | [aplicacao-antes-m3](issue-018/local/correcao/aplicacao-antes-m3/): o teste falha; arquivo restaurado igual |
+
+Mudanças de expectativa em testes existentes, por regra nova e não para fazer passar: a fórmula `1+1` do teste do leitor com relação de vínculo externo passa a ser externa (P22); a fila que tenta aplicar recebe 23514 em vez de 42501 (a recusa vem da regra "só o lote pronto é aplicado", que agora é alcançada primeiro); quem só consulta não reserva mais a revisão (P26).
+
+Regras desligadas uma por vez ([correcao/banco-antes](issue-019/local/correcao/banco-antes/), roteiro, variante, resultado e hash da migração restaurada): 17 variantes da 0034 e das políticas recriadas pela 0033; 16 falham. A que passa, "lote sem autor muda", é redundante: sem autor a política `own_import` já esconde o lote, e desligar a política (variante 01) faz o teste falhar.
+
+Gates da correção ([correcao/gates](issue-019/local/correcao/gates/)): fmt, `xtask check`, clippy SSR e WASM rc=0; nativos 396 passaram, 0 falharam, 257 ignorados; persistência 94 passaram; aplicação 119 passaram; migração do banco de desenvolvimento rc=0 (0034 aplicada uma vez, sem edição posterior; SHA-256 em `migracoes-sha256.txt`); HTTP 21 passaram; navegador: orçamentos 2, composições, catálogos, histórico, pendências, técnico, organizações e projetos 1 cada, todos passaram; WASM 907.214 de 1.048.576 B em Brotli, JS 9.272, CSS 16.123; `cargo deny` rc=1 só pelos avisos conhecidos (serde_json, url, chrono e chrono-tz). Capturas em [correcao/capturas](issue-019/local/correcao/capturas/), abertas e conferidas em 360 e 1280 px: o link do relatório aparece acima da tabela da prévia.
+
+Não verificado nesta correção: tempo por passo em compilação otimizada (M7 c); a rota HTTP do relatório só pelo link no navegador e pelo serviço, sem teste HTTP próprio; o aviso de colunas ocultas e de formatos só no teste do leitor e na aplicação, sem captura.

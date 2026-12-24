@@ -1,0 +1,161 @@
+diff --git a/crates/application/src/auth/organizations/budget_sheet_format.rs b/crates/application/src/auth/organizations/budget_sheet_format.rs
+index e093173..37764df 100644
+--- a/crates/application/src/auth/organizations/budget_sheet_format.rs
++++ b/crates/application/src/auth/organizations/budget_sheet_format.rs
+@@ -1612,4 +1612,125 @@ mod tests {
+         let (_, m, _) = find_header(&partial).unwrap();
+         assert_eq!(missing(&m), REQUIRED.to_vec());
+     }
++
++    // Revisão 019 (B1): expoentes extremos e mantissas longas, de célula numérica lida ou
++    // guardada antes da correção do leitor, não entram em pânico nem alocam além do texto.
++    #[test]
++    fn hostile_exponents_and_long_mantissas_are_refused_without_panic() {
++        let long = "9".repeat(10_000);
++        let huge = format!("1E{}", "9".repeat(30));
++        for raw in [
++            "1E-2147483648",
++            "1E2147483647",
++            "-1E-2147483648",
++            "9E-41",
++            "1E41",
++            huge.as_str(),
++            long.as_str(),
++        ] {
++            assert!(from_sheet_number(raw).is_err(), "{raw:.40}");
++            assert!(
++                decimal(
++                    &Value::Number(raw.into()),
++                    NumericConvention::PtBr,
++                    DecimalKind::Quantity
++                )
++                .is_err(),
++                "{raw:.40}"
++            );
++        }
++        // A linha com a célula hostil é rejeitada com a célula e o motivo.
++        let mut rows = vec![
++            header(),
++            row(2, &["1", "Grupo", "", "Fundações", "", "", "", "", "SG-1"]),
++            row(3, &["1.1", "Etapa", "", "Estacas"]),
++            row(4, &["1.1.1", "Serviço", "EST-1", "Estaca fictícia", "m", "", "2"]),
++        ];
++        rows[3].cells[5] = Cell::Number("1E-2147483648".into());
++        let a = run(rows, NumericConvention::PtBr, &target());
++        assert_eq!(a.lines[2].action, Action::Rejected);
++        assert!(
++            a.lines[2].issues.iter().any(|i| i.cell == "F4"),
++            "{:?}",
++            a.lines[2].issues
++        );
++    }
++
++    // Revisão 019 (I2): a coluna Total é informativa; total de fórmula não truncado, com
++    // mais casas ou 17 dígitos, vira aviso e não rejeita a linha.
++    #[test]
++    fn informative_total_with_many_digits_only_warns() {
++        for (total, text) in [
++            (Cell::Number("2901.2075999999997".into()), false),
++            (Cell::Number("2901.2076".into()), false),
++            (
++                Cell::Formula {
++                    cached: Some(Box::new(Cell::Number("2901.2075999999997".into()))),
++                    external: false,
++                },
++                false,
++            ),
++            (Cell::Text("2.901,2076".into()), true),
++            (Cell::Text("não informado".into()), true),
++        ] {
++            let mut rows = vec![
++                header(),
++                row(2, &["1", "Grupo", "", "Fundações", "", "", "", "", "SG-1"]),
++                row(3, &["1.1", "Etapa", "", "Estacas"]),
++                row(
++                    4,
++                    &["1.1.1", "Serviço", "EST-1", "Estaca fictícia", "m", "1234,56", "2,35"],
++                ),
++            ];
++            rows[3].cells.push(total.clone());
++            let a = run(rows, NumericConvention::PtBr, &target());
++            let s = &a.lines[2];
++            assert_eq!(s.action, Action::Insert, "{total:?} {:?}", s.issues);
++            assert_eq!(s.payload.total, "2901.21");
++            assert!(
++                s.warnings.iter().any(|w| w.cell == "H4"),
++                "{total:?} {text} {:?}",
++                s.warnings
++            );
++        }
++    }
++
++    // Revisão 019 (M3): depois do cabeçalho, linha cuja coluna A começa com # é dado, não
++    // metadado, e não some em silêncio.
++    #[test]
++    fn hash_codes_after_the_header_are_data_rows() {
++        let rows = vec![
++            row(1, &["#Formato", FORMAT]),
++            row(
++                2,
++                &[
++                    "Código",
++                    "Item",
++                    "Nível",
++                    "Descrição",
++                    "Unidade",
++                    "Quantidade",
++                    "Preço unitário (R$)",
++                    "Grupo de serviço",
++                ],
++            ),
++            row(3, &["", "1", "Grupo", "Fundações", "", "", "", "SG-1"]),
++            row(4, &["", "1.1", "Etapa", "Estacas"]),
++            row(5, &["#12", "1.1.1", "Serviço", "Estaca fictícia", "m", "1", "2"]),
++            row(6, &["#ref", "1.1.2", "Serviço", "Outra estaca", "m", "1", "2"]),
++        ];
++        let a = run(rows, NumericConvention::PtBr, &target());
++        let codes: Vec<&str> = a
++            .lines
++            .iter()
++            .filter(|l| l.payload.level == Some(Level::Service))
++            .map(|l| l.payload.code.as_str())
++            .collect();
++        assert_eq!(codes, vec!["#12", "#ref"]);
++        assert!(
++            a.lines
++                .iter()
++                .all(|l| l.action == Action::Insert || l.payload.level != Some(Level::Service))
++        );
++    }
+ }
+diff --git a/crates/application/src/auth/organizations/budgets/sheet_files.rs b/crates/application/src/auth/organizations/budgets/sheet_files.rs
+index 87bde45..aa6b3fd 100644
+--- a/crates/application/src/auth/organizations/budgets/sheet_files.rs
++++ b/crates/application/src/auth/organizations/budgets/sheet_files.rs
+@@ -1678,6 +1678,9 @@ mod tests {
+         };
+         for (kind, file, convention) in [
+             ("xlsx", Kind::Xlsx, NumericConvention::PtBr),
++            // Revisão 019 (M4): o XLSX volta também com a convenção de ponto, inclusive
++            // os valores de mais de 15 dígitos gravados como texto.
++            ("xlsx", Kind::Xlsx, NumericConvention::Canonical),
+             ("csv", Kind::Csv, NumericConvention::PtBr),
+             ("csv", Kind::Csv, NumericConvention::Canonical),
+         ] {
+@@ -1834,4 +1837,16 @@ mod tests {
+         assert_eq!(csv_delimiter(b"a\tb\tc\n"), b'\t');
+         assert_eq!(csv_delimiter(b"sozinho\n"), b';');
+     }
++
++    // Revisão 019 (M3): na leitura do arquivo, linha de dados com # na coluna A depois do
++    // cabeçalho é guardada, e não descartada como metadado.
++    #[test]
++    fn hash_rows_after_the_header_are_kept_by_the_reader() {
++        let file = "#Formato;C360\nCódigo;Item;Nível;Descrição;Unidade;Quantidade;Preço unitário (R$)\n;1;Grupo;G\n#12;1.1.1;Serviço;S;m;1;2\n";
++        let parsed = read_file("csv", file.as_bytes()).unwrap();
++        assert_eq!(
++            parsed.rows.iter().map(|r| r.number).collect::<Vec<_>>(),
++            vec![3, 4]
++        );
++    }
+ }

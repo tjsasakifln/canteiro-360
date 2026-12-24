@@ -1,0 +1,5 @@
+Regra desligada: nome do arquivo não é apagado; teste retention
+test database_tests::technical::catalogs::compositions::budgets::sheets::sheet_import_retention_holds_in_the_database ... FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::sheets::sheet_import_retention_holds_in_the_database' (10003) panicked at crates/persistence/src/database_tests.rs:178:10:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 97 filtered out; finished in 0.74s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

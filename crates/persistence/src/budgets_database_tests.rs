@@ -579,10 +579,17 @@ async fn sheet_changes_need_manager_grant_live_lease_and_a_new_version() {
     );
     assert_eq!(attempt(&mut tx, &format!("DELETE FROM canteiro.edit_allocations WHERE tenant_id='{t}' AND entity_id='{revision}'")).await.as_deref(), Some("42501"), "apagar reserva vigente");
     drop(tx);
-    // Quem só consulta, mesmo com uma reserva em nome próprio, não altera.
+    // Quem só consulta não reserva a revisão, nem depois de vencida a reserva do gestor
+    // (revisão 019 da correção 018, M2; migração 0034), e não altera.
     expire(&fixture, t, revision).await;
     let mut tx = scoped(&store, t, p.viewer).await;
-    run(&mut tx, &lease_sql(&p, revision, p.viewer, viewer_session)).await;
+    assert_eq!(
+        attempt(&mut tx, &lease_sql(&p, revision, p.viewer, viewer_session))
+            .await
+            .as_deref(),
+        Some("42501"),
+        "consulta reserva a revisão"
+    );
     assert_eq!(
         attempt(&mut tx, &advance_sql(&p, revision, p.viewer))
             .await

@@ -58,6 +58,11 @@ pub struct Limits {
     pub max_entry_bytes: u64,
     pub max_total_bytes: u64,
     pub max_ratio: u64,
+    /// Quantidade de strings compartilhadas do XLSX.
+    pub max_shared_strings: usize,
+    /// Bytes de texto decodificado de todas as células, somadas as repetições de uma
+    /// string compartilhada: o arquivo não se multiplica na memória.
+    pub max_text_bytes: usize,
 }
 
 impl Default for Limits {
@@ -71,6 +76,8 @@ impl Default for Limits {
             max_entry_bytes: 64 * 1024 * 1024,
             max_total_bytes: 128 * 1024 * 1024,
             max_ratio: 100,
+            max_shared_strings: 1_000_000,
+            max_text_bytes: 16 * 1024 * 1024,
         }
     }
 }
@@ -121,6 +128,37 @@ impl ReadError {
             Self::Empty => "empty",
         }
     }
+}
+
+/// Maior número de linha de uma planilha.
+pub const MAX_SHEET_ROW: u32 = 1_048_576;
+/// Maior nome de aba aceito.
+const MAX_SHEET_NAME: usize = 200;
+/// Maior texto de uma fórmula (a planilha aceita 8.192 caracteres).
+const MAX_FORMULA_BYTES: usize = 8_192 * 4;
+
+/// Número como uma planilha grava: sinal opcional, até 30 dígitos inteiros e 30
+/// decimais, expoente opcional de até 3 dígitos. Qualquer outra forma deixa o arquivo
+/// fora do padrão, antes de qualquer conversão.
+pub fn valid_sheet_number(text: &str) -> bool {
+    let body = text.strip_prefix(['-', '+']).unwrap_or(text);
+    let (mantissa, exponent) = match body.split_once(['e', 'E']) {
+        Some((m, e)) => (m, Some(e)),
+        None => (body, None),
+    };
+    let (int, frac) = match mantissa.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (mantissa, None),
+    };
+    let digits = |t: &str, max: usize| t.len() <= max && t.bytes().all(|b| b.is_ascii_digit());
+    let exponent_ok = exponent.is_none_or(|e| {
+        let e = e.strip_prefix(['-', '+']).unwrap_or(e);
+        (1..=3).contains(&e.len()) && digits(e, 3)
+    });
+    digits(int, 30)
+        && frac.is_none_or(|f| digits(f, 30))
+        && (int.len() + frac.map_or(0, str::len)) > 0
+        && exponent_ok
 }
 
 const OLE: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
@@ -249,10 +287,28 @@ pub struct Workbook {
     pub sheet: String,
     pub sheets: Vec<String>,
     pub rows: Vec<Row>,
+    pub notes: SheetNotes,
+}
+
+/// O que a planilha mostra de modo diferente do que guarda: linhas e colunas ocultas e
+/// formatos de número que podem exibir outro valor. A leitura não muda por isso; a
+/// prévia avisa.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SheetNotes {
+    /// Até 50 linhas ocultas, na ordem do arquivo.
+    pub hidden_rows: Vec<u32>,
+    pub hidden_row_count: u32,
+    /// Colunas ocultas (0 = A), até a última coluna lida.
+    pub hidden_columns: Vec<usize>,
+    /// Por coluna: primeira linha e quantidade de números com formato que pode exibir
+    /// outro valor (texto fixo, escala, percentual, data, fração ou notação científica).
+    pub odd_formats: BTreeMap<usize, (u32, u32)>,
 }
 
 struct Archive {
     entries: BTreeMap<String, Vec<u8>>,
+    /// O pacote tem parte de vínculo externo, mesmo que nunca lida.
+    external_parts: bool,
 }
 
 fn open_zip(bytes: &[u8], limits: &Limits) -> Result<Archive, ReadError> {
@@ -264,6 +320,7 @@ fn open_zip(bytes: &[u8], limits: &Limits) -> Result<Archive, ReadError> {
         return Err(ReadError::TooLarge);
     }
     let mut entries = BTreeMap::new();
+    let mut external_parts = false;
     let mut total = 0_u64;
     for i in 0..zip.len() {
         let mut file = zip.by_index(i).map_err(|e| match e {
@@ -300,11 +357,15 @@ fn open_zip(bytes: &[u8], limits: &Limits) -> Result<Archive, ReadError> {
         if file.is_dir() {
             continue;
         }
+        if lower.starts_with("xl/externallinks/") {
+            external_parts = true;
+        }
         // Partes que nunca são lidas: vínculos externos, imagens, desenhos e afins.
         let needed = lower == "[content_types].xml"
             || lower.ends_with(".rels")
             || lower == "xl/workbook.xml"
             || lower == "xl/sharedstrings.xml"
+            || lower == "xl/styles.xml"
             || lower.starts_with("xl/worksheets/sheet");
         let compressed = file.compressed_size().max(1);
         let mut data = Vec::new();
@@ -323,7 +384,10 @@ fn open_zip(bytes: &[u8], limits: &Limits) -> Result<Archive, ReadError> {
             return Err(ReadError::Malformed);
         }
     }
-    Ok(Archive { entries })
+    Ok(Archive {
+        entries,
+        external_parts,
+    })
 }
 
 fn xml_text(bytes: &[u8]) -> Result<&str, ReadError> {
@@ -404,10 +468,19 @@ fn shared_strings(archive: &Archive, limits: &Limits) -> Result<Vec<String>, Rea
     let Some(bytes) = archive.entries.get("xl/sharedstrings.xml") else {
         return Ok(Vec::new());
     };
-    let mut out = Vec::new();
+    let mut out: Vec<String> = Vec::new();
     let mut current: Option<String> = None;
     let mut in_t = false;
     let mut in_phonetic = false;
+    let mut bytes_total = 0_usize;
+    let mut push = |out: &mut Vec<String>, text: String| {
+        bytes_total += text.len();
+        if out.len() >= limits.max_shared_strings || bytes_total > limits.max_text_bytes {
+            return Err(ReadError::TooLarge);
+        }
+        out.push(text);
+        Ok(())
+    };
     walk(xml_text(bytes)?, |event, _| {
         match event {
             Event::Start(e) => match e.local_name().as_ref() {
@@ -416,14 +489,14 @@ fn shared_strings(archive: &Archive, limits: &Limits) -> Result<Vec<String>, Rea
                 "rPh" => in_phonetic = true,
                 _ => {}
             },
-            Event::Empty(e) if e.local_name().as_ref() == "si" => out.push(String::new()),
+            Event::Empty(e) if e.local_name().as_ref() == "si" => push(&mut out, String::new())?,
             Event::End(e) => match e.local_name().as_ref() {
                 "si" => {
                     let text = current.take().unwrap_or_default();
                     if too_long(&text, limits) {
                         return Err(ReadError::CellTooLong { row: 0 });
                     }
-                    out.push(text);
+                    push(&mut out, text)?;
                 }
                 "t" => in_t = false,
                 "rPh" => in_phonetic = false,
@@ -432,6 +505,9 @@ fn shared_strings(archive: &Archive, limits: &Limits) -> Result<Vec<String>, Rea
             other if in_t && !in_phonetic => {
                 if let Some(c) = current.as_mut() {
                     push_text(c, other)?;
+                    if c.len() > limits.max_cell_chars * 4 {
+                        return Err(ReadError::CellTooLong { row: 0 });
+                    }
                 }
             }
             _ => {}
@@ -469,31 +545,46 @@ pub fn column_name(index: usize) -> String {
     out.iter().rev().collect()
 }
 
-fn sheet_part(
-    archive: &Archive,
-    preferred: &str,
-) -> Result<(String, Vec<String>, String), ReadError> {
+/// Aba escolhida: nome, todas as abas, caminho da parte e se o livro tem vínculo com
+/// outro arquivo (relação ou parte de vínculo externo, ou nome definido com `[`).
+struct SheetPart {
+    name: String,
+    names: Vec<String>,
+    path: String,
+    external: bool,
+}
+
+fn sheet_part(archive: &Archive, preferred: &str) -> Result<SheetPart, ReadError> {
     let workbook = archive
         .entries
         .get("xl/workbook.xml")
         .ok_or(ReadError::Malformed)?;
     let mut sheets: Vec<(String, String)> = Vec::new();
+    let mut external = archive.external_parts;
+    let mut in_name = false;
     walk(xml_text(workbook)?, |event, _| {
-        if let Event::Start(e) | Event::Empty(e) = event
-            && e.local_name().as_ref() == "sheet"
-        {
-            let name = attr(e, "name").unwrap_or_default();
-            let id = e
-                .attributes()
-                .flatten()
-                .find(|a| a.key.as_ref().ends_with(":id") || a.key.as_ref() == "id")
-                .and_then(|a| {
-                    a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                        .ok()
-                        .map(|v| v.into_owned())
-                })
-                .unwrap_or_default();
-            sheets.push((name, id));
+        match event {
+            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == "sheet" => {
+                let name = attr(e, "name").unwrap_or_default();
+                if name.chars().count() > MAX_SHEET_NAME || sheets.len() >= 1_000 {
+                    return Err(ReadError::Malformed);
+                }
+                let id = e
+                    .attributes()
+                    .flatten()
+                    .find(|a| a.key.as_ref().ends_with(":id") || a.key.as_ref() == "id")
+                    .and_then(|a| {
+                        a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                            .ok()
+                            .map(|v| v.into_owned())
+                    })
+                    .unwrap_or_default();
+                sheets.push((name, id));
+            }
+            Event::Start(e) if e.local_name().as_ref() == "definedName" => in_name = true,
+            Event::End(e) if e.local_name().as_ref() == "definedName" => in_name = false,
+            Event::Text(t) if in_name && t.xml10_content().contains('[') => external = true,
+            _ => {}
         }
         Ok(())
     })?;
@@ -506,6 +597,9 @@ fn sheet_part(
             if let Event::Start(e) | Event::Empty(e) = event
                 && e.local_name().as_ref() == "Relationship"
             {
+                if attr(e, "Type").is_some_and(|t| t.to_lowercase().ends_with("externallink")) {
+                    external = true;
+                }
                 // Relações externas nunca são seguidas.
                 if attr(e, "TargetMode").is_some_and(|m| m.eq_ignore_ascii_case("external")) {
                     return Ok(());
@@ -535,10 +629,87 @@ fn sheet_part(
     if path.contains("..") || !path.starts_with("xl/worksheets/") {
         return Err(ReadError::Malformed);
     }
-    Ok((chosen.0, sheets.into_iter().map(|s| s.0).collect(), path))
+    Ok(SheetPart {
+        name: chosen.0,
+        names: sheets.into_iter().map(|s| s.0).collect(),
+        path,
+        external,
+    })
+}
+
+/// Formato de número que mostra o valor como ele é (geral, inteiro, decimal, milhar ou
+/// texto). Os demais (texto fixo, escala, percentual, data, fração, científico) podem
+/// exibir outro valor.
+fn plain_format(id: u32, custom: &BTreeMap<u32, String>) -> bool {
+    match id {
+        0..=4 | 49 => true,
+        _ => custom.get(&id).is_some_and(|code| {
+            let code = code.trim();
+            !code.is_empty()
+                && code.split(';').all(|section| {
+                    !section.is_empty()
+                        && section
+                            .bytes()
+                            .all(|b| matches!(b, b'#' | b'0' | b'.' | b',' | b'-'))
+                        && !section.ends_with(',')
+                        && !section.contains(",.")
+                })
+        }),
+    }
+}
+
+/// Para cada estilo de célula (índice de `cellXfs`), se o formato mostra o valor como é.
+fn styles(archive: &Archive) -> Result<Vec<bool>, ReadError> {
+    let Some(bytes) = archive.entries.get("xl/styles.xml") else {
+        return Ok(Vec::new());
+    };
+    let mut custom: BTreeMap<u32, String> = BTreeMap::new();
+    let mut xfs: Vec<u32> = Vec::new();
+    let mut in_xfs = false;
+    walk(xml_text(bytes)?, |event, _| {
+        match event {
+            Event::Start(e) | Event::Empty(e) => match e.local_name().as_ref() {
+                "numFmt" => {
+                    if let (Some(id), Some(code)) = (
+                        attr(e, "numFmtId").and_then(|v| v.parse::<u32>().ok()),
+                        attr(e, "formatCode"),
+                    ) && custom.len() < 1_000
+                    {
+                        custom.insert(id, code.chars().take(200).collect());
+                    }
+                }
+                "cellXfs" if matches!(event, Event::Start(_)) => in_xfs = true,
+                "xf" if in_xfs && xfs.len() < 65_000 => xfs.push(
+                    attr(e, "numFmtId")
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .unwrap_or(0),
+                ),
+                _ => {}
+            },
+            Event::End(e) if e.local_name().as_ref() == "cellXfs" => in_xfs = false,
+            _ => {}
+        }
+        Ok(())
+    })?;
+    Ok(xfs
+        .into_iter()
+        .map(|id| plain_format(id, &custom))
+        .collect())
+}
+
+/// Fórmula com DDE: `programa|tópico!item`.
+fn dde(formula: &str) -> bool {
+    formula
+        .split_once('|')
+        .is_some_and(|(_, rest)| rest.contains('!'))
+}
+
+fn flag(value: Option<String>) -> bool {
+    value.is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
 /// Lê a aba `preferred` (ou a primeira) de um XLSX.
+#[allow(clippy::too_many_lines)]
 pub fn read_xlsx(bytes: &[u8], preferred: &str, limits: &Limits) -> Result<Workbook, ReadError> {
     let archive = open_zip(bytes, limits)?;
     let types = archive
@@ -550,14 +721,20 @@ pub fn read_xlsx(bytes: &[u8], preferred: &str, limits: &Limits) -> Result<Workb
         return Err(ReadError::Macro);
     }
     let strings = shared_strings(&archive, limits)?;
-    let (sheet, sheets, path) = sheet_part(&archive, preferred)?;
-    let data = archive.entries.get(&path).ok_or(ReadError::Malformed)?;
+    let plain_styles = styles(&archive)?;
+    let part = sheet_part(&archive, preferred)?;
+    let data = archive
+        .entries
+        .get(&part.path)
+        .ok_or(ReadError::Malformed)?;
     let mut rows: Vec<Row> = Vec::new();
     let mut row: Option<Row> = None;
-    // Célula em leitura: coluna, tipo, valor, fórmula.
+    let mut notes = SheetNotes::default();
+    // Célula em leitura: coluna, tipo, estilo, valor, fórmula.
     struct Pending {
         column: usize,
         kind: String,
+        plain_style: bool,
         value: Option<String>,
         formula: Option<String>,
         inline: String,
@@ -565,20 +742,47 @@ pub fn read_xlsx(bytes: &[u8], preferred: &str, limits: &Limits) -> Result<Workb
     let mut cell: Option<Pending> = None;
     let mut target = 0_u8; // 1 = <v>, 2 = <f>, 3 = <t> de inlineStr
     let mut text = String::new();
-    let mut next_row = 1_u32;
+    let mut last_row = 0_u32;
+    let mut text_bytes = 0_usize;
+    let max_value = limits.max_cell_chars * 4;
     let mut failure: Option<ReadError> = None;
     walk(xml_text(data)?, |event, _| {
         match event {
             Event::Start(e) | Event::Empty(e) => {
                 let empty = matches!(event, Event::Empty(_));
                 match e.local_name().as_ref() {
+                    "col" => {
+                        if flag(attr(e, "hidden")) {
+                            let min = attr(e, "min").and_then(|v| v.parse::<usize>().ok());
+                            let max = attr(e, "max").and_then(|v| v.parse::<usize>().ok());
+                            if let (Some(min), Some(max)) = (min, max) {
+                                for c in min.max(1)..=max.min(limits.max_columns) {
+                                    if !notes.hidden_columns.contains(&(c - 1)) {
+                                        notes.hidden_columns.push(c - 1);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     "row" => {
-                        let number = attr(e, "r")
-                            .and_then(|r| r.parse::<u32>().ok())
-                            .unwrap_or(next_row);
-                        next_row = number + 1;
+                        // Linhas em ordem crescente, de 1 até o limite da planilha; sem
+                        // número, a linha segue a anterior.
+                        let number = match attr(e, "r") {
+                            Some(r) => r.trim().parse::<u32>().map_err(|_| ReadError::Malformed)?,
+                            None => last_row.checked_add(1).ok_or(ReadError::Malformed)?,
+                        };
+                        if number == 0 || number > MAX_SHEET_ROW || number <= last_row {
+                            return Err(ReadError::Malformed);
+                        }
+                        last_row = number;
                         if rows.len() as u32 >= limits.max_rows {
                             return Err(ReadError::TooManyRows);
+                        }
+                        if flag(attr(e, "hidden")) {
+                            notes.hidden_row_count += 1;
+                            if notes.hidden_rows.len() < 50 {
+                                notes.hidden_rows.push(number);
+                            }
                         }
                         let r = Row {
                             number,
@@ -596,9 +800,13 @@ pub fn read_xlsx(bytes: &[u8], preferred: &str, limits: &Limits) -> Result<Workb
                         if column >= limits.max_columns {
                             return Err(ReadError::TooManyColumns);
                         }
+                        let plain_style = attr(e, "s")
+                            .and_then(|v| v.parse::<usize>().ok())
+                            .is_none_or(|i| plain_styles.get(i).copied().unwrap_or(true));
                         let p = Pending {
                             column,
                             kind: attr(e, "t").unwrap_or_else(|| "n".into()),
+                            plain_style,
                             value: None,
                             formula: None,
                             inline: String::new(),
@@ -648,6 +856,11 @@ pub fn read_xlsx(bytes: &[u8], preferred: &str, limits: &Limits) -> Result<Workb
                 "t" if target == 3 => {
                     if let Some(c) = cell.as_mut() {
                         c.inline.push_str(&text);
+                        if c.inline.len() > max_value {
+                            return Err(ReadError::CellTooLong {
+                                row: row.as_ref().map_or(0, |r| r.number),
+                            });
+                        }
                     }
                     text.clear();
                     target = 0;
@@ -656,21 +869,61 @@ pub fn read_xlsx(bytes: &[u8], preferred: &str, limits: &Limits) -> Result<Workb
                     if let Some(p) = cell.take() {
                         let number = row.as_ref().map(|r| r.number).unwrap_or(0);
                         let value = match p.kind.as_str() {
-                            "s" => p
+                            "s" => match p
                                 .value
                                 .as_deref()
                                 .and_then(|v| v.trim().parse::<usize>().ok())
-                                .and_then(|i| strings.get(i).cloned())
-                                .map(Cell::Text),
+                                .and_then(|i| strings.get(i))
+                            {
+                                // O texto conta antes de ser copiado para a célula.
+                                Some(shared) => {
+                                    text_bytes += shared.len();
+                                    if text_bytes > limits.max_text_bytes {
+                                        return Err(ReadError::TooLarge);
+                                    }
+                                    Some(Cell::Text(shared.clone()))
+                                }
+                                None => None,
+                            },
                             "inlineStr" => Some(Cell::Text(p.inline.clone())),
                             "str" => p.value.clone().map(Cell::Text),
-                            "b" => p.value.as_deref().map(|v| Cell::Bool(v.trim() == "1")),
-                            "e" => p.value.clone().map(Cell::Error),
-                            _ => p
-                                .value
-                                .as_deref()
-                                .map(|v| Cell::Number(v.trim().to_owned())),
+                            "b" => match p.value.as_deref().map(str::trim) {
+                                Some("1") => Some(Cell::Bool(true)),
+                                Some("0") => Some(Cell::Bool(false)),
+                                None => None,
+                                Some(_) => return Err(ReadError::Malformed),
+                            },
+                            "e" => match p.value.as_deref().map(str::trim) {
+                                Some(v) if v.starts_with('#') && v.len() <= 32 => {
+                                    Some(Cell::Error(v.to_owned()))
+                                }
+                                None => None,
+                                Some(_) => return Err(ReadError::Malformed),
+                            },
+                            _ => match p.value.as_deref().map(str::trim) {
+                                Some(v) if valid_sheet_number(v) => {
+                                    if !p.plain_style {
+                                        let entry = notes
+                                            .odd_formats
+                                            .entry(p.column)
+                                            .or_insert((number, 0));
+                                        entry.1 += 1;
+                                    }
+                                    Some(Cell::Number(v.to_owned()))
+                                }
+                                Some("") | None => None,
+                                Some(_) => return Err(ReadError::Malformed),
+                            },
                         };
+                        if p.kind != "s" {
+                            text_bytes += match &value {
+                                Some(Cell::Text(t) | Cell::Number(t) | Cell::Error(t)) => t.len(),
+                                _ => 0,
+                            };
+                            if text_bytes > limits.max_text_bytes {
+                                return Err(ReadError::TooLarge);
+                            }
+                        }
                         if let Some(Cell::Text(t)) = &value
                             && too_long(t, limits)
                         {
@@ -678,7 +931,7 @@ pub fn read_xlsx(bytes: &[u8], preferred: &str, limits: &Limits) -> Result<Workb
                         }
                         let built = match p.formula {
                             Some(f) => Cell::Formula {
-                                external: f.contains('[') || f.to_lowercase().contains("dde"),
+                                external: part.external || f.contains('[') || dde(&f),
                                 cached: value.filter(|v| !v.is_empty()).map(Box::new),
                             },
                             None => value.unwrap_or(Cell::Empty),
@@ -695,7 +948,23 @@ pub fn read_xlsx(bytes: &[u8], preferred: &str, limits: &Limits) -> Result<Workb
                 }
                 _ => {}
             },
-            other if target != 0 => push_text(&mut text, other)?,
+            other if target != 0 => {
+                push_text(&mut text, other)?;
+                let max = if target == 2 {
+                    MAX_FORMULA_BYTES
+                } else {
+                    max_value
+                };
+                if text.len() > max {
+                    return Err(if target == 2 {
+                        ReadError::Malformed
+                    } else {
+                        ReadError::CellTooLong {
+                            row: row.as_ref().map_or(0, |r| r.number),
+                        }
+                    });
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -703,10 +972,12 @@ pub fn read_xlsx(bytes: &[u8], preferred: &str, limits: &Limits) -> Result<Workb
     if let Some(f) = failure {
         return Err(f);
     }
+    notes.hidden_columns.sort_unstable();
     Ok(Workbook {
-        sheet,
-        sheets,
+        sheet: part.name,
+        sheets: part.names,
         rows,
+        notes,
     })
 }
 

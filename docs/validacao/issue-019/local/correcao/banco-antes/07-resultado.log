@@ -1,0 +1,7 @@
+Regra desligada: operação de importação reaproveitada; teste applied_imports_and
+test database_tests::technical::catalogs::compositions::budgets::sheets::applied_imports_and_revision_leases_hold_in_the_database ... FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::sheets::applied_imports_and_revision_leases_hold_in_the_database' (7269) panicked at crates/persistence/src/budget_sheets_database_tests.rs:458:5:
+regras que não valeram:
+mesma operação aplica outro lote: Ok(1)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 97 filtered out; finished in 0.74s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

@@ -1,0 +1,17 @@
+own_import sem autor vê tudo	sheet_queue_acts	OR (created_by = canteiro.budget_actor()⏎               AND (status = 'queued' OR canteiro.budget_revision_visible(tenant_id, revision_id))))	OR canteiro.budget_actor() IS NULL OR (created_by = canteiro.budget_actor()⏎               AND (status = 'queued' OR canteiro.budget_revision_visible(tenant_id, revision_id))))
+linha sem conferir a reserva da transação	sheet_queue_acts	           OR parent.lease IS DISTINCT FROM canteiro.budget_sheet_lease()⏎	
+sair da fila sem conferir a reserva da transação	sheet_queue_acts	           OR reading IS DISTINCT FROM OLD.lease⏎	
+lote sem autor muda	sheet_queue_acts	    IF actor IS NULL OR actor IS DISTINCT FROM OLD.created_by THEN	    IF actor IS DISTINCT FROM OLD.created_by AND actor IS NOT NULL THEN
+SHA-256 sem conferência	sheet_queue_acts	        IF NEW.content IS NULL OR NEW.file_sha256 IS DISTINCT FROM encode(sha256(NEW.content), 'hex') THEN	        IF NEW.content IS NULL THEN
+pronto sem contar as linhas	sheet_queue_acts	        IF NEW.status = 'ready' AND NEW.row_count IS DISTINCT FROM	        IF false AND NEW.row_count IS DISTINCT FROM
+operação de importação reaproveitada	applied_imports_and	CREATE UNIQUE INDEX budget_sheet_imports_operation ON canteiro.budget_sheet_imports (tenant_id, applied_operation_id)⏎    WHERE applied_operation_id IS NOT NULL;⏎	
+total depois sem conferência	applied_imports_and	        IF total::NUMERIC IS DISTINCT FROM	        IF false AND total::NUMERIC IS DISTINCT FROM
+reserva de edição muda de revisão	applied_imports_and	    IF TG_OP = 'UPDATE' AND NEW.entity_id IS DISTINCT FROM OLD.entity_id THEN	    IF false THEN
+reserva de edição com sessão de outra pessoa	applied_imports_and	       OR NOT EXISTS (SELECT 1 FROM canteiro_auth.sessions s WHERE s.id = NEW.session_id AND s.user_id = actor)⏎	
+reserva de edição sem gestor com vínculo	sheet_changes_need	       OR NOT EXISTS (SELECT 1 FROM canteiro.budget_revisions r WHERE r.tenant_id = NEW.tenant_id⏎           AND r.id = NEW.entity_id AND canteiro.budget_editor(r.budget_id)) THEN	 THEN
+linhas ficam depois da decisão	retention	CREATE TRIGGER budget_sheet_import_decided AFTER UPDATE OF status	CREATE TRIGGER budget_sheet_import_decided AFTER UPDATE OF file_kind
+nome do arquivo não é apagado	retention	    UPDATE canteiro.budget_sheet_imports u SET file_name = 'arquivo.' || u.file_kind, name_purged = true, titles = NULL⏎    FROM due WHERE u.tenant_id = due.tenant_id AND u.id = due.id;	    PERFORM 1 FROM due;
+manutenção sem limite	retention	        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'A manutenção só encerra lotes vencidos e apaga nomes de arquivo antigos.';	        RETURN NEW;
+política de leitura de serviços apagada (0033)	sheet_changes_need	REVOKE ALL ON FUNCTION canteiro.budget_sheet_lease() FROM PUBLIC;	REVOKE ALL ON FUNCTION canteiro.budget_sheet_lease() FROM PUBLIC;⏎DROP POLICY budget_reader ON canteiro.budget_items;
+política de leitura de operações apagada (0033)	sheet_changes_need	REVOKE ALL ON FUNCTION canteiro.budget_sheet_lease() FROM PUBLIC;	REVOKE ALL ON FUNCTION canteiro.budget_sheet_lease() FROM PUBLIC;⏎DROP POLICY budget_reader ON canteiro.budget_operations;
+linhas de lote sem a política do lote (0033)	sheet_imports_hold	REVOKE ALL ON FUNCTION canteiro.budget_sheet_lease() FROM PUBLIC;	REVOKE ALL ON FUNCTION canteiro.budget_sheet_lease() FROM PUBLIC;⏎DROP POLICY own_import ON canteiro.budget_sheet_import_rows;

@@ -1,0 +1,431 @@
+{
+  "counts": "Linhas lidas\n5\nVálidas\n4\nInclusões\n4\nAlterações\n0\nSem mudança\n0\nRejeitadas\n1\nExcluídas por você\n0\nFora do arquivo (ficam como estão)\n0",
+  "download": "200|attachment; filename=\"Reforma_fict_cia_da_planilha_revisao_1_versao_2.xlsx\"; filename*=UTF-8''Reforma_fict%C3%ADcia_da_planilha_revisao_1_versao_2.xlsx|application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "export": "Exportar\nO arquivo leva a revisão 1, versão 2, com 2 serviços e 2 níveis, total R$ 2.931,21. Filtro: Todos os níveis e serviços ativos da revisão. Formato C360-ORCAMENTO-1, com a data de emissão e o resumo dos dados na aba Metadados (XLSX) ou nas primeiras linhas (CSV). Reimportado sem mudanças, não altera nada.\nBaixar XLSX\nBaixar CSV (1.234,56)\nCSV com ponto decimal",
+  "layouts": {
+    "done": {
+      "fields": [
+        {
+          "id": "ob-hd-title",
+          "label": true
+        },
+        {
+          "id": "ob-hd-nature",
+          "label": true
+        },
+        {
+          "id": "ob-hd-professional",
+          "label": true
+        },
+        {
+          "id": "ob-find",
+          "label": true
+        },
+        {
+          "id": "",
+          "label": true
+        },
+        {
+          "id": "",
+          "label": true
+        },
+        {
+          "id": "ob-nd-kind",
+          "label": true
+        },
+        {
+          "id": "ob-nd-parent",
+          "label": true
+        },
+        {
+          "id": "ob-nd-title",
+          "label": true
+        },
+        {
+          "id": "ob-nd-group",
+          "label": true
+        },
+        {
+          "id": "ob-it-node",
+          "label": true
+        },
+        {
+          "id": "ob-it-code",
+          "label": true
+        },
+        {
+          "id": "ob-it-description",
+          "label": true
+        },
+        {
+          "id": "ob-it-unit",
+          "label": true
+        },
+        {
+          "id": "ob-it-quantity",
+          "label": true
+        },
+        {
+          "id": "ob-it-price",
+          "label": true
+        },
+        {
+          "id": "ob-pr-node",
+          "label": true
+        },
+        {
+          "id": "ob-pr-text",
+          "label": true
+        },
+        {
+          "id": "ob-rn-node",
+          "label": true
+        },
+        {
+          "id": "ob-rn-title",
+          "label": true
+        },
+        {
+          "id": "ob-mv-node",
+          "label": true
+        },
+        {
+          "id": "ob-mv-parent",
+          "label": true
+        },
+        {
+          "id": "ob-dn-node",
+          "label": true
+        },
+        {
+          "id": "ob-source",
+          "label": true
+        },
+        {
+          "id": "ob-imp-file",
+          "label": true
+        },
+        {
+          "id": "ob-imp-convention",
+          "label": true
+        },
+        {
+          "id": "ob-sc-start",
+          "label": true
+        },
+        {
+          "id": "ob-sc-days",
+          "label": true
+        },
+        {
+          "id": "ob-sc-policy",
+          "label": true
+        },
+        {
+          "id": "ob-sc-reason",
+          "label": true
+        }
+      ],
+      "ids": [],
+      "scroll": 360,
+      "width": 360
+    },
+    "preview": {
+      "fields": [
+        {
+          "id": "ob-hd-title",
+          "label": true
+        },
+        {
+          "id": "ob-hd-nature",
+          "label": true
+        },
+        {
+          "id": "ob-hd-professional",
+          "label": true
+        },
+        {
+          "id": "ob-find",
+          "label": true
+        },
+        {
+          "id": "ob-nd-kind",
+          "label": true
+        },
+        {
+          "id": "ob-nd-parent",
+          "label": true
+        },
+        {
+          "id": "ob-nd-title",
+          "label": true
+        },
+        {
+          "id": "ob-nd-group",
+          "label": true
+        },
+        {
+          "id": "ob-it-node",
+          "label": true
+        },
+        {
+          "id": "ob-it-code",
+          "label": true
+        },
+        {
+          "id": "ob-it-description",
+          "label": true
+        },
+        {
+          "id": "ob-it-unit",
+          "label": true
+        },
+        {
+          "id": "ob-it-quantity",
+          "label": true
+        },
+        {
+          "id": "ob-it-price",
+          "label": true
+        },
+        {
+          "id": "ob-pr-node",
+          "label": true
+        },
+        {
+          "id": "ob-pr-text",
+          "label": true
+        },
+        {
+          "id": "ob-rn-node",
+          "label": true
+        },
+        {
+          "id": "ob-rn-title",
+          "label": true
+        },
+        {
+          "id": "ob-mv-node",
+          "label": true
+        },
+        {
+          "id": "ob-mv-parent",
+          "label": true
+        },
+        {
+          "id": "ob-dn-node",
+          "label": true
+        },
+        {
+          "id": "ob-source",
+          "label": true
+        },
+        {
+          "id": "ob-imp-file",
+          "label": true
+        },
+        {
+          "id": "ob-imp-convention",
+          "label": true
+        },
+        {
+          "id": "ob-map-item",
+          "label": true
+        },
+        {
+          "id": "ob-map-level",
+          "label": true
+        },
+        {
+          "id": "ob-map-code",
+          "label": true
+        },
+        {
+          "id": "ob-map-description",
+          "label": true
+        },
+        {
+          "id": "ob-map-unit",
+          "label": true
+        },
+        {
+          "id": "ob-map-quantity",
+          "label": true
+        },
+        {
+          "id": "ob-map-unit_price",
+          "label": true
+        },
+        {
+          "id": "ob-map-total",
+          "label": true
+        },
+        {
+          "id": "ob-map-service_group",
+          "label": true
+        },
+        {
+          "id": "ob-map-origin",
+          "label": true
+        },
+        {
+          "id": "ob-map-id",
+          "label": true
+        },
+        {
+          "id": "ob-map-convention",
+          "label": true
+        },
+        {
+          "id": "ob-sc-start",
+          "label": true
+        },
+        {
+          "id": "ob-sc-days",
+          "label": true
+        },
+        {
+          "id": "ob-sc-policy",
+          "label": true
+        },
+        {
+          "id": "ob-sc-reason",
+          "label": true
+        }
+      ],
+      "ids": [],
+      "scroll": 950,
+      "width": 950
+    },
+    "queue": {
+      "fields": [
+        {
+          "id": "ob-hd-title",
+          "label": true
+        },
+        {
+          "id": "ob-hd-nature",
+          "label": true
+        },
+        {
+          "id": "ob-hd-professional",
+          "label": true
+        },
+        {
+          "id": "ob-find",
+          "label": true
+        },
+        {
+          "id": "ob-nd-kind",
+          "label": true
+        },
+        {
+          "id": "ob-nd-parent",
+          "label": true
+        },
+        {
+          "id": "ob-nd-title",
+          "label": true
+        },
+        {
+          "id": "ob-nd-group",
+          "label": true
+        },
+        {
+          "id": "ob-it-node",
+          "label": true
+        },
+        {
+          "id": "ob-it-code",
+          "label": true
+        },
+        {
+          "id": "ob-it-description",
+          "label": true
+        },
+        {
+          "id": "ob-it-unit",
+          "label": true
+        },
+        {
+          "id": "ob-it-quantity",
+          "label": true
+        },
+        {
+          "id": "ob-it-price",
+          "label": true
+        },
+        {
+          "id": "ob-pr-node",
+          "label": true
+        },
+        {
+          "id": "ob-pr-text",
+          "label": true
+        },
+        {
+          "id": "ob-rn-node",
+          "label": true
+        },
+        {
+          "id": "ob-rn-title",
+          "label": true
+        },
+        {
+          "id": "ob-mv-node",
+          "label": true
+        },
+        {
+          "id": "ob-mv-parent",
+          "label": true
+        },
+        {
+          "id": "ob-dn-node",
+          "label": true
+        },
+        {
+          "id": "ob-source",
+          "label": true
+        },
+        {
+          "id": "ob-imp-file",
+          "label": true
+        },
+        {
+          "id": "ob-imp-convention",
+          "label": true
+        },
+        {
+          "id": "ob-sc-start",
+          "label": true
+        },
+        {
+          "id": "ob-sc-days",
+          "label": true
+        },
+        {
+          "id": "ob-sc-policy",
+          "label": true
+        },
+        {
+          "id": "ob-sc-reason",
+          "label": true
+        }
+      ],
+      "ids": [],
+      "scroll": 360,
+      "width": 360
+    }
+  },
+  "logs": [],
+  "messages": {
+    "blocked": "Nada será importado: 1 linha está rejeitada. Corrija o arquivo e envie de novo, ou exclua as linhas rejeitadas desta importação.",
+    "effect": "Nada será importado: 1 linha está rejeitada. Corrija o arquivo e envie de novo, ou exclua as linhas rejeitadas desta importação.",
+    "imported": "Importação aplicada de uma vez: 2 serviços incluídos, 0 alterados e 2 níveis incluídos ou renomeados. Total da revisão de R$ 0,00 para R$ 2.931,21. Linhas que não estavam no arquivo continuam como estavam. Para corrigir, altere a planilha ou importe um arquivo corrigido; o Desfazer não se aplica a importações.",
+    "queued": "Arquivo recebido e posto na fila de leitura. A prévia aparece nesta tela quando a leitura terminar; você pode sair e voltar depois. A planilha não mudou.",
+    "ready": "Ao importar, de uma vez: 4 linhas incluídas e 0 alteradas; 0 sem mudança. Todas as linhas da revisão estão no arquivo. Nada é excluído. Total da revisão: R$ 0,00 para R$ 2.931,21.",
+    "waiting": "O arquivo está na fila de leitura. Você pode sair desta tela; a prévia fica aqui quando a leitura terminar."
+  },
+  "problems": "Linha 6 (item 1.1.3): E6 (Unidade): a unidade \"mt\" não está cadastrada. Use un, m, m², m³, kg, t, L, h, mês, km, t·km, m³·km.",
+  "rejected": "Prévia: o que acontece com cada linha do arquivo\nLinha Item Nível Resultado Conteúdo Detalhes\nAção\n6 1.1.3 Serviço Rejeitada EST-3 Serviço com unidade errada\nE6 (Unidade): a unidade \"mt\" não está cadastrada. Use un, m, m², m³, kg, t, L, h, mês, km, t·km, m³·km.\nExcluir da importação\n2 1 Grupo Inclui Fundações\nExcluir da importação\n3 1.1 Etapa Inclui Estacas\nExcluir da importação\n4 1.1.1 Serviço Inclui EST-1 Estaca fictícia\nExcluir da importação\n5 1.1.2 Serviço Inclui EST-2 =SOMA(A1) fictícia\nExcluir da importação"
+}

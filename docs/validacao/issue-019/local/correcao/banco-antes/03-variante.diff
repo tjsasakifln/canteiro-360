@@ -1,0 +1,10 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/mig-orig.sql	2026-12-24 10:48:40.694584822 +0000
++++ crates/persistence/migrations/0034_budget_sheet_review.sql	2026-12-24 10:48:40.709382328 +0000
+@@ -97,7 +97,6 @@
+     IF OLD.status = 'queued' AND NEW.status IN ('ready','failed') THEN
+         -- Fim da leitura: só com a reserva vigente desta transação.
+         IF OLD.lease IS NULL OR OLD.lease_until IS NULL OR OLD.lease_until <= clock_timestamp()
+-           OR reading IS DISTINCT FROM OLD.lease
+            OR NEW.lease IS NOT NULL OR NEW.lease_until IS NOT NULL OR NEW.attempts IS DISTINCT FROM OLD.attempts
+            OR NEW.content IS NOT NULL OR NEW.processed_at IS NULL OR NEW.decided_by IS NOT NULL
+            OR NEW.applied_operation_id IS NOT NULL OR NEW.convention IS DISTINCT FROM OLD.convention THEN

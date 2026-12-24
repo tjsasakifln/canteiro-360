@@ -47,11 +47,13 @@ fn cells_keep_the_exact_text_and_formulas_are_never_evaluated() {
     assert_eq!(w.rows[1].cells[0], Cell::Number("1234.56".into()));
     assert_eq!(w.rows[1].cells[1], Cell::Number("1.5E-7".into()));
     assert_eq!(w.rows[1].cells[2], Cell::Text("=HYPERLINK(\"x\")".into()));
+    // O livro tem relação de vínculo externo (revisão 019, M2): toda fórmula dele é
+    // tratada como externa, mesmo a que parece só interna.
     assert_eq!(
         w.rows[2].cells[0],
         Cell::Formula {
             cached: Some(Box::new(Cell::Number("2".into()))),
-            external: false
+            external: true
         }
     );
     assert_eq!(
@@ -65,7 +67,7 @@ fn cells_keep_the_exact_text_and_formulas_are_never_evaluated() {
         w.rows[2].cells[2],
         Cell::Formula {
             cached: None,
-            external: false
+            external: true
         }
     );
 }
@@ -282,5 +284,53 @@ fn csv_neutralizes_formulas_and_reads_back_the_original_text() {
     assert_eq!(
         read_csv(b"a\nb\n", b';', &tight).unwrap_err(),
         ReadError::TooManyRows
+    );
+}
+
+#[test]
+fn hidden_rows_columns_and_odd_number_formats_are_reported() {
+    let styles = br##"<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="#,##0.00"/><numFmt numFmtId="165" formatCode="&quot;10&quot;"/></numFmts><cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="10"/></cellXfs></styleSheet>"##;
+    let sheet = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="3" max="4" hidden="1" width="0"/></cols><sheetData>{}</sheetData></worksheet>"#,
+        concat!(
+            r#"<row r="1"><c r="A1" s="1"><v>1234.5</v></c></row>"#,
+            r#"<row r="2" hidden="1"><c r="A2" s="2"><v>99999</v></c><c r="B2" s="3"><v>0.5</v></c></row>"#,
+            r#"<row r="3"><c r="A3" s="2"><v>7</v></c><c r="B3" s="2" t="inlineStr"><is><t>texto</t></is></c></row>"#,
+        )
+    );
+    let bytes = zip_of(
+        &[
+            ("[Content_Types].xml", TYPES),
+            ("xl/workbook.xml", WORKBOOK),
+            ("xl/_rels/workbook.xml.rels", RELS),
+            ("xl/styles.xml", styles),
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+        ],
+        zip::CompressionMethod::Deflated,
+    );
+    let w = read_xlsx(&bytes, "", &Limits::default()).unwrap();
+    // Valores lidos como estão guardados; a planilha mostraria "10" e "50%".
+    assert_eq!(w.rows[1].cells[0], Cell::Number("99999".into()));
+    assert_eq!(w.notes.hidden_rows, vec![2]);
+    assert_eq!(w.notes.hidden_row_count, 1);
+    assert_eq!(w.notes.hidden_columns, vec![2, 3]);
+    assert_eq!(
+        w.notes.odd_formats.into_iter().collect::<Vec<_>>(),
+        vec![(0, (2, 2)), (1, (2, 1))]
+    );
+    // O arquivo exportado pelo produto não tem nada disso.
+    let own = write_xlsx(&[(
+        "Orçamento",
+        vec![vec![Out::Number {
+            canonical: "1234.56".into(),
+            fallback: "1234,56".into(),
+            style: NumberStyle::Money,
+        }]],
+        vec![],
+    )])
+    .unwrap();
+    assert_eq!(
+        read_xlsx(&own, "", &Limits::default()).unwrap().notes,
+        SheetNotes::default()
     );
 }

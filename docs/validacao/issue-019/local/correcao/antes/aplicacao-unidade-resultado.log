@@ -1,0 +1,55 @@
+    Finished `test` profile [unoptimized] target(s) in 24.53s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_application-2b1936ba3b5d7ae5)
+
+running 5 tests
+test auth::organizations::budget_sheet_format::tests::hostile_exponents_and_long_mantissas_are_refused_without_panic ... FAILED
+test auth::organizations::budgets::sheet_files::tests::hash_rows_after_the_header_are_kept_by_the_reader ... FAILED
+test auth::organizations::budget_sheet_format::tests::hash_codes_after_the_header_are_data_rows ... FAILED
+test auth::organizations::budget_sheet_format::tests::informative_total_with_many_digits_only_warns ... FAILED
+test auth::organizations::budgets::sheet_files::tests::ten_thousand_services_round_trip_in_xlsx_and_csv ... FAILED
+
+failures:
+
+---- auth::organizations::budget_sheet_format::tests::hostile_exponents_and_long_mantissas_are_refused_without_panic stdout ----
+
+thread 'auth::organizations::budget_sheet_format::tests::hostile_exponents_and_long_mantissas_are_refused_without_panic' (10805) panicked at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library/core/src/num/mod.rs:429:5:
+attempt to negate with overflow
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- auth::organizations::budgets::sheet_files::tests::hash_rows_after_the_header_are_kept_by_the_reader stdout ----
+
+thread 'auth::organizations::budgets::sheet_files::tests::hash_rows_after_the_header_are_kept_by_the_reader' (10807) panicked at crates/application/src/auth/organizations/budgets/sheet_files.rs:1847:9:
+assertion `left == right` failed
+  left: [3]
+ right: [3, 4]
+
+---- auth::organizations::budget_sheet_format::tests::hash_codes_after_the_header_are_data_rows stdout ----
+
+thread 'auth::organizations::budget_sheet_format::tests::hash_codes_after_the_header_are_data_rows' (10804) panicked at crates/application/src/auth/organizations/budget_sheet_format.rs:1729:9:
+assertion `left == right` failed
+  left: []
+ right: ["#12", "#ref"]
+
+---- auth::organizations::budget_sheet_format::tests::informative_total_with_many_digits_only_warns stdout ----
+
+thread 'auth::organizations::budget_sheet_format::tests::informative_total_with_many_digits_only_warns' (10806) panicked at crates/application/src/auth/organizations/budget_sheet_format.rs:1688:13:
+assertion `left == right` failed: Number("2901.2075999999997") [Note { cell: "H4", column: "Total (R$)", message: "\"2901.2075999999997\" tem mais dígitos do que a planilha guarda com exatidão. Informe o valor como texto." }]
+  left: Rejected
+ right: Insert
+
+---- auth::organizations::budgets::sheet_files::tests::ten_thousand_services_round_trip_in_xlsx_and_csv stdout ----
+
+thread 'auth::organizations::budgets::sheet_files::tests::ten_thousand_services_round_trip_in_xlsx_and_csv' (10808) panicked at crates/application/src/auth/organizations/budgets/sheet_files.rs:1703:13:
+xlsx Canonical: [(10, [Note { cell: "G10", column: "Preço unitário (R$)", message: "\"12345678901,123456\" não está no formato com ponto decimal, como 1234.56, sem separador de milhar." }], []), (17, [Note { cell: "G17", column: "Preço unitário (R$)", message: "\"12345678901,123456\" não está no formato com ponto decimal, como 1234.56, sem separador de milhar." }], []), (24, [Note { cell: "G24", column: "Preço unitário (R$)", message: "\"12345678901,123456\" não está no formato com ponto decimal, como 1234.56, sem separador de milhar." }], [])]
+
+
+failures:
+    auth::organizations::budget_sheet_format::tests::hash_codes_after_the_header_are_data_rows
+    auth::organizations::budget_sheet_format::tests::hostile_exponents_and_long_mantissas_are_refused_without_panic
+    auth::organizations::budget_sheet_format::tests::informative_total_with_many_digits_only_warns
+    auth::organizations::budgets::sheet_files::tests::hash_rows_after_the_header_are_kept_by_the_reader
+    auth::organizations::budgets::sheet_files::tests::ten_thousand_services_round_trip_in_xlsx_and_csv
+
+test result: FAILED. 0 passed; 5 failed; 0 ignored; 0 measured; 179 filtered out; finished in 7.34s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`

@@ -399,26 +399,29 @@ fn join(segments: &[u32]) -> String {
 }
 
 /// Converte o texto de um número de planilha (`1234.56`, `1.5E-7`) em decimal exato.
+/// O texto passa antes pela forma que uma planilha grava (até 30 dígitos inteiros e 30
+/// decimais, expoente de até 3 dígitos): célula guardada antes da correção do leitor
+/// também é conferida aqui, e o resultado nunca passa de pouco mais de 100 caracteres.
 fn from_sheet_number(raw: &str) -> Result<String, String> {
     let raw = raw.trim();
+    if !canteiro_spreadsheet::valid_sheet_number(raw) {
+        return Err(not_number(raw));
+    }
     let (mantissa, exponent) = match raw.split_once(['e', 'E']) {
-        Some((m, e)) => (m, e.parse::<i32>().map_err(|_| not_number(raw))?),
+        Some((m, e)) => (m, e.parse::<i64>().map_err(|_| not_number(raw))?),
         None => (raw, 0),
     };
+    if exponent.unsigned_abs() > 40 {
+        return Err(not_number(raw));
+    }
     let negative = mantissa.starts_with('-');
     let mantissa = mantissa.trim_start_matches(['-', '+']);
     let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    if int.is_empty() && frac.is_empty()
-        || !int.bytes().all(|b| b.is_ascii_digit())
-        || !frac.bytes().all(|b| b.is_ascii_digit())
-        || exponent.abs() > 40
-    {
-        return Err(not_number(raw));
-    }
     let digits = format!("{int}{frac}");
-    let point = int.len() as i32 + exponent;
+    // Posição da vírgula decimal: de -40 a 70, sem estouro.
+    let point = int.len() as i64 + exponent;
     let text = if point <= 0 {
-        format!("0.{}{}", "0".repeat((-point) as usize), digits)
+        format!("0.{}{}", "0".repeat(point.unsigned_abs() as usize), digits)
     } else if point as usize >= digits.len() {
         format!("{digits}{}", "0".repeat(point as usize - digits.len()))
     } else {
@@ -487,7 +490,7 @@ fn value(cell: Option<&Cell>, issue: &mut Option<String>, warning: &mut Option<S
         }
         Some(Cell::Formula { external: true, .. }) => {
             *issue = Some(
-                "fórmula com vínculo a outro arquivo não é aceita. Cole somente o valor.".into(),
+                "fórmula com vínculo a outro arquivo, ou num arquivo que tem vínculos com outros arquivos, não é aceita. Cole somente o valor.".into(),
             );
             Value::Empty
         }
@@ -507,11 +510,40 @@ fn value(cell: Option<&Cell>, issue: &mut Option<String>, warning: &mut Option<S
 }
 
 /// Decimal com a convenção escolhida. Célula numérica do XLSX independe da convenção.
+#[cfg(test)]
 fn decimal(
     v: &Value,
     convention: NumericConvention,
     kind: DecimalKind,
 ) -> Result<Option<ExactDecimal>, String> {
+    decimal_in(v, convention, kind, false)
+}
+
+/// Texto de reserva da exportação em XLSX: número de mais de 15 dígitos significativos
+/// gravado como texto no formato brasileiro sem milhar (`12345678901,123456`). Com uma
+/// vírgula só e mais de 3 dígitos antes dela, não se confunde com milhar americano.
+fn export_fallback(text: &str) -> bool {
+    text.split_once(',').is_some_and(|(int, frac)| {
+        int.len() > 3
+            && !frac.is_empty()
+            && int.bytes().all(|b| b.is_ascii_digit())
+            && frac.bytes().all(|b| b.is_ascii_digit())
+            && significant_digits(&format!("{int}.{frac}")) > 15
+    })
+}
+
+/// Decimal com a convenção escolhida; no XLSX, o texto de reserva da exportação vale
+/// nas duas convenções.
+fn decimal_in(
+    v: &Value,
+    convention: NumericConvention,
+    kind: DecimalKind,
+    xlsx: bool,
+) -> Result<Option<ExactDecimal>, String> {
+    let convention = match v {
+        Value::Text(t) if xlsx && export_fallback(t) => NumericConvention::PtBr,
+        _ => convention,
+    };
     let scale = if kind == DecimalKind::Money { 2 } else { 6 };
     let canonical = match v {
         Value::Empty => return Ok(None),
@@ -568,7 +600,38 @@ fn money(value: ExactDecimal) -> String {
     value.fixed_text(2).unwrap_or_else(|_| canonical(value))
 }
 
+/// Valor da coluna Total, que é informativa: lido sem escala nem limite de dígitos, só
+/// para comparar com o calculado. O que não for número fica sem valor.
+fn informative_total(v: &Value, convention: NumericConvention) -> Option<ExactDecimal> {
+    let text = match v {
+        Value::Empty => return None,
+        Value::Number(raw) => from_sheet_number(raw).ok()?,
+        Value::Text(t) => {
+            let t = t.trim();
+            let t = t.strip_prefix("R$").unwrap_or(t).trim();
+            if t.len() > 60 {
+                return None;
+            }
+            match convention {
+                NumericConvention::PtBr if t.contains(',') => t.replace('.', "").replace(',', "."),
+                NumericConvention::PtBr if t.contains('.') => return None,
+                NumericConvention::Canonical if t.contains(',') => return None,
+                _ => t.to_owned(),
+            }
+        }
+    };
+    if text.is_empty()
+        || !text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b == b'.' || b == b'-')
+    {
+        return None;
+    }
+    ExactDecimal::from_str(&text).ok()
+}
+
 /// Lê, confere e casa as linhas de dados com a revisão de destino.
+#[cfg(test)]
 pub(crate) fn analyze(
     rows: &[Row],
     header: usize,
@@ -576,7 +639,39 @@ pub(crate) fn analyze(
     convention: NumericConvention,
     target: &Target,
 ) -> Result<Analysis, FileProblem> {
+    analyze_file(rows, header, mapping, convention, false, target)
+}
+
+/// Lê, confere e casa as linhas de dados com a revisão de destino. `xlsx` diz se as
+/// linhas vêm de um XLSX, em que o texto de reserva da exportação vale nas duas
+/// convenções. Linhas depois do cabeçalho são sempre dados, mesmo começando com `#`.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn analyze_file(
+    rows: &[Row],
+    header: usize,
+    mapping: &Mapping,
+    convention: NumericConvention,
+    xlsx: bool,
+    target: &Target,
+) -> Result<Analysis, FileProblem> {
     target.total().map_err(|_| FileProblem::TooMany)?;
+    // Casamento sem busca linear por linha: serviços pelo nível acima e código; níveis
+    // pelo tipo, nível acima e título.
+    let mut items_by_place: BTreeMap<(Uuid, &str), Vec<&TargetItem>> = BTreeMap::new();
+    for i in &target.items {
+        items_by_place
+            .entry((i.node, i.code.as_str()))
+            .or_default()
+            .push(i);
+    }
+    let mut nodes_by_place: BTreeMap<(&str, Option<Uuid>, &str), Vec<&TargetNode>> =
+        BTreeMap::new();
+    for n in &target.nodes {
+        nodes_by_place
+            .entry((n.kind.as_str(), n.parent, n.title.as_str()))
+            .or_default()
+            .push(n);
+    }
     let nodes_by_id: BTreeMap<Uuid, &TargetNode> = target.nodes.iter().map(|n| (n.id, n)).collect();
     let items_by_id: BTreeMap<Uuid, &TargetItem> = target.items.iter().map(|i| (i.id, i)).collect();
     let nodes_by_number: BTreeMap<&str, &TargetNode> = target
@@ -591,7 +686,7 @@ pub(crate) fn analyze(
     let mut ids_seen: BTreeMap<Uuid, usize> = BTreeMap::new();
     let mut matched_targets: BTreeSet<Uuid> = BTreeSet::new();
     for row in rows.iter().skip(header + 1) {
-        if is_meta(row) || row.cells.iter().all(Cell::is_empty) {
+        if row.cells.iter().all(Cell::is_empty) {
             continue;
         }
         let r = row.number;
@@ -799,26 +894,36 @@ pub(crate) fn analyze(
                         },
                     ));
                 }
-                let mut number_of =
-                    |field: Field, v: &Value, kind: DecimalKind| match decimal(v, convention, kind)
-                    {
-                        Ok(Some(d)) => Some(d),
-                        Ok(None) => {
-                            if field != Field::Total {
-                                issues.push(note(field, "informe o valor.".into()));
-                            }
-                            None
+                let mut number_of = |field: Field, v: &Value, kind: DecimalKind| match decimal_in(
+                    v, convention, kind, xlsx,
+                ) {
+                    Ok(Some(d)) => Some(d),
+                    Ok(None) => {
+                        if field != Field::Total {
+                            issues.push(note(field, "informe o valor.".into()));
                         }
-                        Err(m) => {
-                            issues.push(note(field, m));
-                            None
-                        }
-                    };
+                        None
+                    }
+                    Err(m) => {
+                        issues.push(note(field, m));
+                        None
+                    }
+                };
                 let q = number_of(Field::Quantity, &quantity_v, DecimalKind::Quantity)
                     .and_then(|d| Quantity::new(d).ok());
                 let p = number_of(Field::UnitPrice, &price_v, DecimalKind::UnitPrice)
                     .and_then(|d| UnitPrice::new(d).ok());
-                let file_total = number_of(Field::Total, &total_v, DecimalKind::Money);
+                // Total informativo (P8): nunca rejeita a linha.
+                let file_total = informative_total(&total_v, convention);
+                if file_total.is_none() && !matches!(total_v, Value::Empty) {
+                    warnings.push(note(
+                        Field::Total,
+                        format!(
+                            "o total do arquivo, {}, não foi lido como número; vale o calculado (quantidade vezes preço, truncado em centavos).",
+                            quoted(&text_of(&total_v))
+                        ),
+                    ));
+                }
                 let computed = match (q, p) {
                     (Some(q), Some(p)) => match rules::line_total(q, p) {
                         Ok(t) => Some(t.value()),
@@ -854,11 +959,10 @@ pub(crate) fn analyze(
                 let existing = by_id.and_then(|id| items_by_id.get(&id).copied()).or_else(|| {
                     if by_id.is_some() || id_text.is_empty() {
                         let parent = payload.parent_node?;
-                        let same: Vec<&TargetItem> = target
-                            .items
-                            .iter()
-                            .filter(|i| i.node == parent && i.code == code)
-                            .collect();
+                        let same: Vec<&TargetItem> = items_by_place
+                            .get(&(parent, code.as_str()))
+                            .cloned()
+                            .unwrap_or_default();
                         if same.len() > 1 {
                             issues.push(note(
                                 Field::Code,
@@ -992,14 +1096,16 @@ pub(crate) fn analyze(
                     .or_else(|| {
                         (id_text.is_empty() || by_id.is_some())
                             .then(|| {
-                                target.nodes.iter().find(|n| {
-                                    Some(n.kind) == kind
-                                        && n.parent == payload.parent_node
-                                        && n.title == title
-                                        && (lv != Level::Group
+                                let kind = kind?;
+                                nodes_by_place
+                                    .get(&(kind.as_str(), payload.parent_node, title.as_str()))?
+                                    .iter()
+                                    .find(|n| {
+                                        lv != Level::Group
                                             || n.group_code.as_deref()
-                                                == Some(text_of(&group_v).as_str()))
-                                })
+                                                == Some(text_of(&group_v).as_str())
+                                    })
+                                    .copied()
                             })
                             .flatten()
                     });
@@ -1611,5 +1717,143 @@ mod tests {
         let partial = vec![row(1, &["Código", "Unidade", "Quantidade"])];
         let (_, m, _) = find_header(&partial).unwrap();
         assert_eq!(missing(&m), REQUIRED.to_vec());
+    }
+
+    // Revisão 019 (B1): expoentes extremos e mantissas longas, de célula numérica lida ou
+    // guardada antes da correção do leitor, não entram em pânico nem alocam além do texto.
+    #[test]
+    fn hostile_exponents_and_long_mantissas_are_refused_without_panic() {
+        let long = "9".repeat(10_000);
+        let huge = format!("1E{}", "9".repeat(30));
+        for raw in [
+            "1E-2147483648",
+            "1E2147483647",
+            "-1E-2147483648",
+            "9E-41",
+            "1E41",
+            huge.as_str(),
+            long.as_str(),
+        ] {
+            assert!(from_sheet_number(raw).is_err(), "{raw:.40}");
+            assert!(
+                decimal(
+                    &Value::Number(raw.into()),
+                    NumericConvention::PtBr,
+                    DecimalKind::Quantity
+                )
+                .is_err(),
+                "{raw:.40}"
+            );
+        }
+        // A linha com a célula hostil é rejeitada com a célula e o motivo.
+        let mut rows = vec![
+            header(),
+            row(2, &["1", "Grupo", "", "Fundações", "", "", "", "", "SG-1"]),
+            row(3, &["1.1", "Etapa", "", "Estacas"]),
+            row(
+                4,
+                &["1.1.1", "Serviço", "EST-1", "Estaca fictícia", "m", "", "2"],
+            ),
+        ];
+        rows[3].cells[5] = Cell::Number("1E-2147483648".into());
+        let a = run(rows, NumericConvention::PtBr, &target());
+        assert_eq!(a.lines[2].action, Action::Rejected);
+        assert!(
+            a.lines[2].issues.iter().any(|i| i.cell == "F4"),
+            "{:?}",
+            a.lines[2].issues
+        );
+    }
+
+    // Revisão 019 (I2): a coluna Total é informativa; total de fórmula não truncado, com
+    // mais casas ou 17 dígitos, vira aviso e não rejeita a linha.
+    #[test]
+    fn informative_total_with_many_digits_only_warns() {
+        for (total, text) in [
+            (Cell::Number("2901.2075999999997".into()), false),
+            (Cell::Number("2901.2076".into()), false),
+            (
+                Cell::Formula {
+                    cached: Some(Box::new(Cell::Number("2901.2075999999997".into()))),
+                    external: false,
+                },
+                false,
+            ),
+            (Cell::Text("2.901,2076".into()), true),
+            (Cell::Text("não informado".into()), true),
+        ] {
+            let mut rows = vec![
+                header(),
+                row(2, &["1", "Grupo", "", "Fundações", "", "", "", "", "SG-1"]),
+                row(3, &["1.1", "Etapa", "", "Estacas"]),
+                row(
+                    4,
+                    &[
+                        "1.1.1",
+                        "Serviço",
+                        "EST-1",
+                        "Estaca fictícia",
+                        "m",
+                        "1234,56",
+                        "2,35",
+                    ],
+                ),
+            ];
+            rows[3].cells.push(total.clone());
+            let a = run(rows, NumericConvention::PtBr, &target());
+            let s = &a.lines[2];
+            assert_eq!(s.action, Action::Insert, "{total:?} {:?}", s.issues);
+            assert_eq!(s.payload.total, "2901.21");
+            assert!(
+                s.warnings.iter().any(|w| w.cell == "H4"),
+                "{total:?} {text} {:?}",
+                s.warnings
+            );
+        }
+    }
+
+    // Revisão 019 (M3): depois do cabeçalho, linha cuja coluna A começa com # é dado, não
+    // metadado, e não some em silêncio.
+    #[test]
+    fn hash_codes_after_the_header_are_data_rows() {
+        let rows = vec![
+            row(1, &["#Formato", FORMAT]),
+            row(
+                2,
+                &[
+                    "Código",
+                    "Item",
+                    "Nível",
+                    "Descrição",
+                    "Unidade",
+                    "Quantidade",
+                    "Preço unitário (R$)",
+                    "Grupo de serviço",
+                ],
+            ),
+            row(3, &["", "1", "Grupo", "Fundações", "", "", "", "SG-1"]),
+            row(4, &["", "1.1", "Etapa", "Estacas"]),
+            row(
+                5,
+                &["#12", "1.1.1", "Serviço", "Estaca fictícia", "m", "1", "2"],
+            ),
+            row(
+                6,
+                &["#ref", "1.1.2", "Serviço", "Outra estaca", "m", "1", "2"],
+            ),
+        ];
+        let a = run(rows, NumericConvention::PtBr, &target());
+        let codes: Vec<&str> = a
+            .lines
+            .iter()
+            .filter(|l| l.payload.level == Some(Level::Service))
+            .map(|l| l.payload.code.as_str())
+            .collect();
+        assert_eq!(codes, vec!["#12", "#ref"]);
+        assert!(
+            a.lines
+                .iter()
+                .all(|l| l.action == Action::Insert || l.payload.level != Some(Level::Service))
+        );
     }
 }

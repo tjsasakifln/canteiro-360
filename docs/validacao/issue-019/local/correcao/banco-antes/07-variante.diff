@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/mig-orig.sql	2026-12-24 10:48:51.852539575 +0000
++++ crates/persistence/migrations/0034_budget_sheet_review.sql	2026-12-24 10:48:51.868295346 +0000
+@@ -19,8 +19,6 @@
+     ADD COLUMN sheet_notes JSONB CHECK (sheet_notes IS NULL OR jsonb_typeof(sheet_notes) = 'object'),
+     ADD COLUMN name_purged BOOLEAN NOT NULL DEFAULT false;
+ 
+-CREATE UNIQUE INDEX budget_sheet_imports_operation ON canteiro.budget_sheet_imports (tenant_id, applied_operation_id)
+-    WHERE applied_operation_id IS NOT NULL;
+ CREATE INDEX budget_sheet_imports_retention ON canteiro.budget_sheet_imports (created_at) WHERE NOT name_purged;
+ 
+ -- Reserva da leitura informada na transação da fila.

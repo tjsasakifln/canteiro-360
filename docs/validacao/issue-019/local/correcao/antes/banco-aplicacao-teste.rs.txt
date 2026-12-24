@@ -1,0 +1,69 @@
+/// Revisão 019, M6, e revisão 019 da correção 018, M2: uma operação de importação aplica
+/// um lote só; o total depois do resumo confere com a soma da revisão; a reserva de edição
+/// da revisão não muda de revisão nem usa sessão de outra pessoa. Só SQL direto, para
+/// valer contra a migração 0033 (prova "antes") e contra a 0034.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn applied_imports_and_revision_leases_hold_in_the_database() {
+    let fixture = Fixture::ready().await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let p = plant(&fixture, &store, "Aplicacao da planilha").await;
+    let t = p.tenant;
+    let (_, revision) = created(&fixture, &store, &p).await;
+    let (editor_session, viewer_session) = (
+        session(&fixture, p.editor).await,
+        session(&fixture, p.viewer).await,
+    );
+    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+    let other = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    let mut tx = scoped(&store, t, p.editor).await;
+    run(&mut tx, &lease_sql(&p, revision, p.editor, editor_session)).await;
+    run(&mut tx, &import_sql(&p, first, revision, p.editor, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "queued")).await;
+    tx.commit().await.unwrap();
+    // O segundo lote, de outro arquivo, pelo superusuário (o conteúdo não importa aqui).
+    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; {}; UPDATE canteiro.budget_sheet_imports SET status='ready',content=NULL,header_line=1,titles='[]',mapping='{{}}',row_count=0,processed_at=clock_timestamp() WHERE tenant_id='{t}'; COMMIT", import_sql(&p, second, revision, p.editor, other, "queued"))).await;
+    let mut wrong: Vec<String> = vec![];
+    let mut check = |label: &str, got: Result<u64, String>, ok: &[Result<u64, String>]| {
+        if !ok.contains(&got) {
+            wrong.push(format!("{label}: {got:?}"));
+        }
+    };
+    let operation = Uuid::new_v4();
+    let apply = |import: Uuid, total: &str| {
+        format!("UPDATE canteiro.budget_sheet_imports SET status='applied',applied_operation_id='{operation}',applied_version=2,applied_summary='{{\"niveis\":0,\"servicos_alterados\":0,\"servicos_incluidos\":0,\"total_antes\":\"0.00\",\"total_depois\":\"{total}\"}}',decided_by='{}',decided_at=clock_timestamp() WHERE tenant_id='{t}' AND id='{import}'", p.editor)
+    };
+    let mut tx = scoped(&store, t, p.editor).await;
+    run(&mut tx, &advance_sql(&p, revision, p.editor)).await;
+    run(&mut tx, &format!("INSERT INTO canteiro.budget_operations(tenant_id,id,revision_id,kind,summary,actor_id,from_version,to_version,inverse) VALUES('{t}','{operation}','{revision}','import','Importação fictícia','{}',1,2,'[]'::jsonb)", p.editor)).await;
+    check(
+        "total depois forjado",
+        changed(&mut tx, &apply(first, "999.00")).await,
+        &[Err("23514".into())],
+    );
+    run(&mut tx, &apply(first, "0.00")).await;
+    check(
+        "mesma operação aplica outro lote",
+        changed(&mut tx, &apply(second, "0.00")).await,
+        &[Err("23505".into())],
+    );
+    // Reserva: não muda de revisão nem usa a sessão de outra pessoa.
+    check(
+        "reserva muda de revisão",
+        changed(&mut tx, &format!("UPDATE canteiro.edit_allocations SET entity_id='{}',renewed_at=clock_timestamp() WHERE tenant_id='{t}' AND entity_type='budget_revision' AND entity_id='{revision}'", Uuid::new_v4())).await,
+        &[Err("42501".into())],
+    );
+    check(
+        "reserva com sessão de outra pessoa",
+        changed(&mut tx, &format!("UPDATE canteiro.edit_allocations SET session_id='{viewer_session}',renewed_at=clock_timestamp() WHERE tenant_id='{t}' AND entity_type='budget_revision' AND entity_id='{revision}'")).await,
+        &[Err("42501".into())],
+    );
+    check(
+        "reserva de revisão de outro orçamento",
+        changed(&mut tx, &format!("INSERT INTO canteiro.edit_allocations(tenant_id,entity_type,entity_id,holder_id,session_id,lease_id,base_version,expires_at) VALUES('{t}','budget_revision','{}','{}','{editor_session}','{}',1,clock_timestamp()+interval '5 minutes')", Uuid::new_v4(), p.editor, Uuid::new_v4())).await,
+        &[Err("42501".into())],
+    );
+    tx.commit().await.unwrap();
+    assert!(wrong.is_empty(), "regras que não valeram:\n{}", wrong.join("\n"));
+    fixture.cleanup().await;
+}

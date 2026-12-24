@@ -1,6 +1,7 @@
-//! Lotes de importação da planilha orçamentária (issue 19; migração 0033). A leitura do
-//! arquivo roda na fila, no contexto da empresa e sem autor; a prévia, os ajustes e a
-//! aplicação rodam como a pessoa que enviou. A gravação em massa de níveis e serviços usa
+//! Lotes de importação da planilha orçamentária (issue 19; migrações 0033 e 0034). A
+//! leitura do arquivo roda na fila, no contexto da empresa, em nome de quem enviou e com
+//! a reserva da leitura informada na transação; a prévia, os ajustes e a aplicação rodam
+//! como a pessoa que enviou. A gravação em massa de níveis e serviços usa
 //! uma instrução por bloco e passa pelos mesmos gatilhos da gravação linha a linha.
 use crate::Database;
 use crate::auth::{AuthStoreError, AuthTransaction};
@@ -19,6 +20,24 @@ fn saved(
         Err(sqlx::Error::Database(db)) => match db.code().as_deref() {
             Some("23505") => Ok(Saved::Duplicate),
             Some("23514" | "42501" | "23503" | "23502") => Ok(Saved::Refused),
+            _ => Err(sqlx::Error::Database(db).into()),
+        },
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Resultado de uma gravação da leitura: valor que o banco recusa por restrição de dado
+/// é defeito do arquivo (`Refused`); reserva perdida no meio é `Stale`.
+fn read_saved(
+    result: Result<sqlx::postgres::PgQueryResult, sqlx::Error>,
+    expected: u64,
+) -> Result<Saved, AuthStoreError> {
+    match result {
+        Ok(done) if done.rows_affected() == expected => Ok(Saved::Done),
+        Ok(_) => Ok(Saved::Stale),
+        Err(sqlx::Error::Database(db)) => match db.code().as_deref() {
+            Some(c) if c.starts_with("23") || c.starts_with("22") => Ok(Saved::Refused),
+            Some("42501") => Ok(Saved::Stale),
             _ => Err(sqlx::Error::Database(db).into()),
         },
         Err(error) => Err(error.into()),
@@ -55,9 +74,13 @@ pub struct StoredSheetImport {
     pub created_at: DateTime<Utc>,
     pub processed_at: Option<DateTime<Utc>>,
     pub decided_at: Option<DateTime<Utc>>,
+    /// Texto JSON das notas da leitura.
+    pub sheet_notes: Option<String>,
+    /// O nome do arquivo foi apagado pelo prazo de guarda.
+    pub name_purged: bool,
 }
 
-const IMPORT_COLUMNS: &str = "id,budget_id,revision_id,file_name,file_kind,file_size,file_sha256,convention,status,sheet_name,header_line,titles::text AS titles,mapping::text AS mapping,row_count,failure_code,failure_message,applied_version,applied_summary::text AS applied_summary,created_by,created_at,processed_at,decided_at";
+const IMPORT_COLUMNS: &str = "id,budget_id,revision_id,file_name,file_kind,file_size,file_sha256,convention,status,sheet_name,header_line,titles::text AS titles,mapping::text AS mapping,row_count,failure_code,failure_message,applied_version,applied_summary::text AS applied_summary,created_by,created_at,processed_at,decided_at,sheet_notes::text AS sheet_notes,name_purged";
 
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct StoredSheetRow {
@@ -324,7 +347,27 @@ pub struct ClaimedSheetImport {
     pub content: Vec<u8>,
 }
 
-/// Leitura dos lotes na fila, no contexto da empresa de cada lote, sem autor pessoal.
+/// Lote na fila: empresa, lote e quem enviou.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct QueuedSheetImport {
+    pub tenant_id: Uuid,
+    pub id: Uuid,
+    pub created_by: Uuid,
+}
+
+/// O que a leitura grava no lote.
+pub struct ReadSheet<'a> {
+    pub sheet: &'a str,
+    pub header_line: i32,
+    pub titles: &'a str,
+    pub mapping: &'a str,
+    pub notes: &'a str,
+    pub rows: &'a [(i32, String)],
+}
+
+/// Leitura dos lotes na fila, no contexto da empresa de cada lote e em nome de quem o
+/// enviou. Sem autor, o banco não mostra nem muda lote nenhum; com o autor, só a reserva
+/// da leitura vigente (`canteiro.sheet_lease`) grava linhas e tira o lote da fila.
 #[derive(Clone)]
 pub struct BudgetSheetJobs {
     database: Database,
@@ -335,19 +378,36 @@ impl BudgetSheetJobs {
         Self { database }
     }
 
-    pub async fn begin(&self, tenant: Uuid) -> Result<AuthTransaction, AuthStoreError> {
+    /// Transação da leitura: empresa, autor do lote e, depois de reservado, a reserva.
+    pub async fn begin(
+        &self,
+        tenant: Uuid,
+        author: Uuid,
+        lease: Option<Uuid>,
+    ) -> Result<AuthTransaction, AuthStoreError> {
         let mut tx = self.database.pool.begin().await?;
-        sqlx::query("SELECT set_config('canteiro.tenant_id',$1,true), set_config('canteiro.actor_id','',true), set_config('canteiro.operation_id',$2,true)")
-            .bind(tenant.to_string()).bind(Uuid::new_v4().to_string())
+        sqlx::query("SELECT set_config('canteiro.tenant_id',$1,true), set_config('canteiro.actor_id',$2,true), set_config('canteiro.operation_id',$3,true), set_config('canteiro.sheet_lease',$4,true)")
+            .bind(tenant.to_string()).bind(author.to_string()).bind(Uuid::new_v4().to_string())
+            .bind(lease.map(|l| l.to_string()).unwrap_or_default())
             .execute(&mut *tx).await?;
         Ok(AuthTransaction { tx })
     }
 
-    pub async fn ready(&self, limit: i32) -> Result<Vec<(Uuid, Uuid)>, AuthStoreError> {
+    pub async fn ready(&self, limit: i32) -> Result<Vec<QueuedSheetImport>, AuthStoreError> {
+        Ok(sqlx::query_as(
+            "SELECT tenant_id,id,created_by FROM canteiro.budget_sheet_imports_waiting($1)",
+        )
+        .bind(limit)
+        .fetch_all(&self.database.pool)
+        .await?)
+    }
+
+    /// Prazos de guarda: encerra lotes abertos vencidos e apaga nomes de arquivo antigos.
+    pub async fn expire(&self, limit: i32) -> Result<i32, AuthStoreError> {
         Ok(
-            sqlx::query_as("SELECT tenant_id,id FROM canteiro.budget_sheet_imports_ready($1)")
+            sqlx::query_scalar("SELECT canteiro.budget_sheet_imports_expire($1)")
                 .bind(limit)
-                .fetch_all(&self.database.pool)
+                .fetch_one(&self.database.pool)
                 .await?,
         )
     }
@@ -355,65 +415,71 @@ impl BudgetSheetJobs {
     /// Reserva o lote por prazo e conta a tentativa. Outro leitor não o pega.
     pub async fn claim(
         &self,
-        tenant: Uuid,
-        id: Uuid,
+        queued: QueuedSheetImport,
         lease: Uuid,
         seconds: i32,
     ) -> Result<Option<ClaimedSheetImport>, AuthStoreError> {
-        let mut tx = self.begin(tenant).await?;
+        let mut tx = self
+            .begin(queued.tenant_id, queued.created_by, None)
+            .await?;
         let claimed = sqlx::query_as("WITH selected AS (SELECT tenant_id,id FROM canteiro.budget_sheet_imports WHERE tenant_id=$1 AND id=$2 AND status='queued' AND (lease_until IS NULL OR lease_until<=clock_timestamp()) FOR UPDATE SKIP LOCKED) UPDATE canteiro.budget_sheet_imports i SET lease=$3,lease_until=clock_timestamp()+($4::integer * interval '1 second'),attempts=least(attempts+1,10) FROM selected WHERE i.tenant_id=selected.tenant_id AND i.id=selected.id RETURNING i.attempts,i.file_kind,i.file_name,i.content")
-            .bind(tenant).bind(id).bind(lease).bind(seconds.clamp(10, 3600))
+            .bind(queued.tenant_id).bind(queued.id).bind(lease).bind(seconds.clamp(10, 3600))
             .fetch_optional(&mut *tx.tx).await?;
         tx.commit().await?;
         Ok(claimed)
     }
 
-    /// Grava as linhas lidas e deixa o lote pronto, se a reserva ainda vale.
-    #[allow(clippy::too_many_arguments)]
+    /// Grava as linhas lidas e deixa o lote pronto, se a reserva ainda vale. Valor que o
+    /// banco recusa (linha repetida, fora das restrições) devolve `Refused`: o defeito é
+    /// do arquivo, e nada fica gravado.
     pub async fn finish_ready(
         &self,
-        tenant: Uuid,
-        id: Uuid,
+        queued: QueuedSheetImport,
         lease: Uuid,
-        sheet: &str,
-        header_line: i32,
-        titles: &str,
-        mapping: &str,
-        rows: &[(i32, String)],
-    ) -> Result<bool, AuthStoreError> {
-        let mut tx = self.begin(tenant).await?;
+        read: &ReadSheet<'_>,
+    ) -> Result<Saved, AuthStoreError> {
+        let (tenant, id) = (queued.tenant_id, queued.id);
+        let mut tx = self.begin(tenant, queued.created_by, Some(lease)).await?;
         let live: Option<Uuid> = sqlx::query_scalar("SELECT id FROM canteiro.budget_sheet_imports WHERE tenant_id=$1 AND id=$2 AND status='queued' AND lease=$3 AND lease_until>clock_timestamp() FOR UPDATE")
             .bind(tenant).bind(id).bind(lease).fetch_optional(&mut *tx.tx).await?;
         if live.is_none() {
-            return Ok(false);
+            return Ok(Saved::Stale);
         }
-        for chunk in rows.chunks(CHUNK) {
+        for chunk in read.rows.chunks(CHUNK) {
             let lines: Vec<i32> = chunk.iter().map(|r| r.0).collect();
             let cells: Vec<&str> = chunk.iter().map(|r| r.1.as_str()).collect();
-            sqlx::query("INSERT INTO canteiro.budget_sheet_import_rows(tenant_id,import_id,line,cells) SELECT $1,$2,u.line,u.cells::jsonb FROM unnest($3::integer[],$4::text[]) AS u(line,cells)")
-                .bind(tenant).bind(id).bind(&lines).bind(&cells).execute(&mut *tx.tx).await?;
+            let done = read_saved(sqlx::query("INSERT INTO canteiro.budget_sheet_import_rows(tenant_id,import_id,line,cells) SELECT $1,$2,u.line,u.cells::jsonb FROM unnest($3::integer[],$4::text[]) AS u(line,cells)")
+                .bind(tenant).bind(id).bind(&lines).bind(&cells).execute(&mut *tx.tx).await, chunk.len() as u64)?;
+            if done != Saved::Done {
+                return Ok(done);
+            }
         }
-        let done = sqlx::query("UPDATE canteiro.budget_sheet_imports SET status='ready',content=NULL,sheet_name=$4,header_line=$5,titles=$6::jsonb,mapping=$7::jsonb,row_count=$8,lease=NULL,lease_until=NULL,processed_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2 AND lease=$3")
-            .bind(tenant).bind(id).bind(lease).bind(sheet).bind(header_line).bind(titles).bind(mapping).bind(rows.len() as i32)
-            .execute(&mut *tx.tx).await?.rows_affected() == 1;
-        tx.commit().await?;
+        let done = read_saved(sqlx::query("UPDATE canteiro.budget_sheet_imports SET status='ready',content=NULL,sheet_name=$4,header_line=$5,titles=$6::jsonb,mapping=$7::jsonb,sheet_notes=$8::jsonb,row_count=$9,lease=NULL,lease_until=NULL,processed_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2 AND lease=$3")
+            .bind(tenant).bind(id).bind(lease).bind(read.sheet).bind(read.header_line).bind(read.titles).bind(read.mapping).bind(read.notes).bind(read.rows.len() as i32)
+            .execute(&mut *tx.tx).await, 1)?;
+        if done == Saved::Done {
+            tx.commit().await?;
+        }
         Ok(done)
     }
 
     /// Encerra o lote como recusado, com o motivo, se a reserva ainda vale.
     pub async fn finish_failed(
         &self,
-        tenant: Uuid,
-        id: Uuid,
+        queued: QueuedSheetImport,
         lease: Uuid,
         code: &str,
         message: &str,
     ) -> Result<bool, AuthStoreError> {
-        let mut tx = self.begin(tenant).await?;
-        let done = sqlx::query("UPDATE canteiro.budget_sheet_imports SET status='failed',content=NULL,failure_code=$4,failure_message=$5,lease=NULL,lease_until=NULL,processed_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2 AND status='queued' AND lease=$3")
-            .bind(tenant).bind(id).bind(lease).bind(code).bind(message)
-            .execute(&mut *tx.tx).await?.rows_affected() == 1;
-        tx.commit().await?;
-        Ok(done)
+        let mut tx = self
+            .begin(queued.tenant_id, queued.created_by, Some(lease))
+            .await?;
+        let done = read_saved(sqlx::query("UPDATE canteiro.budget_sheet_imports SET status='failed',content=NULL,failure_code=$4,failure_message=$5,lease=NULL,lease_until=NULL,processed_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2 AND status='queued' AND lease=$3")
+            .bind(queued.tenant_id).bind(queued.id).bind(lease).bind(code).bind(message)
+            .execute(&mut *tx.tx).await, 1)?;
+        if done == Saved::Done {
+            tx.commit().await?;
+        }
+        Ok(done == Saved::Done)
     }
 }

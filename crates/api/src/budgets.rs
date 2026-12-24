@@ -36,6 +36,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             post(file_command).layer(DefaultBodyLimit::max(FILE_COMMAND_LIMIT)),
         )
         .route("/api/orcamentos/planilha/exportar", get(export))
+        .route("/api/orcamentos/planilha/previa", get(report))
 }
 
 #[derive(Deserialize, Default)]
@@ -196,6 +197,58 @@ struct ExportParams {
     convencao: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReportParams {
+    lote: String,
+}
+
+/// Relatório completo da prévia de um lote, em CSV, como anexo, sem cache.
+async fn report(
+    auth: Option<Extension<AuthHttp>>,
+    headers: HeaderMap,
+    query: Result<Query<ReportParams>, QueryRejection>,
+) -> Response {
+    let Some(Extension(auth)) = auth else {
+        return unavailable();
+    };
+    let token = match authorize_http(&auth, &headers, false) {
+        Ok(v) => v,
+        Err(r) => return r.into_response(),
+    };
+    let Ok(Query(q)) = query else {
+        return failure(
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+            "Confira o lote do relatório da prévia.",
+        );
+    };
+    match auth
+        .service()
+        .budget_sheet_import_report(&token, &q.lote)
+        .await
+    {
+        Ok(file) => attachment(file),
+        Err(e) => budget_failure(e),
+    }
+}
+
+fn attachment(file: canteiro_application::auth::organizations::SheetExportFile) -> Response {
+    let Ok(disposition) =
+        HeaderValue::from_str(&crate::documents::disposition(&file.file_name, false))
+    else {
+        return unavailable();
+    };
+    let mut response = (StatusCode::OK, file.bytes).into_response();
+    let h = response.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(file.media_type),
+    );
+    h.insert(header::CONTENT_DISPOSITION, disposition);
+    crate::documents::sandboxed(response)
+}
+
 /// Exportação da revisão em XLSX ou CSV, como anexo, sem cache.
 async fn export(
     auth: Option<Extension<AuthHttp>>,
@@ -227,21 +280,7 @@ async fn export(
         )
         .await
     {
-        Ok(file) => {
-            let Ok(disposition) =
-                HeaderValue::from_str(&crate::documents::disposition(&file.file_name, false))
-            else {
-                return unavailable();
-            };
-            let mut response = (StatusCode::OK, file.bytes).into_response();
-            let h = response.headers_mut();
-            h.insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static(file.media_type),
-            );
-            h.insert(header::CONTENT_DISPOSITION, disposition);
-            crate::documents::sandboxed(response)
-        }
+        Ok(file) => attachment(file),
         Err(e) => budget_failure(e),
     }
 }

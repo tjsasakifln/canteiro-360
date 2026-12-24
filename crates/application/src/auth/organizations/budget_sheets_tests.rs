@@ -447,15 +447,40 @@ async fn budget_sheet_files_never_run_formulas_or_macros() {
         r#"<row r="5"><c r="A5" t="inlineStr"><is><t>1.1.2</t></is></c><c r="B5" t="inlineStr"><is><t>Serviço</t></is></c><c r="C5" t="inlineStr"><is><t>F-2</t></is></c><c r="D5" t="inlineStr"><is><t>Vínculo externo</t></is></c><c r="E5" t="inlineStr"><is><t>m</t></is></c><c r="F5"><v>1</v></c><c r="G5"><f>[1]Plan1!A1</f><v>99</v></c></row>"#.to_owned(),
     ]
     .concat();
-    let formulas = xlsx(
-        &sheet,
-        &[("xl/externalLinks/externalLink1.xml", b"<externalLink/>")],
-    );
+    let formulas = xlsx(&sheet, &[]);
     let fid = f
         .upload(&s.editor, &budget, &lease, "formulas.xlsx", &formulas)
         .await;
+    // Revisão 019, M2: no arquivo que tem vínculos com outros arquivos, nenhuma fórmula é
+    // aceita, nem a que não cita outro arquivo (o vínculo pode vir por nome definido).
+    let first_rows: String = sheet.split("<row r=\"5\"").next().unwrap().to_owned();
+    let linked = xlsx(
+        &first_rows,
+        &[("xl/externalLinks/externalLink1.xml", b"<externalLink/>")],
+    );
+    let lid = f
+        .upload(&s.editor, &budget, &lease, "com-vinculos.xlsx", &linked)
+        .await;
     let read = f.read_queue().await;
-    assert_eq!((read.ready, read.failed), (1, 1));
+    assert_eq!((read.ready, read.failed), (2, 1));
+    let lp = f.sheet_preview(&s.editor, &budget, &lid).await;
+    let l4 = lp.lines.iter().find(|l| l.line == 4).unwrap();
+    assert_eq!(l4.action, "rejected");
+    assert!(
+        l4.issues
+            .iter()
+            .any(|i| i.starts_with("F4") && i.contains("vínculos com outros arquivos")),
+        "{:?}",
+        l4.issues
+    );
+    f.import_step(
+        &s.editor,
+        &budget,
+        &lease,
+        ImportStep::Discard { import_id: lid },
+    )
+    .await
+    .unwrap();
     let mp = f.sheet_preview(&s.editor, &budget, &m).await;
     assert_eq!(mp.status, "failed");
     assert!(mp.message.contains("macro"), "{}", mp.message);
@@ -879,5 +904,197 @@ async fn ten_thousand_services_exported_and_reimported_keep_hierarchy_values_and
     };
     assert_eq!(shape(&second), shape(&first));
     eprintln!("importação de 10.000 serviços (envio, leitura, prévia e aplicação): {elapsed:?}");
+    f.close().await;
+}
+
+/// Revisão 019, B1: uma célula numérica guardada com expoente extremo (gravada antes da
+/// correção do leitor, ou por SQL direto) é rejeitada com o motivo, sem pânico nem
+/// alocação, na prévia, em Excluir linhas e em Confirmar.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn stored_hostile_numbers_reach_preview_exclude_and_confirm_without_panic() {
+    let f = Fixture::new(8).await;
+    let s = f.budget_shop("imp5").await;
+    let budget = f.new_budget(&s).await;
+    let rev = f.revision(&s.editor, &budget).await;
+    let lease = f.open_edit(&s.editor, &rev.id).await.unwrap();
+    let id = f
+        .upload(
+            &s.editor,
+            &budget,
+            &lease,
+            "hostil.csv",
+            &csv(&services(3, None)),
+        )
+        .await;
+    f.read_queue().await;
+    // Quantidade (coluna F, índice 5) das linhas 4, 5 e 6 com textos fora do formato.
+    for (line, n) in [
+        (4, "1E-2147483648"),
+        (5, "1E2147483647"),
+        (6, "9E-99999999999999999999"),
+    ] {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.budget_sheet_import_rows SET cells=jsonb_set(cells,'{{5}}','{{\"n\":\"{n}\"}}') WHERE import_id='{id}' AND line={line}; COMMIT")))
+            .execute(&f.admin).await.unwrap();
+    }
+    let p = f.sheet_preview(&s.editor, &budget, &id).await;
+    for line in [4, 5, 6] {
+        let l = p.lines.iter().find(|l| l.line == line).unwrap();
+        assert_eq!(l.action, "rejected", "linha {line}");
+        assert!(
+            l.issues.iter().any(|i| i.starts_with(&format!("F{line}"))),
+            "{:?}",
+            l.issues
+        );
+    }
+    assert!(!p.can_confirm);
+    // Confirmar com a prévia que tem rejeições: recusado, nada importado.
+    assert!(
+        f.sheet_confirm(&s.editor, &budget, &lease, &p)
+            .await
+            .is_err()
+    );
+    assert_eq!(f.items(&rev.id).await, 0);
+    // Excluir as três: o restante importa.
+    f.import_step(
+        &s.editor,
+        &budget,
+        &lease,
+        ImportStep::Exclude {
+            import_id: id.clone(),
+            lines: vec![4, 5, 6],
+            excluded: true,
+        },
+    )
+    .await
+    .unwrap();
+    let p = f.sheet_preview(&s.editor, &budget, &id).await;
+    assert_eq!(p.rejected, 0);
+    f.sheet_confirm(&s.editor, &budget, &lease, &p)
+        .await
+        .unwrap();
+    f.close().await;
+}
+
+/// Revisão 019, M5: dois envios do mesmo arquivo ao mesmo tempo, com chaves de operação
+/// diferentes, abrem o mesmo lote, sem mensagem de registro repetido.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn double_upload_of_the_same_file_opens_the_same_lot() {
+    let f = Fixture::new(8).await;
+    let s = f.budget_shop("imp6").await;
+    let budget = f.new_budget(&s).await;
+    let rev = f.revision(&s.editor, &budget).await;
+    let lease = f.open_edit(&s.editor, &rev.id).await.unwrap();
+    let bytes = csv(&services(2, None));
+    for _ in 0..5 {
+        let step = || ImportStep::Upload {
+            file_name: "duplo.csv".into(),
+            numeric_convention: "pt_br".into(),
+            content_base64: b64(&bytes),
+        };
+        let (a, b) = tokio::join!(
+            f.import_step(&s.editor, &budget, &lease, step()),
+            f.import_step(&s.editor, &budget, &lease, step())
+        );
+        let (a, b) = (a.unwrap(), b.unwrap());
+        assert_eq!(a.subject, b.subject);
+    }
+    assert_eq!(
+        f.bcount(&format!(
+            "SELECT count(*) FROM canteiro.budget_sheet_imports WHERE revision_id='{}'",
+            rev.id
+        ))
+        .await,
+        1
+    );
+    f.close().await;
+}
+
+/// Revisão 019, M8: linha oculta e formato que mostra outro valor viram aviso na prévia;
+/// o relatório completo da prévia lista todas as linhas e só quem enviou o baixa.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn hidden_rows_are_warned_and_the_full_preview_report_is_downloadable() {
+    let f = Fixture::new(8).await;
+    let s = f.budget_shop("imp7").await;
+    let other = f.budget_shop("imp8").await;
+    let budget = f.new_budget(&s).await;
+    let rev = f.revision(&s.editor, &budget).await;
+    let lease = f.open_edit(&s.editor, &rev.id).await.unwrap();
+    let sheet = [
+        inline(
+            1,
+            &[
+                "Item",
+                "Nível",
+                "Código",
+                "Descrição",
+                "Unidade",
+                "Quantidade",
+                "Preço unitário",
+                "Grupo de serviço",
+            ],
+        ),
+        inline(
+            2,
+            &["1", "Grupo", "", "Grupo fictício", "", "", "", "SG-01"],
+        ),
+        inline(3, &["1.1", "Etapa", "", "Etapa fictícia"]),
+        inline(
+            4,
+            &["1.1.1", "Serviço", "O-1", "Serviço visível", "m", "2", "3"],
+        ),
+        inline(
+            5,
+            &["1.1.2", "Serviço", "O-2", "Serviço oculto", "m", "1", "1"],
+        )
+        .replace("<row r=\"5\">", "<row r=\"5\" hidden=\"1\">"),
+    ]
+    .concat();
+    let id = f
+        .upload(
+            &s.editor,
+            &budget,
+            &lease,
+            "oculta.xlsx",
+            &xlsx(&sheet, &[]),
+        )
+        .await;
+    f.read_queue().await;
+    let p = f.sheet_preview(&s.editor, &budget, &id).await;
+    assert_eq!(p.inserts, 4);
+    assert!(
+        p.file_notes
+            .iter()
+            .any(|n| n.contains("1 linha oculta na planilha (5). Ela entra")),
+        "{:?}",
+        p.file_notes
+    );
+    let report = f
+        .service
+        .budget_sheet_import_report(&s.editor.token, &id)
+        .await
+        .unwrap();
+    let text = String::from_utf8(report.bytes).unwrap();
+    assert!(report.file_name.ends_with(".csv"));
+    for expected in [
+        "Linha;Item;Nível;Resultado",
+        "5;1.1.2;Serviço;Inclui;O-2 Serviço oculto",
+        "linha oculta",
+    ] {
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+    // Quem só consulta, o administrador e outra empresa não baixam o relatório.
+    for (who, code) in [
+        (&s.viewer, "budget_unavailable"),
+        (&s.admin, "budget_unavailable"),
+        (&other.admin, "budget_unavailable"),
+    ] {
+        error(
+            f.service.budget_sheet_import_report(&who.token, &id).await,
+            code,
+        );
+    }
     f.close().await;
 }

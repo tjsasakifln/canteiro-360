@@ -1,0 +1,10 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/mig-orig.sql	2026-12-24 10:49:21.321998488 +0000
++++ crates/persistence/migrations/0034_budget_sheet_review.sql	2026-12-24 10:49:21.337922186 +0000
+@@ -29,6 +29,7 @@
+     SELECT NULLIF(current_setting('canteiro.sheet_lease', true), '')::UUID
+ $$;
+ REVOKE ALL ON FUNCTION canteiro.budget_sheet_lease() FROM PUBLIC;
++DROP POLICY own_import ON canteiro.budget_sheet_import_rows;
+ 
+ CREATE OR REPLACE FUNCTION canteiro.guard_budget_sheet_import() RETURNS trigger LANGUAGE plpgsql
+     SET search_path = pg_catalog AS $$

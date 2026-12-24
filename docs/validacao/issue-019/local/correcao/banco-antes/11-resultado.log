@@ -1,0 +1,7 @@
+Regra desligada: reserva de edição sem gestor com vínculo; teste sheet_changes_need
+test database_tests::technical::catalogs::compositions::budgets::sheet_changes_need_manager_grant_live_lease_and_a_new_version ... FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::sheet_changes_need_manager_grant_live_lease_and_a_new_version' (9091) panicked at crates/persistence/src/budgets_database_tests.rs:586:5:
+  left: None
+ right: Some("42501")
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 97 filtered out; finished in 1.00s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

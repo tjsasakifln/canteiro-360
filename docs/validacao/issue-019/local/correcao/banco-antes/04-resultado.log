@@ -1,0 +1,4 @@
+Regra desligada: lote sem autor muda; teste sheet_queue_acts
+test database_tests::technical::catalogs::compositions::budgets::sheets::sheet_queue_acts_only_for_the_author_with_its_own_lease ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 97 filtered out; finished in 0.91s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

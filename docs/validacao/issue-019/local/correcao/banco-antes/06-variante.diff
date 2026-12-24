@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/mig-orig.sql	2026-12-24 10:48:49.067740496 +0000
++++ crates/persistence/migrations/0034_budget_sheet_review.sql	2026-12-24 10:48:49.083667681 +0000
+@@ -103,7 +103,7 @@
+            OR NEW.applied_operation_id IS NOT NULL OR NEW.convention IS DISTINCT FROM OLD.convention THEN
+             RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'A leitura só tira da fila o lote que ela reservou, dentro do prazo.';
+         END IF;
+-        IF NEW.status = 'ready' AND NEW.row_count IS DISTINCT FROM (SELECT count(*)::INTEGER FROM canteiro.budget_sheet_import_rows x
++        IF false AND NEW.row_count IS DISTINCT FROM (SELECT count(*)::INTEGER FROM canteiro.budget_sheet_import_rows x
+             WHERE x.tenant_id = NEW.tenant_id AND x.import_id = NEW.id) THEN
+             RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'O lote pronto registra quantas linhas foram lidas.';
+         END IF;

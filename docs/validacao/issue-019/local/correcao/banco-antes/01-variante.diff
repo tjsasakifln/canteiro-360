@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/mig-orig.sql	2026-12-24 10:48:35.063445867 +0000
++++ crates/persistence/migrations/0034_budget_sheet_review.sql	2026-12-24 10:48:35.078744710 +0000
+@@ -251,7 +251,7 @@
+ DROP POLICY own_import ON canteiro.budget_sheet_imports;
+ CREATE POLICY own_import ON canteiro.budget_sheet_imports AS RESTRICTIVE
+     USING (canteiro.owner_context()
+-           OR (created_by = canteiro.budget_actor()
++           OR canteiro.budget_actor() IS NULL OR (created_by = canteiro.budget_actor()
+                AND (status = 'queued' OR canteiro.budget_revision_visible(tenant_id, revision_id))))
+     WITH CHECK (canteiro.owner_context() OR created_by = canteiro.budget_actor());
+ CREATE POLICY owner_maintenance ON canteiro.budget_sheet_imports FOR UPDATE

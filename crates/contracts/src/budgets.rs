@@ -556,6 +556,11 @@ pub struct ImportPreview {
     /// Rejeitadas primeiro; depois alterações, inclusões e avisos, até o limite exibido.
     pub lines: Vec<ImportLine>,
     pub lines_omitted: u32,
+    /// Linhas excluídas além das mostradas (a lista tem o mesmo teto da prévia).
+    pub excluded_omitted: u32,
+    /// O que a planilha mostra de modo diferente do que guarda (linhas e colunas ocultas,
+    /// formatos que exibem outro valor): conferir antes de importar.
+    pub file_notes: Vec<String>,
     pub preview_hash: String,
     pub version: i64,
     pub can_confirm: bool,

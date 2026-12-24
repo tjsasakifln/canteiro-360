@@ -1,0 +1,7 @@
+Regra desligada: reserva de edição muda de revisão; teste applied_imports_and
+test database_tests::technical::catalogs::compositions::budgets::sheets::applied_imports_and_revision_leases_hold_in_the_database ... FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::sheets::applied_imports_and_revision_leases_hold_in_the_database' (8179) panicked at crates/persistence/src/budget_sheets_database_tests.rs:458:5:
+regras que não valeram:
+reserva muda de revisão: Ok(1)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 97 filtered out; finished in 0.81s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

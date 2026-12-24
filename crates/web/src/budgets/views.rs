@@ -758,7 +758,8 @@ fn preview_view(p: ImportPreview, editing: bool) -> AnyView {
                     }).collect_view()}</tbody>
                 </table>
             </div>
-            {(p.lines_omitted > 0).then(|| view! { <p class="history-meta">{format!("Mais {} linhas sem rejeição não aparecem aqui; elas entram como descrito no resumo.", p.lines_omitted)}</p> })}
+            {(p.lines_omitted > 0).then(|| view! { <p class="history-meta">{format!("Mais {} linhas sem rejeição não aparecem aqui; elas entram como descrito no resumo. O relatório completo da prévia mostra todas.", p.lines_omitted)}</p> })}
+            {(p.excluded_omitted > 0).then(|| view! { <p class="history-meta">{format!("Mais {} linhas excluídas por você não aparecem aqui; o relatório completo da prévia lista todas.", p.excluded_omitted)}</p> })}
         }
     });
     view! {
@@ -769,6 +770,15 @@ fn preview_view(p: ImportPreview, editing: bool) -> AnyView {
             {mapping}
             {counts}
             {(!p.effect.is_empty()).then(|| view! { <p id="ob-imp-effect" class=effect_class>{p.effect.clone()}</p> })}
+            {(ready && !p.file_notes.is_empty()).then(|| view! {
+                <div id="ob-imp-notes" class="ct-warning" role="note">
+                    <p>"Confira no programa de planilhas antes de importar: o arquivo mostra algo diferente do que guarda."</p>
+                    <ul class="cp-lines">{p.file_notes.iter().map(|n| view! { <li>{n.clone()}</li> }).collect_view()}</ul>
+                </div>
+            })}
+            {ready.then(|| view! {
+                <p><a id="ob-imp-report" class="text-link" href=format!("/api/orcamentos/planilha/previa?lote={}", p.id) download="">"Baixar o relatório completo da prévia (CSV)"</a></p>
+            })}
             {(ready && p.rejected > 0).then(|| view! {
                 <ul id="ob-imp-problems" class="cp-lines" aria-label="Linhas rejeitadas e motivo">
                     {p.lines.iter().filter(|l| l.action == "rejected").map(|l| view! {

@@ -1,0 +1,7 @@
+Regra desligada: política de leitura de operações apagada (0033); teste sheet_changes_need
+test database_tests::technical::catalogs::compositions::budgets::sheet_changes_need_manager_grant_live_lease_and_a_new_version ... FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::sheet_changes_need_manager_grant_live_lease_and_a_new_version' (11374) panicked at crates/persistence/src/budgets_database_tests.rs:567:13:
+  left: true
+ right: false
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 97 filtered out; finished in 0.76s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

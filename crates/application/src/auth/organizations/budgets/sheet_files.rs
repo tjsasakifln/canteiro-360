@@ -33,10 +33,16 @@ const IMPORT_LEASE_SECONDS: i32 = 120;
 /// Tentativas de leitura interrompidas antes de recusar o arquivo.
 const MAX_ATTEMPTS: i32 = 3;
 
+/// Texto decodificado de todas as células do XLSX, contadas as repetições de uma
+/// string compartilhada.
+const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
+
 fn limits() -> Limits {
     Limits {
         max_bytes: MAX_FILE_BYTES,
         max_rows: MAX_ROWS + 50,
+        max_shared_strings: (MAX_ROWS as usize + 50) * 40,
+        max_text_bytes: MAX_TEXT_BYTES,
         ..Limits::default()
     }
 }
@@ -74,7 +80,7 @@ fn read_problem(error: ReadError) -> (&'static str, String) {
         ReadError::Unsupported => "O arquivo não é CSV nem XLSX. Salve a planilha como XLSX (Pasta de Trabalho do Excel) ou CSV UTF-8 e envie de novo.".to_owned(),
         ReadError::Macro => "O arquivo tem macro ou conteúdo executável e não foi aberto. Salve como XLSX sem macros (não XLSM) e envie de novo.".to_owned(),
         ReadError::Encrypted => "O arquivo está protegido por senha e não foi aberto. Remova a senha, salve e envie de novo.".to_owned(),
-        ReadError::TooLarge => "O arquivo passa do tamanho aceito (10 MiB, inclusive descompactado). Divida a planilha ou remova abas e imagens que não fazem parte do orçamento.".to_owned(),
+        ReadError::TooLarge => "O arquivo passa do tamanho aceito: até 10 MiB enviados e, no XLSX, até 128 MiB descompactados e 16 MiB de texto nas células, contando cada repetição de um texto. Divida a planilha ou remova abas, imagens e textos repetidos que não fazem parte do orçamento.".to_owned(),
         ReadError::TooManyRows => format!("O arquivo tem mais de {} linhas. Divida a importação em partes.", thousands(MAX_ROWS)),
         ReadError::TooManyColumns => "O arquivo tem mais de 40 colunas. Deixe só as colunas do orçamento e envie de novo.".to_owned(),
         ReadError::CellTooLong { row } if row > 0 => format!("A linha {row} tem uma célula com mais de 2.000 caracteres. Encurte o texto e envie de novo."),
@@ -134,6 +140,7 @@ pub(crate) struct Parsed {
     pub titles: Vec<String>,
     pub mapping: Mapping,
     pub rows: Vec<Row>,
+    pub notes: sheetio::SheetNotes,
 }
 
 fn csv_delimiter(bytes: &[u8]) -> u8 {
@@ -164,15 +171,16 @@ fn csv_delimiter(bytes: &[u8]) -> u8 {
 /// Lê o arquivo sem avaliar nada e encontra o cabeçalho. Função pura, usada pela fila.
 pub(crate) fn read_file(kind: &str, bytes: &[u8]) -> Result<Parsed, (&'static str, String)> {
     let limits = limits();
-    let (sheet, rows) = match kind {
+    let (sheet, rows, notes) = match kind {
         "xlsx" => {
             let book =
                 sheetio::read_xlsx(bytes, format::DATA_SHEET, &limits).map_err(read_problem)?;
-            (book.sheet, book.rows)
+            (book.sheet, book.rows, book.notes)
         }
         "csv" => (
             String::new(),
             sheetio::read_csv(bytes, csv_delimiter(bytes), &limits).map_err(read_problem)?,
+            sheetio::SheetNotes::default(),
         ),
         _ => return Err(read_problem(ReadError::Unsupported)),
     };
@@ -190,10 +198,11 @@ pub(crate) fn read_file(kind: &str, bytes: &[u8]) -> Result<Parsed, (&'static st
         }
     };
     let header_line = rows[index].number;
+    // Depois do cabeçalho, toda linha preenchida é dado, mesmo começando com `#`.
     let data: Vec<Row> = rows
         .into_iter()
         .skip(index + 1)
-        .filter(|r| !format::is_meta(r) && !r.cells.iter().all(Cell::is_empty))
+        .filter(|r| !r.cells.iter().all(Cell::is_empty))
         .collect();
     if data.is_empty() {
         return Err((
@@ -213,7 +222,87 @@ pub(crate) fn read_file(kind: &str, bytes: &[u8]) -> Result<Parsed, (&'static st
             .collect(),
         mapping,
         rows: data,
+        notes,
     })
+}
+
+/// Notas da leitura guardadas com o lote, em JSON.
+fn notes_json(notes: &sheetio::SheetNotes) -> String {
+    json!({
+        "linhas_ocultas": notes.hidden_rows,
+        "total_linhas_ocultas": notes.hidden_row_count,
+        "colunas_ocultas": notes.hidden_columns,
+        "formatos": notes
+            .odd_formats
+            .iter()
+            .map(|(c, (first, count))| json!([c, first, count]))
+            .collect::<Vec<_>>(),
+    })
+    .to_string()
+}
+
+/// Avisos da prévia a partir das notas da leitura, só para o que importa ao orçamento:
+/// linhas ocultas, colunas ocultas mapeadas e formatos nas colunas numéricas mapeadas.
+fn file_notes(stored: Option<&str>, mapping: &Mapping) -> Vec<String> {
+    let Some(v) = stored.and_then(|t| serde_json::from_str::<Value>(t).ok()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let hidden: Vec<String> = v["linhas_ocultas"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_u64)
+                .map(|n| n.to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    let count = v["total_linhas_ocultas"].as_u64().unwrap_or(0);
+    if count > 0 {
+        let more = count.saturating_sub(hidden.len() as u64);
+        out.push(format!(
+            "O arquivo tem {count} {} na planilha ({}{}). {} na importação como as outras: confira antes de importar.",
+            if count == 1 { "linha oculta" } else { "linhas ocultas" },
+            hidden.join(", "),
+            if more > 0 { format!(" e mais {more}") } else { String::new() },
+            if count == 1 { "Ela entra" } else { "Elas entram" }
+        ));
+    }
+    let by_column: BTreeMap<usize, Field> = mapping.iter().map(|(f, c)| (*c, *f)).collect();
+    let columns: Vec<String> = v["colunas_ocultas"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_u64)
+                .filter_map(|c| by_column.get(&(c as usize)).map(|f| (c, f)))
+                .map(|(c, f)| format!("{} ({})", sheetio::column_name(c as usize), f.header()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !columns.is_empty() {
+        out.push(format!(
+            "Colunas usadas na importação estão ocultas na planilha: {}. Confira os valores dessas colunas na prévia.",
+            columns.join(", ")
+        ));
+    }
+    for entry in v["formatos"].as_array().into_iter().flatten() {
+        let (Some(c), Some(first), Some(n)) =
+            (entry[0].as_u64(), entry[1].as_u64(), entry[2].as_u64())
+        else {
+            continue;
+        };
+        if let Some(f) = by_column.get(&(c as usize))
+            && matches!(f, Field::Quantity | Field::UnitPrice | Field::Total)
+        {
+            out.push(format!(
+                "A coluna {} ({}) tem {n} {} com formato que pode mostrar na planilha um valor diferente do guardado (a primeira na linha {first}). A importação usa o valor guardado, que aparece nesta prévia.",
+                sheetio::column_name(c as usize),
+                f.header(),
+                if n == 1 { "célula" } else { "células" }
+            ));
+        }
+    }
+    out
 }
 
 fn mapping_json(mapping: &Mapping) -> String {
@@ -250,6 +339,8 @@ pub struct SheetReadSummary {
     pub ready: u32,
     pub failed: u32,
     pub skipped: u32,
+    /// Lotes encerrados ou com o nome apagado pelo prazo de guarda.
+    pub expired: u32,
 }
 
 impl BudgetSheetWorker {
@@ -258,20 +349,21 @@ impl BudgetSheetWorker {
     }
 
     pub async fn run_once(&self, batch: i32) -> Result<SheetReadSummary, AuthError> {
-        let mut summary = SheetReadSummary::default();
-        for (tenant, id) in self.jobs.ready(batch).await? {
+        // Prazos de guarda (decisão 0017, P20): lotes abertos há mais de 30 dias são
+        // encerrados e nomes de arquivo antigos, apagados.
+        let mut summary = SheetReadSummary {
+            expired: self.jobs.expire(200).await?.max(0) as u32,
+            ..SheetReadSummary::default()
+        };
+        for queued in self.jobs.ready(batch).await? {
             let lease = Uuid::new_v4();
-            let Some(claimed) = self
-                .jobs
-                .claim(tenant, id, lease, IMPORT_LEASE_SECONDS)
-                .await?
-            else {
+            let Some(claimed) = self.jobs.claim(queued, lease, IMPORT_LEASE_SECONDS).await? else {
                 summary.skipped += 1;
                 continue;
             };
             if claimed.attempts > MAX_ATTEMPTS {
                 self.jobs
-                    .finish_failed(tenant, id, lease, "unreadable", "A leitura do arquivo foi interrompida várias vezes. Abra no programa de planilhas, salve de novo e envie outra vez.")
+                    .finish_failed(queued, lease, "unreadable", "A leitura do arquivo foi interrompida várias vezes. Abra no programa de planilhas, salve de novo e envie outra vez.")
                     .await?;
                 summary.failed += 1;
                 continue;
@@ -280,7 +372,7 @@ impl BudgetSheetWorker {
             // Leitura fora do executor assíncrono; uma falha inesperada recusa só este lote.
             let parsed =
                 tokio::task::spawn_blocking(move || read_file(&kind, &claimed.content)).await;
-            let done = match parsed {
+            let failure = match parsed {
                 Ok(Ok(p)) => {
                     let titles = serde_json::to_string(&p.titles).unwrap_or_else(|_| "[]".into());
                     let rows: Vec<(i32, String)> = p
@@ -291,46 +383,48 @@ impl BudgetSheetWorker {
                             (r.number as i32, Value::Array(cells).to_string())
                         })
                         .collect();
-                    let ok = self
+                    let written = self
                         .jobs
                         .finish_ready(
-                            tenant,
-                            id,
+                            queued,
                             lease,
-                            &p.sheet,
-                            p.header_line as i32,
-                            &titles,
-                            &mapping_json(&p.mapping),
-                            &rows,
+                            &ReadSheet {
+                                sheet: &p.sheet,
+                                header_line: p.header_line as i32,
+                                titles: &titles,
+                                mapping: &mapping_json(&p.mapping),
+                                notes: &notes_json(&p.notes),
+                                rows: &rows,
+                            },
                         )
                         .await?;
-                    if ok {
-                        summary.ready += 1;
+                    match written {
+                        Saved::Done => {
+                            summary.ready += 1;
+                            continue;
+                        }
+                        // O banco recusou o que foi lido (valor fora das restrições): o
+                        // defeito é do arquivo, e o lote é recusado sem nova tentativa.
+                        Saved::Refused | Saved::Duplicate => read_problem(ReadError::Malformed),
+                        Saved::Stale => {
+                            summary.skipped += 1;
+                            continue;
+                        }
                     }
-                    ok
                 }
-                Ok(Err((code, message))) => {
-                    let ok = self
-                        .jobs
-                        .finish_failed(tenant, id, lease, code, &message)
-                        .await?;
-                    if ok {
-                        summary.failed += 1;
-                    }
-                    ok
-                }
-                Err(_) => {
-                    let ok = self
-                        .jobs
-                        .finish_failed(tenant, id, lease, "unreadable", "O arquivo não pôde ser lido. Abra no programa de planilhas, salve de novo como XLSX ou CSV UTF-8 e envie.")
-                        .await?;
-                    if ok {
-                        summary.failed += 1;
-                    }
-                    ok
-                }
+                Ok(Err(problem)) => problem,
+                Err(_) => (
+                    "unreadable",
+                    "O arquivo não pôde ser lido. Abra no programa de planilhas, salve de novo como XLSX ou CSV UTF-8 e envie.".to_owned(),
+                ),
             };
-            if !done {
+            if self
+                .jobs
+                .finish_failed(queued, lease, failure.0, &failure.1)
+                .await?
+            {
+                summary.failed += 1;
+            } else {
                 summary.skipped += 1;
             }
         }
@@ -433,6 +527,7 @@ async fn compute(
     let excluded_rows = rows_of(&stored, false)
         .into_iter()
         .filter(|row| excluded.contains(&row.number))
+        .take(PREVIEW_LINES)
         .map(|row| {
             let cell = |f: Field| {
                 mapping
@@ -461,7 +556,14 @@ async fn compute(
     let (analysis, problem) = if !missing.is_empty() {
         (None, None)
     } else {
-        match format::analyze(&rows, 0, &mapping, convention, &target) {
+        match format::analyze_file(
+            &rows,
+            0,
+            &mapping,
+            convention,
+            import.file_kind == "xlsx",
+            &target,
+        ) {
             Ok(a) => (Some(a), None),
             Err(FileProblem::NoRows) => (
                 None,
@@ -693,6 +795,8 @@ fn preview_view(
             });
         }
         view.lines_omitted = a.lines.len().saturating_sub(PREVIEW_LINES) as u32;
+        view.excluded_omitted = c.excluded.len().saturating_sub(c.excluded_rows.len()) as u32;
+        view.file_notes = file_notes(import.sheet_notes.as_deref(), &c.mapping);
         for (line, item, level, text) in &c.excluded_rows {
             view.lines.push(ImportLine {
                 line: *line,
@@ -876,8 +980,11 @@ pub(super) async fn apply_import(
                 ));
             }
             let id = Uuid::new_v4();
-            done(
-                tx.sheet_import_insert(
+            // Envio duplo do mesmo arquivo (outra chave): a segunda transação esbarra no
+            // lote aberto da primeira e abre o mesmo lote (P15), sem erro de código.
+            tx.savepoint().await?;
+            let inserted = tx
+                .sheet_import_insert(
                     tenant,
                     &NewSheetImport {
                         id,
@@ -891,8 +998,18 @@ pub(super) async fn apply_import(
                     },
                     actor.id,
                 )
-                .await?,
-            )?;
+                .await?;
+            if inserted == Saved::Duplicate {
+                tx.rollback_to_savepoint().await?;
+                if let Some(open) = tx.sheet_import_open(tenant, r.id, actor.id, &sha).await? {
+                    return Ok((
+                        "Este mesmo arquivo já está em um lote aberto desta revisão. Abrimos a mesma prévia; nada foi duplicado.".into(),
+                        Some(open.id),
+                    ));
+                }
+                return Err(refused());
+            }
+            done(inserted)?;
             protection::record(
                 tx,
                 tenant,
@@ -987,14 +1104,15 @@ pub(super) async fn apply_import(
                 cells: vec![],
             }];
             all.extend(rows_of(&stored, false));
-            let tree: Vec<(u32, Option<u32>)> = format::analyze(&all, 0, &mapping, conv, &target)
-                .map(|a| {
-                    a.lines
-                        .iter()
-                        .map(|l| (l.line, l.payload.parent_line))
-                        .collect()
-                })
-                .unwrap_or_default();
+            let tree: Vec<(u32, Option<u32>)> =
+                format::analyze_file(&all, 0, &mapping, conv, import.file_kind == "xlsx", &target)
+                    .map(|a| {
+                        a.lines
+                            .iter()
+                            .map(|l| (l.line, l.payload.parent_line))
+                            .collect()
+                    })
+                    .unwrap_or_default();
             let known: BTreeSet<u32> = stored.iter().map(|s| s.line.max(0) as u32).collect();
             let chosen: BTreeSet<u32> = lines
                 .iter()
@@ -1513,6 +1631,131 @@ impl AuthService {
     }
 }
 
+impl AuthService {
+    /// Relatório completo da prévia de um lote pronto, em CSV: cada linha do arquivo com
+    /// o resultado, os problemas, os avisos e as alterações (revisão 019, M8). Só quem
+    /// enviou o lote, enquanto ainda lê a revisão; nada é gravado.
+    pub async fn budget_sheet_import_report(
+        &self,
+        token: &str,
+        import: &str,
+    ) -> Result<SheetExportFile, AuthError> {
+        self.limit("budgets-export", token, 30, 60).await?;
+        let import_id = uuid(import)?;
+        let (mut tx, actor) = self.organization_transaction(token).await?;
+        let selection = tx.org_selection(actor.session).await?;
+        let tenant = selection.tenant_id.ok_or_else(unavailable_budget)?;
+        tx.org_set_tenant(tenant).await?;
+        let own = tx
+            .org_member(tenant, actor.id)
+            .await?
+            .filter(|m| m.effective)
+            .ok_or_else(unavailable_budget)?;
+        let reach = reach(&mut tx, &actor, tenant, &own).await?;
+        let import = tx
+            .sheet_import(tenant, import_id, false)
+            .await?
+            .filter(|i| i.created_by == actor.id)
+            .ok_or_else(unavailable_budget)?;
+        if import.status != "ready" {
+            return Err(import_unavailable());
+        }
+        let (_, r) = target(
+            &mut tx,
+            &reach,
+            Some(import.budget_id),
+            Some(import.revision_id),
+            false,
+        )
+        .await?;
+        let r = r.ok_or_else(unavailable_budget)?;
+        let sheet = Sheet::load(&mut tx, tenant, r.id).await?;
+        let c = compute(&mut tx, tenant, &r, &import, &sheet).await?;
+        tx.commit().await?;
+        let mut rows: Vec<Vec<String>> = vec![
+            vec![format!(
+                "Prévia da importação do arquivo {} (SHA-256 {}), versão {} da revisão. Nada foi importado por este relatório.",
+                import.file_name, import.file_sha256, r.version
+            )],
+            [
+                "Linha",
+                "Item",
+                "Nível",
+                "Resultado",
+                "Conteúdo",
+                "Problemas",
+                "Alterações",
+                "Avisos",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        ];
+        let joined = |v: Vec<String>| v.join(" | ");
+        if let Some(a) = &c.analysis {
+            for l in &a.lines {
+                rows.push(vec![
+                    l.line.to_string(),
+                    l.item.clone(),
+                    level_label(l.payload.level),
+                    action_label(l.action).to_owned(),
+                    if l.payload.code.is_empty() {
+                        l.payload.text.clone()
+                    } else {
+                        format!("{} {}", l.payload.code, l.payload.text)
+                    },
+                    joined(
+                        l.issues
+                            .iter()
+                            .map(|n| format!("{} ({}): {}", n.cell, n.column, n.message))
+                            .collect(),
+                    ),
+                    joined(
+                        l.changes
+                            .iter()
+                            .map(|ch| format!("{}: {} → {}", ch.field, ch.before, ch.after))
+                            .collect(),
+                    ),
+                    joined(
+                        l.warnings
+                            .iter()
+                            .map(|n| format!("{} ({}): {}", n.cell, n.column, n.message))
+                            .collect(),
+                    ),
+                ]);
+            }
+        } else if let Some(problem) = &c.problem {
+            rows.push(vec![
+                String::new(),
+                String::new(),
+                String::new(),
+                problem.clone(),
+            ]);
+        }
+        for line in &c.excluded {
+            rows.push(vec![
+                line.to_string(),
+                String::new(),
+                String::new(),
+                "Excluída da importação".to_owned(),
+            ]);
+        }
+        for note in file_notes(import.sheet_notes.as_deref(), &c.mapping) {
+            rows.push(vec![
+                String::new(),
+                String::new(),
+                String::new(),
+                "Aviso do arquivo".to_owned(),
+                note,
+            ]);
+        }
+        Ok(SheetExportFile {
+            file_name: format!("previa_importacao_{}.csv", import.id.simple()),
+            media_type: "text/csv; charset=utf-8",
+            bytes: sheetio::write_csv(&rows, b';'),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1663,7 +1906,15 @@ mod tests {
             cells: vec![],
         }];
         rows.extend(parsed.rows);
-        format::analyze(&rows, 0, &parsed.mapping, convention, target).expect("análise")
+        format::analyze_file(
+            &rows,
+            0,
+            &parsed.mapping,
+            convention,
+            kind == "xlsx",
+            target,
+        )
+        .expect("análise")
     }
 
     /// Critério 4: exportar e reimportar conserva hierarquia, unidades, quantidades,
@@ -1678,6 +1929,9 @@ mod tests {
         };
         for (kind, file, convention) in [
             ("xlsx", Kind::Xlsx, NumericConvention::PtBr),
+            // Revisão 019 (M4): o XLSX volta também com a convenção de ponto, inclusive
+            // os valores de mais de 15 dígitos gravados como texto.
+            ("xlsx", Kind::Xlsx, NumericConvention::Canonical),
             ("csv", Kind::Csv, NumericConvention::PtBr),
             ("csv", Kind::Csv, NumericConvention::Canonical),
         ] {
@@ -1833,5 +2087,17 @@ mod tests {
         assert_eq!(csv_delimiter(b"\"a;b\",c,d\n"), b',');
         assert_eq!(csv_delimiter(b"a\tb\tc\n"), b'\t');
         assert_eq!(csv_delimiter(b"sozinho\n"), b';');
+    }
+
+    // Revisão 019 (M3): na leitura do arquivo, linha de dados com # na coluna A depois do
+    // cabeçalho é guardada, e não descartada como metadado.
+    #[test]
+    fn hash_rows_after_the_header_are_kept_by_the_reader() {
+        let file = "#Formato;C360\nCódigo;Item;Nível;Descrição;Unidade;Quantidade;Preço unitário (R$)\n;1;Grupo;G\n#12;1.1.1;Serviço;S;m;1;2\n";
+        let parsed = read_file("csv", file.as_bytes()).unwrap();
+        assert_eq!(
+            parsed.rows.iter().map(|r| r.number).collect::<Vec<_>>(),
+            vec![3, 4]
+        );
     }
 }

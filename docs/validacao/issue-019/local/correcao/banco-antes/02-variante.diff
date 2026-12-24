@@ -1,0 +1,10 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/mig-orig.sql	2026-12-24 10:48:37.818594955 +0000
++++ crates/persistence/migrations/0034_budget_sheet_review.sql	2026-12-24 10:48:37.833953205 +0000
+@@ -170,7 +170,6 @@
+     IF TG_OP = 'INSERT' THEN
+         IF canteiro.budget_actor() IS NULL OR parent.created_by IS DISTINCT FROM canteiro.budget_actor()
+            OR parent.status IS DISTINCT FROM 'queued' OR parent.lease IS NULL
+-           OR parent.lease IS DISTINCT FROM canteiro.budget_sheet_lease()
+            OR parent.lease_until IS NULL OR parent.lease_until <= clock_timestamp() OR NEW.excluded THEN
+             RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'As linhas do lote vêm só da leitura na fila, com a reserva vigente.';
+         END IF;

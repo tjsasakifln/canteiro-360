@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/mig-orig.sql	2026-12-24 10:48:46.218816386 +0000
++++ crates/persistence/migrations/0034_budget_sheet_review.sql	2026-12-24 10:48:46.234029406 +0000
+@@ -46,7 +46,7 @@
+            OR NEW.sheet_notes IS NOT NULL OR NEW.name_purged THEN
+             RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'O lote entra na fila em nome de quem envia.';
+         END IF;
+-        IF NEW.content IS NULL OR NEW.file_sha256 IS DISTINCT FROM encode(sha256(NEW.content), 'hex') THEN
++        IF NEW.content IS NULL THEN
+             RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'O resumo SHA-256 do lote é o do arquivo enviado.';
+         END IF;
+         IF NOT canteiro.budget_sheet_writable(NEW.revision_id) OR NOT EXISTS (SELECT 1 FROM canteiro.budget_revisions r

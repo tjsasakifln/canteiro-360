@@ -1,0 +1,120 @@
+   Compiling serde_core v1.0.229
+   Compiling getrandom v0.2.17
+   Compiling rand_core v0.6.4
+   Compiling syn v2.0.119
+   Compiling serde v1.0.229
+   Compiling crypto-common v0.1.7
+   Compiling subtle v2.6.1
+   Compiling rustversion v1.0.23
+   Compiling smallvec v1.16.5
+   Compiling const-oid v0.10.3
+   Compiling digest v0.11.3
+   Compiling digest v0.10.7
+   Compiling simd-adler32 v0.3.10
+   Compiling miniz_oxide v0.9.1
+   Compiling chrono v0.4.42
+   Compiling zeroize_derive v1.5.0
+   Compiling zeroize v1.9.1
+   Compiling tracing-attributes v0.1.31
+   Compiling rustls-pki-types v1.16.0
+   Compiling tracing v0.1.44
+   Compiling icu_normalizer v2.4.0
+   Compiling uuid v1.29.2
+   Compiling block-padding v0.4.2
+   Compiling crc32fast v1.5.6
+   Compiling inout v0.2.6
+   Compiling idna_adapter v1.2.2
+   Compiling parking_lot_core v0.9.12
+   Compiling ring v0.17.14
+   Compiling sqlx-core v0.9.0
+   Compiling rustls-webpki v0.103.16
+   Compiling parking_lot v0.12.5
+   Compiling idna v1.1.0
+   Compiling cipher v0.5.2
+   Compiling md-5 v0.11.0
+   Compiling sha2 v0.11.1
+   Compiling zlib-rs v0.6.10
+   Compiling sqlx-postgres v0.9.0
+   Compiling flate2 v1.1.11
+   Compiling chrono-tz v0.10.4
+   Compiling url v2.5.8
+   Compiling futures-intrusive v0.5.0
+   Compiling rustls v0.23.46
+   Compiling webpki-roots v1.0.12
+   Compiling sha2 v0.10.9
+   Compiling hmac v0.13.0
+   Compiling constant_time_eq v0.6.2
+   Compiling encoding_rs v0.8.44
+   Compiling serde_json v1.0.154
+   Compiling either v1.19.0
+   Compiling inout v0.1.4
+   Compiling base64 v0.22.1
+   Compiling alloc-no-stdlib v2.0.4
+   Compiling sqlx-macros-core v0.9.0
+   Compiling alloc-stdlib v0.2.4
+   Compiling cipher v0.4.4
+   Compiling hkdf v0.13.0
+   Compiling canteiro-domain v0.1.0 (/tmp/claude-0/s/186163064272/scratchpad/a19/wt/crates/domain)
+   Compiling universal-hash v0.5.1
+   Compiling opaque-debug v0.3.1
+   Compiling core_detect v1.0.0
+   Compiling multiversion_no_op v1.0.0
+   Compiling simdutf8 v0.1.5
+   Compiling cpubits v0.1.1
+   Compiling aes v0.9.4
+   Compiling polyval v0.6.2
+   Compiling brotli-decompressor v5.0.3
+   Compiling sqlx-macros v0.9.0
+   Compiling cbc v0.2.1
+   Compiling ecb v0.2.1
+   Compiling csv-core v0.1.13
+   Compiling nom v8.0.0
+   Compiling weezl v0.2.1
+   Compiling rangemap v1.9.0
+   Compiling typed-path v0.13.0
+   Compiling ryu v1.0.23
+   Compiling canteiro-pdf v0.1.0 (/tmp/claude-0/s/186163064272/scratchpad/a19/wt/crates/pdf)
+   Compiling base64ct v1.8.3
+   Compiling password-hash v0.5.0
+   Compiling zip v9.10.1
+   Compiling csv v1.4.0
+   Compiling lopdf v0.48.0
+   Compiling sqlx v0.9.0
+   Compiling ghash v0.5.1
+   Compiling ctr v0.9.2
+   Compiling aes v0.8.4
+   Compiling blake2 v0.10.6
+   Compiling aead v0.5.2
+   Compiling quick-xml v0.43.0
+   Compiling seccompiler v0.5.0
+   Compiling canteiro-spreadsheet v0.1.0 (/tmp/claude-0/s/186163064272/scratchpad/a19/wt/crates/spreadsheet)
+   Compiling aes-gcm v0.10.3
+   Compiling argon2 v0.5.3
+   Compiling canteiro-persistence v0.1.0 (/tmp/claude-0/s/186163064272/scratchpad/a19/wt/crates/persistence)
+   Compiling canteiro-contracts v0.1.0 (/tmp/claude-0/s/186163064272/scratchpad/a19/wt/crates/contracts)
+   Compiling sha1 v0.10.7
+   Compiling hmac v0.12.1
+   Compiling data-encoding v2.9.0
+   Compiling canteiro-application v0.1.0 (/tmp/claude-0/s/186163064272/scratchpad/a19/wt/crates/application)
+    Finished `test` profile [unoptimized] target(s) in 1m 10s
+     Running unittests src/lib.rs (/tmp/claude-0/s/186163064272/scratchpad/a19/wt-target/debug/deps/canteiro_application-2b1936ba3b5d7ae5)
+
+running 2 tests
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::double_upload_of_the_same_file_opens_the_same_lot ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::stored_hostile_numbers_reach_preview_exclude_and_confirm_without_panic ... FAILED
+
+failures:
+
+---- auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::stored_hostile_numbers_reach_preview_exclude_and_confirm_without_panic stdout ----
+
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::stored_hostile_numbers_reach_preview_exclude_and_confirm_without_panic' (25314) panicked at /rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library/core/src/num/mod.rs:429:5:
+attempt to negate with overflow
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::stored_hostile_numbers_reach_preview_exclude_and_confirm_without_panic
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 180 filtered out; finished in 9.63s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`

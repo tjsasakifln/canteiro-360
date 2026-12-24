@@ -213,6 +213,7 @@ async fn run(mode: Mode) -> Result<(), Box<dyn Error + Send + Sync>> {
                 ready = s.ready,
                 failed = s.failed,
                 skipped = s.skipped,
+                expired = s.expired,
                 "leitura de planilhas orçamentárias"
             ),
             Err(_) => tracing::warn!("leitura de planilhas adiada; a entrega segue"),
@@ -280,10 +281,11 @@ async fn run(mode: Mode) -> Result<(), Box<dyn Error + Send + Sync>> {
             }
         }
         match sheets.run_once(SHEET_BATCH).await {
-            Ok(s) if s.ready + s.failed > 0 => tracing::info!(
+            Ok(s) if s.ready + s.failed + s.expired > 0 => tracing::info!(
                 ready = s.ready,
                 failed = s.failed,
                 skipped = s.skipped,
+                expired = s.expired,
                 "leitura de planilhas orçamentárias"
             ),
             Ok(_) => {}

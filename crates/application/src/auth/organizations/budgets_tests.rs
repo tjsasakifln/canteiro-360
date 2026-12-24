@@ -1478,6 +1478,10 @@ async fn review_018_manager_data_levels_origin_confirmation_and_variation_race()
     )
     .await
     .unwrap();
+    // Revisão 019 da correção 018, M1: o segundo gestor pratica um ato antes de ser
+    // inativado (reserva a edição); quem consulta não lê o e-mail dele como autor.
+    let rev0 = f.revision(&s.second, &budget).await;
+    f.open_edit(&s.second, &rev0.id).await.unwrap();
     let reason = "Motivo fictício reservado à administração";
     let context = f.bctx(&s.admin).await;
     f.bx(
@@ -1566,6 +1570,14 @@ async fn review_018_manager_data_levels_origin_confirmation_and_variation_race()
         .unwrap();
     let full = serde_json::to_string(&admin_history.state.events).unwrap();
     assert!(full.contains(reason) && full.contains(&s.second.email));
+    let opened: Vec<_> = viewer_history
+        .state
+        .events
+        .iter()
+        .filter(|e| e.action == "budget_edit_opened")
+        .collect();
+    assert_eq!(opened.len(), 1, "{history}");
+    assert_eq!(opened[0].author, "Gestor do orçamento");
 
     // I3: serviço direto no grupo é recusado; a numeração não se repete.
     let rev = f.revision(&s.editor, &budget).await;

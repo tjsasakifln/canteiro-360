@@ -1,0 +1,88 @@
+/// Revisão 019, B1: uma célula numérica guardada com expoente extremo (gravada antes da
+/// correção do leitor, ou por SQL direto) é rejeitada com o motivo, sem pânico nem
+/// alocação, na prévia, em Excluir linhas e em Confirmar.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn stored_hostile_numbers_reach_preview_exclude_and_confirm_without_panic() {
+    let f = Fixture::new(8).await;
+    let s = f.budget_shop("imp5").await;
+    let budget = f.new_budget(&s).await;
+    let rev = f.revision(&s.editor, &budget).await;
+    let lease = f.open_edit(&s.editor, &rev.id).await.unwrap();
+    let id = f
+        .upload(
+            &s.editor,
+            &budget,
+            &lease,
+            "hostil.csv",
+            &csv(&services(3, None)),
+        )
+        .await;
+    f.read_queue().await;
+    // Quantidade (coluna F, índice 5) das linhas 4, 5 e 6 com textos fora do formato.
+    for (line, n) in [(4, "1E-2147483648"), (5, "1E2147483647"), (6, "9E-99999999999999999999")] {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.budget_sheet_import_rows SET cells=jsonb_set(cells,'{{5}}','{{\"n\":\"{n}\"}}') WHERE import_id='{id}' AND line={line}; COMMIT")))
+            .execute(&f.admin).await.unwrap();
+    }
+    let p = f.sheet_preview(&s.editor, &budget, &id).await;
+    for line in [4, 5, 6] {
+        let l = p.lines.iter().find(|l| l.line == line).unwrap();
+        assert_eq!(l.action, "rejected", "linha {line}");
+        assert!(l.issues.iter().any(|i| i.starts_with(&format!("F{line}"))), "{:?}", l.issues);
+    }
+    assert!(!p.can_confirm);
+    // Confirmar com a prévia que tem rejeições: recusado, nada importado.
+    assert!(f.sheet_confirm(&s.editor, &budget, &lease, &p).await.is_err());
+    assert_eq!(f.items(&rev.id).await, 0);
+    // Excluir as três: o restante importa.
+    f.import_step(
+        &s.editor,
+        &budget,
+        &lease,
+        ImportStep::Exclude {
+            import_id: id.clone(),
+            lines: vec![4, 5, 6],
+            excluded: true,
+        },
+    )
+    .await
+    .unwrap();
+    let p = f.sheet_preview(&s.editor, &budget, &id).await;
+    assert_eq!(p.rejected, 0);
+    f.sheet_confirm(&s.editor, &budget, &lease, &p)
+        .await
+        .unwrap();
+    f.close().await;
+}
+
+/// Revisão 019, M5: dois envios do mesmo arquivo ao mesmo tempo, com chaves de operação
+/// diferentes, abrem o mesmo lote, sem mensagem de registro repetido.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn double_upload_of_the_same_file_opens_the_same_lot() {
+    let f = Fixture::new(8).await;
+    let s = f.budget_shop("imp6").await;
+    let budget = f.new_budget(&s).await;
+    let rev = f.revision(&s.editor, &budget).await;
+    let lease = f.open_edit(&s.editor, &rev.id).await.unwrap();
+    let bytes = csv(&services(2, None));
+    for _ in 0..5 {
+        let step = || ImportStep::Upload {
+            file_name: "duplo.csv".into(),
+            numeric_convention: "pt_br".into(),
+            content_base64: b64(&bytes),
+        };
+        let (a, b) = tokio::join!(
+            f.import_step(&s.editor, &budget, &lease, step()),
+            f.import_step(&s.editor, &budget, &lease, step())
+        );
+        let (a, b) = (a.unwrap(), b.unwrap());
+        assert_eq!(a.subject, b.subject);
+    }
+    assert_eq!(
+        f.bcount(&format!("SELECT count(*) FROM canteiro.budget_sheet_imports WHERE revision_id='{}'", rev.id)).await,
+        1
+    );
+    f.close().await;
+}
+
