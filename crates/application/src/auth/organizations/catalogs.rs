@@ -15,7 +15,7 @@ use super::catalog_import::{self, FileFailure, MAX_FILE_BYTES, Published};
 use super::*;
 use base64::Engine as _;
 use canteiro_contracts::catalogs::*;
-use canteiro_contracts::forms::format_decimal_pt_br;
+use canteiro_contracts::forms::{DecimalKind, format_decimal_pt_br, parse_decimal_pt_br};
 use canteiro_domain::CivilDate;
 use canteiro_domain::catalog::{
     self as rules, CatalogAbilities, CatalogCapability, CatalogCategory, CatalogError, Competence,
@@ -303,6 +303,7 @@ fn same_series(a: &StoredEdition, b: &StoredEdition) -> bool {
     a.catalog_id == b.catalog_id
         && a.uf == b.uf
         && a.municipality_code == b.municipality_code
+        && a.locality_label == b.locality_label
         && a.regime == b.regime
 }
 fn edition_label(e: &StoredEdition) -> String {
@@ -458,7 +459,7 @@ fn diff_rows(diffs: &[ItemDiff]) -> Vec<DiffRow> {
                 if *unit_changed {
                     notes.push(if *convertible {
                         format!(
-                            "Unidade mudou de {} para {}; o preço anterior foi convertido pela conversão registrada ({} por {}).",
+                            "Unidade mudou de {} para {}; o preço anterior foi convertido pela conversão registrada ({} por {}, arredondado a 6 casas).",
                             before.unit.symbol(),
                             after.unit.symbol(),
                             price_text(comparable_before.map(|p| p.to_string()).as_deref()),
@@ -682,19 +683,21 @@ async fn import_view(
         (vec![], 0, vec![], None)
     };
     let mut block = None;
+    let mut conflicted = false;
     let ready = status == ImportStatus::Ready && edition.status == "draft";
     if ready {
-        let conversion_authors = used_conversion_authors(tx, reach.tenant, i).await?;
         let catalog = loaded.catalog(edition.catalog_id);
+        let conflicts = unit_conflicts(tx, reach.tenant, i).await?;
+        conflicted = !conflicts.is_empty();
         block = if !reach.can.review {
             Some("A disponibilização é feita por quem tem a permissão Revisar e disponibilizar edições.".to_owned())
-        } else if !rules::independent_reviewer(
-            actor.id,
-            edition.created_by,
-            i.created_by,
-            &conversion_authors,
-        ) {
-            Some("Outra pessoa com a permissão de revisão precisa conferir e disponibilizar esta edição: você preparou a edição, enviou o arquivo ou registrou conversão usada por ele.".to_owned())
+        } else if let Some(reason) = match catalog {
+            Some(c) => segregation_reason(tx, reach.tenant, actor.id, edition, i, c).await?,
+            None => None,
+        } {
+            Some(reason.to_owned())
+        } else if conflicted {
+            Some(conflict_text(&conflicts))
         } else {
             catalog.and_then(|c| license_warning(c, loaded.today))
         };
@@ -725,7 +728,11 @@ async fn import_view(
         preview,
         can_discard: status.can_become(ImportStatus::Discarded)
             && (reach.can.manage || reach.can.review),
-        can_revalidate: status == ImportStatus::Invalid && reach.can.manage,
+        // Pronta que ficou em conflito com edição disponibilizada depois (revisão 016, I4)
+        // também é conferida de novo.
+        can_revalidate: (status == ImportStatus::Invalid
+            || (conflicted && status == ImportStatus::Ready))
+            && reach.can.manage,
         can_publish: ready && block.is_none(),
         publish_block: block,
     })
@@ -761,6 +768,87 @@ async fn used_conversion_authors(
     authors.sort();
     authors.dedup();
     Ok(authors)
+}
+
+/// Por que esta pessoa não disponibiliza a edição (revisão 016, B1 e M8): preparou a
+/// edição, enviou o arquivo (também numa importação anterior com o mesmo arquivo, como a
+/// de "conferir de novo"), registrou conversão usada ou alterou o catálogo depois de criada
+/// a edição. O gatilho da 0029 confere o mesmo.
+async fn segregation_reason(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    actor: Uuid,
+    edition: &StoredEdition,
+    i: &StoredImport,
+    catalog: &StoredCatalog,
+) -> Result<Option<&'static str>, AuthError> {
+    let mut authors = used_conversion_authors(tx, tenant, i).await?;
+    authors.push(i.file_uploaded_by);
+    authors.extend(
+        tx.catalog_file_uploaders(tenant, edition.id, &i.file_sha256)
+            .await?,
+    );
+    if !rules::independent_reviewer(actor, edition.created_by, i.created_by, &authors) {
+        return Ok(Some(
+            "Outra pessoa com a permissão de revisão precisa conferir e disponibilizar esta edição: você preparou a edição, enviou o arquivo ou registrou conversão usada por ele.",
+        ));
+    }
+    if catalog.updated_by == actor && catalog.updated_at > edition.created_at {
+        return Ok(Some(
+            "Outra pessoa com a permissão de revisão precisa disponibilizar esta edição: você alterou o catálogo (origem, licença ou prazo) depois que a edição foi criada.",
+        ));
+    }
+    Ok(None)
+}
+
+/// Códigos da importação que mudam de categoria, ou de unidade sem conversão registrada,
+/// em relação ao que já está disponibilizado no catálogo (revisão 016, I4).
+async fn unit_conflicts(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    i: &StoredImport,
+) -> Result<Vec<String>, AuthError> {
+    let published = tx.catalog_published_units(tenant, i.catalog_id).await?;
+    if published.is_empty() {
+        return Ok(vec![]);
+    }
+    let conversions = conversions_map(&tx.catalog_conversions(tenant, i.catalog_id).await?);
+    let items = tx.catalog_import_items(tenant, i.id).await?;
+    let mut codes = Vec::new();
+    for item in &items {
+        let unit = item.unit.parse::<MeasureUnit>().ok();
+        let clash = published
+            .iter()
+            .filter(|(code, _, _)| *code == item.code)
+            .any(|(code, category, before)| {
+                *category != item.category
+                    || (*before != item.unit
+                        && !match (before.parse::<MeasureUnit>().ok(), unit) {
+                            (Some(b), Some(u)) => conversions
+                                .get(code)
+                                .is_some_and(|list| list.iter().any(|c| c.links(b, u))),
+                            _ => false,
+                        })
+            });
+        if clash {
+            codes.push(item.code.clone());
+        }
+    }
+    Ok(codes)
+}
+
+fn conflict_text(codes: &[String]) -> String {
+    let shown: Vec<&str> = codes.iter().take(5).map(String::as_str).collect();
+    let more = codes.len().saturating_sub(shown.len());
+    format!(
+        "Depois desta conferência, outra edição foi disponibilizada com {} em outra categoria ou unidade{}. Registre a conversão entre as unidades e use Conferir o mesmo arquivo de novo; se a categoria mudou, descarte esta importação e envie o arquivo corrigido.",
+        shown.join(", "),
+        if more > 0 {
+            format!(" (e mais {more} códigos)")
+        } else {
+            String::new()
+        }
+    )
 }
 
 async fn catalogs_state(
@@ -965,7 +1053,8 @@ async fn catalogs_state(
         state.edition = Some(EditionDetail {
             origin_text: format!(
                 "Origem: {} · Competência {} · {} · {} · Revisão {}",
-                c.source_name,
+                // Edição disponibilizada mostra a origem guardada ao disponibilizar (I2).
+                e.published_source_name.as_deref().unwrap_or(&c.source_name),
                 summary.competence_text,
                 summary.locality_text,
                 summary.regime_label,
@@ -1180,14 +1269,29 @@ fn catalog_fields(i: &CatalogInput, today: CivilDate) -> Result<CatalogFields, A
 /// mais de três casas ou ambíguo é recusado.
 fn parse_factor(text: &str) -> Result<Factor, AuthError> {
     let t = text.trim();
-    let canonical = if t.contains(',') {
-        t.replace('.', "").replace(',', ".")
-    } else if t.contains('.') {
+    if t.contains('.') && !t.contains(',') {
         return Err(input(
             "Escreva o fator com vírgula decimal, como 1000 ou 0,001. O ponto sozinho é ambíguo.",
         ));
+    }
+    // A parte inteira passa pela mesma leitura brasileira dos preços, que confere os
+    // grupos de milhar (revisão 016, I3); a fração aceita até 10 casas.
+    let (integer, fraction) = t.split_once(',').unwrap_or((t, ""));
+    if fraction.contains([',', '.'])
+        || (t.contains(',') && fraction.is_empty())
+        || !fraction.bytes().all(|b| b.is_ascii_digit())
+        || fraction.len() > 10
+    {
+        return Err(rule(CatalogError::ConversionFactor));
+    }
+    let whole = parse_decimal_pt_br(&format!("{integer},0"), DecimalKind::Quantity)
+        .map_err(|_| rule(CatalogError::ConversionFactor))?
+        .canonical;
+    let whole = whole.split('.').next().unwrap_or_default().to_owned();
+    let canonical = if fraction.is_empty() {
+        whole
     } else {
-        t.to_owned()
+        format!("{whole}.{fraction}")
     };
     let factor = Factor::from_str(&canonical).map_err(|_| rule(CatalogError::ConversionFactor))?;
     if factor.value().is_zero() {
@@ -1444,20 +1548,30 @@ impl AuthService {
                     tx,
                     tenant,
                     actor.id,
-                    audit("catalog_updated", "cost_catalog", cid)
-                        .versions(Some(*expected_version), expected_version + 1)
-                        .before("nome", before.name.as_str())
-                        .before("licenca", license_text(&before))
-                        .after("nome", f.name.as_str())
-                        .after("licenca", license_label(&f.license_kind))
-                        .after(
-                            "validade",
-                            f.license_valid_until.clone().unwrap_or_default(),
+                    catalog_audit(
+                        catalog_audit(
+                            audit("catalog_updated", "cost_catalog", cid)
+                                .versions(Some(*expected_version), expected_version + 1),
+                            &Loaded::catalog_input(&before),
+                            true,
                         ),
+                        &CatalogInput {
+                            name: f.name.clone(),
+                            source_name: f.source_name.clone(),
+                            license_kind: LicenseKind::parse(&f.license_kind),
+                            license_holder: f.license_holder.clone().unwrap_or_default(),
+                            license_reference: f.license_reference.clone().unwrap_or_default(),
+                            license_url: f.license_url.clone().unwrap_or_default(),
+                            license_accessed_on: f.license_accessed_on.clone().unwrap_or_default(),
+                            license_valid_until: f.license_valid_until.clone().unwrap_or_default(),
+                            staleness_months: f.staleness_months.to_string(),
+                        },
+                        false,
+                    ),
                 )
                 .await?;
                 Ok((
-                    "Catálogo atualizado. As edições já disponibilizadas não mudam.".into(),
+                    "Catálogo atualizado. As edições já disponibilizadas guardam a origem e a licença de quando foram disponibilizadas; o prazo de desatualização vale para todas as edições.".into(),
                     Some(cid),
                 ))
             }
@@ -1467,6 +1581,11 @@ impl AuthService {
                     .await?
                     .ok_or_else(unavailable_catalog)?;
                 let competence = Competence::from_str(i.competence.trim()).map_err(rule)?;
+                if competence > Competence::of(today).map_err(|_| AuthError::unavailable())? {
+                    return Err(input(
+                        "A competência não pode ser posterior ao mês corrente: o preço de referência é de um mês já iniciado.",
+                    ));
+                }
                 let uf = rules::uf(&i.uf).map_err(rule)?;
                 let municipality = rules::municipality(uf, &i.municipality_code).map_err(rule)?;
                 let municipality_name = match &municipality {
@@ -1582,8 +1701,17 @@ impl AuthService {
                         "Esta edição já foi disponibilizada e não muda. Para corrigir, crie uma nova revisão da mesma competência. Nada foi gravado.",
                     ));
                 }
-                self.import_file(tx, actor, reach, &e, &name, *numeric_convention, &content)
-                    .await
+                self.import_file(
+                    tx,
+                    actor,
+                    reach,
+                    &e,
+                    &name,
+                    *numeric_convention,
+                    &content,
+                    None,
+                )
+                .await
             }
             CatalogCommand::RevalidateImport {
                 import_id,
@@ -1602,9 +1730,9 @@ impl AuthService {
                 if i.version != *import_version {
                     return Err(version_conflict());
                 }
-                if i.status != "invalid" || e.status != "draft" {
+                if !matches!(i.status.as_str(), "invalid" | "ready") || e.status != "draft" {
                     return Err(state_error(
-                        "Só uma importação com linhas a corrigir, numa edição em preparação, é conferida de novo. Nada foi gravado.",
+                        "Só uma importação com linhas a corrigir ou pronta, numa edição em preparação, é conferida de novo. Nada foi gravado.",
                     ));
                 }
                 let content = tx
@@ -1630,8 +1758,17 @@ impl AuthService {
                 .await?;
                 let convention = NumericConvention::parse(&i.numeric_convention)
                     .unwrap_or(NumericConvention::PtBr);
-                self.import_file(tx, actor, reach, &e, &i.file_name, convention, &content)
-                    .await
+                self.import_file(
+                    tx,
+                    actor,
+                    reach,
+                    &e,
+                    &i.file_name,
+                    convention,
+                    &content,
+                    Some(iid),
+                )
+                .await
             }
             CatalogCommand::DiscardImport {
                 import_id,
@@ -1795,16 +1932,25 @@ impl AuthService {
                         "A importação mudou depois da sua revisão. Revise o novo resultado antes de disponibilizar. Nada foi gravado.",
                     ));
                 }
-                let authors = used_conversion_authors(tx, tenant, &i).await?;
-                if !rules::independent_reviewer(actor.id, e.created_by, i.created_by, &authors) {
-                    return Err(segregation());
-                }
                 let c = tx
                     .catalogs(tenant)
                     .await?
                     .into_iter()
                     .find(|c| c.id == e.catalog_id)
                     .ok_or_else(unavailable_catalog)?;
+                if segregation_reason(tx, tenant, actor.id, &e, &i, &c)
+                    .await?
+                    .is_some()
+                {
+                    return Err(segregation());
+                }
+                let conflicts = unit_conflicts(tx, tenant, &i).await?;
+                if !conflicts.is_empty() {
+                    return Err(conflict(
+                        "catalog_unit_conflict",
+                        format!("{} Nada foi gravado.", conflict_text(&conflicts)),
+                    ));
+                }
                 if license_of(&c).expired(today) {
                     return Err(conflict(
                         "catalog_license_expired",
@@ -1904,6 +2050,7 @@ impl AuthService {
         name: &str,
         convention: NumericConvention,
         content: &[u8],
+        source: Option<Uuid>,
     ) -> Result<(String, Option<Uuid>), AuthError> {
         let tenant = reach.tenant;
         let mut published: Published = BTreeMap::new();
@@ -1930,6 +2077,7 @@ impl AuthService {
                 content,
                 &sha,
                 actor.id,
+                source,
             )
             .await?
         {
@@ -2013,6 +2161,31 @@ impl AuthService {
     }
 }
 
+/// Todos os campos do catálogo na auditoria, antes ou depois (revisão 016, I2).
+fn catalog_audit(draft: AuditDraft, c: &CatalogInput, before: bool) -> AuditDraft {
+    let fields: [(&'static str, String); 9] = [
+        ("nome", c.name.clone()),
+        ("origem", c.source_name.clone()),
+        (
+            "licenca",
+            c.license_kind.map_or("", LicenseKind::label).to_owned(),
+        ),
+        ("titular", c.license_holder.clone()),
+        ("referencia", c.license_reference.clone()),
+        ("endereco", c.license_url.clone()),
+        ("consulta", c.license_accessed_on.clone()),
+        ("validade", c.license_valid_until.clone()),
+        ("prazo_desatualizacao", c.staleness_months.clone()),
+    ];
+    fields.into_iter().fold(draft, |d, (k, v)| {
+        if before {
+            d.before(k, v)
+        } else {
+            d.after(k, v)
+        }
+    })
+}
+
 fn license_label(kind: &str) -> &'static str {
     LicenseKind::parse(kind).map_or("", LicenseKind::label)
 }
@@ -2025,4 +2198,74 @@ fn factor_text_pt(canonical: &str) -> String {
 #[allow(dead_code)]
 fn _price(value: &str) -> Option<UnitPrice> {
     value.parse().ok()
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+
+    fn edition(label: &str) -> StoredEdition {
+        StoredEdition {
+            id: Uuid::new_v4(),
+            catalog_id: Uuid::nil(),
+            competence: "2026-01-01".into(),
+            uf: "SC".into(),
+            municipality_code: None,
+            municipality_name: None,
+            locality_label: label.into(),
+            regime: "not_applicable".into(),
+            revision: 1,
+            source_published_on: None,
+            status: "published".into(),
+            published_at: None,
+            published_import_id: None,
+            item_count: Some(1),
+            content_hash: None,
+            withdrawn_at: None,
+            withdrawn_reason: None,
+            version: 2,
+            created_by: Uuid::nil(),
+            author_email: String::new(),
+            publisher_email: None,
+            created_at: chrono::Utc::now(),
+            published_source_name: None,
+            published_license_kind: None,
+            published_license_holder: None,
+            published_license_reference: None,
+            published_license_url: None,
+            published_license_accessed_on: None,
+            published_license_valid_until: None,
+        }
+    }
+
+    /// I3 da revisão 016: grupos de milhar conferidos; nada vira outra grandeza.
+    #[test]
+    fn factor_rejects_misgrouped_thousands() {
+        for wrong in [
+            "1,000.5", "1.2.3,5", "10.00,5", "1.0000,5", "1,2,3", ",5", "1.000", "0", "0,0",
+        ] {
+            assert!(parse_factor(wrong).is_err(), "{wrong}");
+        }
+        for (text, value) in [
+            ("1.000,5", "1000.5"),
+            ("1000", "1000"),
+            ("0,0000000001", "0.0000000001"),
+            ("12.345.678,25", "12345678.25"),
+        ] {
+            assert_eq!(
+                parse_factor(text).unwrap().value(),
+                Factor::from_str(value).unwrap().value(),
+                "{text}"
+            );
+        }
+    }
+
+    /// M1 da revisão 016: a série inclui o local, como na decisão C12.
+    #[test]
+    fn series_includes_the_locality_label() {
+        let capital = edition("Capital");
+        let inland = edition("Interior");
+        assert!(!same_series(&capital, &inland));
+        assert!(same_series(&capital, &edition("Capital")));
+    }
 }

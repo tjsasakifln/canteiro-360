@@ -105,7 +105,7 @@ pub async fn migrate(
         GRANT UPDATE (name, source_name, license_kind, license_holder, license_reference, license_url, license_accessed_on, license_valid_until, staleness_months, version, updated_by, updated_at) ON canteiro.cost_catalogs TO {role}; \
         GRANT UPDATE (status, published_at, published_by, published_import_id, item_count, content_hash, withdrawn_at, withdrawn_by, withdrawn_reason, version, updated_by, updated_at) ON canteiro.catalog_editions TO {role}; \
         GRANT UPDATE (status, row_count, error_count, content_hash, failure, discarded_at, discarded_by, discarded_reason, version) ON canteiro.catalog_imports TO {role}; \
-        GRANT EXECUTE ON FUNCTION canteiro.actor_is_admin(), canteiro.catalog_reader(), canteiro.catalog_unit_allowed(text, text), canteiro.catalog_today() TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.actor_is_admin(), canteiro.catalog_reader(), canteiro.catalog_unit_allowed(text, text), canteiro.catalog_today(), canteiro.catalog_problems_fit(text[]), canteiro.catalog_preparer() TO {role}; \
         GRANT SELECT, INSERT ON canteiro.pricing_parameter_sets, canteiro.pricing_parameter_revisions, canteiro.compositions, canteiro.composition_revisions, canteiro.composition_components, canteiro.composition_calculations TO {role}; \
         GRANT DELETE ON canteiro.composition_components TO {role}; \
         GRANT UPDATE (current_revision, version) ON canteiro.pricing_parameter_sets TO {role}; \

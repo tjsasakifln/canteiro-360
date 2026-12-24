@@ -35,6 +35,15 @@ Faixas da política inicial: custos, coeficientes e preço negociado ordinários
 
 Exemplo: custo R$ 100, BDI 20% e desconto 10% resultam em PU R$ 108,000000. Isso é uma política do produto, não uma afirmação de ordem de cálculo publicada pelo SICOP. Encargos sociais, produtividade, transporte e equipamento possuem memória e parâmetros da fonte utilizada. Não há taxas legais universais embutidas.
 
+### 3.0 Conversão de preço entre unidades de catálogo (issue 16, revisão)
+
+Decisão do produto, pendente de confirmação ([0014](../decisoes/0014-catalogos-custos.md), R8). Usada só para comparar edições e para a prévia; o preço gravado na edição nunca é convertido nem alterado.
+
+- Fator: `1 unidade nova = fator unidades anteriores`, até 10 casas, maior que zero, lido em formato brasileiro com grupos de milhar conferidos (`1.000,5`; `1,000.5` e `1.2.3,5` são recusados).
+- Preço anterior por unidade anterior × fator: `arredondar6`, empate afastando de zero.
+- No sentido inverso (preço por unidade anterior ÷ fator): divisão com resultado arredondado a 6 casas, empate afastando de zero.
+- A tela informa que o valor convertido foi arredondado a 6 casas.
+
 ### 3.1 Política `C360-PRECO-1` (issue 17)
 
 Decisão do produto, pendente de confirmação ([0015](../decisoes/0015-composicoes-precos.md)); complementa `C360-DECIMAL-1` sem alterá-la. Todo cálculo registrado leva o nome da política; outra política exige nova versão e não recalcula o que já foi registrado.

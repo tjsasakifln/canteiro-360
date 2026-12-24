@@ -1,0 +1,46 @@
+
+running 10 tests
+test auth::organizations::catalog_import::tests::quotes_formulas_duplicates_and_columns ... ok
+test auth::organizations::catalog_import::tests::cells_in_messages_are_quoted_plainly_and_cut ... FAILED
+test auth::organizations::catalog_import::tests::reads_both_conventions_without_guessing ... ok
+test auth::organizations::catalog_import::tests::hash_ignores_line_order_and_sees_one_digit ... ok
+test auth::organizations::catalog_import::tests::rejects_zero_negative_scale_units_and_categories ... ok
+test auth::organizations::catalog_import::tests::unit_change_needs_registered_conversion_and_category_never_changes ... ok
+test auth::organizations::catalogs::review_tests::factor_rejects_misgrouped_thousands ... FAILED
+test auth::organizations::catalogs::review_tests::series_includes_the_locality_label ... FAILED
+test auth::organizations::catalog_import::tests::whole_file_failures_and_bom ... ok
+test auth::organizations::catalog_import::tests::repeated_code_messages_stay_small_with_twenty_thousand_lines ... FAILED
+
+failures:
+
+---- auth::organizations::catalog_import::tests::cells_in_messages_are_quoted_plainly_and_cut stdout ----
+
+thread 'auth::organizations::catalog_import::tests::cells_in_messages_are_quoted_plainly_and_cut' (4255) panicked at crates/application/src/auth/organizations/catalog_import.rs:551:9:
+Categoria "Mat\u{a0}erial" não existe. Use material, mao_de_obra, equipamento, servico ou transporte.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- auth::organizations::catalogs::review_tests::factor_rejects_misgrouped_thousands stdout ----
+
+thread 'auth::organizations::catalogs::review_tests::factor_rejects_misgrouped_thousands' (4263) panicked at crates/application/src/auth/organizations/catalogs.rs:2064:13:
+1,000.5
+
+---- auth::organizations::catalogs::review_tests::series_includes_the_locality_label stdout ----
+
+thread 'auth::organizations::catalogs::review_tests::series_includes_the_locality_label' (4264) panicked at crates/application/src/auth/organizations/catalogs.rs:2085:9:
+assertion failed: !same_series(&capital, &inland)
+
+---- auth::organizations::catalog_import::tests::repeated_code_messages_stay_small_with_twenty_thousand_lines stdout ----
+
+thread 'auth::organizations::catalog_import::tests::repeated_code_messages_stay_small_with_twenty_thousand_lines' (4260) panicked at crates/application/src/auth/organizations/catalog_import.rs:524:9:
+128952
+
+
+failures:
+    auth::organizations::catalog_import::tests::cells_in_messages_are_quoted_plainly_and_cut
+    auth::organizations::catalog_import::tests::repeated_code_messages_stay_small_with_twenty_thousand_lines
+    auth::organizations::catalogs::review_tests::factor_rejects_misgrouped_thousands
+    auth::organizations::catalogs::review_tests::series_includes_the_locality_label
+
+test result: FAILED. 6 passed; 4 failed; 0 ignored; 0 measured; 149 filtered out; finished in 50.04s
+
+pico de memória residente (kB): 2646828

@@ -18,6 +18,49 @@ use std::str::FromStr;
 
 pub(super) const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
 pub(super) const MAX_ROWS: usize = 20_000;
+/// Limites das mensagens por linha (revisão 016, B2 e M4). O banco recusa acima de 500
+/// caracteres por mensagem e 4.000 por linha (migração 0029).
+pub(super) const MAX_PROBLEM_CHARS: usize = 300;
+pub(super) const MAX_ROW_PROBLEM_CHARS: usize = 2_000;
+const CELL_CHARS: usize = 60;
+const LINES_CITED: usize = 3;
+
+/// Célula citada numa mensagem: entre aspas simples, sem escapes, cortada.
+fn quoted(cell: &str) -> String {
+    let clean: String = cell
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if clean.chars().count() > CELL_CHARS {
+        format!("'{}…'", clean.chars().take(CELL_CHARS).collect::<String>())
+    } else {
+        format!("'{clean}'")
+    }
+}
+
+/// Número com separador de milhar brasileiro.
+fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Corta a mensagem no limite, sem partir caractere.
+fn bounded(message: String) -> String {
+    if message.chars().count() <= MAX_PROBLEM_CHARS {
+        message
+    } else {
+        let mut cut: String = message.chars().take(MAX_PROBLEM_CHARS - 1).collect();
+        cut.push('…');
+        cut
+    }
+}
 
 /// Falha que impede ler o arquivo como um todo. Fica registrada sem nenhuma linha.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -147,6 +190,13 @@ fn records(text: &str) -> Result<Vec<Record>, FileFailure> {
     Ok(out)
 }
 
+fn canonical_hint(text: &str) -> String {
+    format!(
+        "Preço {}: na convenção escolhida o decimal usa ponto, sem separador de milhar e com até 6 casas, como 1234.56.",
+        quoted(text)
+    )
+}
+
 fn price(text: &str, convention: NumericConvention) -> Result<Option<UnitPrice>, String> {
     let text = text.trim();
     if text.is_empty() {
@@ -155,17 +205,18 @@ fn price(text: &str, convention: NumericConvention) -> Result<Option<UnitPrice>,
     let canonical = match convention {
         NumericConvention::PtBr => parse_decimal_pt_br(text, DecimalKind::UnitPrice)
             .map(|p| p.canonical)
-            .map_err(|e| format!("Preço {text:?}: {}", e.message))?,
+            .map_err(|e| format!("Preço {}: {}", quoted(text), e.message))?,
         NumericConvention::Canonical => {
             if text.contains(',') || text.starts_with('+') {
-                return Err(format!(
-                    "Preço {text:?}: na convenção escolhida o decimal usa ponto e não há separador de milhar, como 1234.56."
-                ));
+                return Err(canonical_hint(text));
             }
             text.to_owned()
         }
     };
-    let value = UnitPrice::from_str(&canonical).map_err(|e| format!("Preço {text:?}: {e}"))?;
+    let value = UnitPrice::from_str(&canonical).map_err(|e| match convention {
+        NumericConvention::Canonical => canonical_hint(text),
+        NumericConvention::PtBr => format!("Preço {}: {e}", quoted(text)),
+    })?;
     rules::reference_price(Some(value)).map_err(|e| e.to_string())
 }
 
@@ -230,15 +281,15 @@ pub(super) fn check(
         let category = CatalogCategory::from_file(cell(2));
         if category.is_none() {
             row.problems.push(format!(
-                "Categoria {:?} não existe. Use material, mao_de_obra, equipamento, servico ou transporte.",
-                cell(2)
+                "Categoria {} não existe. Use material, mao_de_obra, equipamento, servico ou transporte.",
+                quoted(cell(2))
             ));
         }
         let unit = rules::file_unit(cell(3));
         if unit.is_none() {
             row.problems.push(format!(
-                "Unidade {:?} não é reconhecida. Use un, m, m², m³, kg, t, L, h, mês, km, t·km ou m³·km (ou m2, m3, mes, tkm, m3km).",
-                cell(3)
+                "Unidade {} não é reconhecida. Use un, m, m², m³, kg, t, L, h, mês, km, t·km ou m³·km (ou m2, m3, mes, tkm, m3km).",
+                quoted(cell(3))
             ));
         }
         if let (Some(k), Some(u)) = (category, unit)
@@ -292,20 +343,46 @@ pub(super) fn check(
         row.unit_price = unit_price.map(|p| p.to_string());
         rows.push(row);
     }
+    // Código repetido: a mensagem cita só as primeiras linhas e quantas faltam, para
+    // que um arquivo pequeno não monte mensagens com todas as linhas (revisão 016, B2).
     for (code, indexes) in seen.into_iter().filter(|(_, v)| v.len() > 1) {
-        let lines: Vec<String> = indexes
+        let cited: Vec<String> = indexes
             .iter()
+            .take(LINES_CITED)
             .map(|i| rows[*i].line_number.to_string())
             .collect();
+        let rest = indexes.len() - cited.len();
+        let lines = if rest == 0 {
+            match cited.split_last() {
+                Some((last, first)) if !first.is_empty() => {
+                    format!("{} e {last}", first.join(", "))
+                }
+                _ => cited.join(", "),
+            }
+        } else {
+            format!("{} e outras {}", cited.join(", "), thousands(rest))
+        };
+        let message = format!(
+            "O código {code} aparece {} vezes no arquivo (linhas {lines}).",
+            thousands(indexes.len())
+        );
         for i in &indexes {
-            rows[*i].problems.push(format!(
-                "O código {code} aparece mais de uma vez no arquivo (linhas {}).",
-                lines.join(", ")
-            ));
+            rows[*i].problems.push(message.clone());
         }
     }
     for row in &mut rows {
         row.problems.truncate(10);
+        let mut used = 0;
+        let mut kept = Vec::with_capacity(row.problems.len());
+        for message in std::mem::take(&mut row.problems) {
+            let message = bounded(message);
+            used += message.chars().count();
+            if used > MAX_ROW_PROBLEM_CHARS {
+                break;
+            }
+            kept.push(message);
+        }
+        row.problems = kept;
     }
     let errors = rows.iter().filter(|r| !r.problems.is_empty()).count();
     let hash = (errors == 0).then(|| content_hash(&rows));
@@ -412,8 +489,18 @@ mod tests {
             Some("=HYPERLINK(\"https://exemplo.invalid\";\"a\")")
         );
         assert!(r.rows[1].problems[0].contains("5, separadas"));
-        assert!(r.rows[0].problems.iter().any(|p| p.contains("linhas 2, 4")));
-        assert!(r.rows[2].problems.iter().any(|p| p.contains("linhas 2, 4")));
+        assert!(
+            r.rows[0]
+                .problems
+                .iter()
+                .any(|p| p.contains("linhas 2 e 4"))
+        );
+        assert!(
+            r.rows[2]
+                .problems
+                .iter()
+                .any(|p| p.contains("linhas 2 e 4"))
+        );
         assert_eq!(r.rows[2].line_number, 4);
     }
 
@@ -498,6 +585,75 @@ mod tests {
         )
         .unwrap();
         assert!(category.rows[0].problems[0].contains("Corrija a categoria"));
+    }
+
+    /// B2 da revisão 016: 20.000 linhas com o mesmo código não montam mensagens com todas
+    /// as linhas. Cada mensagem cita poucas linhas e o total fica limitado.
+    #[test]
+    fn repeated_code_messages_stay_small_with_twenty_thousand_lines() {
+        let many: String = (0..MAX_ROWS).map(|_| "A;xx;material;kg;1\n").collect();
+        let r = run(&format!("{HEAD}{many}"), NumericConvention::PtBr);
+        assert_eq!(r.rows.len(), MAX_ROWS);
+        assert_eq!(r.errors, MAX_ROWS);
+        let total: usize = r
+            .rows
+            .iter()
+            .flat_map(|row| row.problems.iter())
+            .map(|p| p.chars().count())
+            .sum();
+        let widest = r
+            .rows
+            .iter()
+            .flat_map(|row| row.problems.iter())
+            .map(|p| p.chars().count())
+            .max()
+            .unwrap();
+        assert!(widest <= MAX_PROBLEM_CHARS, "{widest}");
+        assert!(total <= MAX_ROWS * 400, "{total}");
+        let repeated = r.rows[5]
+            .problems
+            .iter()
+            .find(|p| p.contains("aparece"))
+            .unwrap();
+        assert!(
+            repeated.contains("20.000 vezes")
+                && repeated.contains("linhas 2, 3, 4 e outras 19.997"),
+            "{repeated}"
+        );
+        for row in &r.rows {
+            let sum: usize = row.problems.iter().map(|p| p.chars().count()).sum();
+            assert!(sum <= MAX_ROW_PROBLEM_CHARS && row.problems.len() <= 10);
+        }
+    }
+
+    /// M4 da revisão 016: a célula aparece entre aspas simples, sem escapes de depuração,
+    /// e cortada; uma categoria enorme não vira um problema enorme.
+    #[test]
+    fn cells_in_messages_are_quoted_plainly_and_cut() {
+        let huge = "x".repeat(3_000);
+        let r = run(
+            &format!(
+                "{HEAD}A1;Item fictício;Mat\u{a0}erial;kg;1\nA2;Item fictício;{huge};kgs;1\nA3;Item fictício;material;kg;\"1,2,3\"\n"
+            ),
+            NumericConvention::PtBr,
+        );
+        let first = &r.rows[0].problems[0];
+        assert!(first.starts_with("Categoria 'Mat"), "{first}");
+        assert!(!first.contains("\\u") && !first.contains('"'), "{first}");
+        let big = &r.rows[1].problems[0];
+        assert!(big.chars().count() < 250 && big.contains("…'"), "{big}");
+        assert!(r.rows[1].problems[1].starts_with("Unidade 'kgs'"));
+        assert!(
+            r.rows[2].problems[0].starts_with("Preço '1,2,3'"),
+            "{:?}",
+            r.rows[2].problems
+        );
+        let canonical = run(
+            &format!("{HEAD}A1;Item fictício;material;kg;1e3\n"),
+            NumericConvention::Canonical,
+        );
+        let message = &canonical.rows[0].problems[0];
+        assert!(!message.contains("canônico"), "{message}");
     }
 
     #[test]

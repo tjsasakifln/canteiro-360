@@ -482,14 +482,14 @@ fn diff_table(c: &ComparisonView, id: &'static str) -> AnyView {
     view! {
         <p class="tc-summary">{format!("Incluídos: {}. Excluídos: {}. Alterados: {}. Sem mudança: {}.", c.added, c.removed, c.changed, c.same)}</p>
         <div class="tc-table-wrap" tabindex="0" role="region" aria-label="Diferenças entre as edições">
-            <table id=id class="tc-table">
+            <table id=id class="tc-table ct-diff">
                 <thead><tr><th scope="col">"Código"</th><th scope="col">"Mudança"</th><th scope="col">"Antes"</th><th scope="col">"Depois"</th><th scope="col">"Diferença"</th></tr></thead>
                 <tbody>
                     {c.rows.clone().into_iter().map(|r| view! {
                         <tr data-kind=r.kind.clone() data-code=r.code.clone()>
-                            <td>{r.code.clone()}<br/><span class="history-meta">{r.description}</span></td>
-                            <td>{r.kind_label}</td><td>{r.before_text}</td><td>{r.after_text}</td>
-                            <td>{r.difference_text}<span class="history-meta" hidden=r.note.is_empty()><br/>{r.note.clone()}</span></td>
+                            <td data-label="Código">{r.code.clone()}<br/><span class="history-meta">{r.description}</span></td>
+                            <td data-label="Mudança">{r.kind_label}</td><td data-label="Antes">{r.before_text}</td><td data-label="Depois">{r.after_text}</td>
+                            <td data-label="Diferença">{r.difference_text}<span class="history-meta" hidden=r.note.is_empty()><br/>{r.note.clone()}</span></td>
                         </tr>
                     }).collect_view()}
                 </tbody>
@@ -520,8 +520,11 @@ fn import_card(i: ImportView) -> AnyView {
             </ul>
             <p id="ct-import-failure" class="ct-warning" hidden=i.failure_text.is_none()>{i.failure_text.clone().unwrap_or_default()}</p>
             <p class="history-meta" hidden=i.discarded_reason.is_none()>{format!("Motivo do descarte: {}", i.discarded_reason.clone().unwrap_or_default())}</p>
-            <p class="history-meta ct-hash" hidden=i.content_hash.is_empty()>{format!("Hash do conteúdo conferido: {}", i.content_hash)}</p>
-            <p class="history-meta ct-hash">{format!("Hash do arquivo: {}", i.file_sha256)}</p>
+            <details class="ct-proof">
+                <summary>"Identificação técnica do arquivo"</summary>
+                <p class="history-meta ct-hash" hidden=i.content_hash.is_empty()>{format!("Conteúdo conferido (SHA-256): {}", i.content_hash)}</p>
+                <p class="history-meta ct-hash">{format!("Arquivo recebido (SHA-256): {}", i.file_sha256)}</p>
+            </details>
             <div hidden=i.problems.is_empty()>
                 <h4>"Linhas com problema"</h4>
                 <p class="field-hint">"Nenhuma linha foi disponibilizada. Corrija o arquivo e envie de novo depois de descartar esta importação, ou registre a conversão indicada e confira o mesmo arquivo de novo."</p>
@@ -558,7 +561,7 @@ fn import_card(i: ImportView) -> AnyView {
                 <h4>"Revisão e disponibilização"</h4>
                 <p id="ct-publish-block" class="ct-warning" hidden=i.publish_block.is_none()>{i.publish_block.clone().unwrap_or_default()}</p>
                 <div hidden=!i.can_publish>
-                    <p class="field-hint">"Ao disponibilizar, todos os itens ficam consultáveis de uma vez e a edição não muda mais. O hash confirma que você revisou exatamente este conteúdo."</p>
+                    <p class="field-hint">"Ao disponibilizar, todos os itens ficam consultáveis de uma vez e a edição não muda mais. Se outra pessoa conferir um arquivo diferente enquanto você revisa, a disponibilização é recusada e você revisa de novo."</p>
                     <div class="field ct-check"><input id="ct-pub-reviewed" type="checkbox" prop:checked=move || t.reviewed.get()
                         on:change=move |e| t.reviewed.set(event_target_checked(&e))/>
                         <label for="ct-pub-reviewed">"Conferi os itens, as contagens e a comparação com a edição anterior"</label></div>

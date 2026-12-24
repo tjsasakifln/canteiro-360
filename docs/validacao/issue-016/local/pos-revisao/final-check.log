@@ -1,0 +1,13 @@
+    Finished `dev` profile [unoptimized] target(s) in 0.08s
+     Running `target/debug/xtask check`
+Plano aprovado: 72 issues, 192 regras, dependências, fontes e documentos coerentes.
+Política aprovada: 1412 arquivos, sem lógica JS/TS própria ou credenciais embutidas detectadas.
+   Compiling canteiro-persistence v0.1.0 (/home/user/canteiro-360/crates/persistence)
+    Checking canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+    Checking canteiro-api v0.1.0 (/home/user/canteiro-360/crates/api)
+    Checking canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Checking canteiro-jobs v0.1.0 (/home/user/canteiro-360/crates/jobs)
+    Finished `dev` profile [unoptimized] target(s) in 7.12s
+    Finished `dev` profile [unoptimized] target(s) in 0.11s
+     Running `target/debug/xtask budget`
+Orçamento inicial (.br servido + inline bruto): WASM 849320/1048576 B, JS 9271/81920 B, CSS 15364/61440 B.

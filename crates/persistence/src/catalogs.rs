@@ -48,6 +48,8 @@ pub struct StoredCatalog {
     pub version: i64,
     pub created_by: Uuid,
     pub author_email: String,
+    pub updated_by: Uuid,
+    pub updated_at: DateTime<Utc>,
 }
 
 /// Campos validados do catálogo.
@@ -87,9 +89,18 @@ pub struct StoredEdition {
     pub created_by: Uuid,
     pub author_email: String,
     pub publisher_email: Option<String>,
+    pub created_at: DateTime<Utc>,
+    /// Origem e licença vigentes ao disponibilizar (migração 0029); vazias em preparação.
+    pub published_source_name: Option<String>,
+    pub published_license_kind: Option<String>,
+    pub published_license_holder: Option<String>,
+    pub published_license_reference: Option<String>,
+    pub published_license_url: Option<String>,
+    pub published_license_accessed_on: Option<String>,
+    pub published_license_valid_until: Option<String>,
 }
 
-const EDITION_SELECT: &str = "SELECT e.id,e.catalog_id,e.competence::text AS competence,e.uf,e.municipality_code,mu.name AS municipality_name,e.locality_label,e.regime,e.revision,e.source_published_on::text AS source_published_on,e.status,e.published_at,e.published_import_id,e.item_count,e.content_hash,e.withdrawn_at,e.withdrawn_reason,e.version,e.created_by,u.email AS author_email,pu.email AS publisher_email FROM canteiro.catalog_editions e JOIN canteiro_auth.users u ON u.id=e.created_by LEFT JOIN canteiro_auth.users pu ON pu.id=e.published_by LEFT JOIN canteiro_ref.municipalities mu ON mu.code=e.municipality_code";
+const EDITION_SELECT: &str = "SELECT e.id,e.catalog_id,e.competence::text AS competence,e.uf,e.municipality_code,mu.name AS municipality_name,e.locality_label,e.regime,e.revision,e.source_published_on::text AS source_published_on,e.status,e.published_at,e.published_import_id,e.item_count,e.content_hash,e.withdrawn_at,e.withdrawn_reason,e.version,e.created_by,u.email AS author_email,pu.email AS publisher_email,e.created_at,e.published_source_name,e.published_license_kind,e.published_license_holder,e.published_license_reference,e.published_license_url,e.published_license_accessed_on::text AS published_license_accessed_on,e.published_license_valid_until::text AS published_license_valid_until FROM canteiro.catalog_editions e JOIN canteiro_auth.users u ON u.id=e.created_by LEFT JOIN canteiro_auth.users pu ON pu.id=e.published_by LEFT JOIN canteiro_ref.municipalities mu ON mu.code=e.municipality_code";
 
 #[derive(Clone, Debug)]
 pub struct EditionFields {
@@ -121,9 +132,12 @@ pub struct StoredImport {
     pub created_by: Uuid,
     pub author_email: String,
     pub created_at: DateTime<Utc>,
+    /// Quem enviou o arquivo: herdado da importação de origem ao conferir de novo.
+    pub file_uploaded_by: Uuid,
+    pub source_import_id: Option<Uuid>,
 }
 
-const IMPORT_SELECT: &str = "SELECT i.id,i.edition_id,i.catalog_id,i.status,i.numeric_convention,i.file_name,i.file_size,i.file_sha256,i.row_count,i.error_count,i.content_hash,i.failure,i.discarded_reason,i.version,i.created_by,u.email AS author_email,i.created_at FROM canteiro.catalog_imports i JOIN canteiro_auth.users u ON u.id=i.created_by";
+const IMPORT_SELECT: &str = "SELECT i.id,i.edition_id,i.catalog_id,i.status,i.numeric_convention,i.file_name,i.file_size,i.file_sha256,i.row_count,i.error_count,i.content_hash,i.failure,i.discarded_reason,i.version,i.created_by,u.email AS author_email,i.created_at,i.file_uploaded_by,i.source_import_id FROM canteiro.catalog_imports i JOIN canteiro_auth.users u ON u.id=i.created_by";
 
 /// Linha conferida, pronta para gravar.
 #[derive(Clone, Debug, Default)]
@@ -212,7 +226,7 @@ impl AuthTransaction {
     }
 
     pub async fn catalogs(&mut self, tenant: Uuid) -> Result<Vec<StoredCatalog>, AuthStoreError> {
-        Ok(sqlx::query_as("SELECT c.id,c.name,c.source_name,c.license_kind,c.license_holder,c.license_reference,c.license_url,c.license_accessed_on::text AS license_accessed_on,c.license_valid_until::text AS license_valid_until,c.staleness_months,c.version,c.created_by,u.email AS author_email FROM canteiro.cost_catalogs c JOIN canteiro_auth.users u ON u.id=c.created_by WHERE c.tenant_id=$1 ORDER BY lower(c.name)")
+        Ok(sqlx::query_as("SELECT c.id,c.name,c.source_name,c.license_kind,c.license_holder,c.license_reference,c.license_url,c.license_accessed_on::text AS license_accessed_on,c.license_valid_until::text AS license_valid_until,c.staleness_months,c.version,c.created_by,u.email AS author_email,c.updated_by,c.updated_at FROM canteiro.cost_catalogs c JOIN canteiro_auth.users u ON u.id=c.created_by WHERE c.tenant_id=$1 ORDER BY lower(c.name)")
             .bind(tenant).fetch_all(&mut *self.tx).await?)
     }
 
@@ -398,10 +412,12 @@ impl AuthTransaction {
         content: &[u8],
         sha: &[u8],
         actor: Uuid,
+        source: Option<Uuid>,
     ) -> Result<Saved, AuthStoreError> {
-        saved(sqlx::query("INSERT INTO canteiro.catalog_imports(tenant_id,id,edition_id,catalog_id,file_format,numeric_convention,file_name,file_size,file_sha256,file_content,created_by) VALUES($1,$2,$3,$4,'C360-CATALOGO-1',$5,$6,$7,$8,$9,$10)")
+        // Sem origem, quem envia é o autor do arquivo; com origem, o banco herda o autor.
+        saved(sqlx::query("INSERT INTO canteiro.catalog_imports(tenant_id,id,edition_id,catalog_id,file_format,numeric_convention,file_name,file_size,file_sha256,file_content,created_by,source_import_id) VALUES($1,$2,$3,$4,'C360-CATALOGO-1',$5,$6,$7,$8,$9,$10,$11)")
             .bind(tenant).bind(id).bind(edition).bind(catalog).bind(convention).bind(file_name)
-            .bind(i32::try_from(content.len()).unwrap_or(i32::MAX)).bind(sha).bind(content).bind(actor)
+            .bind(i32::try_from(content.len()).unwrap_or(i32::MAX)).bind(sha).bind(content).bind(actor).bind(source)
             .execute(&mut *self.tx).await)
     }
 
@@ -549,14 +565,26 @@ impl AuthTransaction {
             .bind(tenant).bind(edition).fetch_all(&mut *self.tx).await?)
     }
 
-    /// Categoria e unidade de cada código nas edições já disponibilizadas do catálogo.
+    /// Categoria e unidade de cada código nas edições já disponibilizadas do catálogo,
+    /// lidas pelas edições (como o gatilho da 0029), nunca pela situação da importação.
     pub async fn catalog_published_units(
         &mut self,
         tenant: Uuid,
         catalog: Uuid,
     ) -> Result<Vec<(String, String, String)>, AuthStoreError> {
-        Ok(sqlx::query_as("SELECT q.code,q.category,q.unit FROM canteiro.catalog_import_rows q JOIN canteiro.catalog_imports qi ON qi.tenant_id=q.tenant_id AND qi.id=q.import_id AND qi.status='published' WHERE q.tenant_id=$1 AND q.catalog_id=$2 GROUP BY q.code,q.category,q.unit")
+        Ok(sqlx::query_as("SELECT q.code,q.category,q.unit FROM canteiro.catalog_import_rows q JOIN canteiro.catalog_editions pe ON pe.tenant_id=q.tenant_id AND pe.published_import_id=q.import_id AND pe.status='published' WHERE q.tenant_id=$1 AND pe.catalog_id=$2 AND cardinality(q.problems)=0 GROUP BY q.code,q.category,q.unit")
             .bind(tenant).bind(catalog).fetch_all(&mut *self.tx).await?)
+    }
+
+    /// Quem enviou o mesmo arquivo (mesmo SHA-256) em qualquer importação da edição.
+    pub async fn catalog_file_uploaders(
+        &mut self,
+        tenant: Uuid,
+        edition: Uuid,
+        sha: &[u8],
+    ) -> Result<Vec<Uuid>, AuthStoreError> {
+        Ok(sqlx::query_scalar("SELECT DISTINCT v.u FROM canteiro.catalog_imports i CROSS JOIN LATERAL (VALUES (i.created_by),(i.file_uploaded_by)) AS v(u) WHERE i.tenant_id=$1 AND i.edition_id=$2 AND i.file_sha256=$3")
+            .bind(tenant).bind(edition).bind(sha).fetch_all(&mut *self.tx).await?)
     }
 
     pub async fn catalog_conversions(

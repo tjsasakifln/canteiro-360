@@ -1,0 +1,24 @@
+   Compiling canteiro-persistence v0.1.0 (/home/user/canteiro-360/crates/persistence)
+    Finished `test` profile [unoptimized] target(s) in 2.58s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_persistence-8936845893b919c2)
+
+running 1 test
+test database_tests::technical::catalogs::catalog_review_fixes_hold_in_the_database_against_direct_sql ... FAILED
+
+failures:
+
+---- database_tests::technical::catalogs::catalog_review_fixes_hold_in_the_database_against_direct_sql stdout ----
+
+thread 'database_tests::technical::catalogs::catalog_review_fixes_hold_in_the_database_against_direct_sql' (5980) panicked at crates/persistence/src/catalogs_database_tests.rs:1012:5:
+assertion `left == right` failed: quem enviou o arquivo não disponibiliza a nova conferência sem origem
+  left: None
+ right: Some("42501")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    database_tests::technical::catalogs::catalog_review_fixes_hold_in_the_database_against_direct_sql
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.89s
+
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

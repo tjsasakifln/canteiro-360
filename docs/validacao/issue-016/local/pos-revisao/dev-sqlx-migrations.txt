@@ -1,0 +1,10 @@
+ version |  description   | success |                                             checksum                                             |         installed_on          
+---------+----------------+---------+--------------------------------------------------------------------------------------------------+-------------------------------
+      26 | cost catalogs  | t       | 1a511c58848a1bbadf6ba02cb24db0a7907a206521a4a117877c76cd6738c9e84c54d9f329b20c45aed6916fe6dbfe97 | 2026-12-23 21:43:45.817708+00
+      27 | inbox review   | t       | 1a6ecf9c0bd90b9d4920de66e8565282505e94781224f8d53f7b12ae5bb598e28a69c345fecf26c35b8f787554e06977 | 2026-12-23 23:06:34.649821+00
+      28 | compositions   | t       | 323eb4d550af3f97e44d46347eed756020ee5b06d15360f27b04d433aa0c84d2dfdadaddc07c5a03aee8c2c2d5bc4c6e | 2026-12-24 00:00:39.581321+00
+      29 | catalog review | t       | 31e74d4b3c5417981f7b4fca68aacf6dde527881b5821c9b06745288e5859315725ec1ef55df843637ff9090c8da2a9b | 2026-12-24 01:15:59.579674+00
+(4 rows)
+
+0026 1a511c58848a1bbadf6ba02cb24db0a7907a206521a4a117877c76cd6738c9e84c54d9f329b20c45aed6916fe6dbfe97  crates/persistence/migrations/0026_cost_catalogs.sql
+0029 31e74d4b3c5417981f7b4fca68aacf6dde527881b5821c9b06745288e5859315725ec1ef55df843637ff9090c8da2a9b  crates/persistence/migrations/0029_catalog_review.sql

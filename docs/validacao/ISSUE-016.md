@@ -129,3 +129,63 @@ Também revisado:
 - Mês corrente fixo no fuso de São Paulo.
 - PostgreSQL 16.15 local, diferente do 17.7 da CI.
 - Os avisos de `cargo deny` continuam pendentes de decisão própria.
+
+## Correção da revisão independente 016
+
+A revisão independente do commit `da35d51` apontou 2 bloqueantes, 5 importantes e 8 menores. Todos foram corrigidos na árvore sobre `e620704`, com a migração nova `0029_catalog_review.sql` (nenhuma migração anterior foi editada) e o registro na decisão [0014](../decisoes/0014-catalogos-custos.md), seção "Correção da revisão independente", itens R1 a R9, pendentes de confirmação. Registros em [pos-revisao](issue-016/local/pos-revisao/).
+
+| Achado | Correção | Teste |
+|---|---|---|
+| B1 nova conferência deixava quem enviou o arquivo disponibilizar | A importação guarda `source_import_id` e `file_uploaded_by`; a nova conferência herda o autor do arquivo, que não muda. A aplicação e o gatilho recusam quem criou a edição, criou a importação, enviou o arquivo ou enviou o mesmo arquivo em outra importação da edição | Aplicação `catalog_review_fixes_keep_the_reviewer_independent_and_explain_each_refusal` (A envia, B registra a conversão e confere de novo, A recebe `catalog_segregation` com a explicação). Banco `catalog_review_fixes_hold_in_the_database_against_direct_sql`, por SQL direto com e sem origem declarada: 42501 |
+| B2 código repetido consumia gigabytes | Mensagem cita até 3 linhas ("linhas 2, 3, 4 e outras 19.997"); cada mensagem até 300 caracteres e cada linha até 2.000; o banco recusa elemento acima de 500 ou conjunto acima de 4.000 (`catalog_problems_fit` no CHECK) | `repeated_code_messages_stay_small_with_twenty_thousand_lines` com 20.000 duplicatas; banco com mensagem de 501 caracteres e conjunto de 4.001 recusados (23514) |
+| I1 importação e edição disponibilizadas não amarradas | Restrição adiada `catalog_editions_import_published`; descarte recusado para importação usada por edição disponibilizada; regra de unidade e categoria a partir das edições disponibilizadas | Banco: publicar a edição sem publicar a importação falha no fim da transação; descartar a importação disponibilizada recebe 23514 |
+| I2 origem e licença mudavam nas edições antigas; auditoria incompleta | A edição guarda origem e licença ao disponibilizar (`published_source_name`, `published_license_*`), congeladas; a tela lê da edição; `UpdateCatalog` audita antes e depois de todos os campos | Aplicação: troca de origem e prazo não muda a edição disponibilizada e a auditoria traz a origem antes e depois e o prazo de desatualização (os nove campos são gravados; o teste confere esses dois). Banco: alterar a fotografia da edição recebe 23514 |
+| I3 fator mal formado | O fator passa pela mesma leitura de milhar do preço, com até 10 casas | `factor_rejects_misgrouped_thousands` ("1,000.5", "1.2.3,5", "10.00,5" recusados; "1.000,5" aceito); aplicação com "1,000.5" recusado |
+| I4 importação pronta sem saída | Conflito de unidade ou categoria conferido também na disponibilização, com o código e o caminho ("Conferir o mesmo arquivo de novo" depois de registrar a conversão); nova conferência permitida para importação pronta em conflito | Aplicação: duas edições, a segunda recebe `catalog_unit_conflict` citando o código e consegue conferir de novo |
+| I5 validação afirmava mais do que mostrava | Esta seção lista exatamente o que foi visto; SQL de reversão e checksum anexados; delegação explicada | Ver abaixo |
+| M1 série sem o local | `same_series` inclui o local | `series_includes_the_locality_label` |
+| M2 competência futura | Recusada na aplicação ("posterior ao mês corrente") e no gatilho | Aplicação e banco |
+| M3 quem só consulta lia importações por SQL | Políticas `catalog_import_read` e `catalog_row_read`: importações e linhas fora de edição disponibilizada só para quem prepara ou revisa. Metadados da edição em preparação continuam legíveis a quem consulta, exceção registrada na 0014 | Banco, por SQL direto com quem só consulta |
+| M4 mensagens com formatação de depuração e célula inteira | Célula entre aspas simples, sem caracteres de controle, cortada em 60 caracteres | `cells_in_messages_are_quoted_plainly_and_cut` |
+| M5 hash na tela e jargão | Hash em detalhe recolhido "Identificação técnica do arquivo"; rótulos do histórico e mensagem da convenção com ponto refeitos | Navegador: relatório `hashText` falso |
+| M6 arredondamento da conversão | `calculos.md` §3.0 e nota da linha convertida "arredondado a 6 casas" | Sem teste próprio: texto conferido no código; as capturas não têm linha convertida |
+| M7 comparação cortada a 360 px | Leitura em cartões abaixo de 600 px | Navegador: relatório `cellsOut` vazio; captura conferida |
+| M8 quem alterou o catálogo depois da edição | Recusado na aplicação e no gatilho quando o catálogo foi alterado depois da criação da edição | Aplicação e banco |
+
+**Delegação.** As permissões de catálogo vêm só de `organization_capabilities`, concedidas pelo administrador; `actor_has` lê só essa tabela, e nenhum mecanismo de delegação de acesso a obras (migrações 0021, 0022 e 0024) alimenta essas permissões. O comentário do teste de banco que falava em delegação foi corrigido.
+
+### Provas de falha antes
+
+Os testes novos foram escritos primeiro e executados contra o código anterior à correção (sem a 0029, com `migration.rs` e a lista de versões anteriores), depois restaurados:
+- [antes-unit.log](issue-016/local/pos-revisao/antes-unit.log): 4 falhas (célula com `\u{a0}`, fator "1,000.5" aceito, capital e interior na mesma série, mensagem de 128.952 caracteres com pico de memória de 2.646.828 kB para 20.000 duplicatas); 6 aprovados;
+- [antes-db.log](issue-016/local/pos-revisao/antes-db.log): disponibilização sem origem declarada aceita (esperado 42501);
+- [antes-app.log](issue-016/local/pos-revisao/antes-app.log): fator "1,000.5" aceito como "1 t = 1,0005 kg";
+- [antes-app-b1.log](issue-016/local/pos-revisao/antes-app-b1.log): variante temporária sem o bloco do I3, que mostra B1: sem impedimento de disponibilização para quem enviou o arquivo.
+
+Cada teste para na primeira asserção que falha; as demais regras corrigidas não têm prova de falha individual. As asserções de navegador (`cellsOut`, `hashText`) não foram executadas antes da correção.
+
+### Migração e base de desenvolvimento
+
+A 0029 foi aplicada uma vez na base de desenvolvimento e não foi alterada depois ([dev-migrate.log](issue-016/local/pos-revisao/dev-migrate.log)). Para responder ao I5 sobre a reversão da 0026, [dev-sqlx-migrations.txt](issue-016/local/pos-revisao/dev-sqlx-migrations.txt) mostra as linhas 26 a 29 de `_sqlx_migrations`: o checksum da 26 é o SHA-384 do arquivo atual, o que prova que a 0026 reaplicada é a versão do repositório. O SQL usado na reversão está em [dev-revert-0026.sql](issue-016/local/pos-revisao/dev-revert-0026.sql), com os comandos (o registro anterior só trazia as respostas do psql).
+
+### Resultados da rodada pós-revisão
+
+Roteiro em [resumo.txt](issue-016/local/pos-revisao/resumo.txt), sobre a árvore de trabalho que vira o commit "fix: corrigir achados da revisão da issue 16":
+
+| Gate | Resultado |
+|---|---|
+| fmt, `cargo xtask check`, clippy SSR e WASM com `-D warnings` | aprovados |
+| testes nativos do workspace | 345 aprovados, 0 falhas, 230 ignorados |
+| persistência com PostgreSQL real | 84 aprovados, migrações 1 a 29 |
+| aplicação com PostgreSQL real | 106 aprovados em 641,55 s |
+| migração da base de desenvolvimento, `cargo xtask build` | aprovados |
+| HTTP | 19 aprovados |
+| navegador | composições 47,68 s e histórico 64,87 s na primeira rodada; catálogos aprovado na terceira rodada (37,82 s), ver abaixo |
+| orçamento | WASM 849.320 de 1.048.576 B (antes 849.557), JS 9.271, CSS 15.364 |
+| `cargo deny` | rc=1 só nos avisos já conhecidos (chrono, chrono-tz, serde_json, url); bans, licenças e fontes aprovados |
+
+Catálogos no navegador: a primeira rodada ([e2e-catalogs-rodada1.log](issue-016/local/pos-revisao/e2e-catalogs-rodada1.log)) falhou porque o teste ainda procurava o texto antigo "mais de uma vez" da mensagem de código repetido, trocado pelo B2. A asserção passou a conferir o texto novo completo, e a mensagem com duas linhas passou a dizer "linhas 3 e 4" em vez de "linhas 3, 4" (o teste unitário que conferia "linhas 2, 4" foi ajustado para "linhas 2 e 4"; nenhum requisito mudou). A segunda rodada usou por engano o servidor compilado antes da mudança ([registro](issue-016/local/pos-revisao/e2e-catalogs-rodada2-servidor-antigo.log)); depois de `cargo xtask build` a terceira passou. Depois dessa mudança foram repetidos os testes unitários de catálogo da aplicação (10 aprovados), fmt, `cargo xtask check`, clippy SSR e o orçamento; as suítes de aplicação, HTTP, composições e histórico não foram repetidas, porque a mudança só altera o texto de mensagens de linhas repetidas.
+
+Capturas da terceira rodada, todas as oito abertas e conferidas: [arquivo com problemas 360](issue-016/local/pos-revisao/capturas/catalogs-import-problems-360.png) e [1280](issue-016/local/pos-revisao/capturas/catalogs-import-problems-1280.png) (célula entre aspas, "linhas 3 e 4", hash recolhido); [conflito 360](issue-016/local/pos-revisao/capturas/catalogs-conflict-360.png) e [1280](issue-016/local/pos-revisao/capturas/catalogs-conflict-1280.png) (comparação em cartões a 360); [edição disponibilizada 360](issue-016/local/pos-revisao/capturas/catalogs-edition-published-360.png) e [1280](issue-016/local/pos-revisao/capturas/catalogs-edition-published-1280.png); [comparação 360](issue-016/local/pos-revisao/capturas/catalogs-comparison-360.png) e [1280](issue-016/local/pos-revisao/capturas/catalogs-comparison-1280.png) (a 360 as colunas Depois e Diferença aparecem nos cartões). Observação sem correção nesta etapa: a 360 px a tabela de itens da edição quebra o código "CIM-001" em duas linhas, sem cortar informação.
+
+A seção "Limites que permanecem" acima continua valendo, salvo o primeiro item: a revisão independente foi feita e esta seção responde a ela.

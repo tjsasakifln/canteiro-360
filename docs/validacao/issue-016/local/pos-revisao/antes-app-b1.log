@@ -1,0 +1,22 @@
+   Compiling canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+    Finished `test` profile [unoptimized] target(s) in 4.14s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_application-d0130158ddbeab71)
+
+running 1 test
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::catalog_review_fixes_keep_the_reviewer_independent_and_explain_each_refusal ... FAILED
+
+failures:
+
+---- auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::catalog_review_fixes_keep_the_reviewer_independent_and_explain_each_refusal stdout ----
+
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::catalog_review_fixes_keep_the_reviewer_independent_and_explain_each_refusal' (6723) panicked at crates/application/src/auth/organizations/catalogs_tests.rs:1069:5:
+None
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::catalog_review_fixes_keep_the_reviewer_independent_and_explain_each_refusal
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 158 filtered out; finished in 4.03s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`

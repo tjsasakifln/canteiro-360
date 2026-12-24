@@ -26,7 +26,29 @@ Também decidido:
 - Nenhuma pendência na caixa da issue 15 é criada nesta etapa: a revisão é procurada na própria tela.
 - Planilha XLSX fica para a issue 19 (importação e exportação). O uso dos preços em orçamento fica para as issues 18 e 24; nenhum contrato ou orçamento existente é atualizado por esta etapa.
 
-Regras que só a aplicação confere (o banco não repete): verificação em duas etapas do administrador ao conceder; leitura e interpretação do arquivo (convenção numérica, aspas, cabeçalho); textos das mensagens por linha; ambiguidade do fator de conversão escrito pela pessoa.
+Regras que só a aplicação confere (o banco não repete): verificação em duas etapas do administrador ao conceder; leitura e interpretação do arquivo (convenção numérica, aspas, cabeçalho); textos das mensagens por linha (o banco limita só o tamanho, R2); ambiguidade e grupos de milhar do fator de conversão escrito pela pessoa; a orientação do conflito de unidade em importação pronta (R5; o banco recusa a disponibilização de qualquer forma).
+
+## Correção da revisão independente (24/12/2026)
+
+A revisão independente do commit `da35d51` apontou 2 bloqueantes, 5 importantes e 8 menores. Correções na migração `0029_catalog_review.sql` e na aplicação; as decisões novas abaixo também aguardam confirmação.
+
+| ID | Decisão | Origem |
+|---|---|---|
+| R1 | "Conferir de novo" cria importação que guarda a importação de origem e herda quem enviou o arquivo. Não disponibiliza a edição quem enviou o arquivo da importação, nem quem criou ou enviou qualquer importação da mesma edição com o mesmo arquivo (mesmo SHA-256). Vale na aplicação e no gatilho do banco, também para importação criada por SQL direto sem declarar a origem. | B1 |
+| R2 | Código repetido no arquivo: a mensagem diz quantas vezes ele aparece e cita as 3 primeiras linhas ("linhas 2, 3, 4 e outras 19.997"). Cada mensagem tem até 300 caracteres e cada linha até 2.000 na aplicação; o banco recusa mensagem vazia, acima de 500 caracteres ou linha acima de 4.000. A célula aparece entre aspas simples, cortada em 60 caracteres. | B2, M4 |
+| R3 | A edição disponibilizada exige, ao fim da transação, a importação marcada disponibilizada (restrição adiada); importação usada por edição disponibilizada não é descartada. A regra de mudança de unidade e categoria parte das edições disponibilizadas, não da situação da importação. | I1 |
+| R4 | Ao disponibilizar, a edição guarda a origem e a licença vigentes no catálogo. Alterar o catálogo depois não muda a origem mostrada nas edições já disponibilizadas. O prazo do aviso de desatualizada é política do catálogo e vale para todas as edições, com antes e depois na auditoria. A auditoria da alteração do catálogo registra antes e depois de todos os campos. As edições disponibilizadas antes da 0029 receberam a origem do catálogo no momento da migração (a anterior não estava registrada). | I2 |
+| R5 | Importação pronta que passou a conflitar com edição disponibilizada depois (outra edição do mesmo catálogo) não oferece disponibilizar: a tela e a recusa citam os códigos e orientam registrar a conversão e conferir o mesmo arquivo de novo, ou descartar e reenviar se a categoria mudou. "Conferir de novo" passa a valer também para importação pronta nesse caso. | I4 |
+| R6 | A série do aviso de desatualizada inclui o local, como em C12. | M1 |
+| R7 | Competência posterior ao mês corrente de São Paulo é recusada, na aplicação e no banco. | M2 |
+| R8 | Conversão de preço para comparação arredondada a 6 casas, empate afastando de zero (regra em `docs/regras/calculos.md`, 3.0); a tela avisa o arredondamento. | M6 |
+| R9 | Quem alterou o catálogo (por exemplo, estendeu a licença) depois da criação da edição não a disponibiliza. Conta a última alteração registrada no catálogo; uma alteração posterior de outra pessoa desfaz o impedimento. | M8 |
+
+Leitura por quem só consulta (M3): no banco, importações e arquivos ficam só para quem prepara ou revisa, e linhas só são lidas por quem só consulta quando pertencem a edição disponibilizada. **Exceção mantida por decisão:** os dados de identificação da edição em preparação (competência, local, regime, revisão) continuam visíveis a quem consulta, para que saiba que há edição a caminho; nenhum preço, arquivo, autor ou problema de linha é exposto.
+
+Delegação: as permissões de catálogo existem só por concessão direta do administrador (`organization_capabilities`, com gatilho que recusa outro autor). Nenhuma delegação de acesso por escopo (issue 8) concede `catalog_review` ou `catalog_manage`, porque `actor_has` lê só as concessões diretas.
+
+Mensagens técnicas (M5): a tela não mostra mais o hash como informação principal; as identificações SHA-256 ficam num detalhe recolhido e o histórico usa "Identificação do conteúdo revisado (SHA-256)". Na convenção com ponto decimal, o preço mal escrito recebe orientação com exemplo, sem o termo "canônico".
 
 ## Pendências para o responsável pelo produto
 
@@ -35,3 +57,4 @@ Regras que só a aplicação confere (o banco não repete): verificação em dua
 - Decidir se haverá catálogo compartilhado entre empresas ou fornecido pelo produto (C1).
 - Confirmar que o administrador consulta sem concessão, mas não prepara nem disponibiliza (C2).
 - Decidir se a revisão deve gerar pendência na caixa para quem revisa.
+- Confirmar R1 a R9, em especial R9 (qualquer alteração do catálogo depois da criação da edição impede quem alterou de disponibilizar) e a exceção de leitura da edição em preparação.

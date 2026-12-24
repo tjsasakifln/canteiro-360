@@ -1,0 +1,22 @@
+   Compiling canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+    Finished `test` profile [unoptimized] target(s) in 1.42s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_application-d0130158ddbeab71)
+
+running 1 test
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::catalog_review_fixes_keep_the_reviewer_independent_and_explain_each_refusal ... FAILED
+
+failures:
+
+---- auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::catalog_review_fixes_keep_the_reviewer_independent_and_explain_each_refusal stdout ----
+
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::catalog_review_fixes_keep_the_reviewer_independent_and_explain_each_refusal' (6279) panicked at crates/application/src/auth/organizations/catalogs_tests.rs:1079:14:
+called `Result::unwrap_err()` on an `Ok` value: CatalogsResponse { state: CatalogsState { current_user_email: "cat-r-confere-d9e32ab0-5d6c-4994-ab8a-7d396486b7d1@example.test", organization: Some(CatalogOrganization { id: "244483ea-6811-434e-bfcf-2d10cb8bf772", name: "Construtora Fictícia cat-r" }), context_version: 2, permissions: CatalogPermissions { view: true, manage: true, review: false, administer: false, mfa: true }, current_month: "12/2026", catalogs: [CatalogSummary { id: "facae111-ee86-4150-9edf-95fcc4e39175", name: "Base fictícia revisão", source_name: "Fonte fictícia de preços", license_text: "Base própria da empresa", license_warning: None, edition_count: 2, published_count: 1, latest_text: "Mais recente disponível: Ref. 01/2026 · Estado SC · SC · Regime não se aplica · Revisão 1" }], catalog: None, edition: None, comparison: None, history: None, people: [] }, csrf: "WbMYxaA4j_P2MBtlRGBGRUCTCH6Sju0AgKxLc5mXTZs", message: "Conversão registrada para CIM-001: 1 t = 1,0005 kg. Confira o arquivo de novo para usá-la.", replayed: false, subject: Some("b94299cb-a7a5-409b-aeb1-62cc7e2201a0") }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::catalog_review_fixes_keep_the_reviewer_independent_and_explain_each_refusal
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 158 filtered out; finished in 4.20s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`

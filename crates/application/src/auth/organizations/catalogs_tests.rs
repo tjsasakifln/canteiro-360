@@ -961,5 +961,262 @@ async fn catalog_commands_check_company_identifier_version_key_race_and_lost_acc
     assert!(f.kcount(&format!("SELECT count(*) FROM canteiro.audit_events WHERE action='catalog_capability_revoked' AND entity_id='{}'", t.rev.id)).await >= 1);
 }
 
+impl Fixture {
+    async fn kperson(&self, t: &Team, label: &str, caps: &[CatalogCapability]) -> Person {
+        let p = self.person(label, true).await;
+        self.join_access_company(&t.admin, &p, &t.company).await;
+        for c in caps {
+            self.kgrant(&t.admin, &p, *c).await;
+        }
+        p
+    }
+    async fn revalidate(&self, p: &Person, edition: &str) -> Result<CatalogsResponse, AuthError> {
+        let i = self.edition(p, edition).await.import.unwrap();
+        let context = self.kctx(p).await;
+        self.kx(
+            p,
+            CatalogCommand::RevalidateImport {
+                context,
+                import_id: i.id,
+                import_version: i.version,
+            },
+        )
+        .await
+    }
+    async fn convert(&self, p: &Person, catalog: &str, code: &str) -> CatalogsResponse {
+        let context = self.kctx(p).await;
+        self.kx(
+            p,
+            CatalogCommand::RegisterConversion {
+                context,
+                catalog_id: catalog.into(),
+                code: code.into(),
+                from_unit: MeasureUnit::Kilogram,
+                to_unit: MeasureUnit::Tonne,
+                factor: "1.000,0".into(),
+                justification: "Uma tonelada tem mil quilos".into(),
+            },
+        )
+        .await
+        .unwrap()
+    }
+    async fn update_source(&self, p: &Person, catalog: &str, source: &str) {
+        let detail = self
+            .kstate(
+                p,
+                &CatalogQuery {
+                    catalog: Some(catalog.into()),
+                    ..CatalogQuery::default()
+                },
+            )
+            .await
+            .unwrap()
+            .catalog
+            .unwrap();
+        let mut input = detail.input.clone();
+        input.source_name = source.into();
+        let context = self.kctx(p).await;
+        self.kx(
+            p,
+            CatalogCommand::UpdateCatalog {
+                context,
+                catalog_id: catalog.into(),
+                expected_version: detail.version,
+                catalog: input,
+            },
+        )
+        .await
+        .unwrap();
+    }
+}
+
+/// Correção da revisão independente da issue 16: B1 (conferir de novo por outra pessoa),
+/// I2 (origem congelada e auditada), I3 (fator mal formado), I4 (importação pronta que
+/// ficou sem saída), M2 (competência futura) e M8 (quem alterou o catálogo).
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn catalog_review_fixes_keep_the_reviewer_independent_and_explain_each_refusal() {
+    let f = Fixture::new(8).await;
+    let t = f.catalog_team("cat-r").await;
+    let catalog = f.new_catalog(&t.prep, "Base fictícia revisão").await;
+    f.published(
+        &t,
+        &catalog,
+        "2026-01",
+        &format!("{HEAD}CIM-001;Cimento fictício;material;kg;0,85\n"),
+    )
+    .await;
+    // B1: C cria a edição; A (prepara e revisa) envia o arquivo com kg trocado por t;
+    // B registra a conversão e confere de novo. A não disponibiliza o arquivo que enviou.
+    f.kgrant(&t.admin, &t.prep, CatalogCapability::Review).await;
+    let c = f
+        .kperson(&t, "cat-r-cria", &[CatalogCapability::Manage])
+        .await;
+    let b = f
+        .kperson(&t, "cat-r-confere", &[CatalogCapability::Manage])
+        .await;
+    let e = f.new_edition(&c, &catalog, "2026-02").await;
+    f.submit(
+        &t.prep,
+        &e,
+        &format!("{HEAD}CIM-001;Cimento fictício;material;t;870\n"),
+    )
+    .await
+    .unwrap();
+    // I3: fator com grupos de milhar mal formados é recusado antes de gravar.
+    for wrong in ["1,000.5", "1.2.3,5", "10.00,5", "1.0000,5", "1,2,3"] {
+        let context = f.kctx(&b).await;
+        let refused = f
+            .kx(
+                &b,
+                CatalogCommand::RegisterConversion {
+                    context,
+                    catalog_id: catalog.clone(),
+                    code: "CIM-001".into(),
+                    from_unit: MeasureUnit::Kilogram,
+                    to_unit: MeasureUnit::Tonne,
+                    factor: wrong.into(),
+                    justification: "Uma tonelada tem mil quilos".into(),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), "invalid_input", "{wrong}");
+    }
+    let done = f.convert(&b, &catalog, "CIM-001").await;
+    assert!(done.message.contains("1 t = 1.000 kg"), "{}", done.message);
+    f.revalidate(&b, &e).await.unwrap();
+    let ready = f.edition(&t.prep, &e).await.import.unwrap();
+    assert_eq!(ready.status, "ready");
+    assert!(
+        !ready.can_publish
+            && ready
+                .publish_block
+                .as_deref()
+                .is_some_and(|b| b.contains("enviou o arquivo")),
+        "{:?}",
+        ready.publish_block
+    );
+    assert_eq!(
+        f.publish(&t.prep, &e).await.unwrap_err().code(),
+        "catalog_segregation",
+        "quem enviou o arquivo não disponibiliza a nova conferência feita por outra pessoa"
+    );
+    // A revisão, que não preparou, não enviou e não converteu, disponibiliza.
+    f.publish(&t.rev, &e).await.unwrap();
+    // I2: alterar a origem do catálogo não muda a edição disponibilizada, e a auditoria
+    // guarda antes e depois da origem.
+    f.update_source(&t.prep, &catalog, "Outra fonte fictícia")
+        .await;
+    let view = f.edition(&t.viewer, &e).await;
+    assert!(
+        view.origin_text.contains("Fonte fictícia de preços")
+            && !view.origin_text.contains("Outra fonte"),
+        "{}",
+        view.origin_text
+    );
+    assert_eq!(
+        f.kcount(&format!("SELECT count(*) FROM canteiro.audit_events WHERE action='catalog_updated' AND entity_id='{catalog}' AND before->>'origem'='Fonte fictícia de preços' AND after->>'origem'='Outra fonte fictícia' AND after ? 'prazo_desatualizacao'")).await,
+        1
+    );
+    // I4: duas edições prontas com unidades diferentes; disponibilizada a primeira, a
+    // segunda não oferece disponibilizar e explica o código e o que fazer.
+    let e3 = f.new_edition(&t.prep, &catalog, "2026-03").await;
+    let e4 = f.new_edition(&t.prep, &catalog, "2026-04").await;
+    f.submit(
+        &t.prep,
+        &e3,
+        &format!("{HEAD}BLO-01;Bloco fictício;material;kg;2\n"),
+    )
+    .await
+    .unwrap();
+    f.submit(
+        &t.prep,
+        &e4,
+        &format!("{HEAD}BLO-01;Bloco fictício;material;t;2000\n"),
+    )
+    .await
+    .unwrap();
+    f.publish(&t.rev, &e3).await.unwrap();
+    let stuck = f.edition(&t.rev, &e4).await.import.unwrap();
+    assert!(
+        !stuck.can_publish
+            && stuck
+                .publish_block
+                .as_deref()
+                .is_some_and(|m| m.contains("BLO-01") && m.contains("Conferir")),
+        "{:?}",
+        stuck.publish_block
+    );
+    let conflict = f.publish(&t.rev, &e4).await.unwrap_err();
+    assert_eq!(conflict.code(), "catalog_unit_conflict");
+    assert!(
+        conflict.message().contains("BLO-01") && conflict.message().contains("conversão"),
+        "{}",
+        conflict.message()
+    );
+    // A saída: registrar a conversão e conferir de novo a importação pronta.
+    assert!(f.edition(&t.prep, &e4).await.import.unwrap().can_revalidate);
+    f.convert(&b, &catalog, "BLO-01").await;
+    f.revalidate(&t.prep, &e4).await.unwrap();
+    f.publish(&t.rev, &e4).await.unwrap();
+    // M2: competência posterior ao mês corrente é recusada com explicação.
+    let state = f.kstate(&t.viewer, &q()).await.unwrap();
+    let (month, year) = state.current_month.split_once('/').unwrap();
+    let next = format!("{}-{month}", year.parse::<i32>().unwrap() + 1);
+    let context = f.kctx(&t.prep).await;
+    let future = f
+        .kx(
+            &t.prep,
+            CatalogCommand::CreateEdition {
+                context,
+                edition: EditionInput {
+                    catalog_id: catalog.clone(),
+                    competence: next,
+                    uf: "SC".into(),
+                    regime: Some(PayrollRegime::NotApplicable),
+                    ..EditionInput::default()
+                },
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(future.code(), "invalid_input");
+    assert!(
+        future.message().contains("posterior"),
+        "{}",
+        future.message()
+    );
+    // M8: quem alterou o catálogo depois de criada a edição não a disponibiliza.
+    let e5 = f.new_edition(&t.prep, &catalog, "2026-05").await;
+    f.submit(
+        &t.prep,
+        &e5,
+        &format!("{HEAD}CIM-001;Cimento fictício;material;t;900\n"),
+    )
+    .await
+    .unwrap();
+    f.kgrant(&t.admin, &t.rev, CatalogCapability::Manage).await;
+    f.update_source(&t.rev, &catalog, "Fonte fictícia atualizada")
+        .await;
+    let blocked = f.edition(&t.rev, &e5).await.import.unwrap();
+    assert!(
+        !blocked.can_publish
+            && blocked
+                .publish_block
+                .as_deref()
+                .is_some_and(|m| m.contains("alterou o catálogo")),
+        "{:?}",
+        blocked.publish_block
+    );
+    assert_eq!(
+        f.publish(&t.rev, &e5).await.unwrap_err().code(),
+        "catalog_segregation"
+    );
+    // A edição disponibilizada continua com a origem de quando foi disponibilizada.
+    let kept = f.edition(&t.viewer, &e).await;
+    assert!(kept.origin_text.contains("Fonte fictícia de preços"));
+}
+
 #[path = "compositions_tests.rs"]
 mod compositions_tests;

@@ -363,7 +363,18 @@ async fn layout(browser: &Browser, h: &Harness, label: &str, width: u32) -> Test
     browser.click("#ct-heading").await?;
     browser.chord(&["\u{e009}"], HOME).await?;
     browser.wait("return scrollY===0;", WAIT).await?;
-    let report = browser.execute("return {width:innerWidth,scroll:document.documentElement.scrollWidth,fields:[...document.querySelectorAll('.catalogs-page input,.catalogs-page select,.catalogs-page textarea')].filter(e=>e.getClientRects().length).map(e=>({id:e.id,label:!!(e.id&&document.querySelector('label[for=\"'+e.id+'\"]'))||!!e.closest('label')})),ids:[...document.querySelectorAll('[id]')].map(e=>e.id).filter((v,i,a)=>a.indexOf(v)!==i)};").await?;
+    let report = browser.execute("return {width:innerWidth,scroll:document.documentElement.scrollWidth,fields:[...document.querySelectorAll('.catalogs-page input,.catalogs-page select,.catalogs-page textarea')].filter(e=>e.getClientRects().length).map(e=>({id:e.id,label:!!(e.id&&document.querySelector('label[for=\"'+e.id+'\"]'))||!!e.closest('label')})),ids:[...document.querySelectorAll('[id]')].map(e=>e.id).filter((v,i,a)=>a.indexOf(v)!==i),cellsOut:[...document.querySelectorAll('#ct-diff td,#ct-preview td')].filter(e=>e.getClientRects().length&&e.getBoundingClientRect().right>innerWidth+1).map(e=>e.dataset.label||e.innerText.slice(0,20)),hashText:document.body.innerText.includes('Hash')};").await?;
+    // Revisão 016, M7: a comparação cabe na largura (cartões no celular); M5: sem "Hash".
+    assert_eq!(
+        report["cellsOut"],
+        json!([]),
+        "Comparison cells cut at {width}: {report}"
+    );
+    assert_eq!(
+        report["hashText"],
+        json!(false),
+        "Technical hash label shown: {report}"
+    );
     assert!(
         report["scroll"].as_u64().ok_or("scroll")? <= report["width"].as_u64().ok_or("width")?,
         "Catalog page overflow at {width}: {report}"
@@ -500,7 +511,10 @@ async fn cost_catalogs_work_in_the_browser() -> TestResult {
         problems.contains("Linha 2") && problems.contains("zero"),
         "{problems}"
     );
-    assert!(problems.contains("mais de uma vez"), "{problems}");
+    assert!(
+        problems.contains("O código PED-01 aparece 2 vezes no arquivo (linhas 3 e 4)."),
+        "{problems}"
+    );
     assert!(browser.execute("return !document.getElementById('ct-publish')||!document.getElementById('ct-publish').getClientRects().length;").await? == true);
     let invalid = layout(&browser, &h, "import-problems", 360).await?;
     layout(&browser, &h, "import-problems", 1280).await?;

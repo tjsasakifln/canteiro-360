@@ -1,0 +1,32 @@
+rate_limits limpos
+   Compiling canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+   Compiling canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Finished `test` profile [unoptimized] target(s) in 2.35s
+     Running tests/catalogs.rs (target/debug/deps/catalogs-6f2c3d36a30170f8)
+
+running 1 test
+
+thread 'cost_catalogs_work_in_the_browser' (14678) panicked at tools/e2e/tests/catalogs.rs:514:5:
+Linha 2
+CIM-001;Cimento fictício;material;kg;0
+Preço zero não é aceito. Deixe a célula vazia se a fonte não informa preço.
+Linha 3
+PED-01;Pedreiro fictício;mao_de_obra;m2;27,10
+Mão de obra aceita somente h, mês. A linha informa m².
+O código PED-01 era h nas edições anteriores e agora aparece em m². Registre a conversão entre as unidades ou corrija o arquivo.
+O código PED-01 aparece 2 vezes no arquivo (linhas 3, 4).
+Registrar conversão de h para m² em PED-01
+Linha 4
+PED-01;Pedreiro fictício repetido;mao_de_obra;h;27,10
+O código PED-01 aparece 2 vezes no arquivo (linhas 3, 4).
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test cost_catalogs_work_in_the_browser ... FAILED
+
+failures:
+
+failures:
+    cost_catalogs_work_in_the_browser
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.30s
+
+error: test failed, to rerun pass `-p canteiro-e2e --test catalogs`

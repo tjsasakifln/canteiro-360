@@ -573,8 +573,9 @@ async fn catalog_publication_needs_another_reviewer_is_all_at_once_and_then_froz
         ],
     )
     .await;
-    // Quem preparou não disponibiliza, nem tendo a permissão de revisão por delegação
-    // (aqui, concedida diretamente à mesma pessoa).
+    // Quem preparou não disponibiliza, nem tendo também a permissão de revisão. As
+    // permissões de catálogo só existem por concessão direta do administrador: nenhuma
+    // delegação de acesso por escopo (0005) alimenta `actor_has`.
     allow(&store, t, s.owner, s.prep, "catalog_review").await;
     let mut tx = scoped(&store, t, s.prep).await;
     assert_eq!(
@@ -964,6 +965,199 @@ async fn catalog_same_publication_or_revision_in_two_transactions_is_recorded_on
     let (result, b) = racing.await.unwrap();
     assert_eq!(result.as_deref(), Some("23505"));
     drop(b);
+}
+
+/// Revisão independente da issue 16 (correção, migração 0029): conferir de novo herda
+/// quem enviou o arquivo; mensagens de problema com tamanho limitado; edição e importação
+/// disponibilizadas juntas; origem congelada na edição; competência futura recusada;
+/// quem só consulta não lê importações; quem alterou o catálogo não disponibiliza.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn catalog_review_fixes_hold_in_the_database_against_direct_sql() {
+    let fixture = Fixture::ready().await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let s = shop(&fixture, &store, "Correcao").await;
+    let (t, c) = (s.tenant, s.catalog);
+    // B1: a pessoa A (prep, também revisora) envia o arquivo; B (rev) descarta e confere
+    // de novo o mesmo arquivo. A não disponibiliza, com ou sem a origem declarada.
+    allow(&store, t, s.owner, s.prep, "catalog_review").await;
+    let other = member(&fixture, t, "outra").await;
+    allow(&store, t, s.owner, other, "catalog_manage").await;
+    let edition = Uuid::new_v4();
+    let first = Uuid::new_v4();
+    let mut tx = scoped(&store, t, other).await;
+    run(&mut tx, &edition_sql(t, edition, c, "2021-05-01", 1, other)).await;
+    tx.commit().await.unwrap();
+    let mut tx = scoped(&store, t, s.prep).await;
+    run(&mut tx, &import_sql(t, first, edition, c, s.prep)).await;
+    run(&mut tx, &format!("INSERT INTO canteiro.catalog_import_rows(tenant_id,import_id,line_number,catalog_id,code,raw,problems) VALUES('{t}','{first}',2,'{c}','CIM-001','linha',ARRAY['Unidade a conferir'])")).await;
+    run(&mut tx, &format!("UPDATE canteiro.catalog_imports SET status='invalid',row_count=1,error_count=1,version=version+1 WHERE tenant_id='{t}' AND id='{first}'")).await;
+    tx.commit().await.unwrap();
+    let discard = |id: Uuid, by: Uuid| {
+        format!(
+            "UPDATE canteiro.catalog_imports SET status='discarded',discarded_at=clock_timestamp(),discarded_by='{by}',discarded_reason='Conferir de novo o mesmo arquivo',version=version+1 WHERE tenant_id='{t}' AND id='{id}'"
+        )
+    };
+    // Sem declarar a origem: o mesmo arquivo na mesma edição continua sendo de A.
+    let second = Uuid::new_v4();
+    let mut tx = scoped(&store, t, s.rev).await;
+    run(&mut tx, &discard(first, s.rev)).await;
+    run(&mut tx, &import_sql(t, second, edition, c, s.rev)).await;
+    run(
+        &mut tx,
+        &row_sql(t, second, c, 2, "CIM-001", "material", "kg", "0.85"),
+    )
+    .await;
+    run(&mut tx, &ready_sql(t, second, 1)).await;
+    tx.commit().await.unwrap();
+    let mut tx = scoped(&store, t, s.prep).await;
+    assert_eq!(
+        attempt(&mut tx, &publish_sql(t, edition, second, s.prep))
+            .await
+            .as_deref(),
+        Some("42501"),
+        "quem enviou o arquivo não disponibiliza a nova conferência sem origem"
+    );
+    tx.commit().await.unwrap();
+    // Declarando a origem: o autor do arquivo é herdado e não pode ser trocado.
+    let third = Uuid::new_v4();
+    let mut tx = scoped(&store, t, s.rev).await;
+    run(&mut tx, &discard(second, s.rev)).await;
+    assert_eq!(
+        attempt(&mut tx, &format!("INSERT INTO canteiro.catalog_imports(tenant_id,id,edition_id,catalog_id,file_format,numeric_convention,file_name,file_size,file_sha256,file_content,created_by,source_import_id,file_uploaded_by) VALUES('{t}','{third}','{edition}','{c}','C360-CATALOGO-1','pt_br','base.csv',3,sha256('abc'::bytea),'abc'::bytea,'{}','{first}','{}')", s.rev, s.rev)).await.as_deref(),
+        Some("42501"),
+        "a nova conferência não troca o autor do arquivo"
+    );
+    run(&mut tx, &format!("INSERT INTO canteiro.catalog_imports(tenant_id,id,edition_id,catalog_id,file_format,numeric_convention,file_name,file_size,file_sha256,file_content,created_by,source_import_id) VALUES('{t}','{third}','{edition}','{c}','C360-CATALOGO-1','pt_br','base.csv',3,sha256('abc'::bytea),'abc'::bytea,'{}','{first}')", s.rev)).await;
+    assert_eq!(
+        count(&mut tx, &format!("SELECT count(*) FROM canteiro.catalog_imports WHERE tenant_id='{t}' AND id='{third}' AND file_uploaded_by='{}'", s.prep)).await,
+        1
+    );
+    run(
+        &mut tx,
+        &row_sql(t, third, c, 2, "CIM-001", "material", "kg", "0.85"),
+    )
+    .await;
+    run(&mut tx, &ready_sql(t, third, 1)).await;
+    tx.commit().await.unwrap();
+    let mut tx = scoped(&store, t, s.prep).await;
+    assert_eq!(
+        attempt(&mut tx, &publish_sql(t, edition, third, s.prep))
+            .await
+            .as_deref(),
+        Some("42501")
+    );
+    tx.commit().await.unwrap();
+    // B2: mensagem de problema longa demais é recusada pelo banco.
+    let (e_long, i_long) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut tx = scoped(&store, t, s.prep).await;
+    run(&mut tx, &edition_sql(t, e_long, c, "2021-06-01", 1, s.prep)).await;
+    run(&mut tx, &import_sql(t, i_long, e_long, c, s.prep)).await;
+    for (line, problems) in [
+        (2, "ARRAY[repeat('x', 501)]".to_owned()),
+        (
+            3,
+            "ARRAY(SELECT repeat('y', 450) FROM generate_series(1, 9))".to_owned(),
+        ),
+        (4, "ARRAY['']".to_owned()),
+    ] {
+        assert_eq!(
+            attempt(&mut tx, &format!("INSERT INTO canteiro.catalog_import_rows(tenant_id,import_id,line_number,catalog_id,raw,problems) VALUES('{t}','{i_long}',{line},'{c}','linha',{problems})")).await.as_deref(),
+            Some("23514"),
+            "{problems}"
+        );
+    }
+    run(&mut tx, &format!("INSERT INTO canteiro.catalog_import_rows(tenant_id,import_id,line_number,catalog_id,raw,problems) VALUES('{t}','{i_long}',5,'{c}','linha',ARRAY[repeat('z', 500)])")).await;
+    tx.commit().await.unwrap();
+    // I1: edição disponibilizada sem a importação disponibilizada não é confirmada.
+    let (e1, i1) = prepared(
+        &store,
+        &s,
+        other,
+        "2021-07-01",
+        &[("AREIA-01", "material", "kg", "1")],
+    )
+    .await;
+    let mut tx = scoped(&store, t, s.rev).await;
+    run(&mut tx, &publish_sql(t, e1, i1, s.rev)).await;
+    let committed = tx.commit().await;
+    assert!(
+        committed.is_err(),
+        "a edição não fica disponibilizada com a importação ainda pronta"
+    );
+    // Disponibilizada corretamente, a importação usada não é descartada.
+    let mut tx = scoped(&store, t, s.rev).await;
+    run(&mut tx, &publish_sql(t, e1, i1, s.rev)).await;
+    run(&mut tx, &imported_sql(t, i1)).await;
+    tx.commit().await.unwrap();
+    let mut tx = scoped(&store, t, s.rev).await;
+    assert!(attempt(&mut tx, &discard(i1, s.rev)).await.is_some());
+    tx.commit().await.unwrap();
+    // I2: a edição guarda a origem vigente; trocar a origem do catálogo não a muda.
+    let mut tx = scoped(&store, t, s.prep).await;
+    run(&mut tx, &format!("UPDATE canteiro.cost_catalogs SET source_name='Outra fonte fictícia',updated_by='{}',version=version+1,updated_at=clock_timestamp() WHERE tenant_id='{t}' AND id='{c}'", s.prep)).await;
+    tx.commit().await.unwrap();
+    let mut tx = scoped(&store, t, s.viewer).await;
+    assert_eq!(
+        count(&mut tx, &format!("SELECT count(*) FROM canteiro.catalog_editions WHERE tenant_id='{t}' AND id='{e1}' AND published_source_name='Fonte fictícia' AND published_license_kind='own'")).await,
+        1
+    );
+    tx.commit().await.unwrap();
+    let mut tx = scoped(&store, t, s.rev).await;
+    assert!(attempt(&mut tx, &format!("UPDATE canteiro.catalog_editions SET published_source_name='Troca',withdrawn_at=clock_timestamp(),withdrawn_by='{}',withdrawn_reason='Troca de origem indevida',updated_by='{}',version=version+1 WHERE tenant_id='{t}' AND id='{e1}'", s.rev, s.rev)).await.is_some());
+    tx.commit().await.unwrap();
+    // M8: quem alterou o catálogo depois da criação da edição não disponibiliza.
+    let (e8, i8) = prepared(
+        &store,
+        &s,
+        other,
+        "2021-08-01",
+        &[("AREIA-01", "material", "kg", "1.1")],
+    )
+    .await;
+    let mut tx = scoped(&store, t, s.rev).await;
+    run(&mut tx, &format!("UPDATE canteiro.cost_catalogs SET license_valid_until=NULL,updated_by='{}',version=version+1,updated_at=clock_timestamp() WHERE tenant_id='{t}' AND id='{c}'", s.rev)).await;
+    tx.commit().await.unwrap();
+    let mut tx = scoped(&store, t, s.rev).await;
+    assert_eq!(
+        attempt(&mut tx, &publish_sql(t, e8, i8, s.rev))
+            .await
+            .as_deref(),
+        Some("42501")
+    );
+    tx.commit().await.unwrap();
+    // M2: competência posterior ao mês corrente é recusada.
+    let mut tx = scoped(&store, t, s.prep).await;
+    assert_eq!(
+        attempt(
+            &mut tx,
+            &edition_sql(t, Uuid::new_v4(), c, "2099-01-01", 1, s.prep)
+        )
+        .await
+        .as_deref(),
+        Some("23514")
+    );
+    tx.commit().await.unwrap();
+    // M3: quem só consulta não lê importações nem linhas fora de edição disponibilizada.
+    let mut tx = scoped(&store, t, s.viewer).await;
+    assert_eq!(
+        count(
+            &mut tx,
+            &format!("SELECT count(*) FROM canteiro.catalog_imports WHERE tenant_id='{t}'")
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(&mut tx, &format!("SELECT count(*) FROM canteiro.catalog_import_rows WHERE tenant_id='{t}' AND import_id IN ('{first}','{i8}','{i_long}')")).await,
+        0
+    );
+    assert_eq!(
+        count(&mut tx, &format!("SELECT count(*) FROM canteiro.catalog_import_rows WHERE tenant_id='{t}' AND import_id='{i1}'")).await,
+        1
+    );
+    tx.commit().await.unwrap();
 }
 
 #[path = "compositions_database_tests.rs"]
