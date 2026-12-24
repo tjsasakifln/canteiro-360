@@ -1,0 +1,18 @@
+# Testes de banco da issue 17 contra a 0028 com as regras desligadas (ciclo, publicador fora dos
+# autores, PU conferido, arquivamento com uso, conversão de unidade). Só na base de teste.
+test database_tests::technical::catalogs::compositions::cycles_are_refused_also_between_two_transactions_and_used_compositions_stay ... FAILED
+test database_tests::technical::catalogs::compositions::published_revisions_and_calculations_never_change_and_price_follows_the_policy ... FAILED
+test database_tests::technical::catalogs::compositions::compositions_need_the_permission_the_company_and_an_independent_publisher ... FAILED
+thread 'database_tests::technical::catalogs::compositions::cycles_are_refused_also_between_two_transactions_and_used_compositions_stay' (22686) panicked at crates/persistence/src/compositions_database_tests.rs:292:5:
+assertion `left == right` failed
+  left: None
+ right: Some("23514")
+thread 'database_tests::technical::catalogs::compositions::published_revisions_and_calculations_never_change_and_price_follows_the_policy' (22687) panicked at crates/persistence/src/compositions_database_tests.rs:229:5:
+assertion `left == right` failed
+  left: None
+ right: Some("23514")
+thread 'database_tests::technical::catalogs::compositions::compositions_need_the_permission_the_company_and_an_independent_publisher' (22685) panicked at crates/persistence/src/compositions_database_tests.rs:144:5:
+assertion `left == right` failed
+  left: None
+ right: Some("23514")
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 84 filtered out; finished in 0.69s

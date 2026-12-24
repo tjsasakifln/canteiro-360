@@ -9,6 +9,7 @@
 @import url("technical.css");
 @import url("inbox.css");
 @import url("catalogs.css");
+@import url("compositions.css");
 
 :root {
   color-scheme: light;

@@ -3,6 +3,7 @@ mod access;
 pub mod auth;
 mod calculations;
 mod catalogs;
+mod compositions;
 pub mod config;
 mod documents;
 pub mod error;
@@ -47,6 +48,7 @@ pub fn router(config: &Config) -> Router {
         .merge(projects::routes())
         .merge(technical::routes())
         .merge(catalogs::routes())
+        .merge(compositions::routes())
         .merge(inbox::routes())
         .route(
             "/api/prototipo/calculos/rateio",

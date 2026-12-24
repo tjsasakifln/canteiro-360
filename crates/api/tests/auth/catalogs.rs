@@ -200,3 +200,6 @@ async fn catalogs_http_reads_need_a_session_and_commands_need_origin_csrf_and_ke
     assert_eq!(denied.status, StatusCode::NOT_FOUND, "{}", denied.text);
     assert_eq!(denied.text, missing.text);
 }
+
+#[path = "compositions.rs"]
+mod compositions;

@@ -15,6 +15,7 @@ use uuid::Uuid;
 mod access;
 mod catalog_import;
 mod catalogs;
+mod compositions;
 mod documents;
 mod history;
 mod inbox;
@@ -23,6 +24,7 @@ mod portfolio;
 mod projects;
 mod technical;
 pub use catalogs::CatalogQuery;
+pub use compositions::CompositionQuery;
 pub use documents::{
     DocumentWorker, DownloadFile, LINK_SECONDS, MAX_OPEN_UPLOADS, ReceiveOutcome, ReceiveStart,
     ReceiveTicket, SCAN_ATTEMPTS, ScanSummary, Settled, SettledUpload, UPLOAD_SECONDS,

@@ -960,3 +960,6 @@ async fn catalog_commands_check_company_identifier_version_key_race_and_lost_acc
     // Auditoria das permissões e histórico só para o administrador com MFA.
     assert!(f.kcount(&format!("SELECT count(*) FROM canteiro.audit_events WHERE action='catalog_capability_revoked' AND entity_id='{}'", t.rev.id)).await >= 1);
 }
+
+#[path = "compositions_tests.rs"]
+mod compositions_tests;

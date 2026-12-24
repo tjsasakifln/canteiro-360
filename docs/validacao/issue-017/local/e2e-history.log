@@ -1,0 +1,10 @@
+rate_limits limpos
+   Compiling canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Finished `test` profile [unoptimized] target(s) in 1.23s
+     Running tests/history.rs (target/debug/deps/history-787896e9772870b8)
+
+running 1 test
+test protected_edit_conflict_comparison_and_chronological_history_work_in_the_browser ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 49.07s
+

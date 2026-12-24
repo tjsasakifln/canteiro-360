@@ -182,6 +182,20 @@ impl ExactDecimal {
         Self::from_parts(numerator, scale)
     }
 
+    /// Produto exato arredondado a `scale` casas, empate afastando de zero, sem passar
+    /// pelo limite de 28 dígitos do produto intermediário (política C360-PRECO-1).
+    pub fn checked_mul_rounded(self, rhs: Self, scale: u32) -> Result<Self, DecimalError> {
+        if scale > 28 {
+            return Err(DecimalError::Scale);
+        }
+        let product = self.coefficient() * rhs.coefficient();
+        let places = self.scale() + rhs.scale();
+        if places <= scale {
+            return Self::from_parts(product, places);
+        }
+        Self::from_parts(round_ratio(product, ten(places - scale)), scale)
+    }
+
     /// Explicit nearest rounding, with ties away from zero. Only the policy's
     /// designated factor/price steps call this primitive in financial operations.
     pub fn divide_rounded(self, rhs: Self, scale: u32) -> Result<Self, DecimalError> {
@@ -412,6 +426,8 @@ bounded_decimal!(Money, 20, 2, 2, false, false);
 bounded_decimal!(Quantity, 20, 6, 0, true, false);
 bounded_decimal!(UnitPrice, 20, 6, 6, true, false);
 bounded_decimal!(Percent, 12, 6, 0, true, false);
+// Issue 17: coeficiente de composição, não negativo, com a escala de quantidade.
+bounded_decimal!(Coefficient, 20, 6, 0, true, false);
 bounded_decimal!(IndexValue, 20, 10, 10, true, true);
 // A positive index ratio can round to zero at the policy's ten places.
 // Indices themselves are strictly positive; their rounded factor is nonnegative.

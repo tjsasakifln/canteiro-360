@@ -1,0 +1,199 @@
+{
+  "band": "Custo informado. Valor informado: R$ 50,000000 como custo direto. Origem: Cotação fictícia 12 de fornecedor local. Os componentes abaixo são apoio e não entram no custo.",
+  "comparison": "Parcela Antes Depois Diferença\nCusto direto R$ 110,000000 R$ 110,000000 R$ 0,000000\nBDI R$ 22,000000 R$ 27,500000 R$ 5,500000\nDesconto R$ 13,200000 R$ 0,000000 R$ -13,200000\nPreço unitário R$ 118,800000 R$ 137,500000 R$ 18,700000",
+  "draft": {
+    "fields": [
+      {
+        "id": "cp-dr-edition",
+        "label": true
+      },
+      {
+        "id": "cp-dr-productivity",
+        "label": true
+      },
+      {
+        "id": "cp-dr-informed",
+        "label": true
+      },
+      {
+        "id": "cp-row-1-first",
+        "label": true
+      },
+      {
+        "id": "cp-row-1-coef",
+        "label": true
+      },
+      {
+        "id": "cp-row-1-unit",
+        "label": true
+      },
+      {
+        "id": "cp-row-1-category",
+        "label": true
+      },
+      {
+        "id": "cp-row-1-use",
+        "label": true
+      },
+      {
+        "id": "cp-row-2-first",
+        "label": true
+      },
+      {
+        "id": "cp-row-2-base-1",
+        "label": true
+      },
+      {
+        "id": "cp-row-2-cat-fuel",
+        "label": true
+      },
+      {
+        "id": "cp-row-2-cat-material",
+        "label": true
+      },
+      {
+        "id": "cp-row-2-cat-labor",
+        "label": true
+      },
+      {
+        "id": "cp-row-2-cat-equipment",
+        "label": true
+      },
+      {
+        "id": "cp-row-2-cat-service",
+        "label": true
+      },
+      {
+        "id": "cp-row-2-cat-transport",
+        "label": true
+      },
+      {
+        "id": "cp-ar-reason",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 360,
+    "width": 360
+  },
+  "informed": {
+    "fields": [],
+    "ids": [],
+    "scroll": 360,
+    "width": 360
+  },
+  "list": "N Serviço fictício N\nServiço, m². Ativa\nRevisão 1 publicada\nCusto informado\nAbrir\nB Serviço fictício B\nServiço, m². Ativa\nRevisão 1 publicada\nCalculada pelos componentes\nAbrir",
+  "logs": [
+    {
+      "level": "SEVERE",
+      "message": "http://127.0.0.1:46729/api/composicoes/comando?composicao=86f891be-636b-45e8-bb50-fbf1ba1549d2 - Failed to load resource: the server responded with a status of 400 (Bad Request)",
+      "source": "network",
+      "timestamp": 1798073768837
+    }
+  ],
+  "memory": {
+    "fields": [],
+    "ids": [],
+    "scroll": 360,
+    "width": 360
+  },
+  "messages": {
+    "created": "Composição A criada em rascunho. Inclua os componentes ou escolha custo informado.",
+    "cycle": "A composição cria uma referência circular: A → B → A. Remova um dos vínculos desse caminho. Nada foi gravado.",
+    "published": "Revisão 1 de A publicada. Cálculos registrados: Obra privada fictícia: PU R$ 118,800000; Obra privada fictícia sem desconto: PU R$ 137,500000.",
+    "saved": "Rascunho da revisão 1 de A salvo com 2 componentes. Confira a prévia; outra pessoa com a permissão de revisão publica."
+  },
+  "preview": "Revisão 1 Rascunho\nPreços da edição: 03/2026 Estado SC, regime não se aplica, revisão 1\nPreparada por compositions-prep-i1gepcrzpcg7vuwvlfkim9kywnt_1-dgap_hvvmqcyq@example.invalid\nObra privada fictícia (revisão 1)\nPrévia calculada agora pelo servidor; não registrada\nCusto direto\nR$ 110,000000\nBDI\nBDI 20%: R$ 22,000000\nDesconto\nDesconto 10%: R$ 13,200000\nPreço unitário\nR$ 118,800000\nPU = custo × (1 + BDI 20%) × (1 − desconto 10%), arredondado a 6 casas.\nServiço: subtotal R$ 100,000000\nServiço: subtotal R$ 100,000000\nNº Componente Cálculo Valor\n1 SRV-01 Serviço fictício base 1 m² × 100,000000 por m² R$ 100,000000\nIncidência: subtotal R$ 10,000000\nIncidência: subtotal R$ 10,000000\nNº Componente Cálculo Valor\n2 Incidência 10% sobre componente 1 (base 100) R$ 10,000000\nObra privada fictícia sem desconto (revisão 1)\nPrévia calculada agora pelo servidor; não registrada\nCusto direto\nR$ 110,000000\nBDI\nBDI 25%: R$ 27,500000\nDesconto\nDesconto 0%: R$ 0,000000\nPreço unitário\nR$ 137,500000\nPU = custo × (1 + BDI 25%) × (1 − desconto 0%), arredondado a 6 casas.\nServiço: subtotal R$ 100,000000\nServiço: subtotal R$ 100,000000\nNº Componente Cálculo Valor\n1 SRV-01 Serviço fictício base 1 m² × 100,000000 por m² R$ 100,000000\nIncidência: subtotal R$ 10,000000\nIncidência: subtotal R$ 10,000000\nNº Componente Cálculo Valor\n2 Incidência 10% sobre componente 1 (base 100) R$ 10,000000\nSó quem tem Revisar e disponibilizar edições publica.",
+  "recorded": "Revisão 1 Publicada\nPreços da edição: 03/2026 Estado SC, regime não se aplica, revisão 1\nPreparada por compositions-prep-i1gepcrzpcg7vuwvlfkim9kywnt_1-dgap_hvvmqcyq@example.invalid. Publicada por compositions-rev-dvlqgvny8pl6xjx-jwril4byuwckmzqxjwfxn-vkd_g@example.invalid em 23/12/2026 às 21:56\nObra privada fictícia (revisão 1)\nCálculo registrado na publicação\nCusto direto\nR$ 110,000000\nBDI\nBDI 20%: R$ 22,000000\nDesconto\nDesconto 10%: R$ 13,200000\nPreço unitário\nR$ 118,800000\nPU = custo × (1 + BDI 20%) × (1 − desconto 10%), arredondado a 6 casas.\nServiço: subtotal R$ 100,000000\nServiço: subtotal R$ 100,000000\nNº Componente Cálculo Valor\n1 SRV-01 Serviço fictício base 1 m² × 100,000000 por m² R$ 100,000000\nIncidência: subtotal R$ 10,000000\nIncidência: subtotal R$ 10,000000\nNº Componente Cálculo Valor\n2 Incidência 10% sobre componente 1 (base 100) R$ 10,000000\nObra privada fictícia sem desconto (revisão 1)\nCálculo registrado na publicação\nCusto direto\nR$ 110,000000\nBDI\nBDI 25%: R$ 27,500000\nDesconto\nDesconto 0%: R$ 0,000000\nPreço unitário\nR$ 137,500000\nPU = custo × (1 + BDI 25%) × (1 − desconto 0%), arredondado a 6 casas.\nServiço: subtotal R$ 100,000000\nServiço: subtotal R$ 100,000000\nNº Componente Cálculo Valor\n1 SRV-01 Serviço fictício base 1 m² × 100,000000 por m² R$ 100,000000\nIncidência: subtotal R$ 10,000000\nIncidência: subtotal R$ 10,000000\nNº Componente Cálculo Valor\n2 Incidência 10% sobre componente 1 (base 100) R$ 10,000000",
+  "refused": {
+    "fields": [
+      {
+        "id": "cp-dr-edition",
+        "label": true
+      },
+      {
+        "id": "cp-dr-productivity",
+        "label": true
+      },
+      {
+        "id": "cp-dr-informed",
+        "label": true
+      },
+      {
+        "id": "cp-row-1-first",
+        "label": true
+      },
+      {
+        "id": "cp-row-1-coef",
+        "label": true
+      },
+      {
+        "id": "cp-row-1-unit",
+        "label": true
+      },
+      {
+        "id": "cp-row-1-category",
+        "label": true
+      },
+      {
+        "id": "cp-row-1-use",
+        "label": true
+      },
+      {
+        "id": "cp-row-2-first",
+        "label": true
+      },
+      {
+        "id": "cp-row-2-base-1",
+        "label": true
+      },
+      {
+        "id": "cp-row-2-base-3",
+        "label": true
+      },
+      {
+        "id": "cp-row-2-cat-fuel",
+        "label": true
+      },
+      {
+        "id": "cp-row-2-cat-material",
+        "label": true
+      },
+      {
+        "id": "cp-row-2-cat-labor",
+        "label": true
+      },
+      {
+        "id": "cp-row-2-cat-equipment",
+        "label": true
+      },
+      {
+        "id": "cp-row-2-cat-service",
+        "label": true
+      },
+      {
+        "id": "cp-row-2-cat-transport",
+        "label": true
+      },
+      {
+        "id": "cp-row-3-first",
+        "label": true
+      },
+      {
+        "id": "cp-row-3-coef",
+        "label": true
+      },
+      {
+        "id": "cp-row-3-category",
+        "label": true
+      },
+      {
+        "id": "cp-ar-reason",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 360,
+    "width": 360
+  }
+}

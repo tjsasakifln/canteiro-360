@@ -442,6 +442,10 @@ fn build(root: &Path) -> Result<()> {
         root.join("style/catalogs.css"),
         package.join("catalogs.css"),
     )?;
+    fs::copy(
+        root.join("style/compositions.css"),
+        package.join("compositions.css"),
+    )?;
     assets::compress_site(&root.join("target/site"))?;
     fs::create_dir_all(root.join("target/evidence"))?;
     let html = capture(root, "target/release/canteiro-api", &["--render-shell"])?;

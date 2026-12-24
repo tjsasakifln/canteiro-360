@@ -1,0 +1,103 @@
+   Compiling canteiro-persistence v0.1.0 (/home/user/canteiro-360/crates/persistence)
+    Finished `test` profile [unoptimized] target(s) in 5.61s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_persistence-8936845893b919c2)
+
+running 83 tests
+test database_tests::access::access_contract_parent_is_a_work_and_cannot_become_a_contract_cycle ... ok
+test database_tests::access::access_composite_foreign_keys_reject_cross_tenant_references ... ok
+test database_tests::access::access_last_required_holder_survives_revocation_member_end_and_failed_transfer ... ok
+test database_tests::access::access_money_constraints_reject_excess_scale_range_and_nonfinite_without_rounding ... ok
+test database_tests::access::access_request_history_is_insert_only_for_runtime ... ok
+test database_tests::access::access_successor_must_cover_required_action_amount_and_continuous_validity ... ok
+test database_tests::access::access_seven_tables_enforce_rls_even_with_repeated_ids_and_reused_connection ... ok
+test database_tests::actual_database_error_is_redacted_in_diagnostics_and_public_persistence_error ... ok
+test database_tests::access::access_two_connections_cannot_remove_both_required_holders_and_rollback_releases_lock ... ok
+test database_tests::blank_database_migrates_reproducibly_and_runtime_has_no_ddl_privileges ... ok
+test database_tests::cancelled_borrowed_write_cannot_later_be_committed ... ok
+test database_tests::concurrent_expected_version_updates_have_one_winner_and_never_overflow ... ok
+test database_tests::cancelled_task_rolls_back_pending_transaction_and_releases_clean_connection ... ok
+test database_tests::cross_tenant_foreign_keys_reject_insert_and_update_even_for_superuser ... ok
+test database_tests::access::access_runtime_connection_refuses_history_column_privileges_and_disabled_rls ... ok
+test database_tests::documents::documents_are_isolated_by_company_and_foreign_ids_are_invisible ... ok
+test database_tests::documents::concurrent_replacements_lock_the_document_and_the_late_one_sees_a_stale_version ... ok
+test database_tests::documents::held_uploads_count_wait_for_the_operator_and_expire ... ok
+test database_tests::documents::hold_migration_applies_over_uploads_already_held ... ok
+test database_tests::documents::pdf_quota_counts_the_person_in_every_company_and_tells_when ... ok
+test database_tests::documents::inspection_slots_are_one_per_company_and_person_and_expire ... ok
+test database_tests::documents::postponed_inspection_keeps_the_upload_quarantined_with_its_attempts ... ok
+test database_tests::documents::review_current_version_accepted_upload_and_document_identity_are_bound ... ok
+test database_tests::documents::scan_queue_is_claimed_once_and_stale_uploads_expire ... ok
+test database_tests::documents::versions_and_signatures_are_permanent_even_for_the_schema_owner ... ok
+test database_tests::documents::versions_must_match_the_verified_upload_and_follow_the_sequence ... ok
+test database_tests::edited_or_future_migration_history_is_rejected_without_erasing_existing_data ... ok
+test database_tests::failure_delayed_until_commit_is_never_reported_as_confirmed_or_safe_to_retry ... ok
+test database_tests::history::concurrent_audit_writes_receive_gapless_sequences_and_rollback_releases_the_head ... ok
+test database_tests::history::edit_allocation_is_exclusive_renewable_and_released_by_a_lost_session ... ok
+test database_tests::history::legacy_history_is_chained_in_order_and_runtime_cannot_rewrite_it ... ok
+test database_tests::history::operation_key_waits_for_the_first_commit_and_keeps_identity_after_result_expiry ... ok
+test database_tests::history::profile_version_counts_past_renames_and_only_moves_on_the_expected_version ... ok
+test database_tests::ignored_second_write_and_raw_sql_errors_cannot_commit_partial_work ... ok
+test database_tests::lock_pool_and_global_transaction_deadlines_abort_without_partial_writes ... ok
+test database_tests::environment_owner_and_inherited_privilege_mismatches_fail_closed ... ok
+test database_tests::one_connection_pool_clears_context_after_commit_rollback_failure_timeout_and_drop ... ok
+test database_tests::history::outbox_is_deduplicated_leased_and_delivered_once_after_a_lost_acknowledgement ... ok
+test database_tests::organizations::organization_creation_and_audit_failure_roll_back_without_orphan_or_secret_error ... ok
+test database_tests::organizations::organization_database_prevents_last_administrator_and_expiring_administrator ... ok
+test database_tests::organizations::organization_invites_and_requests_are_versioned_one_use_and_revocable ... ok
+test database_tests::organizations::organization_last_admin_survives_two_connections_and_repeatable_read_snapshot ... ok
+test database_tests::organizations::organization_membership_fk_does_not_deadlock_two_authenticated_actors ... ok
+test database_tests::organizations::organization_rls_hides_foreign_rows_ids_counts_and_identity_directory ... ok
+test database_tests::organizations::organization_selection_is_session_owned_versioned_and_pool_context_is_local ... ok
+test database_tests::parties::authors_must_be_the_transaction_actor_and_capability_history_is_kept ... ok
+test database_tests::organizations::organization_runtime_rejects_audit_column_privilege_truncate_and_disabled_selection_rls ... ok
+test database_tests::parties::bank_rows_need_the_capability_and_revisions_are_permanent ... ok
+test database_tests::parties::capabilities_granted_before_the_history_are_copied_once ... ok
+test database_tests::parties::concurrent_inclusions_of_the_same_document_record_only_one ... ok
+test database_tests::parties::designation_needs_work_or_contract_and_never_creates_access ... ok
+test database_tests::parties::same_document_coexists_across_companies_but_never_twice_in_one ... ok
+test database_tests::portfolio::confirmed_revisions_do_not_accept_new_lines_and_grants_follow_the_rules ... ok
+test database_tests::migration_advisory_lock_has_a_bounded_wait_and_rolls_back_bootstrap ... ok
+test database_tests::portfolio::operator_load_inserts_updates_and_keeps_unchanged_rows ... ok
+test database_tests::portfolio::portfolio_rows_are_isolated_valid_and_permanent ... ok
+test database_tests::projects::direct_sql_cannot_bypass_editors_delegation_delivery_or_current_revision ... ok
+test database_tests::projects::project_rows_are_isolated_complete_segregated_and_permanent ... ok
+test database_tests::runtime_rls_blocks_unscoped_reads_writes_and_wrong_tenant_mutations ... ok
+test database_tests::technical::catalogs::catalog_publication_needs_another_reviewer_is_all_at_once_and_then_frozen ... ok
+test database_tests::technical::catalogs::catalog_reads_and_writes_need_the_permission_the_company_and_the_author ... ok
+test database_tests::technical::catalogs::catalog_rows_counts_and_hash_are_checked_by_the_database_and_nothing_partial_is_usable ... ok
+test database_tests::technical::catalogs::catalog_unit_and_category_changes_need_a_conversion_from_someone_else_and_expired_license_blocks ... ok
+test database_tests::technical::catalogs::compositions::compositions_need_the_permission_the_company_and_an_independent_publisher ... ok
+test database_tests::technical::catalogs::compositions::cycles_are_refused_also_between_two_transactions_and_used_compositions_stay ... ok
+test database_tests::technical::catalogs::compositions::published_revisions_and_calculations_never_change_and_price_follows_the_policy ... ok
+test database_tests::technical::catalogs::catalog_same_publication_or_revision_in_two_transactions_is_recorded_once ... ok
+test database_tests::technical::checks_relations_designations_and_obligations_keep_their_history ... ok
+test database_tests::technical::exceptions_need_another_person_outside_delegation_with_a_current_grant ... ok
+test database_tests::technical::inbox::review_015_inbox_insert_keeps_essential_and_initial_state_coherent ... ok
+test database_tests::technical::inbox::inbox_rows_are_unique_per_duty_immutable_when_closed_and_owned_by_the_recipient ... ok
+test database_tests::technical::inbox::inbox_same_event_in_two_transactions_is_recorded_once ... ok
+test database_tests::technical::review_013_delegation_is_one_hop_within_the_source ... ok
+test database_tests::technical::review_014_art_and_rrt_need_the_registration_date ... ok
+test database_tests::technical::review_014_designation_end_is_not_retroactive ... ok
+test database_tests::technical::review_014_exception_deadline_is_not_in_the_past ... ok
+test database_tests::technical::review_014_license_number_is_unique_per_issuer ... ok
+test database_tests::technical::review_014_record_end_is_not_retroactive ... ok
+test database_tests::technical::review_014_normalized_number_is_derived_from_the_number ... ok
+test database_tests::technical::review_014_retirement_follows_the_exception_path ... ok
+test database_tests::technical::technical_rows_are_isolated_immutable_unique_and_need_their_own_file ... ok
+test database_tests::technical::review_014_same_file_race_is_serialized ... ok
+test database_tests::version_one_data_survives_upgrade_with_composite_and_date_constraints ... ok
+
+test result: ok. 83 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 20.56s
+
+     Running unittests src/bin/canteiro-db.rs (target/debug/deps/canteiro_db-05f0aca62435bac3)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests canteiro_persistence
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

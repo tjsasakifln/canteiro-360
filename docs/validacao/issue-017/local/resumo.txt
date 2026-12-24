@@ -1,0 +1,19 @@
+fmt rc=0 1s
+xtask-check rc=0 2s
+clippy-ssr rc=0 41s
+clippy-wasm rc=0 3s
+native rc=0 177s
+persistence rc=0 27s
+application rc=0 576s
+dev-migrate rc=0 0s
+build rc=0 67s
+http rc=0 313s
+e2e-compositions rc=0 48s
+e2e-catalogs rc=0 39s
+e2e-inbox rc=0 59s
+e2e-history rc=0 51s
+e2e-technical rc=0 39s
+e2e-organizations rc=0 41s
+budget rc=0 1s
+deny rc=1 1s
+FIM

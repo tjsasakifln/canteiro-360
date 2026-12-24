@@ -1,0 +1,60 @@
+# Testes de domínio da issue 17 contra o módulo com as regras críticas desligadas
+# (ciclo, base da incidência, faixa do desconto, conversão de unidade).
+    Finished `test` profile [unoptimized] target(s) in 1.50s
+     Running tests/composition.rs (target/debug/deps/composition-03f003316cec036b)
+
+running 12 tests
+test categories_follow_the_catalog_and_texts_have_no_dashes ... ok
+test g1_to_g5_cycles_are_refused_with_the_path_and_diamonds_accepted ... FAILED
+test i1_to_i4_incidence_has_a_declared_base_without_itself ... FAILED
+test k3_k5_crew_productivity_and_rounding ... ok
+test k1_k2_two_parameter_sets_give_distinct_results_with_memory_by_category ... ok
+test k6_informed_cost_does_not_run_the_formula ... ok
+test missing_price_is_not_zero ... ok
+test p7_selling_price_receives_no_bdi_nor_discount_and_cannot_compose_another ... ok
+test p5_p6_o1_out_of_range_negative_and_overflow_are_refused ... FAILED
+test policy_is_versioned_and_unknown_versions_are_refused ... ok
+test p1_to_p4_price_follows_the_policy_and_identifies_free_items ... ok
+test u1_u2_t1_t2_units_need_explicit_conversion_and_keep_the_physical_value ... FAILED
+
+failures:
+
+---- g1_to_g5_cycles_are_refused_with_the_path_and_diamonds_accepted stdout ----
+
+thread 'g1_to_g5_cycles_are_refused_with_the_path_and_diamonds_accepted' (18521) panicked at crates/domain/tests/composition.rs:390:5:
+assertion `left == right` failed
+  left: Ok(())
+ right: Err(Cycle { path: ["C2", "C1", "C2"] })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- i1_to_i4_incidence_has_a_declared_base_without_itself stdout ----
+
+thread 'i1_to_i4_incidence_has_a_declared_base_without_itself' (18522) panicked at crates/domain/tests/composition.rs:163:9:
+assertion `left == right` failed
+  left: Err(IncidenceCycle { path: ["2 (INC-2)", "2 (INC-2)"] })
+ right: Err(IncidenceSelfBase { position: 2 })
+
+---- p5_p6_o1_out_of_range_negative_and_overflow_are_refused stdout ----
+
+thread 'p5_p6_o1_out_of_range_negative_and_overflow_are_refused' (18528) panicked at crates/domain/tests/composition.rs:101:5:
+assertion `left == right` failed
+  left: Err(Decimal(Range))
+ right: Err(Discount)
+
+---- u1_u2_t1_t2_units_need_explicit_conversion_and_keep_the_physical_value stdout ----
+
+thread 'u1_u2_t1_t2_units_need_explicit_conversion_and_keep_the_physical_value' (18531) panicked at crates/domain/tests/composition.rs:330:5:
+assertion `left == right` failed
+  left: Ok(CostMemory { policy: "C360-PRECO-1", informed: false, basis: DirectCost, lines: [MemoryLine { position: 1, label: "CABO", category: Material, formula: "1 m × 2000.000000 por km", conversion: None, value: Some(ExactDecimal(2000)) }], categories: [CategoryTotal { category: Material, total: ExactDecimal(2000) }], direct_cost: UnitPrice(ExactDecimal(2000)) })
+ right: Err(UnitMismatch { position: 1, line: "m", item: "km" })
+
+
+failures:
+    g1_to_g5_cycles_are_refused_with_the_path_and_diamonds_accepted
+    i1_to_i4_incidence_has_a_declared_base_without_itself
+    p5_p6_o1_out_of_range_negative_and_overflow_are_refused
+    u1_u2_t1_t2_units_need_explicit_conversion_and_keep_the_physical_value
+
+test result: FAILED. 8 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p canteiro-domain --test composition`

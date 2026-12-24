@@ -1,0 +1,78 @@
+Execução: testes de aplicação da issue 17 contra compositions.rs com cinco regras desligadas na aplicação (o banco segue com a 0028 real): segregação na publicação, ciclo ao salvar, e-mails só para quem vê pessoas, arquivamento com uso e permissão por comando. 2026-12-23T23:58:53Z, commit base 7a2e5c7.
+    Finished `test` profile [unoptimized] target(s) in 5.92s
+
+running 2 tests
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::composition_commands_check_company_identifier_version_key_race_and_lost_access ... FAILED
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::composition_price_cycle_incidence_unit_and_ranges_follow_the_policy ... FAILED
+
+failures:
+
+---- auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::composition_commands_check_company_identifier_version_key_race_and_lost_access stdout ----
+
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::composition_commands_check_company_identifier_version_key_race_and_lost_access' (1457) panicked at crates/application/src/auth/organizations/compositions_tests.rs:580:5:
+assertion `left == right` failed
+  left: "composition_refused"
+ right: "composition_manage_denied"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::composition_price_cycle_incidence_unit_and_ranges_follow_the_policy stdout ----
+
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::composition_price_cycle_incidence_unit_and_ranges_follow_the_policy' (1505) panicked at crates/application/src/auth/organizations/compositions_tests.rs:255:5:
+assertion `left == right` failed
+  left: "composition_refused"
+ right: "composition_segregation"
+
+
+failures:
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::composition_commands_check_company_identifier_version_key_race_and_lost_access
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::composition_price_cycle_incidence_unit_and_ranges_follow_the_policy
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 152 filtered out; finished in 9.33s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`
+
+Execução 2: só o filtro de e-mails para quem vê pessoas desligado. 2026-12-23T23:59:19Z, commit base 7a2e5c7.
+    Finished `test` profile [unoptimized] target(s) in 5.96s
+
+running 1 test
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::composition_price_cycle_incidence_unit_and_ranges_follow_the_policy ... FAILED
+
+failures:
+
+---- auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::composition_price_cycle_incidence_unit_and_ranges_follow_the_policy stdout ----
+
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::composition_price_cycle_incidence_unit_and_ranges_follow_the_policy' (1987) panicked at crates/application/src/auth/organizations/compositions_tests.rs:279:5:
+Preparada por cmp-a-prepara-a0404620-b88e-4a5f-89cd-fa915806eb4a@example.test. Publicada por cmp-a-revisa-0af00407-e8c8-44d4-b4af-69f7da06e61b@example.test em 23/12/2026 às 20:59
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::composition_price_cycle_incidence_unit_and_ranges_follow_the_policy
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 153 filtered out; finished in 4.21s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`
+
+Execução 3: só a conferência de ciclo ao salvar e a de arquivamento com uso desligadas na aplicação (o banco continua conferindo). 2026-12-23T23:59:29Z, commit base 7a2e5c7.
+    Finished `test` profile [unoptimized] target(s) in 5.81s
+
+running 1 test
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::composition_price_cycle_incidence_unit_and_ranges_follow_the_policy ... FAILED
+
+failures:
+
+---- auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::composition_price_cycle_incidence_unit_and_ranges_follow_the_policy stdout ----
+
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::composition_price_cycle_incidence_unit_and_ranges_follow_the_policy' (2365) panicked at crates/application/src/auth/organizations/compositions_tests.rs:304:5:
+assertion `left == right` failed
+  left: "composition_refused"
+ right: "composition_cycle"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::composition_price_cycle_incidence_unit_and_ranges_follow_the_policy
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 153 filtered out; finished in 4.72s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`

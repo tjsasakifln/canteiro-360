@@ -7,6 +7,7 @@ mod values;
 pub mod access;
 pub mod calendar;
 pub mod catalog;
+pub mod composition;
 pub mod concurrency;
 pub mod decimal;
 pub mod documents;

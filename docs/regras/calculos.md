@@ -35,6 +35,21 @@ Faixas da política inicial: custos, coeficientes e preço negociado ordinários
 
 Exemplo: custo R$ 100, BDI 20% e desconto 10% resultam em PU R$ 108,000000. Isso é uma política do produto, não uma afirmação de ordem de cálculo publicada pelo SICOP. Encargos sociais, produtividade, transporte e equipamento possuem memória e parâmetros da fonte utilizada. Não há taxas legais universais embutidas.
 
+### 3.1 Política `C360-PRECO-1` (issue 17)
+
+Decisão do produto, pendente de confirmação ([0015](../decisoes/0015-composicoes-precos.md)); complementa `C360-DECIMAL-1` sem alterá-la. Todo cálculo registrado leva o nome da política; outra política exige nova versão e não recalcula o que já foi registrado.
+
+- Coeficiente e quantidade: até 6 casas, não negativos; entrada com mais casas é recusada, nunca arredondada.
+- Linha de insumo: coeficiente × preço do item, com conversão registrada quando a unidade da linha difere da do item; resultado intermediário com 10 casas, arredondado ao mais próximo, empate afastando de zero.
+- Mão de obra com encargos aplicados: valor × (1 + encargos/100). Encargos incorporados não somam.
+- Equipe: Σ(quantidade × preço por hora) ÷ produtividade (unidades por hora, maior que zero).
+- Transporte por fórmula do Canteiro 360: massa (t) × distância (km) × preço por t·km.
+- Incidência: taxa/100 × soma das bases explícitas, em ordem topológica; a própria incidência não entra na base.
+- Composição filha: coeficiente × custo direto da filha calculado com o mesmo conjunto.
+- Custo direto: soma das linhas arredondada a 6 casas. Com custo informado, é o valor informado e as linhas não somam.
+- PU: `arredondar6(custo_direto × (1 + BDI/100) × (1 − desconto/100))`, com BDI zerado quando incorporado ou quando o custo informado é preço de venda. Desconto de 100% marca item gratuito; custo zero com desconto menor não é gratuito; preço ausente é recusado, nunca vira zero.
+- Faixas: desconto de 0% a 100%; BDI, encargos e incidência de 0% a 1.000% (limite do produto, não legal).
+
 ## 4. Medição por preço unitário
 
 Para cada item e segmento econômico com preço fixado:

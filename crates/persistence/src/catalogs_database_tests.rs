@@ -965,3 +965,6 @@ async fn catalog_same_publication_or_revision_in_two_transactions_is_recorded_on
     assert_eq!(result.as_deref(), Some("23505"));
     drop(b);
 }
+
+#[path = "compositions_database_tests.rs"]
+mod compositions;

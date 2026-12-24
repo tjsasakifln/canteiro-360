@@ -3,6 +3,7 @@
 pub mod access;
 pub mod auth;
 pub mod catalogs;
+pub mod compositions;
 pub mod documents;
 mod error;
 pub mod history;

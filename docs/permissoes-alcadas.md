@@ -42,6 +42,8 @@ Cadastros da empresa (issue 11) não usam papéis por obra: há permissões por 
 
 "Consultar catálogos", "Preparar edições de catálogo" e "Revisar e disponibilizar edições" (issue 16) valem para a empresa inteira, como as permissões de cadastros, e só o administrador vigente as concede. O administrador consulta catálogos sem concessão, mas não prepara nem disponibiliza. Quem preparou a edição, enviou o arquivo ou registrou conversão usada por ela não a disponibiliza, mesmo com as duas permissões. Ver o [guia de catálogos](catalogos-custos.md) e a [decisão 0014](decisoes/0014-catalogos-custos.md).
 
+As mesmas três permissões valem para composições e conjuntos de parâmetros (issue 17): consultar, preparar rascunhos e publicar. Quem editou um rascunho não o publica, mesmo com as duas permissões; quem só consulta não vê os e-mails de quem preparou e publicou. Ver o [guia de composições](composicoes-precos.md) e a [decisão 0015](decisoes/0015-composicoes-precos.md).
+
 Administrador configura direitos, mas não recebe função técnica ou aprovação financeira automaticamente. A consulta aos valores dos pedidos exige vínculo no escopo exato da obra, do contrato ou do orçamento. Funções distintas exigem vínculos pertinentes; múltiplos papéis não anulam conflito de interesse.
 
 ## Valores, política e conflito
