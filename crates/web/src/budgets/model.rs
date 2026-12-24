@@ -204,10 +204,7 @@ impl Budgets {
         if error.code == "budget_unavailable" {
             self.view.set(View::default());
         }
-        if matches!(
-            error.code.as_str(),
-            "item_in_use" | "schedule_reset_required"
-        ) {
+        if canteiro_contracts::budgets::CONFIRMATION_CODES.contains(&error.code.as_str()) {
             self.pending.set_value(command);
             self.confirm
                 .set(Some((error.code.clone(), error.message.clone())));

@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:10:38.179156652 +0000
+@@ -350,7 +350,7 @@
+     SET search_path = pg_catalog AS $$
+ BEGIN
+     IF NOT canteiro.actor_is_admin() OR NEW.created_by IS DISTINCT FROM canteiro.budget_actor() OR NOT NEW.active THEN
+-        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Só o administrador cadastra grupos de serviço, ativos e em nome próprio.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     RETURN NEW;
+ END $$;

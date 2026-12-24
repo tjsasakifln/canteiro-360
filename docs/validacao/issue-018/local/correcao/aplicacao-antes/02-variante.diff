@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/app-orig.rs	2026-12-24 06:15:08.604771952 +0000
++++ crates/application/src/auth/organizations/budgets.rs	2026-12-24 06:15:08.627948253 +0000
+@@ -1857,8 +1857,6 @@
+     // Revisão 018, I3: serviço só em etapa ou subetapa.
+     let item_node_of = |id: &str| -> Result<&StoredNode, AuthError> {
+         let n = node_of(id)?;
+-        rules::check_item_level(NodeKind::parse(&n.kind).unwrap_or(NodeKind::Group))
+-            .map_err(rule)?;
+         Ok(n)
+     };
+     // (resumo, tipo, inverso, dados da auditoria)

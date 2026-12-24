@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0032.orig	2026-12-24 06:07:00.093956145 +0000
++++ crates/persistence/migrations/0032_budget_review.sql	2026-12-24 06:13:26.506242902 +0000
+@@ -89,7 +89,7 @@
+     IF TG_OP = 'INSERT' THEN row_type := NEW.entity_type; ELSE row_type := OLD.entity_type; END IF;
+     IF row_type <> 'budget_revision' OR (TG_OP = 'UPDATE' AND NEW.entity_type <> 'budget_revision') THEN
+         IF TG_OP = 'UPDATE' AND NEW.entity_type IS DISTINCT FROM OLD.entity_type THEN
+-            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'A reserva de edição não muda de objeto.';
++            NULL; -- regra desligada para a prova de falha
+         END IF;
+         IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+         RETURN NEW;

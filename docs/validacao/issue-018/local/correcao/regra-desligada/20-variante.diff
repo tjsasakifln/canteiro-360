@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:09:37.558562314 +0000
+@@ -304,7 +304,7 @@
+     IF NEW.technical_professional_id IS NOT NULL AND NEW.technical_professional_id IS DISTINCT FROM OLD.technical_professional_id
+        AND NOT EXISTS (SELECT 1 FROM canteiro.professionals p WHERE p.tenant_id = NEW.tenant_id
+            AND p.id = NEW.technical_professional_id AND p.status = 'active') THEN
+-        RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'O responsável técnico é um profissional ativo da empresa.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     RETURN NEW;
+ END $$;

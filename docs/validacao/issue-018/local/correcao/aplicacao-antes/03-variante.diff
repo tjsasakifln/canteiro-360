@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/app-orig.rs	2026-12-24 06:15:19.883261997 +0000
++++ crates/application/src/auth/organizations/budgets.rs	2026-12-24 06:15:19.902931517 +0000
+@@ -427,7 +427,7 @@
+                     quantity_text: number(&i.quantity),
+                     unit_price_text: format!("R$ {}", price_text(&i.unit_price)),
+                     total_text: money(dec(&i.line_total)),
+-                    origin: origin_text(i),
++                    origin: origin_label(&i.origin_kind).into(),
+                     ..SheetRow::default()
+                 });
+             }

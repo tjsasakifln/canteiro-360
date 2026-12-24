@@ -1,0 +1,12 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0032.orig	2026-12-24 06:07:00.093956145 +0000
++++ crates/persistence/migrations/0032_budget_review.sql	2026-12-24 06:14:41.319702135 +0000
+@@ -182,8 +182,7 @@
+         SELECT 1 FROM canteiro.cost_catalog_changes c
+         WHERE c.tenant_id = NEW.tenant_id AND c.catalog_id = NEW.catalog_id
+           AND c.changed_by = actor AND c.changed_at > OLD.created_at) THEN
+-        RAISE EXCEPTION USING ERRCODE = '42501',
+-            MESSAGE = 'Quem alterou o catálogo depois da criação da edição não a disponibiliza.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     RETURN NEW;
+ END $$;

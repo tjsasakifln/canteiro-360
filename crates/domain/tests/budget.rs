@@ -154,10 +154,47 @@ fn moving_a_stage_keeps_the_total_and_refuses_self_descendant_and_level() {
         check_move(&nodes, "a1", Some("nada")),
         Err(BudgetError::UnknownNode)
     );
-    let numbers = numbering(&nodes);
+    let numbers = numbering(&nodes, &[]);
     assert_eq!(numbers["a"], "1");
     assert_eq!(numbers["b"], "2");
     assert_eq!(numbers["a11"], "1.1.1");
+}
+
+/// Revisão 018, I3: serviço não fica direto no grupo, e a etapa que tem serviços e uma
+/// subetapa numera tudo numa só sequência, sem repetir número.
+#[test]
+fn services_stay_in_stages_and_numbers_never_repeat() {
+    assert_eq!(
+        check_item_level(NodeKind::Group),
+        Err(BudgetError::ItemInGroup)
+    );
+    assert_eq!(check_item_level(NodeKind::Stage), Ok(()));
+    assert_eq!(check_item_level(NodeKind::Substage), Ok(()));
+    let nodes = vec![
+        node("g", NodeKind::Group, None, 1),
+        node("s", NodeKind::Stage, Some("g"), 1),
+        node("u", NodeKind::Substage, Some("s"), 1),
+        node("s2", NodeKind::Stage, Some("g"), 2),
+    ];
+    let mut first = item("i1", "s", "1", "1");
+    let mut second = item("i2", "s", "1", "1");
+    first.position = 2;
+    second.position = 1;
+    let inner = item("i3", "u", "1", "1");
+    let n = numbering(&nodes, &[first, second, inner]);
+    assert_eq!(n["g"], "1");
+    assert_eq!(n["s"], "1.1");
+    assert_eq!(n["i2"], "1.1.1", "posição menor primeiro");
+    assert_eq!(n["i1"], "1.1.2");
+    assert_eq!(
+        n["u"], "1.1.3",
+        "subetapa continua a sequência dos serviços"
+    );
+    assert_eq!(n["i3"], "1.1.3.1");
+    assert_eq!(n["s2"], "1.2");
+    let all: Vec<&String> = n.values().collect();
+    let unique: std::collections::BTreeSet<&String> = all.iter().copied().collect();
+    assert_eq!(all.len(), unique.len(), "número repetido: {n:?}");
 }
 
 #[test]

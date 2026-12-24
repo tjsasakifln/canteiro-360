@@ -1,0 +1,12 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0032.orig	2026-12-24 06:07:00.093956145 +0000
++++ crates/persistence/migrations/0032_budget_review.sql	2026-12-24 06:13:07.310752120 +0000
+@@ -52,8 +52,7 @@
+         WHERE i.tenant_id = NEW.tenant_id AND i.id = NEW.origin_item_id AND i.revision_id = NEW.origin_revision_id;
+         IF NOT FOUND OR o.removed_at IS NOT NULL OR o.code IS DISTINCT FROM NEW.code OR o.unit IS DISTINCT FROM NEW.unit
+            OR o.quantity <> NEW.quantity OR o.unit_price <> NEW.unit_price THEN
+-            RAISE EXCEPTION USING ERRCODE = '23514',
+-                MESSAGE = 'A cópia entra com o código, a unidade, a quantidade e o preço da linha de origem ativa.';
++            NULL; -- regra desligada para a prova de falha
+         END IF;
+         NEW.origin_unit_price := o.unit_price;
+     ELSE

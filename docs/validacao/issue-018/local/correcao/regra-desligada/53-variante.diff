@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0032.orig	2026-12-24 06:07:00.093956145 +0000
++++ crates/persistence/migrations/0032_budget_review.sql	2026-12-24 06:14:23.388700354 +0000
+@@ -71,7 +71,7 @@
+ BEGIN
+     IF NEW.removed_at IS NULL AND NOT EXISTS (SELECT 1 FROM canteiro.budget_nodes n
+         WHERE n.tenant_id = NEW.tenant_id AND n.id = NEW.node_id AND n.kind IN ('stage','substage')) THEN
+-        RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'O serviço fica em etapa ou subetapa, não direto no grupo.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     RETURN NEW;
+ END $$;

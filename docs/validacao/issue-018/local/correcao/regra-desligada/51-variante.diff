@@ -1,0 +1,12 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0032.orig	2026-12-24 06:07:00.093956145 +0000
++++ crates/persistence/migrations/0032_budget_review.sql	2026-12-24 06:14:06.296364488 +0000
+@@ -344,8 +344,7 @@
+     charges := CASE WHEN p.charges_mode = 'apply' THEN 1 + p.charges_percent * 0.01 END;
+     SELECT * INTO c FROM canteiro.composition_cost(NEW.tenant_id, NEW.composition_id, NEW.revision, charges, 0);
+     IF c.cost IS NULL OR c.cost <> NEW.direct_cost THEN
+-        RAISE EXCEPTION USING ERRCODE = '23514',
+-            MESSAGE = 'O custo direto não é o que os componentes da revisão e os preços da edição produzem.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     lines := NEW.memory -> 'memory' -> 'lines';
+     IF jsonb_typeof(lines) IS DISTINCT FROM 'array'

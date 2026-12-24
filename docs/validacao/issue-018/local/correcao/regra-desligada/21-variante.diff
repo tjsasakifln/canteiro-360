@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:09:45.121486450 +0000
+@@ -529,7 +529,7 @@
+     END IF;
+     IF NEW.removed_at IS NULL AND NOT EXISTS (SELECT 1 FROM canteiro.budget_nodes n
+         WHERE n.tenant_id = NEW.tenant_id AND n.id = NEW.node_id AND n.revision_id = NEW.revision_id AND n.removed_at IS NULL) THEN
+-        RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'O serviço fica em grupo, etapa ou subetapa ativo da mesma revisão.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     RETURN NEW;
+ END $$;

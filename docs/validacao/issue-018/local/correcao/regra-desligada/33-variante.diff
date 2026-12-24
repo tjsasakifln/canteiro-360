@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:11:14.885103860 +0000
+@@ -366,7 +366,7 @@
+ BEGIN
+     IF NEW.created_by IS DISTINCT FROM canteiro.budget_actor()
+        OR NOT (canteiro.actor_is_admin() OR canteiro.budget_editor(NEW.budget_id)) THEN
+-        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Variação incluída pelo administrador ou por gestor com vínculo de edição.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     SELECT b.contract_scope_id INTO contract FROM canteiro.budgets b WHERE b.tenant_id = NEW.tenant_id AND b.id = NEW.budget_id;
+     IF NOT EXISTS (SELECT 1 FROM canteiro.access_scopes c WHERE c.tenant_id = NEW.tenant_id AND c.id = contract AND c.parent_id = NEW.work_id)

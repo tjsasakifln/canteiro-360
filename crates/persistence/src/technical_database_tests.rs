@@ -93,6 +93,25 @@ async fn attempt(tx: &mut AuthTransaction, sql: &str) -> Option<String> {
     result.err().map(|e| sql_state(&e))
 }
 
+/// Código e mensagem da recusa, para distinguir regras que usam o mesmo código.
+async fn refusal(tx: &mut AuthTransaction, sql: &str) -> Option<String> {
+    sqlx::raw_sql("SAVEPOINT technical_refusal")
+        .execute(&mut *tx.tx)
+        .await
+        .unwrap();
+    let result = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+        .execute(&mut *tx.tx)
+        .await;
+    sqlx::raw_sql("ROLLBACK TO SAVEPOINT technical_refusal")
+        .execute(&mut *tx.tx)
+        .await
+        .unwrap();
+    result.err().map(|e| match e.as_database_error() {
+        Some(d) => format!("{}: {}", sql_state(&e), d.message()),
+        None => sql_state(&e),
+    })
+}
+
 async fn run(tx: &mut AuthTransaction, sql: &str) {
     sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
         .execute(&mut *tx.tx)

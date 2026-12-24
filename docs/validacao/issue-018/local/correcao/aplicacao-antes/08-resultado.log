@@ -1,0 +1,6 @@
+Correção desfeita em compositions.rs; teste review_018_input_hash; 1 execução(ões)
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::review_018_input_hash_is_rebuilt_from_structured_fields ... FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::review_018_input_hash_is_rebuilt_from_structured_fields' (15816) panicked at crates/application/src/auth/organizations/compositions_tests.rs:1112:5:
+  left: [149, 192, 208, 183, 124, 93, 66, 97, 17, 17, 4, 251, 220, 196, 243, 198, 172, 4, 187, 129, 5, 167, 252, 145, 14, 199, 190, 190, 11, 97, 146, 76]
+ right: [15, 239, 174, 234, 202, 41, 57, 108, 107, 229, 74, 60, 146, 119, 42, 26, 30, 94, 202, 143, 114, 213, 119, 49, 230, 131, 93, 55, 195, 218, 155, 231]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 166 filtered out; finished in 5.75s

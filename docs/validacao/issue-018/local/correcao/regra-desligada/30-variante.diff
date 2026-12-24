@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:10:53.076466756 +0000
+@@ -284,7 +284,7 @@
+     IF TG_OP = 'INSERT' THEN
+         IF NOT canteiro.actor_is_admin() OR NEW.created_by IS DISTINCT FROM canteiro.budget_actor()
+            OR NEW.updated_by IS DISTINCT FROM NEW.created_by THEN
+-            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Só o administrador da empresa cria orçamentos, em nome próprio.';
++            NULL; -- regra desligada para a prova de falha
+         END IF;
+         IF NEW.version <> 1 OR NOT EXISTS (SELECT 1 FROM canteiro.access_scopes s
+             WHERE s.tenant_id = NEW.tenant_id AND s.id = NEW.id AND s.kind = 'budget' AND s.parent_id = NEW.contract_scope_id) THEN

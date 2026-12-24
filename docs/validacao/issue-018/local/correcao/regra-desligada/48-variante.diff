@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0032.orig	2026-12-24 06:07:00.093956145 +0000
++++ crates/persistence/migrations/0032_budget_review.sql	2026-12-24 06:13:36.819263435 +0000
+@@ -98,7 +98,7 @@
+     -- gestor ativo do orçamento da revisão.
+     IF TG_OP <> 'INSERT' AND OLD.holder_id IS DISTINCT FROM actor AND OLD.expires_at > clock_timestamp() THEN
+         IF TG_OP = 'UPDATE' THEN
+-            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'A reserva de edição vigente de outra pessoa não é tomada antes de vencer.';
++            NULL; -- regra desligada para a prova de falha
+         END IF;
+         IF NOT canteiro.actor_is_admin() OR EXISTS (
+             SELECT 1 FROM canteiro.budget_revisions r

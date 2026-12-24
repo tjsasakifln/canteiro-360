@@ -1,0 +1,8 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0032.orig	2026-12-24 06:07:00.093956145 +0000
++++ crates/persistence/migrations/0032_budget_review.sql	2026-12-24 06:12:48.272739125 +0000
+@@ -367,3 +367,5 @@
+ REVOKE ALL ON FUNCTION canteiro.check_composition_cost() FROM PUBLIC;
+ CREATE TRIGGER check_composition_cost BEFORE INSERT ON canteiro.composition_calculations
+     FOR EACH ROW EXECUTE FUNCTION canteiro.check_composition_cost();
++
++DROP POLICY budget_reader ON canteiro.budget_variations;

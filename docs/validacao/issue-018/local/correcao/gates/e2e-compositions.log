@@ -1,0 +1,16 @@
+rate_limits limpos
+   Compiling canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Finished `test` profile [unoptimized] target(s) in 4.95s
+     Running tests/compositions.rs (target/debug/deps/compositions-48f2938253b91d1a)
+
+running 1 test
+composições: passo 1
+test compositions_work_in_the_browser has been running for over 60 seconds
+composições: passo 2
+composições: passo 3
+composições: passo 4
+composições: passo 5
+test compositions_work_in_the_browser ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 75.41s
+

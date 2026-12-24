@@ -1,0 +1,4 @@
+Correção desfeita em history.rs; teste review_018_manager_data; 1 execução(ões)
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::review_018_manager_data_levels_origin_confirmation_and_variation_race ... FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::review_018_manager_data_levels_origin_confirmation_and_variation_race' (15201) panicked at crates/application/src/auth/organizations/budgets_tests.rs:1548:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 166 filtered out; finished in 4.79s

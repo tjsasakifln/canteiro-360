@@ -1,0 +1,4 @@
+Correção desfeita em catalogs.rs; teste catalog_review_fixes_keep_the_reviewer_independent; 1 execução(ões)
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::catalog_review_fixes_keep_the_reviewer_independent_and_explain_each_refusal ... FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::catalog_review_fixes_keep_the_reviewer_independent_and_explain_each_refusal' (14895) panicked at crates/application/src/auth/organizations/catalogs_tests.rs:1229:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 166 filtered out; finished in 7.21s

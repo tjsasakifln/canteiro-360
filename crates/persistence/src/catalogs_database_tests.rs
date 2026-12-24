@@ -1086,17 +1086,30 @@ async fn catalog_review_fixes_hold_in_the_database_against_direct_sql() {
         committed.is_err(),
         "a edição não fica disponibilizada com a importação ainda pronta"
     );
-    // Disponibilizada corretamente, a importação usada não é descartada.
+    // Revisão 018 (016, M1): na transação em que a edição é disponibilizada, a importação
+    // ainda pronta não é descartada; a recusa vem da regra de uso, não da transição.
+    let mut tx = scoped(&store, t, s.rev).await;
+    run(&mut tx, &publish_sql(t, e1, i1, s.rev)).await;
+    assert_eq!(
+        refusal(&mut tx, &discard(i1, s.rev)).await.as_deref(),
+        Some("42501: Importação usada por edição disponibilizada não é descartada.")
+    );
+    drop(tx);
+    // Disponibilizada corretamente, a importação usada não é descartada (a transição de
+    // disponibilizada para descartada já não existe).
     let mut tx = scoped(&store, t, s.rev).await;
     run(&mut tx, &publish_sql(t, e1, i1, s.rev)).await;
     run(&mut tx, &imported_sql(t, i1)).await;
     tx.commit().await.unwrap();
     let mut tx = scoped(&store, t, s.rev).await;
-    assert!(attempt(&mut tx, &discard(i1, s.rev)).await.is_some());
+    assert_eq!(
+        refusal(&mut tx, &discard(i1, s.rev)).await.as_deref(),
+        Some("42501: Mudança de situação da importação não permitida.")
+    );
     tx.commit().await.unwrap();
     // I2: a edição guarda a origem vigente; trocar a origem do catálogo não a muda.
     let mut tx = scoped(&store, t, s.prep).await;
-    run(&mut tx, &format!("UPDATE canteiro.cost_catalogs SET source_name='Outra fonte fictícia',updated_by='{}',version=version+1,updated_at=clock_timestamp() WHERE tenant_id='{t}' AND id='{c}'", s.prep)).await;
+    run(&mut tx, &format!("UPDATE canteiro.cost_catalogs SET source_name='Outra fonte fictícia',updated_by='{}',version=version+1 WHERE tenant_id='{t}' AND id='{c}'", s.prep)).await;
     tx.commit().await.unwrap();
     let mut tx = scoped(&store, t, s.viewer).await;
     assert_eq!(
@@ -1105,7 +1118,11 @@ async fn catalog_review_fixes_hold_in_the_database_against_direct_sql() {
     );
     tx.commit().await.unwrap();
     let mut tx = scoped(&store, t, s.rev).await;
-    assert!(attempt(&mut tx, &format!("UPDATE canteiro.catalog_editions SET published_source_name='Troca',withdrawn_at=clock_timestamp(),withdrawn_by='{}',withdrawn_reason='Troca de origem indevida',updated_by='{}',version=version+1 WHERE tenant_id='{t}' AND id='{e1}'", s.rev, s.rev)).await.is_some());
+    assert_eq!(
+        refusal(&mut tx, &format!("UPDATE canteiro.catalog_editions SET published_source_name='Troca',withdrawn_at=clock_timestamp(),withdrawn_by='{}',withdrawn_reason='Troca de origem indevida',updated_by='{}',version=version+1 WHERE tenant_id='{t}' AND id='{e1}'", s.rev, s.rev)).await.as_deref(),
+        // A origem guardada nem tem permissão de alteração de coluna.
+        Some("42501: permission denied for table catalog_editions")
+    );
     tx.commit().await.unwrap();
     // M8: quem alterou o catálogo depois da criação da edição não disponibiliza.
     let (e8, i8) = prepared(
@@ -1117,14 +1134,52 @@ async fn catalog_review_fixes_hold_in_the_database_against_direct_sql() {
     )
     .await;
     let mut tx = scoped(&store, t, s.rev).await;
-    run(&mut tx, &format!("UPDATE canteiro.cost_catalogs SET license_valid_until=NULL,updated_by='{}',version=version+1,updated_at=clock_timestamp() WHERE tenant_id='{t}' AND id='{c}'", s.rev)).await;
+    // Revisão 018 (016, M3): a data e o autor da alteração são os da transação.
+    assert_eq!(
+        attempt(&mut tx, &format!("UPDATE canteiro.cost_catalogs SET license_valid_until=NULL,updated_by='{}',version=version+1,updated_at='2000-01-01' WHERE tenant_id='{t}' AND id='{c}'", s.rev)).await.as_deref(),
+        Some("42501"),
+        "data da alteração escolhida por quem altera"
+    );
+    assert_eq!(
+        refusal(&mut tx, &format!("UPDATE canteiro.cost_catalogs SET license_valid_until=NULL,updated_by='{}',version=version+1 WHERE tenant_id='{t}' AND id='{c}'", s.prep)).await.as_deref(),
+        Some("42501: A alteração do catálogo registra quem a fez."),
+        "alteração em nome de outra pessoa"
+    );
+    run(&mut tx, &format!("UPDATE canteiro.cost_catalogs SET license_valid_until=NULL,updated_by='{}',version=version+1 WHERE tenant_id='{t}' AND id='{c}'", s.rev)).await;
     tx.commit().await.unwrap();
+    // Outra pessoa altera o catálogo depois; quem alterou antes continua impedido.
+    let mut tx = scoped(&store, t, s.prep).await;
+    run(&mut tx, &format!("UPDATE canteiro.cost_catalogs SET staleness_months=staleness_months,updated_by='{}',version=version+1 WHERE tenant_id='{t}' AND id='{c}'", s.prep)).await;
+    tx.commit().await.unwrap();
+    // O registro de alterações só recebe linha em nome de quem está na transação, e não
+    // muda nem perde linha pelo papel de execução.
+    let mut tx = scoped(&store, t, s.rev).await;
+    let forged = refusal(&mut tx, &format!("INSERT INTO canteiro.cost_catalog_changes(tenant_id,catalog_id,changed_by) VALUES('{t}','{c}','{}')", s.prep)).await.unwrap_or_default();
+    assert!(
+        forged.starts_with("42501: new row violates row-level security policy"),
+        "{forged}"
+    );
+    for sql in [
+        format!(
+            "DELETE FROM canteiro.cost_catalog_changes WHERE tenant_id='{t}' AND catalog_id='{c}'"
+        ),
+        format!(
+            "UPDATE canteiro.cost_catalog_changes SET changed_at='2000-01-01' WHERE tenant_id='{t}' AND catalog_id='{c}'"
+        ),
+    ] {
+        assert_eq!(
+            refusal(&mut tx, &sql).await.as_deref(),
+            Some("42501: permission denied for table cost_catalog_changes"),
+            "{sql}"
+        );
+    }
+    drop(tx);
     let mut tx = scoped(&store, t, s.rev).await;
     assert_eq!(
-        attempt(&mut tx, &publish_sql(t, e8, i8, s.rev))
+        refusal(&mut tx, &publish_sql(t, e8, i8, s.rev))
             .await
             .as_deref(),
-        Some("42501")
+        Some("42501: Quem alterou o catálogo depois da criação da edição não a disponibiliza.")
     );
     tx.commit().await.unwrap();
     // M2: competência posterior ao mês corrente é recusada.

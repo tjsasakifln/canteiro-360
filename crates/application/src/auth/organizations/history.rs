@@ -704,8 +704,11 @@ fn field_value(key: &str, value: Option<&Value>, contract_link: bool, reader: &R
     translated.unwrap_or_else(|| display(value))
 }
 
+const MANAGER_MASK: &str = "Gestor do orçamento";
+const REASON_MASK: &str = "Registrado; visível ao administrador";
+
 fn changes(event: &StoredAuditEvent, reader: &Reader) -> Vec<ChangeView> {
-    let before = parse(event.before.as_deref());
+    let mut before = parse(event.before.as_deref());
     let mut after = parse(event.after.as_deref());
     // Revisão 015, I-2: o recado só aparece a quem encaminhou ou recebeu; a pessoa que
     // recebeu aparece pelo e-mail, só para as partes e o administrador com segundo fator.
@@ -723,6 +726,15 @@ fn changes(event: &StoredAuditEvent, reader: &Reader) -> Vec<ChangeView> {
                 after.insert("para".into(), Value::String(shown));
             }
             _ => {}
+        }
+    }
+    // Revisão 018, I1 (decisão 0016, O16): quem não é administrador com segundo fator não
+    // vê, no histórico do orçamento, o e-mail de quem foi indicado ou inativado como gestor.
+    if event.action.starts_with("budget_manager_") && !reader.full {
+        for side in [&mut before, &mut after] {
+            if side.contains_key("gestor") {
+                side.insert("gestor".into(), Value::String(MANAGER_MASK.into()));
+            }
         }
     }
     let contract_link = [&before, &after]
@@ -763,7 +775,16 @@ fn event_view(event: &StoredAuditEvent, reader: &Reader) -> AuditEventView {
         entity_id: event.entity_id.map(|v| v.to_string()),
         version: event.entity_version,
         previous_version: event.previous_version,
-        reason: event.reason.clone(),
+        // Motivo da inativação de gestor só para o administrador com segundo fator
+        // (revisão 018, I1).
+        reason: if event.action == "budget_manager_inactivated"
+            && !reader.full
+            && !event.reason.is_empty()
+        {
+            REASON_MASK.into()
+        } else {
+            event.reason.clone()
+        },
         changes: changes(event, reader),
         hash_prefix: event
             .hash

@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:10:45.437697180 +0000
+@@ -318,7 +318,7 @@
+     SET search_path = pg_catalog AS $$
+ BEGIN
+     IF NOT canteiro.actor_is_admin() THEN
+-        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Só o administrador da empresa altera gestores do orçamento.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     IF TG_OP = 'INSERT' THEN
+         IF NEW.added_by IS DISTINCT FROM canteiro.budget_actor() OR NEW.inactivated_at IS NOT NULL THEN

@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:07:41.148442034 +0000
+@@ -394,7 +394,7 @@
+         IF NEW.state <> 'in_review' OR NEW.contract_linked OR NEW.version <> 1 OR NEW.sequence <> 1
+            OR NOT EXISTS (SELECT 1 FROM canteiro.budget_variations v WHERE v.tenant_id = NEW.tenant_id
+                AND v.id = NEW.variation_id AND v.budget_id = NEW.budget_id) THEN
+-            RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'A revisão nasce em conferência, como primeira da variação do mesmo orçamento.';
++            NULL; -- regra desligada para a prova de falha
+         END IF;
+         RETURN NEW;
+     END IF;

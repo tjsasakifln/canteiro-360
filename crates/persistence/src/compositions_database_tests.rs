@@ -267,7 +267,7 @@ async fn published_revisions_and_calculations_never_change_and_price_follows_the
     run(&mut tx, &set_revision_sql(t, set, "20", "10", s.prep)).await;
     // Cálculo de rascunho não é registrado.
     assert_eq!(
-        attempt(&mut tx, &calculation_sql(t, a, set, "100", "108", s.prep))
+        attempt(&mut tx, &calculation_sql(t, a, set, "60", "64.8", s.prep))
             .await
             .as_deref(),
         Some("23514")
@@ -280,23 +280,23 @@ async fn published_revisions_and_calculations_never_change_and_price_follows_the
     {
         run(&mut tx, sql).await;
     }
-    // Critério 1 no banco: custo 100, BDI 20% e desconto 10% só aceitam PU 108.
+    // Critério 1 no banco: custo 60 (2 kg × 30), BDI 20% e desconto 10% só aceitam PU 64,8.
     assert_eq!(
-        attempt(&mut tx, &calculation_sql(t, a, set, "100", "120", s.rev))
+        attempt(&mut tx, &calculation_sql(t, a, set, "60", "72", s.rev))
             .await
             .as_deref(),
         Some("23514")
     );
     assert_eq!(
-        attempt(&mut tx, &calculation_sql(t, a, set, "100", "-1", s.rev))
+        attempt(&mut tx, &calculation_sql(t, a, set, "60", "-1", s.rev))
             .await
             .as_deref(),
         Some("23514")
     );
-    run(&mut tx, &calculation_sql(t, a, set, "100", "108", s.rev)).await;
+    run(&mut tx, &calculation_sql(t, a, set, "60", "64.8", s.rev)).await;
     // Repetir o mesmo par composição e conjunto é duplicidade.
     assert_eq!(
-        attempt(&mut tx, &calculation_sql(t, a, set, "100", "108", s.rev))
+        attempt(&mut tx, &calculation_sql(t, a, set, "60", "64.8", s.rev))
             .await
             .as_deref(),
         Some("23505")
@@ -345,7 +345,7 @@ async fn published_revisions_and_calculations_never_change_and_price_follows_the
             .fetch_one(&mut *tx.tx)
             .await
             .unwrap();
-    assert_eq!(stored, "108.000000");
+    assert_eq!(stored, "64.800000");
     tx.commit().await.unwrap();
 }
 
@@ -730,6 +730,50 @@ async fn composition_review_fixes_hold_in_the_database_against_direct_sql() {
         Some("23514"),
         "composição calculada sem linhas"
     );
+    // Revisão 018 (017, I1): quem publica não inventa o custo direto. Memória coerente
+    // consigo mesma (custo, PU e linhas que somam o custo) com um custo que não é o dos
+    // componentes (2 kg × 30 = 60) é recusada; linhas que somam 60 mas não são as dos
+    // componentes também.
+    let invented = |cost: &str, lines: &[&str], category: &str| {
+        calculation_with(
+            t,
+            a,
+            sale_set,
+            "direct_cost",
+            cost,
+            "0",
+            true,
+            &memory_json(&format!("{cost}.000000"), "0.000000", true, lines).replace(
+                "\"category\":\"material\"",
+                &format!("\"category\":\"{category}\""),
+            ),
+            s.rev,
+        )
+    };
+    for (sql, expected) in [
+        (
+            invented("50", &["50"], "material"),
+            "23514: O custo direto não é o que os componentes da revisão e os preços da edição produzem.",
+        ),
+        (
+            invented("1", &["1"], "material"),
+            "23514: O custo direto não é o que os componentes da revisão e os preços da edição produzem.",
+        ),
+        (
+            invented("60", &["30", "30"], "material"),
+            "23514: Cada linha da memória tem o valor e a categoria do componente de mesma posição.",
+        ),
+        (
+            invented("60", &["60"], "labor"),
+            "23514: Cada linha da memória tem o valor e a categoria do componente de mesma posição.",
+        ),
+    ] {
+        assert_eq!(
+            refusal(&mut tx, &sql).await.as_deref(),
+            Some(expected),
+            "{sql}"
+        );
+    }
     run(
         &mut tx,
         &calculation_with(
@@ -740,7 +784,7 @@ async fn composition_review_fixes_hold_in_the_database_against_direct_sql() {
             "60",
             "0",
             true,
-            &memory_json("60.000000", "0.000000", true, &["30", "30"]),
+            &memory_json("60.000000", "0.000000", true, &["60"]),
             s.rev,
         ),
     )

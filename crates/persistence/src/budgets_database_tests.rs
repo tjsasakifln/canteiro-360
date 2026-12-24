@@ -159,6 +159,10 @@ fn item_row_sql(p: &Plant, id: Uuid, revision: Uuid, node: Uuid, total: &str, by
         p.tenant
     )
 }
+/// Simula o vencimento da reserva (o tempo passa), fora das regras do papel de execução.
+async fn expire(fixture: &Fixture, t: Uuid, revision: Uuid) {
+    admin_sql(fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.edit_allocations SET acquired_at=clock_timestamp()-interval '10 minutes',renewed_at=clock_timestamp()-interval '10 minutes',expires_at=clock_timestamp()-interval '5 minutes' WHERE tenant_id='{t}' AND entity_id='{revision}'; COMMIT")).await;
+}
 fn lease_sql(p: &Plant, revision: Uuid, holder: Uuid, session: Uuid) -> String {
     format!(
         "INSERT INTO canteiro.edit_allocations(tenant_id,entity_type,entity_id,holder_id,session_id,lease_id,base_version,expires_at) VALUES('{}','budget_revision','{revision}','{holder}','{session}','{}',1,clock_timestamp()+interval '5 minutes') ON CONFLICT (tenant_id,entity_type,entity_id) DO UPDATE SET holder_id=EXCLUDED.holder_id,session_id=EXCLUDED.session_id,lease_id=EXCLUDED.lease_id,renewed_at=clock_timestamp(),expires_at=EXCLUDED.expires_at",
@@ -537,16 +541,31 @@ async fn sheet_changes_need_manager_grant_live_lease_and_a_new_version() {
         "percentual de etapa"
     );
     run(&mut tx, &format!("INSERT INTO canteiro.budget_schedule_cells(tenant_id,revision_id,group_id,period_id,percent) VALUES('{t}','{revision}','{group}','{period}',33.34)")).await;
+    run(&mut tx, &format!("INSERT INTO canteiro.budget_operations(tenant_id,id,revision_id,kind,summary,actor_id,from_version,to_version,inverse) VALUES('{t}','{}','{revision}','add_item','Inclusão fictícia','{}',1,2,'[]'::jsonb)", Uuid::new_v4(), p.editor)).await;
     tx.commit().await.unwrap();
-    // Quem tem vínculo em outro orçamento não lê linhas, níveis nem cronograma deste.
-    for (user, expected) in [(p.outsider, 0_i64), (p.viewer, 1)] {
+    // Revisão 018, M2: quem tem vínculo em outro orçamento não lê nenhuma das seis tabelas
+    // filhas (linhas, níveis, operações, cronograma, períodos e células); quem consulta lê
+    // cada uma delas, então o zero não é vazio por falta de dados.
+    let tables = [
+        "budget_items",
+        "budget_nodes",
+        "budget_operations",
+        "budget_schedules",
+        "budget_schedule_periods",
+        "budget_schedule_cells",
+    ];
+    for (user, expected) in [(p.outsider, false), (p.viewer, true)] {
         let mut tx = scoped(&store, t, user).await;
-        let rows: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM canteiro.budget_items WHERE revision_id=$1)+(SELECT count(*) FROM canteiro.budget_nodes WHERE revision_id=$1)+(SELECT count(*) FROM canteiro.budget_schedule_cells WHERE revision_id=$1)")
+        for table in tables {
+            let rows: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT count(*) FROM canteiro.{table} WHERE revision_id=$1"
+            )))
             .bind(revision)
             .fetch_one(&mut *tx.tx)
             .await
             .unwrap();
-        assert_eq!(rows > 0, expected == 1, "planilha lida por {user}");
+            assert_eq!(rows > 0, expected, "{table} lida por {user}");
+        }
         drop(tx);
     }
     // A reserva vigente do gestor não é tomada nem apagada por outra pessoa.
@@ -561,7 +580,7 @@ async fn sheet_changes_need_manager_grant_live_lease_and_a_new_version() {
     assert_eq!(attempt(&mut tx, &format!("DELETE FROM canteiro.edit_allocations WHERE tenant_id='{t}' AND entity_id='{revision}'")).await.as_deref(), Some("42501"), "apagar reserva vigente");
     drop(tx);
     // Quem só consulta, mesmo com uma reserva em nome próprio, não altera.
-    admin_sql(&fixture, &format!("UPDATE canteiro.edit_allocations SET renewed_at=clock_timestamp()-interval '10 minutes',expires_at=clock_timestamp()-interval '5 minutes' WHERE tenant_id='{t}' AND entity_id='{revision}'")).await;
+    expire(&fixture, t, revision).await;
     let mut tx = scoped(&store, t, p.viewer).await;
     run(&mut tx, &lease_sql(&p, revision, p.viewer, viewer_session)).await;
     assert_eq!(
@@ -572,7 +591,7 @@ async fn sheet_changes_need_manager_grant_live_lease_and_a_new_version() {
     );
     drop(tx);
     // Reserva vencida: recusado.
-    admin_sql(&fixture, &format!("UPDATE canteiro.edit_allocations SET renewed_at=clock_timestamp()-interval '10 minutes',expires_at=clock_timestamp()-interval '5 minutes' WHERE tenant_id='{t}' AND entity_id='{revision}'")).await;
+    expire(&fixture, t, revision).await;
     let mut tx = scoped(&store, t, p.editor).await;
     assert_eq!(
         attempt(&mut tx, &advance_sql(&p, revision, p.editor))
@@ -647,6 +666,571 @@ async fn two_transactions_racing_for_the_same_revision_version_keep_one_change()
         .unwrap()
         .version;
     assert_eq!(version, 2);
+    drop(tx);
+    fixture.cleanup().await;
+}
+
+/// Revisão 018 (I4): cada regra de 0031 que o papel de execução alcança pelas colunas que
+/// pode gravar é conferida pela própria mensagem, para que desligar uma regra faça o teste
+/// falhar mesmo quando outra camada recusaria com o mesmo código.
+#[tokio::test]
+#[ignore = "requer PostgreSQL local; use cargo xtask test-persistence"]
+async fn each_reachable_budget_rule_refuses_with_its_own_message() {
+    let fixture = Fixture::ready().await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let p = plant(&fixture, &store, "Orcamento R").await;
+    let t = p.tenant;
+    let (variation, revision) = created(&fixture, &store, &p).await;
+    admin_sql(
+        &fixture,
+        &grant_sql(t, p.budget, p.outsider, "'view','edit_budget'", p.owner),
+    )
+    .await;
+    let editor_session = session(&fixture, p.editor).await;
+    let expect = |m: &str| Some(m.to_owned());
+    // Administrador.
+    let mut tx = scoped(&store, t, p.owner).await;
+    for (sql, message) in [
+        (
+            format!(
+                "INSERT INTO canteiro.budget_service_groups(tenant_id,id,code,name,created_by) VALUES('{t}','{}','SG-9','Grupo fictício','{}')",
+                Uuid::new_v4(),
+                p.editor
+            ),
+            "42501: Só o administrador cadastra grupos de serviço, ativos e em nome próprio.",
+        ),
+        (
+            format!(
+                "INSERT INTO canteiro.budget_managers(tenant_id,budget_id,user_id,added_by) VALUES('{t}','{}','{}','{}')",
+                p.budget, p.outsider, p.editor
+            ),
+            "42501: Gestor incluído ativo, em nome de quem inclui.",
+        ),
+        (
+            format!(
+                "UPDATE canteiro.budget_managers SET inactivated_by='{}',inactivated_at=clock_timestamp(),reason='Troca fictícia' WHERE tenant_id='{t}' AND budget_id='{}' AND user_id='{}'",
+                p.editor, p.budget, p.editor
+            ),
+            "42501: Gestor inativado uma vez, em nome de quem inativa; o registro não muda.",
+        ),
+    ] {
+        assert_eq!(refusal(&mut tx, &sql).await, expect(message), "{sql}");
+    }
+    drop(tx);
+    // Gestor com reserva e versão nova na mesma transação.
+    let mut tx = scoped(&store, t, p.editor).await;
+    run(&mut tx, &lease_sql(&p, revision, p.editor, editor_session)).await;
+    run(&mut tx, &advance_sql(&p, revision, p.editor)).await;
+    let (group, stage, empty, item) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    run(
+        &mut tx,
+        &node_sql(&p, group, revision, "group", None, Some(p.group), p.editor),
+    )
+    .await;
+    run(
+        &mut tx,
+        &node_sql(&p, stage, revision, "stage", Some(group), None, p.editor),
+    )
+    .await;
+    run(
+        &mut tx,
+        &node_sql(&p, empty, revision, "stage", Some(group), None, p.editor)
+            .replace(",1,NULL,", ",2,NULL,"),
+    )
+    .await;
+    run(
+        &mut tx,
+        &item_row_sql(&p, item, revision, stage, "1.11", p.editor),
+    )
+    .await;
+    run(&mut tx, &format!("UPDATE canteiro.budget_nodes SET removed_at=clock_timestamp(),removed_by='{}' WHERE tenant_id='{t}' AND id='{empty}'", p.editor)).await;
+    let operation = Uuid::new_v4();
+    run(&mut tx, &format!("INSERT INTO canteiro.budget_operations(tenant_id,id,revision_id,kind,summary,actor_id,from_version,to_version,inverse) VALUES('{t}','{operation}','{revision}','add_item','Inclusão fictícia','{}',1,2,'[]'::jsonb)", p.editor)).await;
+    // Operação já desfeita não é desfeita de novo (`undone_by` aponta a operação inversa).
+    let (inverse, again) = (Uuid::new_v4(), Uuid::new_v4());
+    for (id, from) in [(inverse, 2), (again, 3)] {
+        run(&mut tx, &format!("INSERT INTO canteiro.budget_operations(tenant_id,id,revision_id,kind,summary,actor_id,from_version,to_version,inverse) VALUES('{t}','{id}','{revision}','undo','Desfazer fictício','{}',{from},{},'[]'::jsonb)", p.editor, from + 1)).await;
+    }
+    run(&mut tx, &format!("UPDATE canteiro.budget_operations SET undone_by='{inverse}' WHERE tenant_id='{t}' AND id='{operation}'")).await;
+    for (sql, message) in [
+        (
+            node_sql(
+                &p,
+                Uuid::new_v4(),
+                revision,
+                "stage",
+                Some(group),
+                None,
+                p.owner,
+            ),
+            "42501: Nível incluído ativo, em nome de quem inclui.",
+        ),
+        (
+            node_sql(
+                &p,
+                Uuid::new_v4(),
+                revision,
+                "group",
+                None,
+                Some(Uuid::new_v4()),
+                p.editor,
+            ),
+            "23514: O grupo exige um grupo de serviço ativo.",
+        ),
+        (
+            format!(
+                "UPDATE canteiro.budget_nodes SET removed_at=clock_timestamp()+interval '1 second',removed_by='{}' WHERE tenant_id='{t}' AND id='{empty}'",
+                p.editor
+            ),
+            "23514: Tipo, grupo de serviço e autoria do nível não mudam.",
+        ),
+        (
+            item_row_sql(&p, Uuid::new_v4(), revision, stage, "1.11", p.owner),
+            "42501: Serviço incluído ativo, em nome de quem inclui.",
+        ),
+        (
+            format!(
+                "UPDATE canteiro.budget_items SET removed_at=clock_timestamp(),removed_by='{}' WHERE tenant_id='{t}' AND id='{item}'",
+                p.owner
+            ),
+            "42501: A exclusão registra quem excluiu.",
+        ),
+        (
+            format!(
+                "UPDATE canteiro.budget_items SET node_id='{empty}' WHERE tenant_id='{t}' AND id='{item}'"
+            ),
+            "23514: O serviço fica em grupo, etapa ou subetapa ativo da mesma revisão.",
+        ),
+        (
+            format!(
+                "INSERT INTO canteiro.budget_operations(tenant_id,id,revision_id,kind,summary,actor_id,from_version,to_version,inverse) VALUES('{t}','{}','{revision}','add_item','Inclusão fictícia','{}',1,2,'[]'::jsonb)",
+                Uuid::new_v4(),
+                p.owner
+            ),
+            "42501: Operação registrada em nome de quem a fez.",
+        ),
+        (
+            format!(
+                "UPDATE canteiro.budget_operations SET undone_by='{again}' WHERE tenant_id='{t}' AND id='{operation}'"
+            ),
+            "23514: Operação desfeita uma vez, por quem a fez; o registro não muda.",
+        ),
+        (
+            format!(
+                "INSERT INTO canteiro.budget_schedules(tenant_id,revision_id,start_date,duration_days,updated_by) VALUES('{t}','{revision}','2027-01-01',90,'{}')",
+                p.owner
+            ),
+            "42501: O cronograma registra quem o gravou.",
+        ),
+        (
+            format!(
+                "UPDATE canteiro.budgets SET technical_professional_id='{}',version=version+1,updated_by='{}' WHERE tenant_id='{t}' AND id='{}'",
+                Uuid::new_v4(),
+                p.editor,
+                p.budget
+            ),
+            "23514: O responsável técnico é um profissional ativo da empresa.",
+        ),
+        (
+            revision_sql(&p, Uuid::new_v4(), p.budget, variation, 2, p.owner),
+            "42501: Revisão incluída pelo administrador ou por gestor com vínculo de edição.",
+        ),
+        (
+            // Cópia que aponta para um serviço existente, mas de outra revisão.
+            origin_item_sql(
+                &p,
+                Uuid::new_v4(),
+                revision,
+                stage,
+                "SRV-1",
+                "3.333333",
+                "0.335",
+                "1.11",
+                &format!("'copy',NULL,'{item}','{}'", Uuid::new_v4()),
+                p.editor,
+            ),
+            "23514: A cópia aponta para o serviço da revisão de origem.",
+        ),
+    ] {
+        assert_eq!(refusal(&mut tx, &sql).await, expect(message), "{sql}");
+    }
+    tx.commit().await.unwrap();
+    // Regras atrás do privilégio de coluna: o papel de execução nem pode gravar essas
+    // colunas (42501, conferido acima e nos outros testes). O dono das tabelas, com a
+    // pessoa e a empresa da transação definidas, mostra que o gatilho também recusa.
+    for (sql, message) in [
+        (
+            format!(
+                "UPDATE canteiro.budget_items SET revision_id='{}' WHERE tenant_id='{t}' AND id='{item}'",
+                Uuid::new_v4()
+            ),
+            "23514: A linha não muda de revisão.",
+        ),
+        (
+            format!(
+                "UPDATE canteiro.budget_items SET code='SRV-9' WHERE tenant_id='{t}' AND id='{item}'"
+            ),
+            "23514: Código, unidade, origem e autoria do serviço não mudam.",
+        ),
+        (
+            format!(
+                "UPDATE canteiro.budget_items SET origin_unit_price=1 WHERE tenant_id='{t}' AND id='{item}'"
+            ),
+            "23514: O preço de referência da linha não muda.",
+        ),
+        (
+            format!(
+                "UPDATE canteiro.budgets SET contract_scope_id='{}' WHERE tenant_id='{t}' AND id='{}'",
+                p.work, p.budget
+            ),
+            "23514: Referência, contrato e autoria do orçamento não mudam.",
+        ),
+        (
+            format!(
+                "UPDATE canteiro.budget_revisions SET state='approved' WHERE tenant_id='{t}' AND id='{revision}'"
+            ),
+            "23514: Situação, sequência e vínculo de contrato da revisão não mudam nesta etapa.",
+        ),
+    ] {
+        assert_eq!(
+            owner_refusal(&fixture, t, p.editor, &sql).await,
+            expect(message),
+            "{sql}"
+        );
+    }
+    fixture.cleanup().await;
+}
+
+/// Executa como dono das tabelas, com a pessoa e a empresa da transação, e desfaz.
+async fn owner_refusal(fixture: &Fixture, tenant: Uuid, actor: Uuid, sql: &str) -> Option<String> {
+    let mut tx = fixture.admin.begin().await.unwrap();
+    sqlx::query(
+        "SELECT set_config('canteiro.tenant_id',$1,true), set_config('canteiro.actor_id',$2,true)",
+    )
+    .bind(tenant.to_string())
+    .bind(actor.to_string())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let result = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+        .execute(&mut *tx)
+        .await;
+    tx.rollback().await.unwrap();
+    result.err().map(|e| match e.as_database_error() {
+        Some(d) => format!("{}: {}", d.code().unwrap_or_default(), d.message()),
+        None => e.to_string(),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn origin_item_sql(
+    p: &Plant,
+    id: Uuid,
+    revision: Uuid,
+    node: Uuid,
+    code: &str,
+    quantity: &str,
+    price: &str,
+    total: &str,
+    origin: &str,
+    by: Uuid,
+) -> String {
+    format!(
+        "INSERT INTO canteiro.budget_items(tenant_id,id,revision_id,node_id,position,code,description,unit,quantity,unit_price,line_total,origin_kind,origin_edition_id,origin_item_id,origin_revision_id,created_by) VALUES('{}','{id}','{revision}','{node}',9,'{code}','Serviço fictício de origem','kg',{quantity},{price},{total},{origin},'{by}')",
+        p.tenant
+    )
+}
+
+/// Revisão independente da issue 18, também por SQL direto do papel de execução: serviço
+/// só em etapa ou subetapa (I3); linha do catálogo com o preço da edição e cópia com os
+/// valores da origem, guardando o preço de referência imutável (I2); reserva de edição
+/// que nunca vence mais de 300 s adiante, não começa no futuro, não é alterada por outra
+/// pessoa e só é apagada pelo administrador de quem deixou de ser gestor (M1).
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn budget_review_fixes_hold_in_the_database_against_direct_sql() {
+    let fixture = Fixture::ready().await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let p = plant(&fixture, &store, "Orcamento E").await;
+    let t = p.tenant;
+    // Catálogo da mesma empresa com uma edição disponibilizada.
+    let prep = member(&fixture, t, "prepara").await;
+    let rev = member(&fixture, t, "revisa").await;
+    for (user, cap) in [
+        (prep, "catalog_manage"),
+        (rev, "catalog_review"),
+        (p.editor, "catalog_view"),
+    ] {
+        allow(&store, t, p.owner, user, cap).await;
+    }
+    let catalog = Uuid::new_v4();
+    let mut tx = scoped(&store, t, prep).await;
+    run(&mut tx, &catalog_sql(t, catalog, "Base fictícia E", prep)).await;
+    tx.commit().await.unwrap();
+    let shop = Shop {
+        tenant: t,
+        owner: p.owner,
+        prep,
+        rev,
+        viewer: p.viewer,
+        catalog,
+    };
+    let (edition, import) = prepared(
+        &store,
+        &shop,
+        prep,
+        "2026-01-01",
+        &[("CIM-001", "material", "kg", "12.345678")],
+    )
+    .await;
+    let mut tx = scoped(&store, t, rev).await;
+    run(&mut tx, &publish_sql(t, edition, import, rev)).await;
+    run(&mut tx, &imported_sql(t, import)).await;
+    tx.commit().await.unwrap();
+    let (_, revision) = created(&fixture, &store, &p).await;
+    let editor_session = session(&fixture, p.editor).await;
+    let (group, stage) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut tx = scoped(&store, t, p.editor).await;
+    run(&mut tx, &lease_sql(&p, revision, p.editor, editor_session)).await;
+    run(&mut tx, &advance_sql(&p, revision, p.editor)).await;
+    run(
+        &mut tx,
+        &node_sql(&p, group, revision, "group", None, Some(p.group), p.editor),
+    )
+    .await;
+    run(
+        &mut tx,
+        &node_sql(&p, stage, revision, "stage", Some(group), None, p.editor),
+    )
+    .await;
+    // I3: serviço direto no grupo é recusado; na etapa, aceito.
+    assert_eq!(
+        attempt(
+            &mut tx,
+            &item_row_sql(&p, Uuid::new_v4(), revision, group, "1.11", p.editor)
+        )
+        .await
+        .as_deref(),
+        Some("23514"),
+        "serviço direto no grupo"
+    );
+    let manual = Uuid::new_v4();
+    run(
+        &mut tx,
+        &item_row_sql(&p, manual, revision, stage, "1.11", p.editor),
+    )
+    .await;
+    assert_eq!(
+        attempt(&mut tx, &format!("UPDATE canteiro.budget_items SET node_id='{group}' WHERE tenant_id='{t}' AND id='{manual}'")).await.as_deref(),
+        Some("23514"),
+        "mover serviço para o grupo"
+    );
+    // I2: linha do catálogo só com o código e o preço da edição.
+    let from_edition = format!("'catalog','{edition}',NULL,NULL");
+    for (code, price, total, why) in [
+        ("CIM-001", "20", "40", "preço diferente do da edição"),
+        ("CIM-999", "12.345678", "24.69", "código fora da edição"),
+    ] {
+        assert_eq!(
+            attempt(
+                &mut tx,
+                &origin_item_sql(
+                    &p,
+                    Uuid::new_v4(),
+                    revision,
+                    stage,
+                    code,
+                    "2",
+                    price,
+                    total,
+                    &from_edition,
+                    p.editor
+                )
+            )
+            .await
+            .as_deref(),
+            Some("23514"),
+            "{why}"
+        );
+    }
+    let line = Uuid::new_v4();
+    run(
+        &mut tx,
+        &origin_item_sql(
+            &p,
+            line,
+            revision,
+            stage,
+            "CIM-001",
+            "2",
+            "12.345678",
+            "24.69",
+            &from_edition,
+            p.editor,
+        ),
+    )
+    .await;
+    // O preço pode ser alterado depois; a referência guardada não muda.
+    run(&mut tx, &format!("UPDATE canteiro.budget_items SET unit_price=20,line_total=40 WHERE tenant_id='{t}' AND id='{line}'")).await;
+    assert_eq!(
+        attempt(&mut tx, &format!("UPDATE canteiro.budget_items SET origin_unit_price=20 WHERE tenant_id='{t}' AND id='{line}'")).await.as_deref(),
+        Some("42501"),
+        "referência sem permissão de coluna"
+    );
+    let reference: String =
+        sqlx::query_scalar("SELECT origin_unit_price::text FROM canteiro.budget_items WHERE id=$1")
+            .bind(line)
+            .fetch_one(&mut *tx.tx)
+            .await
+            .unwrap();
+    assert_eq!(reference, "12.345678");
+    // Cópia só com código, unidade, quantidade e preço atuais da origem.
+    let from_line = format!("'copy',NULL,'{line}','{revision}'");
+    for (quantity, price, total, why) in [
+        (
+            "2",
+            "12.345678",
+            "24.69",
+            "preço de referência em vez do atual",
+        ),
+        ("3", "20", "60", "quantidade diferente"),
+    ] {
+        assert_eq!(
+            attempt(
+                &mut tx,
+                &origin_item_sql(
+                    &p,
+                    Uuid::new_v4(),
+                    revision,
+                    stage,
+                    "CIM-001",
+                    quantity,
+                    price,
+                    total,
+                    &from_line,
+                    p.editor
+                )
+            )
+            .await
+            .as_deref(),
+            Some("23514"),
+            "{why}"
+        );
+    }
+    let copy = Uuid::new_v4();
+    run(
+        &mut tx,
+        &origin_item_sql(
+            &p, copy, revision, stage, "CIM-001", "2", "20", "40", &from_line, p.editor,
+        ),
+    )
+    .await;
+    let reference: String =
+        sqlx::query_scalar("SELECT origin_unit_price::text FROM canteiro.budget_items WHERE id=$1")
+            .bind(copy)
+            .fetch_one(&mut *tx.tx)
+            .await
+            .unwrap();
+    assert_eq!(reference, "20");
+    // Linha digitada não tem referência, mesmo que quem inclui a informe.
+    let typed = Uuid::new_v4();
+    run(&mut tx, &format!("INSERT INTO canteiro.budget_items(tenant_id,id,revision_id,node_id,position,code,description,unit,quantity,unit_price,line_total,origin_kind,origin_unit_price,created_by) VALUES('{t}','{typed}','{revision}','{stage}',7,'SRV-7','Serviço fictício digitado','m²',1,5,5,'manual',99,'{}')", p.editor)).await;
+    let typed_reference: Option<String> =
+        sqlx::query_scalar("SELECT origin_unit_price::text FROM canteiro.budget_items WHERE id=$1")
+            .bind(typed)
+            .fetch_one(&mut *tx.tx)
+            .await
+            .unwrap();
+    assert_eq!(typed_reference, None);
+    tx.commit().await.unwrap();
+    // M1: quem tem a reserva não a prorroga além de 300 s nem a renova no futuro.
+    let lease = |set: &str| {
+        format!(
+            "UPDATE canteiro.edit_allocations SET {set} WHERE tenant_id='{t}' AND entity_type='budget_revision' AND entity_id='{revision}'"
+        )
+    };
+    let mut tx = scoped(&store, t, p.editor).await;
+    for (set, why) in [
+        (
+            "renewed_at=clock_timestamp(),expires_at=clock_timestamp()+interval '20 minutes'",
+            "prorrogar por 20 minutos",
+        ),
+        (
+            "renewed_at='2099-01-01',expires_at='2099-01-01 00:04'",
+            "renovar no futuro",
+        ),
+        ("acquired_at='2099-01-01'", "reserva iniciada no futuro"),
+    ] {
+        assert_eq!(
+            attempt(&mut tx, &lease(set)).await.as_deref(),
+            Some("23514"),
+            "{why}"
+        );
+    }
+    run(
+        &mut tx,
+        &lease("renewed_at=clock_timestamp(),expires_at=clock_timestamp()+interval '299 seconds'"),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    // A reserva não muda de objeto.
+    let mut tx = scoped(&store, t, p.editor).await;
+    assert_eq!(
+        refusal(&mut tx, &lease("entity_type='history_record'"))
+            .await
+            .as_deref(),
+        Some("42501: A reserva de edição não muda de objeto.")
+    );
+    drop(tx);
+    // Outra pessoa não altera a reserva vigente, nem sem trocar quem a tem.
+    let mut tx = scoped(&store, t, p.viewer).await;
+    assert_eq!(
+        refusal(
+            &mut tx,
+            &lease("expires_at=clock_timestamp()+interval '1 second'")
+        )
+        .await
+        .as_deref(),
+        Some("42501: A reserva de edição vigente de outra pessoa não é tomada antes de vencer."),
+        "encurtar a reserva de outra pessoa"
+    );
+    drop(tx);
+    // O administrador não apaga a reserva vigente de gestor ativo.
+    let remove = format!(
+        "DELETE FROM canteiro.edit_allocations WHERE tenant_id='{t}' AND entity_type='budget_revision' AND entity_id='{revision}'"
+    );
+    let mut tx = scoped(&store, t, p.owner).await;
+    assert_eq!(
+        attempt(&mut tx, &remove).await.as_deref(),
+        Some("42501"),
+        "apagar reserva de gestor ativo"
+    );
+    drop(tx);
+    // Ao inativar o gestor, na mesma transação, apaga.
+    let mut tx = scoped(&store, t, p.owner).await;
+    run(&mut tx, &format!("UPDATE canteiro.budget_managers SET inactivated_by='{}',inactivated_at=clock_timestamp(),reason='Troca de equipe fictícia' WHERE tenant_id='{t}' AND budget_id='{}' AND user_id='{}' AND inactivated_at IS NULL", p.owner, p.budget, p.editor)).await;
+    run(&mut tx, &remove).await;
+    tx.commit().await.unwrap();
+    // Reserva nova também não vence mais de 300 s adiante.
+    let mut tx = scoped(&store, t, p.editor).await;
+    assert_eq!(
+        attempt(
+            &mut tx,
+            &lease_sql(&p, revision, p.editor, editor_session)
+                .replace("interval '5 minutes'", "interval '20 minutes'")
+        )
+        .await
+        .as_deref(),
+        Some("23514"),
+        "reserva nova de 20 minutos"
+    );
     drop(tx);
     fixture.cleanup().await;
 }

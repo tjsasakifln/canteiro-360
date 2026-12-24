@@ -267,7 +267,7 @@ impl AuthTransaction {
         f: &CatalogFields,
         actor: Uuid,
     ) -> Result<Saved, AuthStoreError> {
-        saved(sqlx::query("UPDATE canteiro.cost_catalogs SET name=$4,source_name=$5,license_kind=$6,license_holder=$7,license_reference=$8,license_url=$9,license_accessed_on=$10::date,license_valid_until=$11::date,staleness_months=$12,version=version+1,updated_by=$13,updated_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2 AND version=$3")
+        saved(sqlx::query("UPDATE canteiro.cost_catalogs SET name=$4,source_name=$5,license_kind=$6,license_holder=$7,license_reference=$8,license_url=$9,license_accessed_on=$10::date,license_valid_until=$11::date,staleness_months=$12,version=version+1,updated_by=$13 WHERE tenant_id=$1 AND id=$2 AND version=$3")
             .bind(tenant).bind(id).bind(expected).bind(&f.name).bind(&f.source_name).bind(&f.license_kind)
             .bind(&f.license_holder).bind(&f.license_reference).bind(&f.license_url)
             .bind(&f.license_accessed_on).bind(&f.license_valid_until).bind(f.staleness_months).bind(actor)
@@ -574,6 +574,18 @@ impl AuthTransaction {
     ) -> Result<Vec<(String, String, String)>, AuthStoreError> {
         Ok(sqlx::query_as("SELECT q.code,q.category,q.unit FROM canteiro.catalog_import_rows q JOIN canteiro.catalog_editions pe ON pe.tenant_id=q.tenant_id AND pe.published_import_id=q.import_id AND pe.status='published' WHERE q.tenant_id=$1 AND pe.catalog_id=$2 AND cardinality(q.problems)=0 GROUP BY q.code,q.category,q.unit")
             .bind(tenant).bind(catalog).fetch_all(&mut *self.tx).await?)
+    }
+
+    /// Quem alterou o catálogo depois do instante dado (migração 0032; revisão 018 da
+    /// correção 016, M3). A lista vem do registro de alterações, não do último autor.
+    pub async fn catalog_changers_since(
+        &mut self,
+        tenant: Uuid,
+        catalog: Uuid,
+        since: DateTime<Utc>,
+    ) -> Result<Vec<Uuid>, AuthStoreError> {
+        Ok(sqlx::query_scalar("SELECT DISTINCT changed_by FROM canteiro.cost_catalog_changes WHERE tenant_id=$1 AND catalog_id=$2 AND changed_at>$3")
+            .bind(tenant).bind(catalog).bind(since).fetch_all(&mut *self.tx).await?)
     }
 
     /// Quem enviou o mesmo arquivo (mesmo SHA-256) em qualquer importação da edição.

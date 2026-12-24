@@ -97,6 +97,7 @@ fn rule(error: BudgetError) -> AuthError {
     let code = match &error {
         BudgetError::MoveIntoSelf | BudgetError::MoveIntoDescendant => "move_into_self",
         BudgetError::InvalidLevel => "invalid_level",
+        BudgetError::ItemInGroup => "item_in_group",
         BudgetError::ServiceGroupRequired => "service_group_required",
         BudgetError::CivilReasonRequired => "civil_reason_required",
         BudgetError::Paste(_) | BudgetError::TooManyRows => "paste_invalid",
@@ -340,6 +341,12 @@ impl Sheet {
     fn totals(&self) -> Result<rules::Totals, AuthError> {
         rules::totals(&self.domain_nodes(), &self.domain_items()?).map_err(rule)
     }
+    fn numbers(&self) -> Result<BTreeMap<String, String>, AuthError> {
+        Ok(rules::numbering(
+            &self.domain_nodes(),
+            &self.domain_items()?,
+        ))
+    }
     fn node(&self, id: Uuid) -> Option<&StoredNode> {
         self.nodes.iter().find(|n| n.id == id)
     }
@@ -366,7 +373,7 @@ impl Sheet {
     }
     /// Linhas em ordem de leitura: nível, seus serviços e depois os níveis abaixo.
     fn rows(&self) -> Result<Vec<SheetRow>, AuthError> {
-        let numbers = rules::numbering(&self.domain_nodes());
+        let numbers = self.numbers()?;
         let totals = self.totals()?;
         let mut children: BTreeMap<Option<Uuid>, Vec<&StoredNode>> = BTreeMap::new();
         for n in &self.nodes {
@@ -405,13 +412,13 @@ impl Sheet {
             let mut items: Vec<&StoredBudgetItem> =
                 self.items.iter().filter(|i| i.node_id == n.id).collect();
             items.sort_by(|a, b| a.position.cmp(&b.position).then(a.id.cmp(&b.id)));
-            for (k, i) in items.iter().enumerate() {
+            for i in &items {
                 out.push(SheetRow {
                     kind: "item".into(),
                     id: i.id.to_string(),
                     parent_id: key.clone(),
                     depth: depth + 1,
-                    number: format!("{node_number}.{}", k + 1),
+                    number: numbers.get(&i.id.to_string()).cloned().unwrap_or_default(),
                     code: i.code.clone(),
                     title: i.description.clone(),
                     unit: i.unit.clone(),
@@ -420,7 +427,7 @@ impl Sheet {
                     quantity_text: number(&i.quantity),
                     unit_price_text: format!("R$ {}", price_text(&i.unit_price)),
                     total_text: money(dec(&i.line_total)),
-                    origin: origin_label(&i.origin_kind).into(),
+                    origin: origin_text(i),
                     ..SheetRow::default()
                 });
             }
@@ -431,6 +438,19 @@ impl Sheet {
             }
         }
         Ok(out)
+    }
+}
+
+/// Procedência da linha. Linha do catálogo ou copiada cujo preço mudou depois da
+/// inclusão diz que o preço foi alterado e mostra o de referência (revisão 018, I2).
+fn origin_text(i: &StoredBudgetItem) -> String {
+    let label = origin_label(&i.origin_kind);
+    match i.origin_unit_price.as_deref() {
+        Some(reference) if dec(reference) != dec(&i.unit_price) => format!(
+            "{label}, preço alterado (referência R$ {})",
+            price_text(reference)
+        ),
+        _ => label.into(),
     }
 }
 
@@ -501,7 +521,7 @@ fn schedule_view(sheet: &Sheet, plan: &Plan) -> Result<Option<ScheduleView>, Aut
     };
     let policy = SchedulePolicy::parse(&spec.calendar_policy).unwrap_or(SchedulePolicy::FixedDays);
     let totals = sheet.totals()?;
-    let numbers = rules::numbering(&sheet.domain_nodes());
+    let numbers = sheet.numbers()?;
     let refs = plan.refs();
     let mut groups = vec![];
     let mut all_closed = true;
@@ -748,23 +768,35 @@ async fn budget_detail(
     } else {
         vec![]
     };
+    // Revisão 018, I1 (decisão 0016, O16): quem só consulta vê os gestores ativos, com o
+    // e-mail para saber com quem falar; gestor inativado, data e motivo da inativação e o
+    // identificador interno ficam para quem edita (sem o motivo) e para o administrador.
     let managers = tx
         .budget_managers(tenant, b.id)
         .await?
         .into_iter()
+        .filter(|m| m.inactivated_at.is_none() || edit || reach.administrator)
         .map(|m| ManagerView {
-            user_id: m.user_id.to_string(),
+            user_id: if reach.administrator {
+                m.user_id.to_string()
+            } else {
+                String::new()
+            },
             email: m.email,
             active: m.inactivated_at.is_none(),
             since: local_time(m.added_at),
             ended: m
                 .inactivated_at
                 .map(|t| {
-                    format!(
-                        "{}: {}",
-                        local_time(t),
-                        m.reason.clone().unwrap_or_default()
-                    )
+                    if reach.administrator {
+                        format!(
+                            "{}: {}",
+                            local_time(t),
+                            m.reason.clone().unwrap_or_default()
+                        )
+                    } else {
+                        local_time(t)
+                    }
                 })
                 .unwrap_or_default(),
         })
@@ -802,8 +834,10 @@ async fn budget_detail(
         nature_label: nature_label(&b.nature),
         contract: b.contract_name.clone(),
         version: b.version,
+        // Identificador interno só para quem pode trocar o responsável.
         technical_professional_id: b
             .technical_professional_id
+            .filter(|_| edit)
             .map(|p| p.to_string())
             .unwrap_or_default(),
         technical_professional: b.technical_professional.clone().unwrap_or_default(),
@@ -847,7 +881,7 @@ async fn revision_detail(
     let sheet = Sheet::load(tx, tenant, r.id).await?;
     let plan = Plan::load(tx, tenant, r.id).await?;
     let totals = sheet.totals()?;
-    let numbers = rules::numbering(&sheet.domain_nodes());
+    let numbers = sheet.numbers()?;
     let editable = RevisionState::parse(&r.state).is_some_and(|s| s.editable(r.contract_linked));
     let allocation = tx.allocation_peek(tenant, REVISION, r.id).await?;
     let allocation = allocation.filter(|a| a.live).map(|a| AllocationView {
@@ -1629,6 +1663,12 @@ async fn apply(
             let b = checked.budget.ok_or_else(unavailable_budget)?;
             let work = uuid(work_id)?;
             let name = text(name, 2, 120, "o nome da variação")?;
+            // Revisão 018, M4: duas criações ao mesmo tempo esperam uma pela outra, e a
+            // segunda vê a variação da primeira.
+            let b = tx
+                .budget(tenant, b.id, true)
+                .await?
+                .ok_or_else(unavailable_budget)?;
             let variations = tx.budget_variations(tenant, b.id).await?;
             if variations.iter().any(|v| v.work_id == work) {
                 return Err(AuthError::new(
@@ -1649,10 +1689,19 @@ async fn apply(
             }
             let position = variations.iter().map(|v| v.position).max().unwrap_or(0) + 1;
             let new = Uuid::new_v4();
-            done(
-                tx.budget_variation_insert(tenant, new, b.id, work, &name, position, actor.id)
-                    .await?,
-            )?;
+            match tx
+                .budget_variation_insert(tenant, new, b.id, work, &name, position, actor.id)
+                .await?
+            {
+                Saved::Duplicate => {
+                    return Err(AuthError::new(
+                        AuthErrorKind::InvalidInput,
+                        "variation_same_work",
+                        "Esta obra já tem uma variação neste orçamento, criada agora por outra pessoa. Atualize a tela. Etapas da mesma obra são grupos ou etapas da planilha. Nada foi gravado.",
+                    ));
+                }
+                other => done(other)?,
+            }
             let revision = Uuid::new_v4();
             done(
                 tx.budget_revision_insert(tenant, revision, b.id, new, actor.id)
@@ -1771,9 +1820,11 @@ fn node_state(n: &StoredNode) -> Value {
     json!({"id": n.id, "parent": n.parent_id, "position": n.position, "title": n.title, "removed": n.removed})
 }
 
-fn total_of(rows: &[&StoredBudgetItem]) -> ExactDecimal {
-    rows.iter().fold(ExactDecimal::ZERO, |acc, i| {
-        acc.checked_add(dec(&i.line_total)).unwrap_or(acc)
+/// Soma exata das linhas; estouro é erro, nunca parcela descartada (revisão 018, M3).
+fn total_of(rows: &[&StoredBudgetItem]) -> Result<ExactDecimal, AuthError> {
+    rows.iter().try_fold(ExactDecimal::ZERO, |acc, i| {
+        acc.checked_add(dec(&i.line_total))
+            .map_err(|_| rule(BudgetError::Overflow))
     })
 }
 
@@ -1802,6 +1853,13 @@ async fn sheet_change(
     let node_of = |id: &str| -> Result<&StoredNode, AuthError> {
         let id = uuid(id)?;
         sheet.node(id).ok_or_else(|| rule(BudgetError::UnknownNode))
+    };
+    // Revisão 018, I3: serviço só em etapa ou subetapa.
+    let item_node_of = |id: &str| -> Result<&StoredNode, AuthError> {
+        let n = node_of(id)?;
+        rules::check_item_level(NodeKind::parse(&n.kind).unwrap_or(NodeKind::Group))
+            .map_err(rule)?;
+        Ok(n)
     };
     // (resumo, tipo, inverso, dados da auditoria)
     let mut inverse_items: Vec<Value> = vec![];
@@ -1948,7 +2006,7 @@ async fn sheet_change(
             quantity: q,
             unit_price: p,
         } => {
-            let n = node_of(node_id)?;
+            let n = item_node_of(node_id)?;
             if sheet.items.len() >= rules::MAX_ITEMS {
                 return Err(rule(BudgetError::TooManyItems));
             }
@@ -2009,7 +2067,7 @@ async fn sheet_change(
                     "Incluir pelo código do catálogo exige a permissão Consultar catálogos. Peça ao administrador ou digite o serviço. Nada foi gravado.",
                 ));
             }
-            let n = node_of(node_id)?;
+            let n = item_node_of(node_id)?;
             if sheet.items.len() >= rules::MAX_ITEMS {
                 return Err(rule(BudgetError::TooManyItems));
             }
@@ -2142,7 +2200,7 @@ async fn sheet_change(
             node_id,
             text: pasted,
         } => {
-            let n = node_of(node_id)?;
+            let n = item_node_of(node_id)?;
             if pasted.len() > 200_000 {
                 return Err(rule(BudgetError::TooManyRows));
             }
@@ -2201,7 +2259,7 @@ async fn sheet_change(
             source_revision_id,
             item_ids,
         } => {
-            let n = node_of(node_id)?;
+            let n = item_node_of(node_id)?;
             if item_ids.is_empty() || item_ids.len() > rules::MAX_PASTE_ROWS {
                 return Err(input("Selecione de 1 a 500 serviços para colar."));
             }
@@ -2254,7 +2312,7 @@ async fn sheet_change(
                 return Err(rule(BudgetError::TooManyItems));
             }
             let refs: Vec<&StoredBudgetItem> = chosen.iter().collect();
-            let moved_total = total_of(&refs);
+            let moved_total = total_of(&refs)?;
             for (position, i) in (sheet.next_item_position(n.id)..).zip(chosen.iter()) {
                 match mode {
                     PasteMode::Move => {
@@ -2360,7 +2418,7 @@ async fn sheet_change(
                 .into_iter()
                 .filter(|c| c.revision_id != r.id)
                 .collect();
-            let removed = total_of(&chosen);
+            let removed = total_of(&chosen)?;
             // Prévia de impacto antes de gravar (ORC15): sem confirmação, nada muda.
             if !keep_copies {
                 let distinct = copies

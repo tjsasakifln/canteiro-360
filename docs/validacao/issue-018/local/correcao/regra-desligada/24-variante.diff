@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:10:07.408712752 +0000
+@@ -295,7 +295,7 @@
+     IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id OR NEW.id IS DISTINCT FROM OLD.id
+        OR NEW.contract_scope_id IS DISTINCT FROM OLD.contract_scope_id OR NEW.created_by IS DISTINCT FROM OLD.created_by
+        OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+-        RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'Referência, contrato e autoria do orçamento não mudam.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     IF NEW.version <> OLD.version + 1 OR NEW.updated_by IS DISTINCT FROM canteiro.budget_actor()
+        OR NOT canteiro.budget_editor(NEW.id) THEN

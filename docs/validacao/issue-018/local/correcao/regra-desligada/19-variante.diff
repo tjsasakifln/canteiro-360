@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:09:30.155081627 +0000
+@@ -571,7 +571,7 @@
+            AND n.revision_id = NEW.revision_id AND n.kind = 'group' AND n.removed_at IS NULL)
+        OR NOT EXISTS (SELECT 1 FROM canteiro.budget_schedule_periods p WHERE p.tenant_id = NEW.tenant_id
+            AND p.id = NEW.period_id AND p.revision_id = NEW.revision_id) THEN
+-        RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'O percentual é de um grupo ativo e de um período da mesma revisão.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     RETURN NEW;
+ END $$;

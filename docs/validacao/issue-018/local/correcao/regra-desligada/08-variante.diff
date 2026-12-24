@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:08:05.585077102 +0000
+@@ -299,7 +299,7 @@
+     END IF;
+     IF NEW.version <> OLD.version + 1 OR NEW.updated_by IS DISTINCT FROM canteiro.budget_actor()
+        OR NOT canteiro.budget_editor(NEW.id) THEN
+-        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Cabeçalho alterado só por gestor com vínculo de edição, avançando a versão.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     IF NEW.technical_professional_id IS NOT NULL AND NEW.technical_professional_id IS DISTINCT FROM OLD.technical_professional_id
+        AND NOT EXISTS (SELECT 1 FROM canteiro.professionals p WHERE p.tenant_id = NEW.tenant_id

@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:07:25.731842694 +0000
+@@ -426,7 +426,7 @@
+ BEGIN
+     IF TG_OP = 'DELETE' THEN revision := OLD.revision_id; ELSE revision := NEW.revision_id; END IF;
+     IF TG_OP = 'UPDATE' AND NEW.revision_id IS DISTINCT FROM OLD.revision_id THEN
+-        RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'A linha não muda de revisão.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     IF NOT canteiro.budget_sheet_writable(revision) THEN
+         RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'A planilha só muda com a reserva de edição vigente de gestor com vínculo de edição, em revisão em conferência.';

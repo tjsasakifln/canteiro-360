@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:10:15.303600109 +0000
+@@ -389,7 +389,7 @@
+     IF TG_OP = 'INSERT' THEN
+         IF NEW.created_by IS DISTINCT FROM canteiro.budget_actor() OR NEW.updated_by IS DISTINCT FROM NEW.created_by
+            OR NOT (canteiro.actor_is_admin() OR canteiro.budget_editor(NEW.budget_id)) THEN
+-            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Revisão incluída pelo administrador ou por gestor com vínculo de edição.';
++            NULL; -- regra desligada para a prova de falha
+         END IF;
+         IF NEW.state <> 'in_review' OR NEW.contract_linked OR NEW.version <> 1 OR NEW.sequence <> 1
+            OR NOT EXISTS (SELECT 1 FROM canteiro.budget_variations v WHERE v.tenant_id = NEW.tenant_id

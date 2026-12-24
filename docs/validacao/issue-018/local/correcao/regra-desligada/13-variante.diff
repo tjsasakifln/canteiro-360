@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:08:45.998174006 +0000
+@@ -445,7 +445,7 @@
+         FROM canteiro.budget_revisions r
+         WHERE r.tenant_id = NULLIF(current_setting('canteiro.tenant_id', true), '')::UUID AND r.id = revision;
+     IF advanced IS NOT TRUE THEN
+-        RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'Mudança na planilha avança a versão da revisão na mesma transação.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     RETURN NULL;
+ END $$;

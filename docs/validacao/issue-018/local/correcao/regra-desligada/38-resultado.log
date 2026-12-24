@@ -1,0 +1,20 @@
+Regra desligada (0032): POLICY:budget_reader ON budget_operations
+test database_tests::technical::catalogs::catalog_rows_counts_and_hash_are_checked_by_the_database_and_nothing_partial_is_usable ... ok
+test database_tests::technical::catalogs::catalog_publication_needs_another_reviewer_is_all_at_once_and_then_frozen ... ok
+test database_tests::technical::catalogs::catalog_reads_and_writes_need_the_permission_the_company_and_the_author ... ok
+test database_tests::technical::catalogs::catalog_review_fixes_hold_in_the_database_against_direct_sql ... ok
+test database_tests::technical::catalogs::catalog_unit_and_category_changes_need_a_conversion_from_someone_else_and_expired_license_blocks ... ok
+test database_tests::technical::catalogs::compositions::budgets::budget_review_fixes_hold_in_the_database_against_direct_sql ... ok
+test database_tests::technical::catalogs::compositions::budgets::budgets_creation_reading_and_variations_hold_against_direct_sql ... ok
+test database_tests::technical::catalogs::catalog_same_publication_or_revision_in_two_transactions_is_recorded_once ... ok
+test database_tests::technical::catalogs::compositions::budgets::each_reachable_budget_rule_refuses_with_its_own_message ... ok
+test database_tests::technical::catalogs::compositions::budgets::sheet_changes_need_manager_grant_live_lease_and_a_new_version ... FAILED
+test database_tests::technical::catalogs::compositions::composition_review_fixes_hold_in_the_database_against_direct_sql ... ok
+test database_tests::technical::catalogs::compositions::budgets::two_transactions_racing_for_the_same_revision_version_keep_one_change ... ok
+test database_tests::technical::catalogs::compositions::compositions_need_the_permission_the_company_and_an_independent_publisher ... ok
+test database_tests::technical::catalogs::compositions::cycles_are_refused_also_between_two_transactions_and_used_compositions_stay ... ok
+test database_tests::technical::catalogs::compositions::published_revisions_and_calculations_never_change_and_price_follows_the_policy ... ok
+thread 'database_tests::technical::catalogs::compositions::budgets::sheet_changes_need_manager_grant_live_lease_and_a_new_version' (2943) panicked at crates/persistence/src/budgets_database_tests.rs:567:13:
+  left: true
+ right: false
+test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 79 filtered out; finished in 5.49s

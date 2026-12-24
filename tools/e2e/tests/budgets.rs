@@ -371,6 +371,55 @@ async fn layout(browser: &Browser, h: &Harness, label: &str, width: u32) -> Test
     Ok(report)
 }
 
+/// Marca o serviço pelo rótulo acessível da caixa de seleção, se ainda não estiver marcado.
+async fn mark(browser: &Browser, code: &str) -> TestResult {
+    let script = format!(
+        "const c=document.querySelector('input[aria-label^=\"Marcar {code} \"]');if(c&&!c.checked){{c.click();}}return !!c&&c.checked;"
+    );
+    assert_eq!(browser.execute(&script).await?, true, "{code}");
+    Ok(())
+}
+async fn total_is(browser: &Browser, total: &str) -> TestResult {
+    browser
+        .wait(
+            &format!(
+                "return (document.getElementById('ob-total')?.innerText||'')==={};",
+                serde_json::to_string(total)?
+            ),
+            WAIT,
+        )
+        .await
+}
+async fn confirm_open(browser: &Browser) -> TestResult<String> {
+    browser
+        .wait(
+            "return !document.getElementById('ob-confirm').hidden;",
+            WAIT,
+        )
+        .await?;
+    browser.text("#ob-confirm").await
+}
+async fn has_code(browser: &Browser, code: &str) -> TestResult<bool> {
+    Ok(browser
+        .execute(&format!(
+            "return !!document.querySelector('#ob-sheet tr[data-code=\"{code}\"]');"
+        ))
+        .await?
+        == true)
+}
+async fn add_typed(browser: &Browser, code: &str, q: &str, pu: &str) -> TestResult {
+    tool(browser, "Incluir serviço digitado").await?;
+    pick_text(browser, "#ob-it-node", "Estacas").await?;
+    browser.fill("#ob-it-code", code).await?;
+    browser
+        .fill("#ob-it-description", &format!("Serviço fictício {code}"))
+        .await?;
+    pick(browser, "#ob-it-unit", "m²").await?;
+    browser.fill("#ob-it-quantity", q).await?;
+    browser.fill("#ob-it-price", pu).await?;
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires built SSR/WASM server, PostgreSQL and WebDriver"]
 async fn budgets_work_in_the_browser() -> TestResult {
@@ -396,7 +445,7 @@ async fn budgets_work_in_the_browser() -> TestResult {
         &a,
         ScopeKind::Budget,
         "Orçamento fictício do navegador",
-        Some(contract),
+        Some(contract.clone()),
     )
     .await?;
     grant(
@@ -561,6 +610,41 @@ async fn budgets_work_in_the_browser() -> TestResult {
     let error = layout(&browser, &h, "erro-mantido", 360).await?;
     layout(&browser, &h, "erro-mantido", 1280).await?;
 
+    eprintln!("orçamentos: passo 2b");
+    // 2b. Revisão 018, B1: excluir serviço sem cópia mostra a prévia; cancelar não grava;
+    // confirmar exclui e o total cai.
+    add_typed(&browser, "EST-4", "1", "1,00").await?;
+    press(&browser, "#ob-it-submit").await?;
+    feedback(&browser).await?;
+    total_is(&browser, "R$ 27,11").await?;
+    mark(&browser, "EST-4").await?;
+    press(&browser, "#ob-delete").await?;
+    let preview = confirm_open(&browser).await?;
+    assert!(
+        preview.contains("Excluir 1 serviço(s) reduz o total da revisão em R$ 1,00")
+            && preview.contains("Nada foi gravado")
+            && browser.text("#ob-confirm-yes").await? == "Excluir",
+        "{preview}"
+    );
+    let delete_preview = layout(&browser, &h, "exclusao-previa", 360).await?;
+    layout(&browser, &h, "exclusao-previa", 1280).await?;
+    browser
+        .execute("[...document.querySelectorAll('#ob-confirm button')].find(b=>b.innerText==='Cancelar').click();return true;")
+        .await?;
+    browser
+        .wait("return document.getElementById('ob-confirm').hidden;", WAIT)
+        .await?;
+    ready(&browser).await?;
+    total_is(&browser, "R$ 27,11").await?;
+    assert!(has_code(&browser, "EST-4").await?, "cancelar não exclui");
+    mark(&browser, "EST-4").await?;
+    press(&browser, "#ob-delete").await?;
+    confirm_open(&browser).await?;
+    press(&browser, "#ob-confirm-yes").await?;
+    let deleted = feedback(&browser).await?;
+    total_is(&browser, "R$ 26,11").await?;
+    assert!(!has_code(&browser, "EST-4").await?, "{deleted}");
+
     eprintln!("orçamentos: passo 3");
     // 3. Cronograma de 90 dias em três períodos de 30 e linearização.
     tool(&browser, "Definir início, prazo").await?;
@@ -580,6 +664,273 @@ async fn budgets_work_in_the_browser() -> TestResult {
     let editing = layout(&browser, &h, "edicao-cronograma", 360).await?;
     layout(&browser, &h, "edicao-cronograma", 1280).await?;
 
+    eprintln!("orçamentos: passo 3b");
+    // 3b. Revisão 018, B1: com cópia em outro orçamento, a prévia conta a cópia, e confirmar
+    // exclui mantendo a cópia com seus valores.
+    let a_state = h
+        .auth
+        .budgets_context(
+            &e.session,
+            &BudgetQuery {
+                budget: Some(budget.clone()),
+                ..BudgetQuery::default()
+            },
+        )
+        .await?
+        .state;
+    let a_revision = a_state
+        .budget
+        .as_ref()
+        .and_then(|b| b.revision.as_ref())
+        .ok_or("revision")?
+        .clone();
+    let est2 = a_revision
+        .rows
+        .iter()
+        .find(|r| r.code == "EST-2")
+        .ok_or("EST-2")?
+        .id
+        .clone();
+    let scope_b = new_scope(
+        &h,
+        &a,
+        ScopeKind::Budget,
+        "Orçamento fictício B do navegador",
+        Some(contract.clone()),
+    )
+    .await?;
+    grant(
+        &h,
+        &a,
+        &e,
+        &scope_b,
+        AccessRole::Budgeter,
+        vec![AccessAction::View, AccessAction::EditBudget],
+    )
+    .await?;
+    let budget_b = brun(
+        &h,
+        &a,
+        BudgetCommand::CreateBudget {
+            context: bcontext(&h, &a).await?,
+            scope_id: scope_b.clone(),
+            nature: "work".into(),
+            title: "Ampliação fictícia com cópia".into(),
+            work_id: work.clone(),
+            variation_name: "Bloco único".into(),
+        },
+    )
+    .await?
+    .subject
+    .ok_or("budget b")?;
+    brun(
+        &h,
+        &a,
+        BudgetCommand::AddManager {
+            context: bcontext(&h, &a).await?,
+            budget_id: budget_b.clone(),
+            user_email: e.email.clone(),
+        },
+    )
+    .await?;
+    let b_query = BudgetQuery {
+        budget: Some(budget_b.clone()),
+        ..BudgetQuery::default()
+    };
+    let b_rev = |s: BudgetsState| s.budget.and_then(|b| b.revision).ok_or("revision b");
+    let opened_b = h
+        .auth
+        .budgets_execute(
+            &e.session,
+            BudgetCommand::OpenEdit {
+                context: bcontext(&h, &e).await?,
+                revision_id: b_rev(h.auth.budgets_context(&e.session, &b_query).await?.state)?.id,
+            },
+            Some(uuid::Uuid::new_v4()),
+            &b_query,
+        )
+        .await?;
+    let rb = b_rev(opened_b.state)?;
+    let lease_b = rb
+        .allocation
+        .as_ref()
+        .and_then(|x| x.lease_id.clone())
+        .ok_or("lease b")?;
+    let group_id = h
+        .auth
+        .budgets_context(&a.session, &BudgetQuery::default())
+        .await?
+        .state
+        .service_groups
+        .first()
+        .ok_or("service group")?
+        .id
+        .clone();
+    let sheet_b =
+        |context: BudgetsContext, rev: &RevisionDetail, change: SheetChange| BudgetCommand::Sheet {
+            context,
+            revision_id: rev.id.clone(),
+            lease_id: lease_b.clone(),
+            expected_version: rev.version,
+            change,
+        };
+    let mut rb = rb;
+    for (kind, title) in [("group", "Fundações B"), ("stage", "Estacas B")] {
+        let parent = rb
+            .rows
+            .iter()
+            .find(|r| r.title == "Fundações B")
+            .map(|r| r.id.clone());
+        let command = sheet_b(
+            bcontext(&h, &e).await?,
+            &rb,
+            SheetChange::AddNode {
+                kind: kind.into(),
+                parent_id: if kind == "group" { None } else { parent },
+                title: title.into(),
+                service_group_id: (kind == "group").then(|| group_id.clone()),
+            },
+        );
+        rb = b_rev(
+            h.auth
+                .budgets_execute(&e.session, command, Some(uuid::Uuid::new_v4()), &b_query)
+                .await?
+                .state,
+        )?;
+    }
+    let stage_b = rb
+        .rows
+        .iter()
+        .find(|r| r.title == "Estacas B")
+        .ok_or("stage b")?
+        .id
+        .clone();
+    let command = sheet_b(
+        bcontext(&h, &e).await?,
+        &rb,
+        SheetChange::Paste {
+            node_id: stage_b,
+            mode: PasteMode::Copy,
+            source_revision_id: a_revision.id.clone(),
+            item_ids: vec![est2],
+        },
+    );
+    h.auth
+        .budgets_execute(&e.session, command, Some(uuid::Uuid::new_v4()), &b_query)
+        .await?;
+    open(&h, &browser, &e, &query).await?;
+    mark(&browser, "EST-2").await?;
+    press(&browser, "#ob-delete").await?;
+    let copies = confirm_open(&browser).await?;
+    assert!(
+        copies.contains("reduz o total da revisão em R$ 25,00")
+            && copies.contains("1 cópia(s) em outros orçamentos")
+            && browser.text("#ob-confirm-yes").await? == "Excluir mantendo as cópias",
+        "{copies}"
+    );
+    let copy_preview = layout(&browser, &h, "exclusao-com-copia", 360).await?;
+    layout(&browser, &h, "exclusao-com-copia", 1280).await?;
+    press(&browser, "#ob-confirm-yes").await?;
+    let deleted_with_copy = feedback(&browser).await?;
+    total_is(&browser, "R$ 1,11").await?;
+    let kept = b_rev(h.auth.budgets_context(&e.session, &b_query).await?.state)?;
+    assert!(
+        kept.rows
+            .iter()
+            .any(|r| r.code == "EST-2" && r.total_text == "R$ 25,00"),
+        "a cópia fica com seus valores"
+    );
+
+    eprintln!("orçamentos: passo 3c");
+    // 3c. Revisão 018, critério 3: a reserva vence com o rascunho preenchido; o envio é
+    // recusado, o rascunho continua, e depois de reabrir a edição ele é gravado.
+    open(&h, &browser, &e, &query).await?;
+    browser
+        .wait(
+            "return document.getElementById('ob-allocation')?.dataset.editing==='true';",
+            WAIT,
+        )
+        .await?;
+    add_typed(&browser, "EST-5", "4", "1,50").await?;
+    let lease = h
+        .auth
+        .budgets_context(
+            &e.session,
+            &BudgetQuery {
+                budget: Some(budget.clone()),
+                ..BudgetQuery::default()
+            },
+        )
+        .await?
+        .state
+        .budget
+        .and_then(|b| b.revision)
+        .and_then(|r| r.allocation.and_then(|x| x.lease_id))
+        .ok_or("lease")?;
+    let me = h
+        .auth
+        .organizations_context(&e.session)
+        .await?
+        .state
+        .current_user_id;
+    let store = canteiro_persistence::auth::AuthStore::new(h.database.clone());
+    let mut tx = store.begin().await.map_err(|_| "begin")?;
+    tx.org_set_actor(me.parse()?).await.map_err(|_| "actor")?;
+    tx.org_set_tenant(company_id.parse()?)
+        .await
+        .map_err(|_| "tenant")?;
+    // A própria pessoa encurta a sua reserva para 30 segundos (o banco permite encurtar,
+    // nunca prorrogar além de 300 s); a espera simula a aba esquecida aberta.
+    assert!(
+        tx.allocation_renew(
+            company_id.parse()?,
+            "budget_revision",
+            a_revision.id.parse()?,
+            lease.parse()?,
+            30
+        )
+        .await
+        .map_err(|_| "renew")?
+    );
+    tx.commit().await.map_err(|_| "commit")?;
+    tokio::time::sleep(Duration::from_secs(32)).await;
+    press(&browser, "#ob-it-submit").await?;
+    let lost = feedback(&browser).await?;
+    assert!(
+        lost.contains("reserva de edição venceu") && lost.contains("rascunho continua"),
+        "{lost}"
+    );
+    ready(&browser).await?;
+    // A planilha volta à consulta (o formulário sai da tela) e nada foi gravado; os
+    // valores digitados ficam guardados na página e voltam ao reabrir a edição.
+    browser
+        .wait(
+            "return document.getElementById('ob-allocation')?.dataset.editing==='false';",
+            WAIT,
+        )
+        .await?;
+    assert!(!has_code(&browser, "EST-5").await?);
+    let expired = layout(&browser, &h, "reserva-vencida", 360).await?;
+    layout(&browser, &h, "reserva-vencida", 1280).await?;
+    press(&browser, "#ob-edit").await?;
+    feedback(&browser).await?;
+    browser
+        .wait(
+            "return document.getElementById('ob-allocation')?.dataset.editing==='true';",
+            WAIT,
+        )
+        .await?;
+    tool(&browser, "Incluir serviço digitado").await?;
+    assert_eq!(browser.property("#ob-it-code", "value").await?, "EST-5");
+    assert_eq!(browser.property("#ob-it-quantity", "value").await?, "4");
+    assert_eq!(browser.property("#ob-it-price", "value").await?, "1,50");
+    layout(&browser, &h, "rascunho-retomado", 360).await?;
+    layout(&browser, &h, "rascunho-retomado", 1280).await?;
+    press(&browser, "#ob-it-submit").await?;
+    feedback(&browser).await?;
+    total_is(&browser, "R$ 7,11").await?;
+    assert!(has_code(&browser, "EST-5").await?);
+
     eprintln!("orçamentos: passo 4");
     // 4. Concluir a edição devolve a planilha à consulta.
     press(&browser, "#ob-release").await?;
@@ -595,7 +946,9 @@ async fn budgets_work_in_the_browser() -> TestResult {
     write_json(
         &h.evidence.join("budgets-interface.json"),
         &json!({"viewer":viewer,"error":error,"editing":editing,
-            "messages":{"opened":opened,"refused":refused,"scheduled":scheduled,"released":released},
+            "messages":{"opened":opened,"refused":refused,"scheduled":scheduled,"released":released,
+                "delete_preview":preview,"deleted":deleted,"copies":copies,"deleted_with_copy":deleted_with_copy,"lease_lost":lost},
+            "delete_preview":delete_preview,"copy_preview":copy_preview,"expired":expired,
             "summary":summary,"pending":pending,"sheet":sheet,"schedule":schedule,"logs":logs}),
     )?;
     Ok(())

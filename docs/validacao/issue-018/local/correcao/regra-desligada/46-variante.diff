@@ -1,0 +1,12 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0032.orig	2026-12-24 06:07:00.093956145 +0000
++++ crates/persistence/migrations/0032_budget_review.sql	2026-12-24 06:13:16.652022585 +0000
+@@ -113,8 +113,7 @@
+     -- Gravada agora: começa e é renovada no passado imediato e vence em até 300 s.
+     IF NEW.acquired_at > clock_timestamp() OR NEW.renewed_at > clock_timestamp()
+        OR NEW.expires_at > clock_timestamp() + interval '300 seconds' THEN
+-        RAISE EXCEPTION USING ERRCODE = '23514',
+-            MESSAGE = 'A reserva de edição da planilha vence em até 300 segundos a partir de agora.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     RETURN NEW;
+ END $$;

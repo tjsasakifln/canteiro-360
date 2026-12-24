@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:08:13.799013653 +0000
+@@ -512,7 +512,7 @@
+        OR NEW.origin_kind IS DISTINCT FROM OLD.origin_kind OR NEW.origin_edition_id IS DISTINCT FROM OLD.origin_edition_id
+        OR NEW.origin_item_id IS DISTINCT FROM OLD.origin_item_id OR NEW.origin_revision_id IS DISTINCT FROM OLD.origin_revision_id
+        OR NEW.created_by IS DISTINCT FROM OLD.created_by OR NEW.created_at IS DISTINCT FROM OLD.created_at) THEN
+-        RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'Código, unidade, origem e autoria do serviço não mudam.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     IF TG_OP = 'INSERT' THEN
+         IF NEW.created_by IS DISTINCT FROM canteiro.budget_actor() OR NEW.removed_at IS NOT NULL THEN

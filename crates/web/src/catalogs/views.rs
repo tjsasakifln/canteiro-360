@@ -585,6 +585,7 @@ pub(super) fn edition_panel() -> AnyView {
                 <p id="ct-freshness" class=move || if e().is_some_and(|e| e.summary.outdated) { "ct-warning" } else { "history-meta" }>
                     {move || e().map(|e| e.summary.freshness_text).unwrap_or_default()}</p>
                 {move || warning(e().and_then(|e| e.license_warning), "ct-edition-license")}
+                <p id="ct-edition-published-license" class="history-meta" hidden=move || e().is_none_or(|e| e.published_license.is_none())>{move || e().and_then(|e| e.published_license).unwrap_or_default()}</p>
                 <p class="history-meta">{move || e().and_then(|e| e.published_text).unwrap_or_default()}</p>
                 <p class="ct-warning" hidden=move || e().is_none_or(|e| !e.summary.withdrawn)>
                     {move || e().map(|e| format!("Retirada de novas escolhas. Motivo: {}. Os preços continuam consultáveis para histórico.", e.summary.withdrawn_reason.unwrap_or_default())).unwrap_or_default()}</p>

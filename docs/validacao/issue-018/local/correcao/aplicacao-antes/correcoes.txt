@@ -1,0 +1,8 @@
+budgets.rs	review_018_manager_data	1	.filter(|m| m.inactivated_at.is_none() || edit || reach.administrator)	.filter(|_| true)
+budgets.rs	review_018_manager_data	1	        rules::check_item_level(NodeKind::parse(&n.kind).unwrap_or(NodeKind::Group))⏎            .map_err(rule)?;⏎	
+budgets.rs	review_018_manager_data	1	origin: origin_text(i),	origin: origin_label(&i.origin_kind).into(),
+budgets.rs	review_018_manager_data	3	            let b = tx⏎                .budget(tenant, b.id, true)⏎                .await?⏎                .ok_or_else(unavailable_budget)?;⏎	
+catalogs.rs	catalog_review_fixes_keep_the_reviewer_independent	1	if tx⏎        .catalog_changers_since(tenant, edition.catalog_id, edition.created_at)⏎        .await?⏎        .contains(&actor)⏎    {	if tx⏎        .catalogs(tenant)⏎        .await?⏎        .into_iter()⏎        .find(|c| c.id == edition.catalog_id)⏎        .is_some_and(|c| c.updated_by == actor && c.updated_at > edition.created_at)⏎    {
+history.rs	review_018_manager_data	1	                side.insert("gestor".into(), Value::String(MANAGER_MASK.into()));	                let _ = MANAGER_MASK;
+history.rs	review_018_manager_data	1	            REASON_MASK.into()	            event.reason.clone()
+compositions.rs	review_018_input_hash	1	const HASH_PREFIX: &[u8] = b"canteiro-composition-v3\n";	const HASH_PREFIX: &[u8] = b"canteiro-composition-v2\n";

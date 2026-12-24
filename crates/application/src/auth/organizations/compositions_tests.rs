@@ -1004,3 +1004,114 @@ async fn review_017_recorded_prices_selling_discount_and_child_category() {
         1
     );
 }
+
+/// Revisão 018 da correção 017, M1: o hash das entradas é reproduzido a partir dos campos
+/// documentados em P25 (versão 3), sem nenhum texto de apresentação. A composição B usa a
+/// filha A (custo 100, revisão 1) e cimento em tonelada com a conversão registrada.
+#[tokio::test]
+#[ignore = "requer PostgreSQL local; use cargo xtask test-persistence"]
+async fn review_018_input_hash_is_rebuilt_from_structured_fields() {
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new(8).await;
+    let (t, edition) = f.pricing_team("cmp-hash").await;
+    let base = f
+        .c_set(&t, "Base fictícia do hash", params("20", "10", ""))
+        .await;
+    let a = f.c_composition(&t.prep, "A", &edition).await;
+    f.c_save(&t.prep, &a, formula(&edition, vec![item("SRV-01", "1")]))
+        .await
+        .unwrap();
+    f.c_publish_composition(&t.rev, &a).await.unwrap();
+    let b = f.c_composition(&t.prep, "B", &edition).await;
+    let tonne = ComponentInput {
+        line_unit: "t".into(),
+        ..item("MAT-01", "0,002")
+    };
+    f.c_save(&t.prep, &b, formula(&edition, vec![child("A", "2"), tonne]))
+        .await
+        .unwrap();
+    f.c_publish_composition(&t.rev, &b).await.unwrap();
+    let b_id = Uuid::parse_str(&b).unwrap();
+    let set_id = Uuid::parse_str(&base).unwrap();
+    let stored: Vec<u8> = sqlx::query_scalar(
+        "SELECT input_hash FROM canteiro.composition_calculations WHERE composition_id=$1 AND revision=1 AND set_id=$2",
+    )
+    .bind(b_id)
+    .bind(set_id)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    let components: Vec<canteiro_persistence::compositions::StoredComponent> = sqlx::query_as(
+        "SELECT position,kind,category,item_code,line_unit,coefficient::text AS coefficient,equipment_use,child_id,child_revision,mass::text AS mass,distance::text AS distance,distance_unit,distance_confirmed,incidence_rate::text AS incidence_rate,base_positions,base_categories FROM canteiro.composition_components WHERE composition_id=$1 AND revision=1 ORDER BY position",
+    )
+    .bind(b_id)
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    let components: Vec<serde_json::Value> = components
+        .iter()
+        .map(|k| {
+            json!({
+                "position": k.position, "kind": k.kind, "category": k.category,
+                "item_code": k.item_code, "line_unit": k.line_unit,
+                "coefficient": k.coefficient, "equipment_use": k.equipment_use,
+                "child_id": k.child_id, "child_revision": k.child_revision,
+                "mass": k.mass, "distance": k.distance, "distance_unit": k.distance_unit,
+                "distance_confirmed": k.distance_confirmed,
+                "incidence_rate": k.incidence_rate, "base_positions": k.base_positions,
+                "base_categories": k.base_categories,
+            })
+        })
+        .collect();
+    let p: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT ARRAY[base_month::text,reference_label,reference_salary::text,hours_per_month::text,charges_percent::text,charges_mode,bdi_percent::text,bdi_mode,discount_percent::text,equipment_interest_percent::text] FROM canteiro.pricing_parameter_revisions WHERE set_id=$1 AND revision=1",
+    )
+    .bind(set_id)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    let r: (Uuid, String, Option<String>, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT edition_id,cost_mode,informed_cost::text,informed_basis,productivity::text FROM canteiro.composition_revisions WHERE composition_id=$1 AND revision=1",
+    )
+    .bind(b_id)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    let value = json!({
+        "policy": "C360-PRECO-1",
+        "composition": b_id, "revision": 1,
+        "edition": r.0, "cost_mode": r.1, "informed_cost": r.2,
+        "informed_basis": r.3, "productivity": r.4,
+        "components": components,
+        "set": set_id, "set_revision": 1,
+        "parameters": {
+            "base_month": p[0], "reference_label": p[1], "reference_salary": p[2],
+            "hours_per_month": p[3], "charges_percent": p[4], "charges_mode": p[5],
+            "bdi_percent": p[6], "bdi_mode": p[7], "discount_percent": p[8],
+            "equipment_interest_percent": p[9],
+        },
+        "lines": [
+            {
+                "position": 1, "category": "service", "kind": "child",
+                "code": "A", "child_revision": 1, "coefficient": "2",
+                "child_direct_cost": "100", "child_basis": "direct_cost",
+            },
+            {
+                "position": 2, "category": "material", "kind": "item",
+                "code": "MAT-01", "coefficient": "0.002", "line_unit": "t",
+                "item_unit": "kg", "price": "0.5",
+                "conversion": {"from": "kg", "to": "t", "factor": "1000"},
+                "equipment_use": null,
+            },
+        ],
+    });
+    let mut digest = Sha256::new();
+    digest.update(b"canteiro-composition-v3\n");
+    digest.update(value.to_string().as_bytes());
+    assert_eq!(
+        stored,
+        digest.finalize().to_vec(),
+        "o hash gravado não sai dos campos documentados: {value}"
+    );
+}

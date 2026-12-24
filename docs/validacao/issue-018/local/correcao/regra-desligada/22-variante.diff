@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:09:52.622408784 +0000
+@@ -549,7 +549,7 @@
+     END IF;
+     IF OLD.undone_by IS NOT NULL OR NEW.undone_by IS NULL OR OLD.actor_id IS DISTINCT FROM canteiro.budget_actor()
+        OR (to_jsonb(NEW) - 'undone_by') IS DISTINCT FROM (to_jsonb(OLD) - 'undone_by') THEN
+-        RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'Operação desfeita uma vez, por quem a fez; o registro não muda.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     RETURN NEW;
+ END $$;

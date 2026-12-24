@@ -4,6 +4,15 @@
 //! e cronograma vêm do servidor, que confere de novo cada ato.
 use serde::{Deserialize, Serialize};
 
+/// Recusas do servidor que pedem confirmação explícita: a tela guarda o comando e mostra a
+/// prévia com Confirmar ou Cancelar; confirmar reenvia o mesmo comando com a confirmação.
+/// Revisão 018, B1: a exclusão de serviço sem cópia também pede confirmação.
+pub const CONFIRMATION_CODES: &[&str] = &[
+    "delete_confirm_required",
+    "item_in_use",
+    "schedule_reset_required",
+];
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BudgetsContext {

@@ -1,0 +1,22 @@
+    Finished `dev` profile [unoptimized] target(s) in 0.08s
+     Running `target/debug/xtask build`
+Plano aprovado: 72 issues, 192 regras, dependências, fontes e documentos coerentes.
+Política aprovada: 1695 arquivos, sem lógica JS/TS própria ou credenciais embutidas detectadas.
+Executando cargo build --locked -p canteiro-api -p canteiro-jobs -p canteiro-persistence -p canteiro-pdf --release com CARGO_ENCODED_RUSTFLAGS=--cfg erase_components
+   Compiling canteiro-domain v0.1.0 (/home/user/canteiro-360/crates/domain)
+   Compiling canteiro-persistence v0.1.0 (/home/user/canteiro-360/crates/persistence)
+   Compiling canteiro-contracts v0.1.0 (/home/user/canteiro-360/crates/contracts)
+   Compiling canteiro-pdf v0.1.0 (/home/user/canteiro-360/crates/pdf)
+   Compiling canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+   Compiling canteiro-web v0.1.0 (/home/user/canteiro-360/crates/web)
+   Compiling canteiro-jobs v0.1.0 (/home/user/canteiro-360/crates/jobs)
+   Compiling canteiro-api v0.1.0 (/home/user/canteiro-360/crates/api)
+    Finished `release` profile [optimized] target(s) in 4m 35s
+Executando cargo build --locked -p canteiro-web --no-default-features --features hydrate --target wasm32-unknown-unknown --profile wasm-release com CARGO_ENCODED_RUSTFLAGS=--cfg erase_components
+   Compiling canteiro-domain v0.1.0 (/home/user/canteiro-360/crates/domain)
+   Compiling canteiro-contracts v0.1.0 (/home/user/canteiro-360/crates/contracts)
+   Compiling canteiro-web v0.1.0 (/home/user/canteiro-360/crates/web)
+    Finished `wasm-release` profile [optimized] target(s) in 1m 35s
+Executando wasm-bindgen --target web --no-typescript --remove-name-section --out-name canteiro-web --out-dir target/site/pkg target/wasm32-unknown-unknown/wasm-release/canteiro_web.wasm
+Orçamento inicial (.br servido + inline bruto): WASM 891090/1048576 B, JS 9284/81920 B, CSS 15847/61440 B.
+Compilação e orçamento aprovados. Evidências: target/evidence/build.json

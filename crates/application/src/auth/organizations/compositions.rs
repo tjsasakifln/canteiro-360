@@ -1868,46 +1868,135 @@ fn allowed(command: &CompositionCommand, reach: &Reach) -> Result<(), AuthError>
     }
 }
 
-/// Hash das entradas do cálculo (revisão 017, M-9): SHA-256 de
-/// `"canteiro-composition-v2\n"` seguido do JSON canônico (chaves em ordem alfabética,
-/// sem espaços) da revisão, dos componentes, dos parâmetros completos do conjunto e das
-/// linhas da memória, que trazem preço, conversão e revisão de filha usados.
+/// Prefixo do hash das entradas (decisão 0015, P25). A versão 3 (revisão 018 da correção
+/// 017, M1) troca as frases da memória por campos estruturados por linha.
+const HASH_PREFIX: &[u8] = b"canteiro-composition-v3\n";
+
+/// Hash das entradas do cálculo: SHA-256 do prefixo seguido do JSON canônico (chaves em
+/// ordem alfabética, sem espaços) da revisão, dos componentes gravados, dos parâmetros
+/// completos do conjunto e de cada linha com as entradas usadas (código, coeficiente,
+/// preço, conversão, revisão e custo direto da filha). Resultados (valor da linha, custo
+/// direto, PU) e textos de apresentação não entram no hash.
 fn input_hash(value: &serde_json::Value) -> Vec<u8> {
     let mut digest = Sha256::new();
-    digest.update(b"canteiro-composition-v2\n");
+    digest.update(HASH_PREFIX);
     digest.update(value.to_string().as_bytes());
     digest.finalize().to_vec()
 }
 
+/// Campos estruturados de uma linha para o hash (P25, versão 3).
+fn hash_line(k: &StoredComponent, line: &Line) -> serde_json::Value {
+    use serde_json::json;
+    // Decimal canônico: sem zeros à direita ("2", "0.002", "100").
+    let text = |d: ExactDecimal| d.as_decimal().normalize().to_string();
+    let mut out = json!({
+        "position": line.position,
+        "category": line.category.as_str(),
+        "kind": k.kind,
+    });
+    let fields = match &line.kind {
+        LineKind::Item {
+            coefficient,
+            line_unit,
+            item_unit,
+            conversion,
+            price,
+            equipment_use,
+        } => json!({
+            "code": k.item_code,
+            "coefficient": text(coefficient.value()),
+            "line_unit": line_unit.symbol(),
+            "item_unit": item_unit.symbol(),
+            "price": price.map(|p| text(p.value())),
+            "conversion": conversion.map(|c| json!({
+                "from": c.from.symbol(), "to": c.to.symbol(), "factor": text(c.factor.value()),
+            })),
+            "equipment_use": equipment_use.map(EquipmentUse::as_str),
+        }),
+        LineKind::Crew { quantity, price } => json!({
+            "code": k.item_code,
+            "quantity": text(quantity.value()),
+            "price": price.map(|p| text(p.value())),
+        }),
+        LineKind::Child {
+            coefficient,
+            code,
+            direct_cost,
+            basis,
+        } => json!({
+            "code": code,
+            "child_revision": k.child_revision,
+            "coefficient": text(coefficient.value()),
+            "child_direct_cost": text(direct_cost.value()),
+            "child_basis": basis.as_str(),
+        }),
+        LineKind::Transport {
+            mass,
+            distance,
+            price,
+        } => {
+            let (distance, unit) = match distance {
+                Distance::Kilometres(v) => (text(v.value()), "km"),
+                Distance::Metres { value, .. } => (text(value.value()), "m"),
+            };
+            json!({
+                "code": k.item_code,
+                "mass": text(mass.value()),
+                "distance": distance,
+                "distance_unit": unit,
+                "price": price.map(|p| text(p.value())),
+            })
+        }
+        LineKind::Incidence { rate, bases } => json!({
+            "rate": text(rate.value()),
+            "bases": serde_json::to_value(bases).unwrap_or_default(),
+        }),
+    };
+    if let (Some(target), serde_json::Value::Object(extra)) = (out.as_object_mut(), fields) {
+        target.extend(extra);
+    }
+    out
+}
+
 fn hash_inputs(
-    book: &Book,
+    calc: &mut Calculator<'_>,
     composition: Uuid,
     revision: i32,
     set: &StoredParameterRevision,
-    memory: &CostMemory,
 ) -> serde_json::Value {
     use serde_json::json;
+    let book = calc.book;
     let r = book.revisions.get(&(composition, revision));
-    let components: Vec<serde_json::Value> = book
+    let stored = book
         .components
         .get(&(composition, revision))
-        .map(|ks| {
-            ks.iter()
-                .map(|k| {
-                    json!({
-                        "position": k.position, "kind": k.kind, "category": k.category,
-                        "item_code": k.item_code, "line_unit": k.line_unit,
-                        "coefficient": k.coefficient, "equipment_use": k.equipment_use,
-                        "child_id": k.child_id, "child_revision": k.child_revision,
-                        "mass": k.mass, "distance": k.distance, "distance_unit": k.distance_unit,
-                        "distance_confirmed": k.distance_confirmed,
-                        "incidence_rate": k.incidence_rate, "base_positions": k.base_positions,
-                        "base_categories": k.base_categories,
-                    })
-                })
-                .collect()
-        })
+        .cloned()
         .unwrap_or_default();
+    let components: Vec<serde_json::Value> = stored
+        .iter()
+        .map(|k| {
+            json!({
+                "position": k.position, "kind": k.kind, "category": k.category,
+                "item_code": k.item_code, "line_unit": k.line_unit,
+                "coefficient": k.coefficient, "equipment_use": k.equipment_use,
+                "child_id": k.child_id, "child_revision": k.child_revision,
+                "mass": k.mass, "distance": k.distance, "distance_unit": k.distance_unit,
+                "distance_confirmed": k.distance_confirmed,
+                "incidence_rate": k.incidence_rate, "base_positions": k.base_positions,
+                "base_categories": k.base_categories,
+            })
+        })
+        .collect();
+    let lines: Vec<serde_json::Value> = match r {
+        Some(r) if r.fields.cost_mode != "informed" => stored
+            .iter()
+            .filter_map(|k| {
+                let line = calc.line(r.fields.edition_id, k, 0).ok()?;
+                Some(hash_line(k, &line))
+            })
+            .collect(),
+        _ => vec![],
+    };
     let f = &set.fields;
     json!({
         "policy": rules::PRICING_POLICY,
@@ -1927,9 +2016,7 @@ fn hash_inputs(
             "discount_percent": f.discount_percent,
             "equipment_interest_percent": f.equipment_interest_percent,
         },
-        "lines": memory.lines.iter().map(|l| json!({
-            "position": l.position, "formula": l.formula, "conversion": l.conversion,
-        })).collect::<Vec<_>>(),
+        "lines": lines,
     })
 }
 
@@ -1947,7 +2034,8 @@ async fn record_calculation(
         Ok(p) => p,
         Err(e) => return Ok(Err(e.to_string())),
     };
-    let memory = match Calculator::new(book, &params).revision(composition, revision, 0) {
+    let mut calc = Calculator::new(book, &params);
+    let memory = match calc.revision(composition, revision, 0) {
         Ok(m) => m,
         Err(e) => return Ok(Err(e.to_string())),
     };
@@ -1955,7 +2043,7 @@ async fn record_calculation(
         Ok(p) => p,
         Err(e) => return Ok(Err(format!("Composição {}: {e}", book.code(composition)))),
     };
-    let hash = input_hash(&hash_inputs(book, composition, revision, set, &memory));
+    let hash = input_hash(&hash_inputs(&mut calc, composition, revision, set));
     let recorded = RecordedMemory { memory, price };
     let text = serde_json::to_string(&recorded).map_err(|_| AuthError::unavailable())?;
     let stored = StoredCalculation {

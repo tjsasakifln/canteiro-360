@@ -1,0 +1,56 @@
+0031|A cópia aponta para o serviço da revisão de origem.
+0031|A exclusão registra quem excluiu.
+0031|A linha não muda de revisão.
+0031|A planilha só muda com a reserva de edição vigente de gestor com vínculo de edição, em revisão em conferência.
+0031|A revisão nasce em conferência, como primeira da variação do mesmo orçamento.
+0031|A revisão só muda com a reserva de edição vigente de gestor com vínculo de edição.
+0031|A variação é de uma obra do contrato do orçamento.
+0031|Cabeçalho alterado só por gestor com vínculo de edição, avançando a versão.
+0031|Código, unidade, origem e autoria do serviço não mudam.
+0031|Etapa fica dentro de grupo e subetapa dentro de etapa, ativos e na mesma revisão.
+0031|Gestor inativado uma vez, em nome de quem inativa; o registro não muda.
+0031|Gestor incluído ativo, em nome de quem inclui.
+0031|Mudança na planilha avança a versão da revisão na mesma transação.
+0031|Nível incluído ativo, em nome de quem inclui.
+0031|O cronograma registra quem o gravou.
+0031|O gestor precisa de vínculo de edição vigente neste orçamento.
+0031|O grupo exige um grupo de serviço ativo.
+0031|O orçamento usa uma referência de orçamento cujo contrato é o informado.
+0031|O percentual é de um grupo ativo e de um período da mesma revisão.
+0031|O responsável técnico é um profissional ativo da empresa.
+0031|O serviço fica em grupo, etapa ou subetapa ativo da mesma revisão.
+0031|Operação desfeita uma vez, por quem a fez; o registro não muda.
+0031|Operação registrada em nome de quem a fez.
+0031|Referência, contrato e autoria do orçamento não mudam.
+0031|Revisão incluída pelo administrador ou por gestor com vínculo de edição.
+0031|Serviço incluído ativo, em nome de quem inclui.
+0031|Situação, sequência e vínculo de contrato da revisão não mudam nesta etapa.
+0031|Só o administrador cadastra grupos de serviço, ativos e em nome próprio.
+0031|Só o administrador da empresa altera gestores do orçamento.
+0031|Só o administrador da empresa cria orçamentos, em nome próprio.
+0031|Só um nível vazio é excluído.
+0031|Tipo, grupo de serviço e autoria do nível não mudam.
+0031|Variação incluída pelo administrador ou por gestor com vínculo de edição.
+0032|POLICY:budget_reader ON budgets
+0032|POLICY:budget_reader ON budget_revisions
+0032|POLICY:budget_reader ON budget_items
+0032|POLICY:budget_reader ON budget_nodes
+0032|POLICY:budget_reader ON budget_operations
+0032|POLICY:budget_reader ON budget_schedules
+0032|POLICY:budget_reader ON budget_schedule_periods
+0032|POLICY:budget_reader ON budget_schedule_cells
+0032|POLICY:budget_reader ON budget_managers
+0032|POLICY:budget_reader ON budget_variations
+0032|A alteração do catálogo registra quem a fez.
+0032|A cópia entra com o código, a unidade, a quantidade e o preço da linha de origem ativa.
+0032|A reserva de edição da planilha vence em até 300 segundos a partir de agora.
+0032|A reserva de edição não muda de objeto.
+0032|A reserva de edição vigente de outra pessoa não é tomada antes de vencer.
+0032|A reserva de edição vigente só é encerrada pelo administrador ao inativar o gestor.
+0032|Cada linha da memória tem o valor e a categoria do componente de mesma posição.
+0032|O custo direto não é o que os componentes da revisão e os preços da edição produzem.
+0032|O preço de referência da linha não muda.
+0032|O serviço fica em etapa ou subetapa, não direto no grupo.
+0032|Serviço do catálogo entra com o código e o preço da edição escolhida.
+0032|Quem alterou o catálogo depois da criação da edição não a disponibiliza.
+0032|POLICY:catalog_change_author ON cost_catalog_changes

@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:07:49.457392116 +0000
+@@ -407,7 +407,7 @@
+     END IF;
+     IF NEW.version <> OLD.version + 1 OR NEW.updated_by IS DISTINCT FROM canteiro.budget_actor()
+        OR NOT canteiro.budget_sheet_writable(NEW.id) THEN
+-        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'A revisão só muda com a reserva de edição vigente de gestor com vínculo de edição.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     -- Marca da transação que avançou a versão, conferida ao fim pela planilha. O horário
+     -- de início da transação vale também dentro de pontos de salvamento.

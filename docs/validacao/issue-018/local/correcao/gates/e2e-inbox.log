@@ -1,0 +1,11 @@
+rate_limits limpos
+   Compiling canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Finished `test` profile [unoptimized] target(s) in 4.03s
+     Running tests/inbox.rs (target/debug/deps/inbox-082ba3b3b5d7f7ed)
+
+running 1 test
+test inbox_works_in_the_browser has been running for over 60 seconds
+test inbox_works_in_the_browser ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 67.42s
+

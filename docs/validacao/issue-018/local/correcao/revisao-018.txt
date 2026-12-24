@@ -1,0 +1,159 @@
+# Revisão adversarial independente: issue 18 (`9188606`), correção 016 (`98e3ba5`) e correção 017 (`6b8316c`)
+
+Revisor independente, somente leitura, no ramo `claude/charming-curie-n1nhbt`. `cargo` não foi executado, por instrução. Tudo foi conferido com `git show` dos três commits e com a leitura de migrações (0006, 0026, 0028 a 0031), GRANTs em `migration.rs`, domínio, aplicação, persistência, contratos, tela, testes, decisões e registros em `docs/validacao/`. As linhas citadas são do estado atual do ramo.
+
+Contagem:
+- Issue 18: **1 bloqueante, 4 importantes, 4 menores**.
+- Correção 016: **0 bloqueantes, 0 importantes, 3 menores**.
+- Correção 017: **0 bloqueantes, 1 importante, 1 menor**.
+
+---
+
+# Parte 1: issue 18
+
+## Critérios de aceite: o teste exercita?
+
+| Critério | Exercitado? | Observação |
+|---|---|---|
+| Etapas da mesma obra não viram variações; duas variações com escopos distintos | Sim | Banco recusa segunda variação da mesma obra (23505) e obra fora do contrato (23514), por SQL direto; aplicação recusa com `variation_same_work` e mostra planilhas e totais separados de A e B; copiar de A para B registra a origem e recortar entre revisões é recusado |
+| Total de grupos reconcilia com o orçamento; calendário fecha 100% | Sim | Domínio com truncamento 3,333333 × 0,335 = 1,11 e soma dos grupos; banco recusa total da linha diferente de `trunc(Q × PU, 2)`; aplicação e navegador conferem total e "Fecha 100%" |
+| Editar sem alocação ou permissão falha no servidor; expiração não perde rascunho | Parcial | A primeira metade está bem coberta no banco e na aplicação. A segunda metade ("não perde rascunho") não é exercitada: o navegador só testa um erro de validação (quantidade `1.234`), não uma reserva vencida (ver M2) |
+| Eliminar serviço usado exige tratamento explícito e não quebra referência | Parcial | No servidor, sim (`delete_confirm_required`, `item_in_use`, origem marcada excluída). Na tela, a exclusão de serviço sem cópia não tem como ser confirmada (B1), e o navegador não exercita exclusão. Dependentes posteriores declarados em O11 |
+| Linearizar três períodos dá 33,34; 33,33; 33,33 e a ordem do banco não muda o desempate | Sim | Domínio com todas as permutações da entrada; aplicação grava `["33.34","33.33","33.33"]`; navegador confere as células. O desempate de `allocate` (resto, posição, id) independe da ordem de entrada |
+
+## Bloqueante
+
+### B1. Excluir serviço sem cópia é impossível pela tela: o servidor pede confirmação e a tela não oferece o botão
+- **Onde:** `crates/web/src/budgets/model.rs:207-213` (`failed` só abre a confirmação para `item_in_use` e `schedule_reset_required`); servidor em `crates/application/src/auth/organizations/budgets.rs:2370-2384` devolve `delete_confirm_required`; `crates/web/src/budgets/views.rs:598` tem o rótulo "Excluir" para esse código, mas a caixa (`#ob-confirm`, linha 592) só aparece com `t.confirm` preenchido.
+- **Cenário:** o gestor marca um serviço digitado (sem cópia em outro orçamento, o caso comum) e clica em Excluir. O cliente envia `keep_copies: false`; o servidor responde 409 `delete_confirm_required` com "Confirme a exclusão ou cancele. Nada foi gravado.". Como o código não está na lista do `failed`, `pending` e `confirm` não são preenchidos: a mensagem pede confirmação e não há botão para confirmar. Repetir o clique repete a mesma recusa. ORC15 ("excluir") e o critério 4 ficam sem caminho na interface entregue. O próprio achado "Prévia de exclusão" da revisão adversarial própria introduziu o código novo sem ajustar o cliente.
+- **Teste:** `tools/e2e/tests/budgets.rs` não exclui nenhum serviço; a aplicação testa só o servidor (`budgets_tests.rs:1366`).
+- **Correção:** incluir `delete_confirm_required` na lista de `failed` (e, de preferência, tratar qualquer conflito com confirmação por um campo do erro, não por lista de códigos). Teste de navegador: excluir um serviço sem cópia, ver a prévia com a redução no total, confirmar e conferir o total; e cancelar sem gravar.
+
+## Importantes
+
+### I1. Dados pessoais além do que a decisão O16 justifica, para quem só consulta
+- **Onde:** `budgets.rs:751-768` (`ManagerView` para qualquer leitor: e-mail de todos os gestores, inclusive inativados, `user_id` e o texto livre do motivo da inativação em `ended`); `budgets.rs:1569` e `:1611-1616` (auditoria grava o e-mail do gestor e o motivo); histórico (`history.rs`, `authorized_filter`) mostra eventos do orçamento a quem tem Consultar na referência, com o campo "Gestor" e o motivo; `BudgetDetail.technical_professional_id` (`budgets.rs:805-808`) leva identificador interno a quem só consulta.
+- **Cenário:** uma pessoa externa, com Consultar no orçamento, abre a tela e vê o e-mail de um ex-gestor inativado há meses e o motivo digitado pelo administrador ("afastado por licença médica", por exemplo), além dos identificadores internos. O16 diz que aparecem "e-mails dos gestores e de quem tem a reserva" porque a pessoa precisa saber com quem falar; um gestor inativado não é contato, e o motivo da inativação não ajuda a decisão de quem consulta. "O histórico mostra nomes e rótulos" também não confere: mostra e-mails.
+- **Avaliação de O16:** expor o e-mail dos gestores ativos a quem consulta é defensável, mas é decisão de produto com dado pessoal e deveria ser mínima. Alternativa menos invasiva: nome e um "Falar com o gestor" pela caixa de pendências, ou e-mail só dos gestores ativos e de quem tem a reserva.
+- **Correção:** para quem não edita nem administra, listar só gestores ativos, sem `user_id` e sem motivo; no histórico, para quem não é administrador completo, mascarar `gestor` e o motivo de inativação; não enviar `technical_professional_id` a quem não edita. Teste de aplicação com quem só consulta, procurando o e-mail do inativado e o motivo no estado e no histórico. Atualizar O16.
+
+### I2. A origem "Catálogo" ou "Copiado" continua na linha depois de mudar o preço, e o banco aceita origem com valores inventados
+- **Onde:** `budgets.rs:2084-2140` (`EditItem` altera descrição, quantidade e preço de qualquer linha, mantendo `origin_kind` e `origin_edition_id`); `budgets.rs:437-443` mostra só "Catálogo"; `0031_budgets.sql:511-525` (o gatilho congela origem e código, mas não confere, na inclusão, que preço, unidade e descrição de uma linha `catalog` ou `copy` são os da origem); GRANT de `UPDATE (unit_price, ...)` em `migration.rs`.
+- **Cenário pela tela:** o gestor inclui o código CIM-001 da edição 03/2026 (PU 12,345678) e, em seguida, edita a linha para PU 20,00. A planilha mostra "Catálogo" ao lado de R$ 20,00, e não há coluna com o preço de referência. Quem consulta lê que o preço veio do catálogo. O9 diz que "atualizar o catálogo depois não muda o preço copiado"; mas o próprio orçamento muda, e a procedência fica enganosa. **Por SQL direto:** o gestor com reserva insere uma linha `origin_kind='catalog'` com a edição e qualquer preço, ou uma linha `copy` apontando para um item de outro orçamento com valores diferentes.
+- **Correção:** guardar o preço de origem (`origin_unit_price`) e mostrar "preço alterado em relação à referência" quando diferir, ou bloquear o preço em linhas de catálogo (alterar vira linha manual). No banco, conferir na inclusão de `copy` que código, unidade, quantidade e preço são os da linha de origem, e de `catalog` que o preço é o da edição. Teste de aplicação e de banco.
+
+### I3. Serviço diretamente no grupo, contra O8, e numeração repetida na planilha
+- **Onde:** `budgets.rs:1943-1950` (`AddItem` aceita qualquer nível, inclusive grupo; o mesmo em colar e mover); `views.rs:124` (`nodes_of(t, |_| true)` oferece grupos para serviços); `0031_budgets.sql:530-533` (só exige nível ativo); numeração em `budgets.rs:414` (`{node_number}.{k}` contando só serviços) e `domain/src/budget.rs:239-270` (níveis contando só níveis).
+- **Cenário:** O8 diz "Serviços ficam em etapa ou subetapa". O gestor inclui um serviço direto no grupo 1, e a tela aceita. Pior: na etapa 1.1 com um serviço e uma subetapa, o serviço recebe "1.1.1" e a subetapa também "1.1.1". Itens dentro do grupo 1 colidem com a etapa 1.1. A numeração é como as pessoas se referem às linhas (e como o SICOP numera), e duas linhas com o mesmo número confundem a conferência.
+- **Correção:** recusar serviço em grupo (aplicação, domínio e gatilho) e numerar serviços e subníveis numa sequência única por pai (ou subníveis antes dos serviços, com numeração contínua). Teste de domínio com etapa que tem serviço e subetapa.
+
+### I4. As provas de falha "antes" não correspondem à versão atual do teste, de novo
+- **Onde:** `docs/validacao/issue-018/local/prova-reserva-sem-gatilho.txt` e `prova-leitura-filhas-sem-politica.txt`; teste `crates/persistence/src/budgets_database_tests.rs`.
+- **Situação:** as provas citam pânico em `budgets_database_tests.rs:402` ("tomar reserva vigente"), `:397` ("planilha lida por") e `:246` ("variações e gestores de"). No arquivo gravado, essas asserções estão em `:559`, `:549` e por volta de `:325-328`; a linha 246 é a asserção de "obra fora do contrato" e a 397-402 ficam no meio da conferência de "planilha sem nova versão". As provas foram geradas com outra versão do arquivo de teste, que não foi guardada (diferente do que a correção 017 passou a fazer, com cópia e hash). É o mesmo defeito apontado em I-7(b) da revisão 017. Além disso, cada prova cobre só a primeira asserção que falha.
+- **Correção:** repetir as provas com o arquivo de teste atual, guardar a cópia e o hash, e uma regra desligada por vez (como em `issue-017/local/pos-revisao/regra-desligada/`).
+
+## Menores
+
+### M1. Reserva de edição: a pessoa que a tem pode prorrogar sem limite por SQL, e o administrador apaga qualquer reserva vigente sem inativar o gestor
+- **Onde:** `0006_audit_concurrency.sql:321` (`expires_at <= renewed_at + 30 minutes`, com `renewed_at` livre); `0031_budgets.sql:601-618` (o gatilho só olha reserva de outra pessoa; `DELETE` por administrador passa sempre).
+- **Cenário:** o gestor com a reserva executa `UPDATE canteiro.edit_allocations SET renewed_at='2099-01-01', expires_at='2099-01-01 00:20' WHERE ...`. A RLS aceita (é ele mesmo), o gatilho aceita, e ninguém mais reserva a revisão. O7 fala em 300 s; o banco aceita até 30 min por renovação e qualquer data. Do outro lado, o administrador pode `DELETE` a reserva vigente de qualquer gestor sem inativá-lo, embora O7 diga "o administrador só a encerra por inativação do gestor".
+- **Correção:** no gatilho, para `budget_revision`, exigir `renewed_at` e `acquired_at` dentro de poucos segundos de `clock_timestamp()` e `expires_at <= renewed_at + 300 s`; permitir o `DELETE` de reserva alheia só quando o gestor estiver inativado na mesma transação. Teste de banco.
+
+### M2. A validação afirma mais do que os testes mostram
+- **Onde:** `docs/validacao/ISSUE-018.md:30`, `:56`.
+- HTTP "comando forjado sem reserva 403": em `crates/api/tests/auth/budgets.rs:169-179` quem envia é o administrador que não é gestor; o 403 vem de `budget_forbidden`, não da falta de reserva. Não há caso HTTP de gestor sem reserva.
+- "A tela guarda os campos para qualquer erro, incluindo `edit_lost`": não há teste de navegador com reserva vencida; é inferência do código (`vals` não é limpo em erro).
+- "Banco: quem tem vínculo em outro orçamento não lê ... operações, cronograma": a contagem em `budgets_database_tests.rs:540-550` soma só linhas, níveis e células; `budget_operations` (que guarda o inverso com descrições e quantidades), `budget_schedules` e `budget_schedule_periods` não são conferidas.
+- **Correção:** ajustar o texto ou acrescentar os casos (HTTP com gestor sem reserva; navegador com reserva vencida por SQL e reenvio; banco contando as seis tabelas filhas).
+
+### M3. Prévia de exclusão soma ignorando estouro em silêncio
+- **Onde:** `budgets.rs:1774-1778` (`checked_add(...).unwrap_or(acc)`).
+- **Cenário:** com linhas próximas do limite de dígitos, a soma estoura e a parcela é descartada sem erro; a prévia e a mensagem de "redução no total" mostram um valor menor do que o real, enquanto `totals()` do domínio recusaria. Contraria a regra de nunca esconder erro de cálculo.
+- **Correção:** propagar o erro (`try_fold`), como em `rules::totals`.
+
+### M4. Corrida ao criar variação devolve mensagem errada
+- **Onde:** `budgets.rs:1628-1660` (sem trava do orçamento entre a leitura das variações e a inclusão) e `budgets.rs:113-118` (`Saved::Duplicate` diz "Já existe um registro com este código").
+- **Cenário:** dois gestores criam ao mesmo tempo variações para obras diferentes; as duas calculam a mesma `position`, a segunda bate na restrição única e recebe "Já existe um registro com este código", que não explica nada. O mesmo para duas criações da mesma obra, que deveriam receber a orientação de usar grupos.
+- **Correção:** travar o orçamento (`FOR UPDATE`) antes de ler as variações, ou traduzir a violação de cada restrição numa mensagem própria. Teste de corrida na aplicação.
+
+## Verificado sem achado
+
+- Decimal exato: `ExactDecimal` com inteiro grande, sem `f32`/`f64`; total da linha truncado uma vez no domínio e conferido no banco com `trunc`; totais por soma exata; percentuais com 2 casas; `1.234` recusado; período rateado só quando o grupo fecha 100%.
+- Linearização e valor do período por `allocate` com desempate por resto, posição e id, independente da ordem de entrada.
+- Escrita por SQL direto: toda tabela filha passa por `guard_budget_sheet` (reserva própria vigente, gestor ativo com vínculo, revisão em conferência) e pela restrição adiada de avanço de versão; versão + 2, situação e exclusão física recusadas por privilégio de coluna; revisão não muda de situação nem de contrato.
+- Leitura: políticas restritivas em todas as filhas; vínculo no contrato não lê; empresa errada e identificador inventado com a mesma resposta.
+- Segregação: criar orçamento, indicar e inativar gestor só pelo administrador com segundo fator; administrador sem ser gestor não edita; delegação conferida com a origem vigente e o mesmo ato, como na 0021.
+- Repetição: direito conferido antes da chave; mesma chave com outro conteúdo recusada; duas aberturas simultâneas de edição, uma vence.
+- pt-BR sem travessões nas mensagens novas; nenhuma obrigação de contratação pública.
+
+---
+
+# Parte 2: correção 016 (`98e3ba5`)
+
+| Achado | Situação |
+|---|---|
+| B1 | **Corrigido e testado.** `source_import_id` e `file_uploaded_by` herdados; app (`segregation_reason`) e gatilho (`0029:153-158`) recusam quem enviou o arquivo, também por outra importação com o mesmo arquivo na edição. Teste de aplicação com A enviando e B conferindo de novo; teste de banco com e sem origem declarada. Prova "antes" com variante temporária, declarada |
+| B2 | **Corrigido e testado.** Mensagem cita 3 linhas e o restante; limites por mensagem e por linha na aplicação; CHECK `catalog_problems_fit` no banco; teste com 20.000 duplicatas e prova "antes" (2,6 GB de pico) |
+| I1 | **Corrigido**, com teste fraco em um ponto (ver M1 abaixo) |
+| I2 | **Corrigido em parte** (ver M2 abaixo) |
+| I3 | **Corrigido e testado** (`factor_rejects_misgrouped_thousands`, com prova "antes") |
+| I4 | **Corrigido e testado** (conflito conferido na disponibilização, `catalog_unit_conflict` com o código, nova conferência da importação pronta) |
+| I5 | **Corrigido.** A seção lista as capturas e declara quais regras não têm prova de falha individual; SQL da reversão e checksum anexados; delegação explicada |
+| M1, M2, M4, M5, M6, M7 | **Corrigidos**; M1, M2 e M4 com teste; M6 só texto, declarado |
+| M3 | **Corrigido** para importações e linhas; metadados de edição em preparação seguem legíveis, exceção registrada na 0014 |
+| M8 | **Corrigido em parte** (ver M3 abaixo) |
+
+## Menores
+
+### M1. O teste de "importação usada não é descartada" passaria sem a regra nova, e a validação cita o código errado
+- **Onde:** `crates/persistence/src/catalogs_database_tests.rs:1095` (`assert!(attempt(...discard(i1, s.rev)).await.is_some())`); regra nova em `0029_catalog_review.sql:304-307`; transição em `:265-269`.
+- **Situação:** depois da disponibilização correta, a importação está `published`, e `published -> discarded` já é recusado pela regra de transição (42501), com ou sem a verificação nova. O teste só exige "algum erro", então não prova a regra de I1. O caso que I1 descrevia (edição disponibilizada com a importação ainda `ready`, descartada na mesma transação) não é exercitado. A validação diz "descartar a importação disponibilizada recebe 23514", mas o gatilho levanta 42501. O mesmo `is_some()` aparece no teste de I2 (`:1108`, troca de `published_source_name`), também descrito como 23514.
+- **Correção:** testar, numa transação, `UPDATE` da edição para disponibilizada e descarte da importação ainda `ready`, esperando 42501 da regra nova; trocar `is_some()` pelo código esperado; corrigir o texto da validação.
+
+### M2. A licença congelada na edição não é usada na tela
+- **Onde:** `crates/application/src/auth/organizations/catalogs.rs:1053-1064` (só `origin_text` lê `published_source_name`; `license_warning` e `license_text` continuam lendo o catálogo atual); colunas `published_license_*` em `0029:26-33`.
+- **Cenário:** I2 apontava origem **e licença**. Depois de disponibilizar a edição 03/2026 com licença de terceiro, quem prepara troca o titular e a referência da licença no catálogo. A edição antiga continua mostrando a licença atual do catálogo; os dados congelados ficam no banco sem aparecer. R4 só promete a origem, então a decisão ficou menor que o achado sem registrar por quê.
+- **Correção:** mostrar na edição disponibilizada a licença guardada (e o aviso de vencimento a partir dela, se for a regra), ou registrar em R4 que a licença exibida é a do catálogo atual e por quê.
+
+### M3. A regra de quem alterou o catálogo (M8, R9) é contornável
+- **Onde:** `0029_catalog_review.sql:159-161` e `catalogs.rs` (`segregation_reason`); GRANT `UPDATE (..., updated_by, updated_at)` em `cost_catalogs` (`migration.rs:105`); `protect_cost_catalog` (`0026:281-290`) não fixa `updated_at`.
+- **Cenário 1 (tela, documentado em R9):** o revisor R estende `license_valid_until`, liberando uma disponibilização bloqueada; outra pessoa faz uma alteração qualquer no catálogo; R deixa de ser o último autor e disponibiliza.
+- **Cenário 2 (SQL direto):** R executa `UPDATE canteiro.cost_catalogs SET license_valid_until='2030-12-31', version=version+1, updated_by=R, updated_at='2000-01-01' ...`; `updated_at` não é conferido por nenhum gatilho, então `cat.updated_at > OLD.created_at` é falso e R disponibiliza na mesma transação.
+- **Correção:** forçar `NEW.updated_at := clock_timestamp()` no gatilho do catálogo e retirar `updated_at` do GRANT; guardar a lista de quem alterou o catálogo depois da criação da edição (ou comparar com a auditoria), em vez do último autor. Teste de banco com `updated_at` antigo.
+
+---
+
+# Parte 3: correção 017 (`6b8316c`)
+
+| Achado | Situação |
+|---|---|
+| I-1 | **Corrigido e testado.** Congelamento vale também na transição de rascunho para publicada (`0030:20-31`, `:38-42`); prova por regra desligada (variantes 01 e 02) |
+| I-2 | **Corrigido em parte** (ver I1 abaixo). Na aplicação, `Stale` virou `version_conflict` |
+| I-3 | **Corrigido e testado** (desconto no preço de venda, 100% gratuito, domínio, banco, vetores PU-6 e PU-7), pendente de confirmação em P20 |
+| I-4 | **Corrigido e testado** na aplicação e no navegador; sem prova "antes", declarado |
+| I-5 | **Corrigido e testado**, com prova "antes" e arquivo de teste guardado |
+| I-6 | **Tratado**: a 016 foi corrigida antes desta correção, com reavaliação dos efeitos registrada |
+| I-7 | **Corrigido**: vetores criados, uma regra do banco desligada por vez com arquivo de teste e hash guardados, aceites da matriz na tabela; ORC17 parcial declarado em P27 |
+| M-1 a M-8, M-10, M-11 | **Corrigidos**; M-1, M-2, M-3, M-5 a M-8 com teste; M-10 só documento; M-11 coberto pelo teste existente |
+| M-9 | **Corrigido em parte** (ver M1 abaixo) |
+
+## Importante
+
+### I1. Quem publica ainda grava sozinho um preço registrado inventado para qualquer composição
+- **Onde:** `0030_composition_review.sql:258-305` (`check_composition_calculation`).
+- **Cenário:** é o cenário de I-2, que continua possível. R, com Revisar e disponibilizar, publica por SQL direto uma revisão de conjunto S (permitido, não é autor) e, na mesma transação, insere `composition_calculations` para cada composição publicada X com `direct_cost` escolhido por ele, PU coerente com a política, `memory` com `policy`, `basis`, `direct_cost`, `unit_price` e `free` iguais às colunas, e uma única linha `{"value": "<direct_cost>"}`. Todas as conferências novas passam: R publicou S nesta transação (`p.row_xid = current_xid`), a memória é coerente consigo mesma e a soma das linhas é o custo direto. Nada amarra o custo direto aos componentes, aos preços da edição nem às conversões de X, que R não preparou. O registro é imutável e vira o preço que a tela mostra como registrado. A restrição "quem e quando" reduziu quem pode fazer, mas não o efeito: o publicador vira autor único do valor, o que a segregação P2 quer impedir.
+- **Correção:** no banco, ao menos conferir para `cost_mode='formula'` que cada linha da memória corresponde a um componente gravado da revisão (posição, código, coeficiente, unidade) e que o preço da linha é o do item na edição da revisão; ou mover a gravação do cálculo para uma função `SECURITY DEFINER` que recalcula a partir das tabelas, sem aceitar `direct_cost` do chamador. Se o produto aceitar o risco, registrar em P19 que o publicador pode gravar custo direto arbitrário por SQL e que a defesa é só de aplicação. Teste de banco com memória coerente consigo mesma e custo que não corresponde aos componentes.
+
+## Menor
+
+### M1. O hash "reproduzível" depende do texto de exibição das fórmulas
+- **Onde:** `crates/application/src/auth/organizations/compositions.rs:1875-1940` (`hash_inputs` inclui `formula` e `conversion` de cada linha); `crates/domain/src/composition.rs:701` e `:718` (fórmulas montadas com `format!` em português, com unidades por rótulo e decimais pelo `Display`); P25.
+- **Situação:** o JSON agora é canônico (chaves ordenadas pelo `serde_json` sem `preserve_order`), mas o preço do item, o fator e o custo da filha entram no hash só dentro de frases como "2 m² × 10,5 por m² (uso produtivo)". Um verificador independente precisa reproduzir a frase exata, inclusive rótulos e formatação, e qualquer ajuste de texto da memória muda o hash de cálculos futuros com as mesmas entradas. P25 apresenta as fórmulas como entradas, mas elas são apresentação.
+- **Correção:** incluir no hash campos estruturados por linha (código, preço usado, fator, revisão e custo da filha) em vez das frases, e documentar o esquema em P25. Teste que reproduz o hash a partir dos campos.
+
+## Verificado sem achado
+
+- `freeze_parameter_values` e `check_composition_revision` cobrem a publicação; `editors` e `published_by` continuam no gatilho genérico; publicada não muda e só é substituída.
+- Inclusão de composição e conjunto só por quem prepara, ativa, versão 1; descrição congelada e fora do GRANT; isolamento diferente de leitura confirmada recusado antes da trava do grafo; categoria da filha igual ao tipo.
+- Nenhum `SAVEPOINT` no caminho de publicação de composições; a conferência por `xmin` não recusa o fluxo legítimo hoje (a issue 18 trocou `xmin` por `updated_at` justamente por causa de pontos de salvamento, e essa armadilha deve ser lembrada se a publicação passar a usá-los).
+- Contagens da validação 017 compatíveis com os registros; a política restritiva redundante (variante 15) foi declarada como defesa em profundidade.

@@ -1,0 +1,8 @@
+    Checking canteiro-domain v0.1.0 (/home/user/canteiro-360/crates/domain)
+    Checking canteiro-persistence v0.1.0 (/home/user/canteiro-360/crates/persistence)
+    Checking canteiro-pdf v0.1.0 (/home/user/canteiro-360/crates/pdf)
+    Checking canteiro-contracts v0.1.0 (/home/user/canteiro-360/crates/contracts)
+    Checking canteiro-calculation-verification v0.1.0 (/home/user/canteiro-360/tools/calculation-verification)
+    Checking canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+    Checking canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Finished `dev` profile [unoptimized] target(s) in 34.34s

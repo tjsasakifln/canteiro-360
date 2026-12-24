@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:09:07.871144728 +0000
+@@ -330,7 +330,7 @@
+               AND 'edit_budget' = ANY(g.actions) AND g.revoked_at IS NULL AND g.valid_from <= clock_timestamp()
+               AND (g.valid_until IS NULL OR g.valid_until > clock_timestamp())
+               AND m.active AND (m.valid_until IS NULL OR m.valid_until > clock_timestamp())) THEN
+-            RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'O gestor precisa de vínculo de edição vigente neste orçamento.';
++            NULL; -- regra desligada para a prova de falha
+         END IF;
+         RETURN NEW;
+     END IF;

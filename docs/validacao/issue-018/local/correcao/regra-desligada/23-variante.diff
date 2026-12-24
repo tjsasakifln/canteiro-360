@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:10:00.028038155 +0000
+@@ -543,7 +543,7 @@
+ BEGIN
+     IF TG_OP = 'INSERT' THEN
+         IF NEW.actor_id IS DISTINCT FROM canteiro.budget_actor() OR NEW.undone_by IS NOT NULL THEN
+-            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Operação registrada em nome de quem a fez.';
++            NULL; -- regra desligada para a prova de falha
+         END IF;
+         RETURN NEW;
+     END IF;

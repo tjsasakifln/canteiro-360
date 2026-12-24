@@ -302,7 +302,10 @@ pub struct EditionDetail {
     pub summary: EditionSummary,
     pub catalog_name: String,
     pub origin_text: String,
+    /// Aviso sobre a licença atual do catálogo, que rege novas disponibilizações.
     pub license_warning: Option<String>,
+    /// Licença guardada na edição ao disponibilizar; não muda com o catálogo.
+    pub published_license: Option<String>,
     pub published_text: Option<String>,
     pub items: Vec<ItemView>,
     pub total: i64,

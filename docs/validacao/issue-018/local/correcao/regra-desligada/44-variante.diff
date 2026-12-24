@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0032.orig	2026-12-24 06:07:00.093956145 +0000
++++ crates/persistence/migrations/0032_budget_review.sql	2026-12-24 06:12:58.121584689 +0000
+@@ -154,7 +154,7 @@
+ DECLARE actor UUID := NULLIF(current_setting('canteiro.actor_id', true), '')::UUID;
+ BEGIN
+     IF NEW.updated_by IS DISTINCT FROM actor THEN
+-        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'A alteração do catálogo registra quem a fez.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     NEW.updated_at := clock_timestamp();
+     RETURN NEW;

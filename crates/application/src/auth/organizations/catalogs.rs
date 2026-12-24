@@ -257,24 +257,57 @@ fn license_of(c: &StoredCatalog) -> LicenseTerms {
     }
 }
 fn license_text(c: &StoredCatalog) -> String {
-    let l = license_of(c);
-    let mut parts = vec![l.kind.label().to_owned()];
-    if let Some(h) = &l.holder {
+    license_line(
+        &c.license_kind,
+        c.license_holder.as_deref(),
+        c.license_reference.as_deref(),
+        c.license_url.as_deref(),
+        c.license_accessed_on.as_deref(),
+        c.license_valid_until.as_deref(),
+    )
+}
+fn license_line(
+    kind: &str,
+    holder: Option<&str>,
+    reference: Option<&str>,
+    url: Option<&str>,
+    accessed: Option<&str>,
+    valid: Option<&str>,
+) -> String {
+    let kind = LicenseKind::parse(kind).unwrap_or(LicenseKind::Own);
+    let mut parts = vec![kind.label().to_owned()];
+    if let Some(h) = holder {
         parts.push(format!("titular {h}"));
     }
-    if let Some(r) = &l.reference {
+    if let Some(r) = reference {
         parts.push(format!("autorização {r}"));
     }
-    if let Some(u) = &l.url {
+    if let Some(u) = url {
         parts.push(format!("fonte {u}"));
     }
-    if let Some(a) = &c.license_accessed_on {
+    if let Some(a) = accessed {
         parts.push(format!("consultada em {}", show_date(a)));
     }
-    if let Some(v) = &c.license_valid_until {
+    if let Some(v) = valid {
         parts.push(format!("válida até {}", show_date(v)));
     }
     parts.join(" · ")
+}
+/// Licença guardada na edição ao disponibilizar (R4; revisão 018 da correção 016, M2).
+fn published_license(e: &StoredEdition) -> Option<String> {
+    e.published_license_kind.as_deref().map(|kind| {
+        format!(
+            "Licença registrada ao disponibilizar: {}.",
+            license_line(
+                kind,
+                e.published_license_holder.as_deref(),
+                e.published_license_reference.as_deref(),
+                e.published_license_url.as_deref(),
+                e.published_license_accessed_on.as_deref(),
+                e.published_license_valid_until.as_deref(),
+            )
+        )
+    })
 }
 fn license_warning(c: &StoredCatalog, today: CivilDate) -> Option<String> {
     license_of(c).expired(today).then(|| {
@@ -692,7 +725,7 @@ async fn import_view(
         block = if !reach.can.review {
             Some("A disponibilização é feita por quem tem a permissão Revisar e disponibilizar edições.".to_owned())
         } else if let Some(reason) = match catalog {
-            Some(c) => segregation_reason(tx, reach.tenant, actor.id, edition, i, c).await?,
+            Some(_) => segregation_reason(tx, reach.tenant, actor.id, edition, i).await?,
             None => None,
         } {
             Some(reason.to_owned())
@@ -780,7 +813,6 @@ async fn segregation_reason(
     actor: Uuid,
     edition: &StoredEdition,
     i: &StoredImport,
-    catalog: &StoredCatalog,
 ) -> Result<Option<&'static str>, AuthError> {
     let mut authors = used_conversion_authors(tx, tenant, i).await?;
     authors.push(i.file_uploaded_by);
@@ -793,7 +825,13 @@ async fn segregation_reason(
             "Outra pessoa com a permissão de revisão precisa conferir e disponibilizar esta edição: você preparou a edição, enviou o arquivo ou registrou conversão usada por ele.",
         ));
     }
-    if catalog.updated_by == actor && catalog.updated_at > edition.created_at {
+    // Revisão 018 (016, M3): qualquer alteração da pessoa depois da criação da edição,
+    // mesmo que outra pessoa tenha alterado o catálogo depois.
+    if tx
+        .catalog_changers_since(tenant, edition.catalog_id, edition.created_at)
+        .await?
+        .contains(&actor)
+    {
         return Ok(Some(
             "Outra pessoa com a permissão de revisão precisa disponibilizar esta edição: você alterou o catálogo (origem, licença ou prazo) depois que a edição foi criada.",
         ));
@@ -1062,6 +1100,7 @@ async fn catalogs_state(
             ),
             catalog_name: c.name.clone(),
             license_warning: license_warning(c, loaded.today),
+            published_license: published_license(e),
             published_text: e.published_at.map(|at| {
                 if reach.sees_people() {
                     format!(
@@ -1938,7 +1977,7 @@ impl AuthService {
                     .into_iter()
                     .find(|c| c.id == e.catalog_id)
                     .ok_or_else(unavailable_catalog)?;
-                if segregation_reason(tx, tenant, actor.id, &e, &i, &c)
+                if segregation_reason(tx, tenant, actor.id, &e, &i)
                     .await?
                     .is_some()
                 {

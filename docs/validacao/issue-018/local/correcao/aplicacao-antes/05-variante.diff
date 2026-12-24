@@ -1,0 +1,16 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/app-orig.rs	2026-12-24 06:15:59.398000868 +0000
++++ crates/application/src/auth/organizations/catalogs.rs	2026-12-24 06:15:59.415370643 +0000
+@@ -828,9 +828,11 @@
+     // Revisão 018 (016, M3): qualquer alteração da pessoa depois da criação da edição,
+     // mesmo que outra pessoa tenha alterado o catálogo depois.
+     if tx
+-        .catalog_changers_since(tenant, edition.catalog_id, edition.created_at)
++        .catalogs(tenant)
+         .await?
+-        .contains(&actor)
++        .into_iter()
++        .find(|c| c.id == edition.catalog_id)
++        .is_some_and(|c| c.updated_by == actor && c.updated_at > edition.created_at)
+     {
+         return Ok(Some(
+             "Outra pessoa com a permissão de revisão precisa disponibilizar esta edição: você alterou o catálogo (origem, licença ou prazo) depois que a edição foi criada.",

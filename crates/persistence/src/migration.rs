@@ -102,7 +102,9 @@ pub async fn migrate(
         GRANT UPDATE (quiet, version, updated_at) ON canteiro.notification_preferences TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.inbox_sweep_tenants(integer), canteiro.inbox_sweep_tenants_after(uuid, integer) TO {role}; \
         GRANT SELECT, INSERT ON canteiro.cost_catalogs, canteiro.catalog_editions, canteiro.catalog_imports, canteiro.catalog_unit_conversions, canteiro.catalog_import_rows TO {role}; \
-        GRANT UPDATE (name, source_name, license_kind, license_holder, license_reference, license_url, license_accessed_on, license_valid_until, staleness_months, version, updated_by, updated_at) ON canteiro.cost_catalogs TO {role}; \
+        GRANT UPDATE (name, source_name, license_kind, license_holder, license_reference, license_url, license_accessed_on, license_valid_until, staleness_months, version, updated_by) ON canteiro.cost_catalogs TO {role}; \
+        REVOKE UPDATE (updated_at) ON canteiro.cost_catalogs FROM {role}; \
+        GRANT SELECT, INSERT ON canteiro.cost_catalog_changes TO {role}; \
         GRANT UPDATE (status, published_at, published_by, published_import_id, item_count, content_hash, withdrawn_at, withdrawn_by, withdrawn_reason, version, updated_by, updated_at) ON canteiro.catalog_editions TO {role}; \
         GRANT UPDATE (status, row_count, error_count, content_hash, failure, discarded_at, discarded_by, discarded_reason, version) ON canteiro.catalog_imports TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.actor_is_admin(), canteiro.catalog_reader(), canteiro.catalog_unit_allowed(text, text), canteiro.catalog_today(), canteiro.catalog_problems_fit(text[]), canteiro.catalog_preparer() TO {role}; \
@@ -126,6 +128,7 @@ pub async fn migrate(
         GRANT UPDATE (budget_id, revision_id, updated_at) ON canteiro.budget_selections TO {role}; \
         GRANT DELETE ON canteiro.budget_schedule_periods, canteiro.budget_schedule_cells TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.budget_actor(), canteiro.budget_grant(uuid, text), canteiro.budget_editor(uuid), canteiro.budget_sheet_writable(uuid), canteiro.budget_revision_visible(uuid, uuid), canteiro.budget_visible(uuid, uuid) TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.composition_cost(uuid, uuid, integer, numeric, integer), canteiro.pricing_round_ratio(numeric, numeric, integer) TO {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \

@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:08:38.623147560 +0000
+@@ -322,7 +322,7 @@
+     END IF;
+     IF TG_OP = 'INSERT' THEN
+         IF NEW.added_by IS DISTINCT FROM canteiro.budget_actor() OR NEW.inactivated_at IS NOT NULL THEN
+-            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Gestor incluído ativo, em nome de quem inclui.';
++            NULL; -- regra desligada para a prova de falha
+         END IF;
+         IF NOT EXISTS (SELECT 1 FROM canteiro.access_grants g
+             JOIN canteiro.organization_members m ON m.tenant_id = g.tenant_id AND m.user_id = g.user_id

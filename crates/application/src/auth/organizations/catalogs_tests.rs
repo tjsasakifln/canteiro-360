@@ -709,6 +709,14 @@ async fn catalog_incompatible_unit_needs_a_conversion_and_failed_import_leaves_n
     assert!(expired.message().contains("31/01/2020"));
     let still = f.edition(&t.viewer, &e).await;
     assert!(still.license_warning.is_some() && !still.items.is_empty());
+    // Revisão 018 (016, M2): a tela mostra a licença guardada ao disponibilizar, que não
+    // muda com a validade nova do catálogo.
+    let frozen = still.published_license.clone().unwrap_or_default();
+    assert!(
+        frozen.starts_with("Licença registrada ao disponibilizar:")
+            && !frozen.contains("31/01/2020"),
+        "{frozen}"
+    );
 }
 
 #[tokio::test]
@@ -1208,6 +1216,24 @@ async fn catalog_review_fixes_keep_the_reviewer_independent_and_explain_each_ref
                 .is_some_and(|m| m.contains("alterou o catálogo")),
         "{:?}",
         blocked.publish_block
+    );
+    assert_eq!(
+        f.publish(&t.rev, &e5).await.unwrap_err().code(),
+        "catalog_segregation"
+    );
+    // Revisão 018 (016, M3): outra pessoa alterar o catálogo depois não apaga a alteração
+    // de quem revisa; a regra lê o registro de alterações, não o último autor.
+    f.update_source(&t.prep, &catalog, "Fonte fictícia trocada de novo")
+        .await;
+    let still_blocked = f.edition(&t.rev, &e5).await.import.unwrap();
+    assert!(
+        !still_blocked.can_publish
+            && still_blocked
+                .publish_block
+                .as_deref()
+                .is_some_and(|m| m.contains("alterou o catálogo")),
+        "{:?}",
+        still_blocked.publish_block
     );
     assert_eq!(
         f.publish(&t.rev, &e5).await.unwrap_err().code(),

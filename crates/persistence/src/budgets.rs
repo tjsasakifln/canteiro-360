@@ -110,6 +110,8 @@ pub struct StoredBudgetItem {
     pub origin_edition_id: Option<Uuid>,
     pub origin_item_id: Option<Uuid>,
     pub origin_revision_id: Option<Uuid>,
+    /// Preço da origem (edição do catálogo ou linha copiada) na inclusão; migração 0032.
+    pub origin_unit_price: Option<String>,
     pub removed: bool,
 }
 
@@ -178,7 +180,7 @@ pub struct ItemRow<'a> {
 
 const BUDGET_SELECT: &str = "SELECT b.id,b.contract_scope_id,c.name AS contract_name,b.nature,b.title,b.technical_professional_id,p.name AS technical_professional,b.version,b.created_by,b.created_at FROM canteiro.budgets b JOIN canteiro.access_scopes c ON c.tenant_id=b.tenant_id AND c.id=b.contract_scope_id LEFT JOIN canteiro.professionals p ON p.tenant_id=b.tenant_id AND p.id=b.technical_professional_id";
 const NODE_COLUMNS: &str = "id,revision_id,kind,parent_id,position,service_group_id,title,removed_at IS NOT NULL AS removed";
-const ITEM_COLUMNS: &str = "id,revision_id,node_id,position,code,description,unit,quantity::text AS quantity,unit_price::text AS unit_price,line_total::text AS line_total,origin_kind,origin_edition_id,origin_item_id,origin_revision_id,removed_at IS NOT NULL AS removed";
+const ITEM_COLUMNS: &str = "id,revision_id,node_id,position,code,description,unit,quantity::text AS quantity,unit_price::text AS unit_price,line_total::text AS line_total,origin_kind,origin_edition_id,origin_item_id,origin_revision_id,origin_unit_price::text AS origin_unit_price,removed_at IS NOT NULL AS removed";
 const REVISION_COLUMNS: &str = "id,budget_id,variation_id,sequence,state,contract_linked,version";
 
 impl AuthTransaction {

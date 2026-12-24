@@ -1,0 +1,20 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:07:17.637769858 +0000
+@@ -482,7 +482,7 @@
+     END IF;
+     IF NEW.removed_at IS NOT NULL AND NEW.removed_by IS DISTINCT FROM canteiro.budget_actor()
+        AND (TG_OP = 'INSERT' OR OLD.removed_at IS NULL) THEN
+-        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'A exclusão registra quem excluiu.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     IF NEW.kind <> 'group' AND NEW.removed_at IS NULL THEN
+         SELECT n.kind, n.revision_id, n.removed_at INTO parent FROM canteiro.budget_nodes n
+@@ -525,7 +525,7 @@
+     END IF;
+     IF NEW.removed_at IS NOT NULL AND NEW.removed_by IS DISTINCT FROM canteiro.budget_actor()
+        AND (TG_OP = 'INSERT' OR OLD.removed_at IS NULL) THEN
+-        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'A exclusão registra quem excluiu.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     IF NEW.removed_at IS NULL AND NOT EXISTS (SELECT 1 FROM canteiro.budget_nodes n
+         WHERE n.tenant_id = NEW.tenant_id AND n.id = NEW.node_id AND n.revision_id = NEW.revision_id AND n.removed_at IS NULL) THEN

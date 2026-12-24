@@ -120,8 +120,12 @@ fn nodes_of(t: Budgets, keep: fn(&str) -> bool) -> Vec<(String, String)> {
         .map(|r| (r.id, format!("{} {}", r.number, r.title)))
         .collect()
 }
+/// Serviços ficam em etapa ou subetapa (revisão 018, I3).
 fn any_node(t: Budgets) -> Vec<(String, String)> {
-    choose(nodes_of(t, |_| true).into_iter(), "Escolha o nível")
+    choose(
+        nodes_of(t, |k| k != "group").into_iter(),
+        "Escolha a etapa ou subetapa",
+    )
 }
 fn parents(t: Budgets) -> Vec<(String, String)> {
     std::iter::once((String::new(), "Sem nível acima (só para grupo)".to_owned()))

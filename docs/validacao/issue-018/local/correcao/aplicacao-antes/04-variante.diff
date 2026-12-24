@@ -1,0 +1,13 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/app-orig.rs	2026-12-24 06:15:31.615513673 +0000
++++ crates/application/src/auth/organizations/budgets.rs	2026-12-24 06:15:31.634120912 +0000
+@@ -1665,10 +1665,6 @@
+             let name = text(name, 2, 120, "o nome da variação")?;
+             // Revisão 018, M4: duas criações ao mesmo tempo esperam uma pela outra, e a
+             // segunda vê a variação da primeira.
+-            let b = tx
+-                .budget(tenant, b.id, true)
+-                .await?
+-                .ok_or_else(unavailable_budget)?;
+             let variations = tx.budget_variations(tenant, b.id).await?;
+             if variations.iter().any(|v| v.work_id == work) {
+                 return Err(AuthError::new(

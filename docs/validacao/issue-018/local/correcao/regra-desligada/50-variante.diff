@@ -1,0 +1,12 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0032.orig	2026-12-24 06:07:00.093956145 +0000
++++ crates/persistence/migrations/0032_budget_review.sql	2026-12-24 06:13:56.501252002 +0000
+@@ -359,8 +359,7 @@
+               OR (l ->> 'value') !~ '^-?[0-9]{1,18}(\.[0-9]{1,10})?$'
+               OR (l ->> 'value')::NUMERIC IS DISTINCT FROM (c.line_values ->> k.position::TEXT)::NUMERIC)
+        OR (SELECT count(DISTINCT l ->> 'position') FROM jsonb_array_elements(lines) l) <> jsonb_array_length(lines) THEN
+-        RAISE EXCEPTION USING ERRCODE = '23514',
+-            MESSAGE = 'Cada linha da memória tem o valor e a categoria do componente de mesma posição.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     RETURN NEW;
+ END $$;

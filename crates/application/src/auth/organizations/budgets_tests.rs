@@ -20,6 +20,7 @@ struct Shop {
     contract: String,
     scope: String,
     group: String,
+    company: String,
 }
 
 fn none() -> BudgetQuery {
@@ -170,6 +171,7 @@ impl Fixture {
             contract,
             scope,
             group,
+            company,
         }
     }
     /// Orçamento criado com a obra A e o orçamentista como gestor.
@@ -537,9 +539,26 @@ async fn budget_structure_totals_move_copy_delete_and_schedule_follow_the_accept
     )
     .await
     .unwrap();
+    let fundacoes_b = row(&f.revision(&s.editor, &budget).await, "Fundações B")
+        .id
+        .clone();
+    // Serviço fica em etapa (revisão 018, I3).
+    f.change(
+        &s.editor,
+        &budget,
+        &lease_b,
+        SheetChange::AddNode {
+            kind: "stage".into(),
+            parent_id: Some(fundacoes_b),
+            title: "Estacas B".into(),
+            service_group_id: None,
+        },
+    )
+    .await
+    .unwrap();
     let rb = f.revision(&s.editor, &budget).await;
     assert_eq!(rb.id, b_revision);
-    let group_b = row(&rb, "Fundações B").id.clone();
+    let group_b = row(&rb, "Estacas B").id.clone();
     // ORC02: a aba antiga, ainda na revisão A, grava só na revisão A, com a versão de A;
     // a reserva de A não grava em B, que passou a ser a selecionada.
     let context = f.bctx(&s.editor).await;
@@ -940,8 +959,25 @@ async fn budget_access_company_version_replay_races_lease_and_manager_are_enforc
     )
     .await
     .unwrap();
+    let estrutura = row(&f.revision(holder, &budget).await, "Estrutura")
+        .id
+        .clone();
+    // Serviço fica em etapa (revisão 018, I3).
+    f.change(
+        holder,
+        &budget,
+        &lease,
+        SheetChange::AddNode {
+            kind: "stage".into(),
+            parent_id: Some(estrutura),
+            title: "Pilares".into(),
+            service_group_id: None,
+        },
+    )
+    .await
+    .unwrap();
     let rev = f.revision(holder, &budget).await;
-    let group = row(&rev, "Estrutura").id.clone();
+    let group = row(&rev, "Pilares").id.clone();
     // Versão antiga: a tela que não viu a última mudança é recusada.
     let context = f.bctx(holder).await;
     error(
@@ -1073,8 +1109,16 @@ async fn budget_access_company_version_replay_races_lease_and_manager_are_enforc
     );
     error(renew(&Uuid::new_v4().to_string()).await, "edit_lost");
     // Reserva vencida: a alteração é recusada e pede nova reserva.
-    sqlx::query("UPDATE canteiro.edit_allocations SET renewed_at=clock_timestamp()-interval '10 minutes',expires_at=clock_timestamp()-interval '5 minutes' WHERE entity_id=$1")
-        .bind(Uuid::parse_str(&rev.id).unwrap()).execute(&f.admin).await.unwrap();
+    // O banco recusa mexer na reserva de outra pessoa (0032); o vencimento é simulado com
+    // os gatilhos desligados só nesta transação do superusuário de teste.
+    let mut admin_tx = f.admin.begin().await.unwrap();
+    sqlx::query("SET LOCAL session_replication_role = replica")
+        .execute(&mut *admin_tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE canteiro.edit_allocations SET acquired_at=clock_timestamp()-interval '10 minutes',renewed_at=clock_timestamp()-interval '10 minutes',expires_at=clock_timestamp()-interval '5 minutes' WHERE entity_id=$1")
+        .bind(Uuid::parse_str(&rev.id).unwrap()).execute(&mut *admin_tx).await.unwrap();
+    admin_tx.commit().await.unwrap();
     error(
         f.change(holder, &budget, &lease, add_item(&group, "LATE", "1", "1"))
             .await,
@@ -1410,5 +1454,350 @@ async fn catalog_codes_moves_between_groups_and_deletion_preview_follow_the_rule
         .await,
         "budget_catalog_denied",
     );
+    f.close().await;
+}
+
+/// Revisão 018: dados de gestores para quem só consulta (I1/O16), serviço fora do grupo
+/// e numeração sem repetição (I3), procedência com preço alterado (I2), exclusão que pede
+/// confirmação (B1) e corrida ao criar variação (M4).
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn review_018_manager_data_levels_origin_confirmation_and_variation_race() {
+    let f = Fixture::new(8).await;
+    let s = f.budget_shop("r18").await;
+    let budget = f.new_budget(&s).await;
+    // I1/O16: o segundo orçamentista entra como gestor e é inativado com motivo.
+    let context = f.bctx(&s.admin).await;
+    f.bx(
+        &s.admin,
+        BudgetCommand::AddManager {
+            context,
+            budget_id: budget.clone(),
+            user_email: s.second.email.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let reason = "Motivo fictício reservado à administração";
+    let context = f.bctx(&s.admin).await;
+    f.bx(
+        &s.admin,
+        BudgetCommand::InactivateManager {
+            context,
+            budget_id: budget.clone(),
+            user_id: s.second.id.to_string(),
+            reason: reason.into(),
+        },
+    )
+    .await
+    .unwrap();
+    let seen = f
+        .bstate(&s.viewer, &open(&budget))
+        .await
+        .unwrap()
+        .budget
+        .unwrap();
+    let text = serde_json::to_string(&seen).unwrap();
+    assert!(
+        !text.contains(&s.second.email),
+        "e-mail do inativado: {text}"
+    );
+    assert!(!text.contains(reason), "motivo: {text}");
+    assert!(
+        !text.contains(&s.second.id.to_string()),
+        "identificador: {text}"
+    );
+    assert!(
+        seen.managers
+            .iter()
+            .all(|m| m.active && m.user_id.is_empty())
+    );
+    assert!(seen.technical_professional_id.is_empty());
+    // Quem edita vê o inativado e a data, sem o motivo; o administrador vê o motivo.
+    let edit = f
+        .bstate(&s.editor, &open(&budget))
+        .await
+        .unwrap()
+        .budget
+        .unwrap();
+    let gone = edit
+        .managers
+        .iter()
+        .find(|m| m.email == s.second.email)
+        .unwrap();
+    assert!(!gone.ended.contains(reason) && gone.user_id.is_empty());
+    let admin = f
+        .bstate(&s.admin, &open(&budget))
+        .await
+        .unwrap()
+        .budget
+        .unwrap();
+    assert!(
+        admin
+            .managers
+            .iter()
+            .any(|m| m.ended.contains(reason) && m.user_id == s.second.id.to_string())
+    );
+    // No histórico, quem consulta não lê o e-mail nem o motivo, nem o identificador.
+    let viewer_history = f
+        .service
+        .history_context(&s.viewer.token, None, false)
+        .await
+        .unwrap();
+    let history = serde_json::to_string(&viewer_history.state.events).unwrap();
+    assert!(!history.contains(&s.second.email), "{history}");
+    assert!(!history.contains(reason), "{history}");
+    let budget_events: Vec<_> = viewer_history
+        .state
+        .events
+        .iter()
+        .filter(|e| e.action.starts_with("budget_manager_"))
+        .collect();
+    assert_eq!(budget_events.len(), 3, "{history}");
+    assert!(budget_events.iter().all(|e| {
+        e.changes
+            .iter()
+            .all(|c| c.before != s.editor.email && c.after != s.editor.email)
+    }));
+    let admin_history = f
+        .service
+        .history_context(&s.admin.token, None, true)
+        .await
+        .unwrap();
+    let full = serde_json::to_string(&admin_history.state.events).unwrap();
+    assert!(full.contains(reason) && full.contains(&s.second.email));
+
+    // I3: serviço direto no grupo é recusado; a numeração não se repete.
+    let rev = f.revision(&s.editor, &budget).await;
+    let lease = f.open_edit(&s.editor, &rev.id).await.unwrap();
+    let node = |kind: &str, parent: Option<String>, title: &str| SheetChange::AddNode {
+        kind: kind.into(),
+        parent_id: parent,
+        title: title.into(),
+        service_group_id: (kind == "group").then(|| s.group.clone()),
+    };
+    f.change(&s.editor, &budget, &lease, node("group", None, "Grupo R18"))
+        .await
+        .unwrap();
+    let group = row(&f.revision(&s.editor, &budget).await, "Grupo R18")
+        .id
+        .clone();
+    error(
+        f.change(
+            &s.editor,
+            &budget,
+            &lease,
+            add_item(&group, "G-1", "1", "1"),
+        )
+        .await,
+        "item_in_group",
+    );
+    error(
+        f.change(
+            &s.editor,
+            &budget,
+            &lease,
+            SheetChange::PasteRows {
+                node_id: group.clone(),
+                text: "G-2\tServiço fictício\tm²\t1\t1,00".into(),
+            },
+        )
+        .await,
+        "item_in_group",
+    );
+    f.change(
+        &s.editor,
+        &budget,
+        &lease,
+        node("stage", Some(group.clone()), "Etapa R18"),
+    )
+    .await
+    .unwrap();
+    let stage = row(&f.revision(&s.editor, &budget).await, "Etapa R18")
+        .id
+        .clone();
+    f.change(
+        &s.editor,
+        &budget,
+        &lease,
+        node("substage", Some(stage.clone()), "Subetapa R18"),
+    )
+    .await
+    .unwrap();
+    for code in ["S-1", "S-2"] {
+        f.change(
+            &s.editor,
+            &budget,
+            &lease,
+            add_item(&stage, code, "2", "2,50"),
+        )
+        .await
+        .unwrap();
+    }
+    let rev = f.revision(&s.editor, &budget).await;
+    let numbers: Vec<&str> = rev.rows.iter().map(|r| r.number.as_str()).collect();
+    let unique: std::collections::BTreeSet<&str> = numbers.iter().copied().collect();
+    assert_eq!(numbers.len(), unique.len(), "{numbers:?}");
+    assert_eq!(row(&rev, "Subetapa R18").number, "1.1.3");
+    // I2: cópia cujo preço muda depois diz que o preço foi alterado e mostra a referência.
+    let s1 = rev
+        .rows
+        .iter()
+        .find(|r| r.code == "S-1")
+        .unwrap()
+        .id
+        .clone();
+    let substage = row(&rev, "Subetapa R18").id.clone();
+    f.change(
+        &s.editor,
+        &budget,
+        &lease,
+        SheetChange::Paste {
+            node_id: substage.clone(),
+            mode: PasteMode::Copy,
+            source_revision_id: rev.id.clone(),
+            item_ids: vec![s1.clone()],
+        },
+    )
+    .await
+    .unwrap();
+    let rev = f.revision(&s.editor, &budget).await;
+    let copy = rev
+        .rows
+        .iter()
+        .find(|r| r.code == "S-1" && r.parent_id == substage)
+        .unwrap()
+        .clone();
+    assert_eq!(copy.origin, "Copiado de orçamento");
+    f.change(
+        &s.editor,
+        &budget,
+        &lease,
+        SheetChange::EditItem {
+            item_id: copy.id.clone(),
+            description: copy.title.clone(),
+            quantity: "2".into(),
+            unit_price: "3,00".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let rev = f.revision(&s.editor, &budget).await;
+    let changed = rev.rows.iter().find(|r| r.id == copy.id).unwrap();
+    assert_eq!(
+        changed.origin,
+        "Copiado de orçamento, preço alterado (referência R$ 2,50)"
+    );
+    // B1: excluir serviço sem cópia em outro orçamento pede confirmação, e a tela usa a
+    // mesma lista de códigos que abre a confirmação.
+    let s2 = rev
+        .rows
+        .iter()
+        .find(|r| r.code == "S-2")
+        .unwrap()
+        .id
+        .clone();
+    let refused = f
+        .change(
+            &s.editor,
+            &budget,
+            &lease,
+            SheetChange::DeleteItems {
+                item_ids: vec![s2.clone()],
+                keep_copies: false,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "delete_confirm_required");
+    assert!(canteiro_contracts::budgets::CONFIRMATION_CODES.contains(&refused.code()));
+    assert!(
+        f.revision(&s.editor, &budget)
+            .await
+            .rows
+            .iter()
+            .any(|r| r.id == s2)
+    );
+
+    // M4: duas pessoas (cada uma com a própria sessão) criam variações ao mesmo tempo. O
+    // administrador passa a ser também gestor, com vínculo de edição.
+    f.give_access(&s.admin, &s.admin, &s.scope, Role::Budgeter, "0", false)
+        .await;
+    let context = f.bctx(&s.admin).await;
+    f.bx(
+        &s.admin,
+        BudgetCommand::AddManager {
+            context,
+            budget_id: budget.clone(),
+            user_email: s.admin.email.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let command =
+        |context: BudgetsContext, work: &str, name: &str| BudgetCommand::CreateVariation {
+            context,
+            budget_id: budget.clone(),
+            work_id: work.to_owned(),
+            name: name.into(),
+        };
+    // Mesma obra: uma grava, a outra recebe a recusa da regra, nunca a mensagem genérica
+    // de código repetido.
+    let (c1, c2) = (f.bctx(&s.editor).await, f.bctx(&s.admin).await);
+    let (a, b) = tokio::join!(
+        f.bx(&s.editor, command(c1, &s.other_work, "Bloco B corrida 1")),
+        f.bx(&s.admin, command(c2, &s.other_work, "Bloco B corrida 2"))
+    );
+    let results = [a, b];
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    let lost = results.into_iter().find_map(Result::err).unwrap();
+    assert_eq!(lost.code(), "variation_same_work", "{}", lost.message());
+    // Obras diferentes: as duas gravam, cada uma na sua posição, porque a segunda espera a
+    // trava do orçamento e vê a variação da primeira.
+    let tenant = Uuid::parse_str(&s.company).unwrap();
+    let mut works = Vec::new();
+    for name in ["Obra fictícia C", "Obra fictícia D", "Obra fictícia E"] {
+        let id = f.bscope(&s.admin, ScopeKind::Work, name, None).await;
+        let work = Uuid::parse_str(&id).unwrap();
+        sqlx::query("INSERT INTO canteiro.works(tenant_id,id,nature,created_by,updated_by) VALUES($1,$2,'building',$3,$3)")
+            .bind(tenant).bind(work).bind(s.admin.id)
+            .execute(&f.admin).await.unwrap();
+        sqlx::query("INSERT INTO canteiro.work_links(tenant_id,id,work_id,kind,target_id,created_by) VALUES($1,$2,$3,'contract',$4,$5)")
+            .bind(tenant).bind(Uuid::new_v4()).bind(work)
+            .bind(Uuid::parse_str(&s.contract).unwrap()).bind(s.admin.id)
+            .execute(&f.admin).await.unwrap();
+        works.push(id);
+    }
+    let (c1, c2) = (f.bctx(&s.editor).await, f.bctx(&s.admin).await);
+    let (a, b) = tokio::join!(
+        f.bx(&s.editor, command(c1, &works[0], "Bloco C corrida")),
+        f.bx(&s.admin, command(c2, &works[1], "Bloco D corrida"))
+    );
+    assert!(a.is_ok(), "{:?}", a.err().map(|e| e.message().to_owned()));
+    assert!(b.is_ok(), "{:?}", b.err().map(|e| e.message().to_owned()));
+    // A criação espera quem segura o orçamento: com o orçamento travado por outra
+    // transação, ela não lê as variações nem grava até a outra terminar (a espera é
+    // menor que o limite de 1,5 s de espera por trava dos testes). A trava de teste não
+    // impede a conferência da chave estrangeira da variação, só a trava da criação.
+    let mut holder = f.admin.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM canteiro.budgets WHERE tenant_id=$1 AND id=$2 FOR NO KEY UPDATE")
+        .bind(tenant)
+        .bind(Uuid::parse_str(&budget).unwrap())
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    {
+        let context = f.bctx(&s.editor).await;
+        let waiting = f.bx(&s.editor, command(context, &works[2], "Bloco E espera"));
+        tokio::pin!(waiting);
+        let early = tokio::time::timeout(std::time::Duration::from_millis(700), &mut waiting).await;
+        assert!(
+            early.is_err(),
+            "a criação da variação não esperou a trava do orçamento: {:?}",
+            early.map(|r| r.map(|_| ()).map_err(|e| e.message().to_owned()))
+        );
+        holder.commit().await.unwrap();
+        waiting.await.unwrap();
+    }
     f.close().await;
 }

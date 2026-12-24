@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/app-orig.rs	2026-12-24 06:16:13.986077653 +0000
++++ crates/application/src/auth/organizations/history.rs	2026-12-24 06:16:14.004187769 +0000
+@@ -733,7 +733,7 @@
+     if event.action.starts_with("budget_manager_") && !reader.full {
+         for side in [&mut before, &mut after] {
+             if side.contains_key("gestor") {
+-                side.insert("gestor".into(), Value::String(MANAGER_MASK.into()));
++                let _ = MANAGER_MASK;
+             }
+         }
+     }

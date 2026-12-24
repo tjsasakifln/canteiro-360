@@ -177,6 +177,71 @@ async fn budgets_http_reads_need_a_session_and_commands_need_csrf_key_and_lease(
     )
     .await;
     assert_eq!(forged.status, StatusCode::FORBIDDEN, "{}", forged.text);
+    // Revisão 018, M2: gestor com vínculo de edição, mas sem reserva, também é recusado,
+    // e a resposta explica que é preciso reservar a edição.
+    let token = a.bearer();
+    let org = f.service.organizations_context(&token).await.unwrap();
+    let scope_ctx = OrganizationScope {
+        organization_id: org.state.active.as_ref().unwrap().organization.id.clone(),
+        context_version: org.state.context_version,
+        organization_version: org.state.active.unwrap().organization.version,
+    };
+    let email = budgets(&f, &a, "").await.json()["state"]["current_user_email"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    f.service
+        .access_execute(
+            &token,
+            AccessCommand::Grant {
+                context: scope_ctx,
+                scope_id: scope.clone(),
+                user_email: email.clone(),
+                role: AccessRole::Budgeter,
+                actions: vec![AccessAction::View, AccessAction::EditBudget],
+                max_amount: "0".parse().unwrap(),
+                valid_from: "2020-01-01T00:00:00Z".into(),
+                valid_until: None,
+                required: false,
+            },
+        )
+        .await
+        .unwrap();
+    let now = budgets(&f, &a, "").await.json();
+    let ctx = json!({"organization_id": now["state"]["organization"]["id"], "context_version": now["state"]["context_version"]});
+    let manager = bsend(
+        &f,
+        &a,
+        Some(&csrf),
+        Some(&Uuid::new_v4().to_string()),
+        &json!({"command":"add_manager","context":ctx,"budget_id":scope,"user_email":email}),
+    )
+    .await;
+    assert_eq!(manager.status, StatusCode::OK, "{}", manager.text);
+    let now = budgets(&f, &a, &path).await.json();
+    assert_eq!(now["state"]["budget"]["can"]["edit"], true, "{now}");
+    let ctx = json!({"organization_id": now["state"]["organization"]["id"], "context_version": now["state"]["context_version"]});
+    let mut no_lease = sheet.clone();
+    no_lease["context"] = ctx;
+    let lost = bsend(
+        &f,
+        &a,
+        Some(&csrf),
+        Some(&Uuid::new_v4().to_string()),
+        &no_lease,
+    )
+    .await;
+    assert_eq!(lost.json()["code"], "edit_lost", "{}", lost.text);
+    assert!(lost.status.is_client_error(), "{}", lost.text);
+    let message = lost.json()["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(message.contains("Reabra a edição"), "{message}");
+    assert_eq!(
+        budgets(&f, &a, &path).await.json()["state"]["budget"]["revision"]["version"],
+        1
+    );
     // Outra empresa, inexistente e malformado: a mesma resposta, sem conteúdo.
     let foreign = budgets(&f, &b, &path).await;
     let missing = budgets(&f, &a, &format!("?orcamento={}", Uuid::new_v4())).await;

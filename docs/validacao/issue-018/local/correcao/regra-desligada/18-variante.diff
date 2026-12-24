@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:09:22.493505094 +0000
+@@ -288,7 +288,7 @@
+         END IF;
+         IF NEW.version <> 1 OR NOT EXISTS (SELECT 1 FROM canteiro.access_scopes s
+             WHERE s.tenant_id = NEW.tenant_id AND s.id = NEW.id AND s.kind = 'budget' AND s.parent_id = NEW.contract_scope_id) THEN
+-            RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'O orçamento usa uma referência de orçamento cujo contrato é o informado.';
++            NULL; -- regra desligada para a prova de falha
+         END IF;
+         RETURN NEW;
+     END IF;

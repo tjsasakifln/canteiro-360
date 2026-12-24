@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/app-orig.rs	2026-12-24 06:14:57.285889206 +0000
++++ crates/application/src/auth/organizations/budgets.rs	2026-12-24 06:14:57.299776724 +0000
+@@ -775,7 +775,7 @@
+         .budget_managers(tenant, b.id)
+         .await?
+         .into_iter()
+-        .filter(|m| m.inactivated_at.is_none() || edit || reach.administrator)
++        .filter(|_| true)
+         .map(|m| ManagerView {
+             user_id: if reach.administrator {
+                 m.user_id.to_string()

@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:10:22.860508824 +0000
+@@ -516,7 +516,7 @@
+     END IF;
+     IF TG_OP = 'INSERT' THEN
+         IF NEW.created_by IS DISTINCT FROM canteiro.budget_actor() OR NEW.removed_at IS NOT NULL THEN
+-            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Serviço incluído ativo, em nome de quem inclui.';
++            NULL; -- regra desligada para a prova de falha
+         END IF;
+         IF NEW.origin_kind = 'copy' AND NOT EXISTS (SELECT 1 FROM canteiro.budget_items o
+             WHERE o.tenant_id = NEW.tenant_id AND o.id = NEW.origin_item_id AND o.revision_id = NEW.origin_revision_id) THEN

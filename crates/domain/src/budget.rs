@@ -40,6 +40,7 @@ pub enum BudgetError {
     InvalidLevel,
     ServiceGroupRequired,
     UnknownNode,
+    ItemInGroup,
     Overflow,
     InvalidDuration,
     CivilReasonRequired,
@@ -68,6 +69,9 @@ impl fmt::Display for BudgetError {
             Self::ServiceGroupRequired => f.write_str("Escolha o grupo de serviço para criar o grupo."),
             Self::UnknownNode => f.write_str(
                 "O grupo ou etapa escolhido não está nesta revisão. Atualize a planilha e escolha de novo.",
+            ),
+            Self::ItemInGroup => f.write_str(
+                "Serviços ficam em etapa ou subetapa. Escolha ou crie uma etapa dentro do grupo.",
             ),
             Self::Overflow => f.write_str(
                 "O valor ultrapassa o limite de cálculo do orçamento. Confira quantidade e preço.",
@@ -235,8 +239,20 @@ pub fn check_move(nodes: &[Node], node: &str, new_parent: Option<&str>) -> Resul
     check_level(moved.kind, parent_kind)
 }
 
-/// Numeração exibida (1, 1.2, 1.2.3), derivada da posição; não é identidade.
-pub fn numbering(nodes: &[Node]) -> BTreeMap<String, String> {
+/// Serviço fica em etapa ou subetapa, nunca direto no grupo (decisão 0016, O8).
+pub fn check_item_level(kind: NodeKind) -> Result<(), BudgetError> {
+    if kind == NodeKind::Group {
+        Err(BudgetError::ItemInGroup)
+    } else {
+        Ok(())
+    }
+}
+
+/// Numeração exibida (1, 1.2, 1.2.3), derivada da posição; não é identidade. Dentro de
+/// cada nível, os serviços vêm primeiro e os níveis abaixo continuam a mesma sequência
+/// (revisão 018, I3): uma etapa com dois serviços e uma subetapa numera 1.1.1, 1.1.2 e
+/// 1.1.3, na ordem em que a planilha mostra as linhas. Nenhum número se repete.
+pub fn numbering(nodes: &[Node], items: &[Item]) -> BTreeMap<String, String> {
     let mut children: BTreeMap<Option<&str>, Vec<&Node>> = BTreeMap::new();
     for n in nodes {
         children.entry(n.parent.as_deref()).or_default().push(n);
@@ -244,16 +260,34 @@ pub fn numbering(nodes: &[Node]) -> BTreeMap<String, String> {
     for list in children.values_mut() {
         list.sort_by(|a, b| a.position.cmp(&b.position).then(a.id.cmp(&b.id)));
     }
+    let mut services: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
+    for i in items {
+        services.entry(i.node.as_str()).or_default().push(i);
+    }
+    for list in services.values_mut() {
+        list.sort_by(|a, b| a.position.cmp(&b.position).then(a.id.cmp(&b.id)));
+    }
     let mut out = BTreeMap::new();
     let mut stack: Vec<(Option<&str>, String)> = vec![(None, String::new())];
     while let Some((parent, prefix)) = stack.pop() {
+        let join = |k: usize| {
+            if prefix.is_empty() {
+                format!("{k}")
+            } else {
+                format!("{prefix}.{k}")
+            }
+        };
+        let mut next = 1;
+        if let Some(list) = parent.and_then(|p| services.get(p)) {
+            for i in list {
+                out.insert(i.id.clone(), join(next));
+                next += 1;
+            }
+        }
         if let Some(list) = children.get(&parent) {
-            for (i, n) in list.iter().enumerate() {
-                let number = if prefix.is_empty() {
-                    format!("{}", i + 1)
-                } else {
-                    format!("{prefix}.{}", i + 1)
-                };
+            for n in list {
+                let number = join(next);
+                next += 1;
                 out.insert(n.id.clone(), number.clone());
                 stack.push((Some(n.id.as_str()), number));
             }

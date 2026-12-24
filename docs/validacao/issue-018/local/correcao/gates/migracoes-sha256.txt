@@ -1,0 +1,2 @@
+ba5bf240fe416196335f6b42825e3f246694fec20c58ebce21bb5ccdb0859b2f  crates/persistence/migrations/0031_budgets.sql
+b819b873e5426bd670b809aa6ef99534955eafc4c8c80bafe6a7889d3ba6d0e7  crates/persistence/migrations/0032_budget_review.sql

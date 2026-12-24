@@ -1,0 +1,12 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0032.orig	2026-12-24 06:07:00.093956145 +0000
++++ crates/persistence/migrations/0032_budget_review.sql	2026-12-24 06:14:32.281643692 +0000
+@@ -42,8 +42,7 @@
+         WHERE r.tenant_id = NEW.tenant_id AND e.id = NEW.origin_edition_id AND e.status = 'published'
+           AND e.withdrawn_at IS NULL AND r.code = NEW.code AND cardinality(r.problems) = 0;
+         IF found_rows <> 1 OR reference IS NULL OR reference <> NEW.unit_price THEN
+-            RAISE EXCEPTION USING ERRCODE = '23514',
+-                MESSAGE = 'Serviço do catálogo entra com o código e o preço da edição escolhida.';
++            NULL; -- regra desligada para a prova de falha
+         END IF;
+         NEW.origin_unit_price := reference;
+     ELSIF NEW.origin_kind = 'copy' THEN

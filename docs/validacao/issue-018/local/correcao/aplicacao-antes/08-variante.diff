@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/app-orig.rs	2026-12-24 06:16:33.704504038 +0000
++++ crates/application/src/auth/organizations/compositions.rs	2026-12-24 06:16:33.722029288 +0000
+@@ -1870,7 +1870,7 @@
+ 
+ /// Prefixo do hash das entradas (decisão 0015, P25). A versão 3 (revisão 018 da correção
+ /// 017, M1) troca as frases da memória por campos estruturados por linha.
+-const HASH_PREFIX: &[u8] = b"canteiro-composition-v3\n";
++const HASH_PREFIX: &[u8] = b"canteiro-composition-v2\n";
+ 
+ /// Hash das entradas do cálculo: SHA-256 do prefixo seguido do JSON canônico (chaves em
+ /// ordem alfabética, sem espaços) da revisão, dos componentes gravados, dos parâmetros

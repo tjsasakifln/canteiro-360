@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/app-orig.rs	2026-12-24 06:16:24.705633515 +0000
++++ crates/application/src/auth/organizations/history.rs	2026-12-24 06:16:24.719781921 +0000
+@@ -781,7 +781,7 @@
+             && !reader.full
+             && !event.reason.is_empty()
+         {
+-            REASON_MASK.into()
++            event.reason.clone()
+         } else {
+             event.reason.clone()
+         },

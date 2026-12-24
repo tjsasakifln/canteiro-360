@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0031.orig	2026-12-24 06:07:00.092086025 +0000
++++ crates/persistence/migrations/0031_budgets.sql	2026-12-24 06:07:57.321019895 +0000
+@@ -372,7 +372,7 @@
+     IF NOT EXISTS (SELECT 1 FROM canteiro.access_scopes c WHERE c.tenant_id = NEW.tenant_id AND c.id = contract AND c.parent_id = NEW.work_id)
+        AND NOT EXISTS (SELECT 1 FROM canteiro.work_links l WHERE l.tenant_id = NEW.tenant_id AND l.work_id = NEW.work_id
+            AND l.kind = 'contract' AND l.target_id = contract AND l.ended_at IS NULL) THEN
+-        RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'A variação é de uma obra do contrato do orçamento.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     RETURN NEW;
+ END $$;
