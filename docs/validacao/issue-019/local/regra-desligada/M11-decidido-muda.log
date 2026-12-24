@@ -1,0 +1,13 @@
+arquivo: crates/persistence/migrations/0033_budget_sheet_files.sql
+trecho original: "IF OLD.status IN ('applied','discarded','failed') AND NOT"
+trecho desligado: "IF false AND OLD.status IN ('applied','discarded','failed') AND NOT"
+comando: cargo test --offline -p canteiro-persistence sheet_imports_hold -- --ignored
+rc: 101
+
+test database_tests::technical::catalogs::compositions::budgets::sheets::sheet_imports_hold_against_direct_sql ... FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::sheets::sheet_imports_hold_against_direct_sql' (5612) panicked at crates/persistence/src/budget_sheets_database_tests.rs:193:5:
+assertion `left == right` failed: data da decisão não muda
+  left: None
+ right: Some("23514")
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 94 filtered out; finished in 0.93s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

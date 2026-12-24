@@ -29,6 +29,9 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
+mod sheet_files;
+pub use sheet_files::{BudgetSheetWorker, SheetExportFile, SheetReadSummary};
+
 const REVISION: &str = "budget_revision";
 
 fn unavailable_budget() -> AuthError {
@@ -204,10 +207,15 @@ pub struct BudgetQuery {
     pub revision: Option<String>,
     pub find: Option<String>,
     pub source: Option<String>,
+    /// Lote de importação aberto na tela.
+    pub import: Option<String>,
 }
 
 fn check_query(q: &BudgetQuery) -> Result<(), AuthError> {
-    for value in [&q.budget, &q.revision, &q.source].into_iter().flatten() {
+    for value in [&q.budget, &q.revision, &q.source, &q.import]
+        .into_iter()
+        .flatten()
+    {
         uuid(value)?;
     }
     if let Some(find) = &q.find
@@ -1035,6 +1043,13 @@ async fn revision_detail(
     } else {
         vec![]
     };
+    let editing = allocation.as_ref().is_some_and(|a| a.mine) && editable;
+    let (imports, import) = if edit {
+        sheet_files::revision_imports(tx, actor, tenant, r, &sheet, query, editing).await?
+    } else {
+        (vec![], None)
+    };
+    let export = sheet_files::export_view(&sheet)?;
     Ok(RevisionDetail {
         id: r.id.to_string(),
         sequence: r.sequence,
@@ -1060,6 +1075,9 @@ async fn revision_detail(
         source,
         sources,
         editions,
+        imports,
+        import,
+        export,
     })
 }
 
@@ -1089,6 +1107,7 @@ fn act(command: &BudgetCommand) -> &'static str {
         BudgetCommand::RenewEdit { .. } => "budget.edit_renew",
         BudgetCommand::ReleaseEdit { .. } => "budget.edit_release",
         BudgetCommand::Sheet { change, .. } => change.act(),
+        BudgetCommand::Import { step, .. } => step.act(),
     }
 }
 
@@ -1347,15 +1366,22 @@ async fn authorize(
         C::OpenEdit { revision_id, .. }
         | C::ReleaseEdit { revision_id, .. }
         | C::RenewEdit { revision_id, .. }
-        | C::Sheet { revision_id, .. } => {
+        | C::Sheet { revision_id, .. }
+        | C::Import { revision_id, .. } => {
             let found = target(tx, reach, None, Some(uuid(revision_id)?), true).await?;
             if let Some(b) = &found.0
                 && !editor(tx, actor, reach, b.id).await?
             {
                 return Err(edit_denied());
             }
-            if !matches!(command, C::ReleaseEdit { .. })
-                && let Some(r) = &found.1
+            if !matches!(
+                command,
+                C::ReleaseEdit { .. }
+                    | C::Import {
+                        step: ImportStep::Discard { .. },
+                        ..
+                    }
+            ) && let Some(r) = &found.1
             {
                 require_editable(r)?;
             }
@@ -1807,6 +1833,27 @@ async fn apply(
             }
             let message = sheet_change(tx, actor, reach, &b, &r, change).await?;
             Ok((message, Some(b.id), Some(b.id)))
+        }
+        C::Import {
+            lease_id,
+            expected_version,
+            step,
+            ..
+        } => {
+            let b = checked.budget.ok_or_else(unavailable_budget)?;
+            let r = checked.revision.ok_or_else(unavailable_budget)?;
+            let (message, subject) = sheet_files::apply_import(
+                tx,
+                actor,
+                reach,
+                &b,
+                &r,
+                lease_id,
+                *expected_version,
+                step,
+            )
+            .await?;
+            Ok((message, subject, Some(b.id)))
         }
     }
 }

@@ -11,7 +11,7 @@ use axum::{
         DefaultBodyLimit, Query,
         rejection::{JsonRejection, QueryRejection},
     },
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -21,6 +21,8 @@ use serde::Deserialize;
 
 /// Colagem de até 500 linhas com textos curtos.
 const COMMAND_LIMIT: usize = 256 * 1024;
+/// Arquivo de até 10 MiB em base64, com folga para o restante do comando (issue 19).
+const FILE_COMMAND_LIMIT: usize = 14 * 1024 * 1024 + 256 * 1024;
 
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
@@ -29,6 +31,11 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             "/api/orcamentos/comando",
             post(command).layer(DefaultBodyLimit::max(COMMAND_LIMIT)),
         )
+        .route(
+            "/api/orcamentos/planilha/comando",
+            post(file_command).layer(DefaultBodyLimit::max(FILE_COMMAND_LIMIT)),
+        )
+        .route("/api/orcamentos/planilha/exportar", get(export))
 }
 
 #[derive(Deserialize, Default)]
@@ -42,6 +49,8 @@ struct Params {
     busca: Option<String>,
     #[serde(default)]
     origem: Option<String>,
+    #[serde(default)]
+    importacao: Option<String>,
 }
 
 impl Params {
@@ -52,6 +61,7 @@ impl Params {
             revision: some(self.revisao),
             find: some(self.busca),
             source: some(self.origem),
+            import: some(self.importacao),
         }
     }
 }
@@ -102,6 +112,35 @@ async fn command(
     query: Result<Query<Params>, QueryRejection>,
     input: Result<Json<BudgetCommand>, JsonRejection>,
 ) -> Response {
+    execute(auth, headers, query, input, false).await
+}
+
+/// Envio de arquivo de planilha: só comandos de importação.
+async fn file_command(
+    auth: Option<Extension<AuthHttp>>,
+    headers: HeaderMap,
+    query: Result<Query<Params>, QueryRejection>,
+    input: Result<Json<BudgetCommand>, JsonRejection>,
+) -> Response {
+    if let Ok(Json(command)) = &input
+        && !matches!(command, BudgetCommand::Import { .. })
+    {
+        return failure(
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+            "Este endereço só recebe arquivos de planilha para importação. Nada foi gravado.",
+        );
+    }
+    execute(auth, headers, query, input, true).await
+}
+
+async fn execute(
+    auth: Option<Extension<AuthHttp>>,
+    headers: HeaderMap,
+    query: Result<Query<Params>, QueryRejection>,
+    input: Result<Json<BudgetCommand>, JsonRejection>,
+    file: bool,
+) -> Response {
     let Some(Extension(auth)) = auth else {
         return unavailable();
     };
@@ -122,7 +161,11 @@ async fn command(
             return failure(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "payload_too_large",
-                "O pedido passa do tamanho permitido. Cole no máximo 500 linhas por vez. Nada foi gravado.",
+                if file {
+                    "O arquivo passa de 10 MiB. Divida a planilha ou remova abas e imagens que não fazem parte do orçamento. Nada foi gravado."
+                } else {
+                    "O pedido passa do tamanho permitido. Cole no máximo 500 linhas por vez. Nada foi gravado."
+                },
             );
         }
         Err(_) => {
@@ -139,6 +182,66 @@ async fn command(
         .await
     {
         Ok(v) => private_json(v),
+        Err(e) => budget_failure(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportParams {
+    orcamento: String,
+    revisao: String,
+    formato: String,
+    #[serde(default)]
+    convencao: Option<String>,
+}
+
+/// Exportação da revisão em XLSX ou CSV, como anexo, sem cache.
+async fn export(
+    auth: Option<Extension<AuthHttp>>,
+    headers: HeaderMap,
+    query: Result<Query<ExportParams>, QueryRejection>,
+) -> Response {
+    let Some(Extension(auth)) = auth else {
+        return unavailable();
+    };
+    let token = match authorize_http(&auth, &headers, false) {
+        Ok(v) => v,
+        Err(r) => return r.into_response(),
+    };
+    let Ok(Query(q)) = query else {
+        return failure(
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+            "Confira o orçamento, a revisão e o formato da exportação.",
+        );
+    };
+    match auth
+        .service()
+        .budget_sheet_export(
+            &token,
+            &q.orcamento,
+            &q.revisao,
+            &q.formato,
+            q.convencao.as_deref().unwrap_or("pt_br"),
+        )
+        .await
+    {
+        Ok(file) => {
+            let Ok(disposition) =
+                HeaderValue::from_str(&crate::documents::disposition(&file.file_name, false))
+            else {
+                return unavailable();
+            };
+            let mut response = (StatusCode::OK, file.bytes).into_response();
+            let h = response.headers_mut();
+            h.insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static(file.media_type),
+            );
+            h.insert(header::CONTENT_DISPOSITION, disposition);
+            crate::documents::sandboxed(response)
+        }
         Err(e) => budget_failure(e),
     }
 }

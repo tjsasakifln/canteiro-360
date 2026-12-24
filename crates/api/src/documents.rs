@@ -42,7 +42,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
 }
 
 /// Nenhuma resposta desta área executa conteúdo no domínio da aplicação.
-fn sandboxed(mut response: Response) -> Response {
+pub(crate) fn sandboxed(mut response: Response) -> Response {
     private_headers(&mut response);
     let headers = response.headers_mut();
     headers.insert(

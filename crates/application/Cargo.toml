@@ -29,9 +29,11 @@ chrono-tz.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 thiserror.workspace = true
 canteiro-pdf = { path = "../pdf" }
+canteiro-spreadsheet = { path = "../spreadsheet" }
 tracing.workspace = true
 
 [dev-dependencies]
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 canteiro-domain = { path = "../domain", features = ["samples"] }
 sqlx.workspace = true
 

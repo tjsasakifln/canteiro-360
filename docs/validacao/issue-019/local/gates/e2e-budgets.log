@@ -1,0 +1,25 @@
+rate_limits limpos
+   Compiling canteiro-persistence v0.1.0 (/home/user/canteiro-360/crates/persistence)
+   Compiling canteiro-calculation-verification v0.1.0 (/home/user/canteiro-360/tools/calculation-verification)
+   Compiling canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+   Compiling canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Finished `test` profile [unoptimized] target(s) in 19.04s
+     Running tests/budgets.rs (target/debug/deps/budgets-a1b1c80c23a71d80)
+
+running 2 tests
+test budget_sheet_files_work_in_the_browser ... planilha: passo 1
+planilha: passo 2
+planilha: passo 3
+planilha: passo 4
+ok
+test budgets_work_in_the_browser ... orçamentos: passo 1
+orçamentos: passo 2
+orçamentos: passo 2b
+orçamentos: passo 3
+orçamentos: passo 3b
+orçamentos: passo 3c
+orçamentos: passo 4
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 124.70s
+

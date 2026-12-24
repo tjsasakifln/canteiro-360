@@ -1,0 +1,10 @@
+arquivo: crates/application/src/auth/organizations/budgets/sheet_files.rs
+trecho original: '            if rejected > 0 {\n                return Err(AuthError::new('
+trecho desligado: '            if false && rejected > 0 {\n                return Err(AuthError::new('
+comando: cargo test --offline -p canteiro-application budget_sheet_import_is_previewed -- --ignored --test-threads=1
+rc: 101
+
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::budget_sheet_import_is_previewed_atomic_and_resent_without_duplicates ... FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::budget_sheet_import_is_previewed_atomic_and_resent_without_duplicates' (2171) panicked at crates/application/src/auth/organizations/budget_sheets_tests.rs:233:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 179 filtered out; finished in 10.55s
+error: test failed, to rerun pass `-p canteiro-application --lib`

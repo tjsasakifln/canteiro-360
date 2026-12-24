@@ -13,6 +13,7 @@ use canteiro_persistence::{
 use chrono::{DateTime, Duration, Utc};
 use uuid::Uuid;
 mod access;
+mod budget_sheet_format;
 mod budgets;
 mod catalog_import;
 mod catalogs;
@@ -24,7 +25,7 @@ mod parties;
 mod portfolio;
 mod projects;
 mod technical;
-pub use budgets::BudgetQuery;
+pub use budgets::{BudgetQuery, BudgetSheetWorker, SheetExportFile, SheetReadSummary};
 pub use catalogs::CatalogQuery;
 pub use compositions::CompositionQuery;
 pub use documents::{

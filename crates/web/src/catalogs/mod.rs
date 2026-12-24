@@ -2,7 +2,7 @@
 //! a competência e o local da edição escolhida; não há "preço atual". A conferência do
 //! arquivo, a comparação e o que cada pessoa pode fazer vêm prontos do servidor, que
 //! confere de novo cada ato.
-mod model;
+pub(crate) mod model;
 mod views;
 
 use leptos::prelude::*;

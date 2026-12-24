@@ -18,7 +18,14 @@ pub fn BudgetsPage() -> impl IntoView {
     let opened = query
         .with_untracked(|q| q.get("orcamento"))
         .filter(|v| v.len() == 36);
-    t.view.update(|v| v.budget = opened);
+    // O lote de importação continua no servidor: o endereço reabre a prévia depois.
+    let import = query
+        .with_untracked(|q| q.get("importacao"))
+        .filter(|v| v.len() == 36);
+    t.view.update(|v| {
+        v.import = import.filter(|_| opened.is_some());
+        v.budget = opened;
+    });
     Effect::new(move |_| t.load(false));
     #[cfg(feature = "hydrate")]
     {

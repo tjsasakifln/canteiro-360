@@ -1,0 +1,10 @@
+rate_limits limpos
+   Compiling canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Finished `test` profile [unoptimized] target(s) in 3.24s
+     Running tests/projects.rs (target/debug/deps/projects-9c87b8de36603194)
+
+running 1 test
+test project_scope_approval_and_acceptance_work_in_the_browser ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 56.38s
+

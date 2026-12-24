@@ -1,0 +1,12 @@
+arquivo: crates/spreadsheet/src/lib.rs
+trecho original: '    if text.starts_with(FORMULA_STARTS) {\n        format!("\'{text}")'
+trecho desligado: '    if false && text.starts_with(FORMULA_STARTS) {\n        format!("\'{text}")'
+comando: cargo test --offline -p canteiro-spreadsheet
+rc: 101
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test csv_neutralizes_formulas_and_reads_back_the_original_text ... FAILED
+thread 'csv_neutralizes_formulas_and_reads_back_the_original_text' (3670) panicked at crates/spreadsheet/tests/spreadsheet.rs:261:5:
+assertion failed: text.contains("'=SOMA(A1)")
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.47s
+error: test failed, to rerun pass `-p canteiro-spreadsheet --test spreadsheet`

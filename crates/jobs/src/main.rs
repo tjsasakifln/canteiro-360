@@ -1,12 +1,13 @@
 //! Consumidor da saída transacional: entrega avisos no contexto da empresa de cada
 //! mensagem, com reserva por prazo, tentativas limitadas e deduplicação no destino.
 use canteiro_application::{
-    auth::organizations::DocumentWorker,
+    auth::organizations::{BudgetSheetWorker, DocumentWorker},
     files::DocumentFiles,
     jobs::{Dispatcher, DispatcherConfig, InternalCourier},
 };
 use canteiro_persistence::{
     Database, DatabaseEnvironment, DatabaseSettings, TransactionLimits,
+    budget_sheets::BudgetSheetJobs,
     documents::{DocumentJobs, ResumeRequest, resume_held_inspections},
     history::OutboxWorker,
 };
@@ -17,6 +18,8 @@ const USAGE: &str = "Use canteiro-jobs --check, canteiro-jobs --once, canteiro-j
 const IDLE: Duration = Duration::from_secs(5);
 /// Arquivos em quarentena verificados por rodada.
 const SCAN_BATCH: i32 = 20;
+/// Planilhas orçamentárias lidas por rodada (issue 19).
+const SHEET_BATCH: i32 = 5;
 /// Limpeza de respostas guardadas vencidas, uma vez por hora.
 const PURGE_EVERY: u32 = 720;
 /// Varredura da caixa de pendências a cada 60 ciclos (cerca de 5 minutos).
@@ -203,7 +206,17 @@ async fn run(mode: Mode) -> Result<(), Box<dyn Error + Send + Sync>> {
             None
         }
     };
+    let sheets = BudgetSheetWorker::new(BudgetSheetJobs::new(database.clone()));
     if mode == Mode::Once {
+        match sheets.run_once(SHEET_BATCH).await {
+            Ok(s) => tracing::info!(
+                ready = s.ready,
+                failed = s.failed,
+                skipped = s.skipped,
+                "leitura de planilhas orçamentárias"
+            ),
+            Err(_) => tracing::warn!("leitura de planilhas adiada; a entrega segue"),
+        }
         if let Some(documents) = &documents {
             let scanned = documents.run_once(SCAN_BATCH).await?;
             tracing::info!(
@@ -265,6 +278,16 @@ async fn run(mode: Mode) -> Result<(), Box<dyn Error + Send + Sync>> {
                 Ok(_) => {}
                 Err(_) => tracing::warn!("verificação de documentos adiada para o próximo ciclo"),
             }
+        }
+        match sheets.run_once(SHEET_BATCH).await {
+            Ok(s) if s.ready + s.failed > 0 => tracing::info!(
+                ready = s.ready,
+                failed = s.failed,
+                skipped = s.skipped,
+                "leitura de planilhas orçamentárias"
+            ),
+            Ok(_) => {}
+            Err(_) => tracing::warn!("leitura de planilhas adiada para o próximo ciclo"),
         }
         if rounds.is_multiple_of(SWEEP_EVERY) {
             match dispatcher.sweep_inbox().await {

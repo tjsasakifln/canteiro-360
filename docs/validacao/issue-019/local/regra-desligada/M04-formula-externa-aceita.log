@@ -1,0 +1,11 @@
+arquivo: crates/application/src/auth/organizations/budget_sheet_format.rs
+trecho original: 'Some(Cell::Formula { external: true, .. }) => {'
+trecho desligado: 'Some(Cell::Formula { external: true, cached: None }) => {'
+comando: cargo test --offline -p canteiro-application budget_sheet_format
+rc: 101
+
+test auth::organizations::budget_sheet_format::tests::formulas_are_never_evaluated_and_structure_rules_hold ... FAILED
+thread 'auth::organizations::budget_sheet_format::tests::formulas_are_never_evaluated_and_structure_rules_hold' (3070) panicked at crates/application/src/auth/organizations/budget_sheet_format.rs:1562:9:
+assertion failed: l4.issues.iter().any(|i|
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 175 filtered out; finished in 0.04s
+error: test failed, to rerun pass `-p canteiro-application --lib`

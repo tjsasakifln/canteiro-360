@@ -702,7 +702,7 @@ impl Catalogs {
 
 /// Base64 padrão, para enviar o arquivo dentro do comando JSON.
 #[cfg_attr(not(feature = "hydrate"), allow(dead_code))]
-pub(super) fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
@@ -724,7 +724,7 @@ pub(super) fn base64(bytes: &[u8]) -> String {
 }
 
 #[cfg(feature = "hydrate")]
-fn chosen_file(id: &str) -> Option<web_sys::File> {
+pub(crate) fn chosen_file(id: &str) -> Option<web_sys::File> {
     use wasm_bindgen::JsCast;
     web_sys::window()?
         .document()?
@@ -736,7 +736,7 @@ fn chosen_file(id: &str) -> Option<web_sys::File> {
 }
 
 #[cfg(feature = "hydrate")]
-fn clear_file(id: &str) {
+pub(crate) fn clear_file(id: &str) {
     use wasm_bindgen::JsCast;
     if let Some(input) = web_sys::window()
         .and_then(|w| w.document())
@@ -748,7 +748,7 @@ fn clear_file(id: &str) {
 }
 
 #[cfg(feature = "hydrate")]
-async fn read_file(file: &web_sys::File) -> Option<Vec<u8>> {
+pub(crate) async fn read_file(file: &web_sys::File) -> Option<Vec<u8>> {
     let buffer = wasm_bindgen_futures::JsFuture::from(file.array_buffer())
         .await
         .ok()?;

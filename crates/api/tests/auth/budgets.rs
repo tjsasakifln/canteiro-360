@@ -268,3 +268,231 @@ async fn budgets_http_reads_need_a_session_and_commands_need_csrf_key_and_lease(
     assert_eq!(cross.status, StatusCode::NOT_FOUND, "{}", cross.text);
     assert_eq!(cross.json()["code"], "budget_unavailable");
 }
+
+/// Pedido sem conversão de texto, para a exportação em XLSX.
+async fn raw(
+    f: &Fixture,
+    session: &Reply,
+    uri: &str,
+) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let response = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(uri)
+                .header(
+                    header::COOKIE,
+                    session.cookie.as_ref().unwrap().split(';').next().unwrap(),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024)
+        .await
+        .unwrap();
+    (status, headers, bytes.to_vec())
+}
+
+async fn file_send(f: &Fixture, session: &Reply, csrf: Option<&str>, body: String) -> Sent {
+    send(
+        f,
+        Some(session),
+        "POST",
+        "/api/orcamentos/planilha/comando",
+        Some(body),
+        csrf,
+        Some(&Uuid::new_v4().to_string()),
+    )
+    .await
+}
+
+/// Issue 19 pela fronteira HTTP: o envio de planilha exige sessão, CSRF e chave; arquivo
+/// acima de 10 MiB recebe 413 com a explicação; o endereço de arquivo só aceita comandos
+/// de importação; a exportação sai como anexo, sem cache, com cabeçalhos de isolamento, e
+/// outra empresa recebe a mesma resposta de inexistente.
+#[tokio::test]
+#[ignore = "requer PostgreSQL de desenvolvimento provisionado"]
+async fn budget_sheet_files_over_http_need_csrf_limits_and_isolation() {
+    let f = Fixture::new().await;
+    let a = company(&f, "Construtora Fictícia HTTP Planilha").await;
+    let b = company(&f, "Construtora Fictícia HTTP Planilha Outra").await;
+    let (work, scope) = budget_scope(&f, &a).await;
+    let s = budgets(&f, &a, "").await.json();
+    let csrf = s["csrf"].as_str().unwrap().to_owned();
+    let ctx = || async {
+        let s = budgets(&f, &a, "").await.json();
+        json!({"organization_id": s["state"]["organization"]["id"], "context_version": s["state"]["context_version"]})
+    };
+    let create = json!({"command":"create_budget","context":ctx().await,"scope_id":scope,"nature":"work","title":"Reforma fictícia HTTP planilha","work_id":work,"variation_name":"Bloco A"});
+    let done = bsend(
+        &f,
+        &a,
+        Some(&csrf),
+        Some(&Uuid::new_v4().to_string()),
+        &create,
+    )
+    .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.text);
+    let token = a.bearer();
+    let org = f.service.organizations_context(&token).await.unwrap();
+    let email = s["state"]["current_user_email"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    f.service
+        .access_execute(
+            &token,
+            AccessCommand::Grant {
+                context: OrganizationScope {
+                    organization_id: org.state.active.as_ref().unwrap().organization.id.clone(),
+                    context_version: org.state.context_version,
+                    organization_version: org.state.active.unwrap().organization.version,
+                },
+                scope_id: scope.clone(),
+                user_email: email.clone(),
+                role: AccessRole::Budgeter,
+                actions: vec![AccessAction::View, AccessAction::EditBudget],
+                max_amount: "0".parse().unwrap(),
+                valid_from: "2020-01-01T00:00:00Z".into(),
+                valid_until: None,
+                required: false,
+            },
+        )
+        .await
+        .unwrap();
+    let manager = bsend(&f, &a, Some(&csrf), Some(&Uuid::new_v4().to_string()), &json!({"command":"add_manager","context":ctx().await,"budget_id":scope,"user_email":email})).await;
+    assert_eq!(manager.status, StatusCode::OK, "{}", manager.text);
+    let path = format!("?orcamento={scope}");
+    let revision = budgets(&f, &a, &path).await.json()["state"]["budget"]["revision"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let opened = bsend(
+        &f,
+        &a,
+        Some(&csrf),
+        Some(&Uuid::new_v4().to_string()),
+        &json!({"command":"open_edit","context":ctx().await,"revision_id":revision}),
+    )
+    .await;
+    assert_eq!(opened.status, StatusCode::OK, "{}", opened.text);
+    let lease = budgets(&f, &a, &path).await.json()["state"]["budget"]["revision"]["allocation"]["lease_id"].as_str().unwrap().to_owned();
+    let csv = "Item;Nível;Código;Descrição;Unidade;Quantidade;Preço unitário\n1;Grupo;;Grupo fictício;;;\n";
+    let (rv, ls) = (&revision, &lease);
+    let upload = |content: String| async move {
+        json!({"command":"import","context":ctx().await,"revision_id":rv,"lease_id":ls,"expected_version":1,
+            "step":{"step":"upload","file_name":"planilha-ficticia.csv","numeric_convention":"pt_br","content_base64":content}})
+        .to_string()
+    };
+    let encoded = base64::engine::general_purpose::STANDARD.encode(csv);
+    // Sem CSRF: recusado sem gravar.
+    let no_csrf = file_send(&f, &a, None, upload(encoded.clone()).await).await;
+    assert_eq!(no_csrf.status, StatusCode::FORBIDDEN, "{}", no_csrf.text);
+    assert!(
+        budgets(&f, &a, &path).await.json()["state"]["budget"]["revision"]["imports"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    // Acima do limite: 413 com a explicação.
+    let big = upload("A".repeat(15 * 1024 * 1024)).await;
+    let too_big = file_send(&f, &a, Some(&csrf), big).await;
+    assert_eq!(
+        too_big.status,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "{}",
+        too_big.text
+    );
+    assert!(
+        too_big.json()["message"]
+            .as_str()
+            .unwrap()
+            .contains("10 MiB"),
+        "{}",
+        too_big.text
+    );
+    // O endereço de arquivo não aceita outro comando.
+    let other = file_send(
+        &f,
+        &a,
+        Some(&csrf),
+        json!({"command":"open_edit","context":ctx().await,"revision_id":revision}).to_string(),
+    )
+    .await;
+    assert_eq!(other.status, StatusCode::BAD_REQUEST, "{}", other.text);
+    // Envio válido vai para a fila e a leitura da revisão mostra o lote.
+    let sent = file_send(&f, &a, Some(&csrf), upload(encoded).await).await;
+    assert_eq!(sent.status, StatusCode::OK, "{}", sent.text);
+    let import = sent.json()["subject"].as_str().unwrap().to_owned();
+    let seen = budgets(&f, &a, &format!("{path}&importacao={import}"))
+        .await
+        .json();
+    assert_eq!(
+        seen["state"]["budget"]["revision"]["import"]["status"], "queued",
+        "{seen}"
+    );
+    // Exportação: anexo sem cache e com isolamento; CSV e XLSX.
+    let export = format!(
+        "/api/orcamentos/planilha/exportar?orcamento={scope}&revisao={revision}&formato=csv&convencao=pt_br"
+    );
+    let (status, headers, body) = raw(&f, &a, &export).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert!(
+        headers[header::CONTENT_DISPOSITION]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment;")
+    );
+    assert!(
+        headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .contains("sandbox")
+    );
+    assert!(
+        headers[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/csv")
+    );
+    let text = String::from_utf8(body).unwrap();
+    assert!(text.contains("#Formato;C360-ORCAMENTO-1"), "{text}");
+    let (status, headers, body) = raw(&f, &a, &export.replace("formato=csv", "formato=xlsx")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers[header::CONTENT_TYPE],
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
+    assert!(body.starts_with(b"PK"));
+    // Outra empresa, revisão inexistente e formato desconhecido.
+    let (foreign, _, foreign_body) = raw(&f, &b, &export).await;
+    let (missing, _, missing_body) = raw(
+        &f,
+        &a,
+        &export.replace(&revision, &Uuid::new_v4().to_string()),
+    )
+    .await;
+    assert_eq!(foreign, StatusCode::NOT_FOUND);
+    assert_eq!(missing, StatusCode::NOT_FOUND);
+    assert_eq!(foreign_body, missing_body);
+    let (bad, _, _) = raw(&f, &a, &export.replace("formato=csv", "formato=xls")).await;
+    assert_eq!(bad, StatusCode::BAD_REQUEST);
+    let (anon, _, _) = {
+        let response = f
+            .app
+            .clone()
+            .oneshot(Request::builder().uri(&export).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        (response.status(), (), ())
+    };
+    assert_eq!(anon, StatusCode::UNAUTHORIZED);
+}

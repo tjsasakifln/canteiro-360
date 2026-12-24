@@ -1,0 +1,11 @@
+arquivo: crates/spreadsheet/src/lib.rs
+trecho original: 'Event::DocType(_) => return Err(ReadError::Malformed),'
+trecho desligado: 'Event::DocType(_) => {}'
+comando: cargo test --offline -p canteiro-spreadsheet
+rc: 101
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test macros_password_and_hostile_archives_are_refused ... FAILED
+thread 'macros_password_and_hostile_archives_are_refused' (4288) panicked at crates/spreadsheet/tests/spreadsheet.rs:168:42:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.76s
+error: test failed, to rerun pass `-p canteiro-spreadsheet --test spreadsheet`

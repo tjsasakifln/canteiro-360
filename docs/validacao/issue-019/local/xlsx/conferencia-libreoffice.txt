@@ -1,0 +1,2 @@
+linhas LibreOffice: 10260 linhas CSV: 10260 diferenças: 0 textos neutralizados só no CSV: 910
+LibreOffice 24.2.7.2 420(Build:2)

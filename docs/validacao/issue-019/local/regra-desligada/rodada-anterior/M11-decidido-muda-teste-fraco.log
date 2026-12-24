@@ -1,0 +1,8 @@
+arquivo: crates/persistence/migrations/0033_budget_sheet_files.sql
+trecho original: "IF OLD.status IN ('applied','discarded','failed') AND NOT"
+trecho desligado: "IF false AND OLD.status IN ('applied','discarded','failed') AND NOT"
+comando: cargo test --offline -p canteiro-persistence sheet_imports_hold -- --ignored
+rc: 0
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 94 filtered out; finished in 1.18s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

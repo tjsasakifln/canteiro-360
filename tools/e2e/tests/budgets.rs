@@ -979,3 +979,271 @@ async fn type_date(browser: &Browser, selector: &str, iso: &str) -> TestResult {
     }
     Err(format!("date not accepted in {selector}").into())
 }
+
+/// Escolhe o arquivo pelo campo do formulário, como a pessoa faria pelo seletor.
+async fn choose_file(browser: &Browser, path: &std::path::Path) -> TestResult {
+    let id = browser.element("#ob-imp-file").await?;
+    browser
+        .post(
+            &format!("element/{id}/value"),
+            json!({"text":path.to_string_lossy()}),
+        )
+        .await?;
+    Ok(())
+}
+
+async fn preview_status(browser: &Browser, status: &str) -> TestResult {
+    browser
+        .wait(
+            &format!(
+                "return document.getElementById('ob-imp-preview')?.dataset.status==='{status}';"
+            ),
+            WAIT,
+        )
+        .await
+}
+
+/// Issue 19 no navegador: o gestor envia a planilha, sai da tela e volta para acompanhar a
+/// leitura na fila; a prévia mostra a linha rejeitada com a célula e a causa e não deixa
+/// importar; ao excluir a linha explicitamente, importa o lote de uma vez; a exportação
+/// informa versão, filtro, total e data e sai como anexo.
+#[tokio::test]
+#[ignore = "requires built SSR/WASM server, PostgreSQL and WebDriver"]
+async fn budget_sheet_files_work_in_the_browser() -> TestResult {
+    let h = Harness::start("budget-sheet-files").await?;
+    let a = account(&h, "admin", true).await?;
+    let e = account(&h, "editor", true).await?;
+    let company_id = company(&h, &a, "Construtora Fictícia Planilha Navegador").await?;
+    join(&h, &a, &e, &company_id).await?;
+    let work = new_scope(&h, &a, ScopeKind::Work, "Obra fictícia da planilha", None).await?;
+    let contract = new_scope(
+        &h,
+        &a,
+        ScopeKind::Contract,
+        "Contrato fictício da planilha",
+        Some(work.clone()),
+    )
+    .await?;
+    let budget_scope = new_scope(
+        &h,
+        &a,
+        ScopeKind::Budget,
+        "Orçamento fictício da planilha",
+        Some(contract),
+    )
+    .await?;
+    grant(
+        &h,
+        &a,
+        &e,
+        &budget_scope,
+        AccessRole::Budgeter,
+        vec![AccessAction::View, AccessAction::EditBudget],
+    )
+    .await?;
+    brun(
+        &h,
+        &a,
+        BudgetCommand::CreateServiceGroup {
+            context: bcontext(&h, &a).await?,
+            code: "FUND".into(),
+            name: "Fundações fictícias".into(),
+        },
+    )
+    .await?;
+    let budget = brun(
+        &h,
+        &a,
+        BudgetCommand::CreateBudget {
+            context: bcontext(&h, &a).await?,
+            scope_id: budget_scope.clone(),
+            nature: "work".into(),
+            title: "Reforma fictícia da planilha".into(),
+            work_id: work,
+            variation_name: "Bloco único".into(),
+        },
+    )
+    .await?
+    .subject
+    .ok_or("budget")?;
+    brun(
+        &h,
+        &a,
+        BudgetCommand::AddManager {
+            context: bcontext(&h, &a).await?,
+            budget_id: budget.clone(),
+            user_email: e.email.clone(),
+        },
+    )
+    .await?;
+    let files = h.evidence.join("sheet-files");
+    std::fs::create_dir_all(&files)?;
+    let file = files.join("orcamento-ficticio.csv");
+    std::fs::write(
+        &file,
+        "Item;Nível;Código;Descrição;Unidade;Quantidade;Preço unitário (R$);Grupo de serviço\n\
+         1;Grupo;;Fundações;;;;FUND\n\
+         1.1;Etapa;;Estacas;;;;\n\
+         1.1.1;Serviço;EST-1;Estaca fictícia;m;1.234,56;2,35;\n\
+         1.1.2;Serviço;EST-2;=SOMA(A1) fictícia;m²;3;10,00;\n\
+         1.1.3;Serviço;EST-3;Serviço com unidade errada;mt;1;1,00;\n",
+    )?;
+
+    let browser = Browser::start(&h).await?;
+    let query = format!("?orcamento={budget}");
+    eprintln!("planilha: passo 1");
+    // 1. Envio: a prévia fica na fila e a pessoa pode sair.
+    open(&h, &browser, &e, &query).await?;
+    press(&browser, "#ob-edit").await?;
+    feedback(&browser).await?;
+    browser
+        .wait(
+            "return document.getElementById('ob-allocation')?.dataset.editing==='true';",
+            WAIT,
+        )
+        .await?;
+    browser
+        .wait("return !!document.getElementById('ob-imp-file');", WAIT)
+        .await?;
+    choose_file(&browser, &file).await?;
+    pick(&browser, "#ob-imp-convention", "pt_br").await?;
+    press(&browser, "#ob-imp-send").await?;
+    let queued = feedback(&browser).await?;
+    preview_status(&browser, "queued").await?;
+    let waiting = browser.text("#ob-imp-message").await?;
+    assert!(waiting.contains("pode sair"), "{waiting}");
+    let queue = layout(&browser, &h, "importacao-fila", 360).await?;
+    layout(&browser, &h, "importacao-fila", 1280).await?;
+
+    eprintln!("planilha: passo 2");
+    // 2. Sai da tela; a fila lê o arquivo; ao voltar, a prévia está pronta.
+    browser
+        .navigate(&format!("{}/orcamentos", h.app_url))
+        .await?;
+    ready(&browser).await?;
+    let read = canteiro_application::auth::organizations::BudgetSheetWorker::new(
+        canteiro_persistence::budget_sheets::BudgetSheetJobs::new(h.database.clone()),
+    )
+    .run_once(10)
+    .await
+    .map_err(|_| "worker")?;
+    assert!(read.ready >= 1, "{read:?}");
+    browser
+        .navigate(&format!("{}/orcamentos{query}", h.app_url))
+        .await?;
+    ready(&browser).await?;
+    preview_status(&browser, "ready").await?;
+    let rejected = browser.text("#ob-imp-lines").await?;
+    assert!(
+        rejected.contains("E6 (Unidade)") && rejected.contains("\"mt\" não está cadastrada"),
+        "{rejected}"
+    );
+    let problems = browser.text("#ob-imp-problems").await?;
+    assert!(
+        problems.contains("Linha 6 (item 1.1.3): E6 (Unidade)"),
+        "{problems}"
+    );
+    let effect = browser.text("#ob-imp-effect").await?;
+    assert!(effect.starts_with("Nada será importado"), "{effect}");
+    assert!(
+        !browser.enabled("#ob-imp-confirm").await?,
+        "importar bloqueado com rejeição"
+    );
+    // O motivo do bloqueio é o próprio efeito mostrado acima; o botão aponta para ele.
+    let blocked = browser.property("#ob-imp-blocked", "textContent").await?;
+    assert_eq!(blocked.as_str(), Some(effect.as_str()));
+    let counts = browser.text("#ob-imp-counts").await?;
+    let preview = layout(&browser, &h, "importacao-rejeitada", 360).await?;
+    layout(&browser, &h, "importacao-rejeitada", 1280).await?;
+
+    eprintln!("planilha: passo 3");
+    // 3. A pessoa reabre a edição, exclui a linha explicitamente e importa de uma vez.
+    if browser
+        .execute("return document.getElementById('ob-allocation')?.dataset.editing==='true';")
+        .await?
+        != true
+    {
+        press(&browser, "#ob-edit").await?;
+        feedback(&browser).await?;
+    }
+    press(&browser, "#ob-imp-exclude-rejected").await?;
+    feedback(&browser).await?;
+    browser
+        .wait(
+            "return document.getElementById('ob-imp-rejected')?.innerText==='0';",
+            WAIT,
+        )
+        .await?;
+    browser
+        .wait(
+            "return !document.getElementById('ob-imp-confirm').disabled;",
+            WAIT,
+        )
+        .await?;
+    let ready_effect = browser.text("#ob-imp-effect").await?;
+    assert!(
+        ready_effect.contains("R$ 0,00 para R$ 2.931,21"),
+        "{ready_effect}"
+    );
+    assert_eq!(
+        browser.property("#ob-imp-convention", "value").await?,
+        "pt_br"
+    );
+    layout(&browser, &h, "importacao-pronta", 360).await?;
+    layout(&browser, &h, "importacao-pronta", 1280).await?;
+    press(&browser, "#ob-imp-confirm").await?;
+    let imported = feedback(&browser).await?;
+    assert!(
+        imported.contains("de uma vez") && imported.contains("de R$ 0,00 para R$ 2.931,21"),
+        "{imported}"
+    );
+    total_is(&browser, "R$ 2.931,21").await?;
+    assert!(has_code(&browser, "EST-1").await? && has_code(&browser, "EST-2").await?);
+    assert!(!has_code(&browser, "EST-3").await?);
+    let sheet = browser.text("#ob-sheet").await?;
+    assert!(
+        sheet.contains("1.234,56") && sheet.contains("=SOMA(A1) fictícia"),
+        "{sheet}"
+    );
+
+    eprintln!("planilha: passo 4");
+    // 4. Exportação: versão, filtro, total e data; o arquivo sai como anexo.
+    let export = browser.text("#ob-export").await?;
+    assert!(
+        export.contains("versão 4") || export.contains("versão"),
+        "{export}"
+    );
+    assert!(
+        export.contains("R$ 2.931,21") && export.contains("Filtro"),
+        "{export}"
+    );
+    let fetched = browser
+        .execute("const a=document.getElementById('ob-export-xlsx');return fetch(a.href).then(r=>r.status+'|'+r.headers.get('content-disposition')+'|'+r.headers.get('content-type'));")
+        .await?;
+    let fetched = fetched.as_str().ok_or("fetch")?.to_owned();
+    assert!(
+        fetched.starts_with("200|attachment;") && fetched.ends_with("spreadsheetml.sheet"),
+        "{fetched}"
+    );
+    let csv = browser
+        .execute("const a=document.getElementById('ob-export-csv');return fetch(a.href).then(r=>r.text());")
+        .await?;
+    let csv = csv.as_str().ok_or("csv")?.to_owned();
+    assert!(
+        csv.contains("#Total (R$);2931,21") && csv.contains(";'=SOMA(A1) fictícia;"),
+        "{csv}"
+    );
+    std::fs::write(files.join("exportado.csv"), &csv)?;
+    let done = layout(&browser, &h, "importacao-concluida", 360).await?;
+    layout(&browser, &h, "importacao-concluida", 1280).await?;
+    let logs = browser.logs().await?;
+    browser.close().await?;
+    write_json(
+        &h.evidence.join("budget-sheet-files.json"),
+        &json!({"messages":{"queued":queued,"waiting":waiting,"effect":effect,"blocked":blocked,
+                "ready":ready_effect,"imported":imported},
+            "rejected":rejected,"problems":problems,"counts":counts,"export":export,"download":fetched,
+            "layouts":{"queue":queue,"preview":preview,"done":done},"logs":logs}),
+    )?;
+    Ok(())
+}

@@ -1,0 +1,13 @@
+arquivo: crates/persistence/migrations/0033_budget_sheet_files.sql
+trecho original: 'OR (created_by = canteiro.budget_actor() AND canteiro.budget_revision_visible(tenant_id, revision_id)))'
+trecho desligado: 'OR true)'
+comando: cargo test --offline -p canteiro-persistence sheet_imports_hold -- --ignored
+rc: 101
+
+test database_tests::technical::catalogs::compositions::budgets::sheets::sheet_imports_hold_against_direct_sql ... FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::sheets::sheet_imports_hold_against_direct_sql' (5489) panicked at crates/persistence/src/budget_sheets_database_tests.rs:120:5:
+assertion `left == right` failed: lote alheio invisível
+  left: 1
+ right: 0
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 94 filtered out; finished in 1.01s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

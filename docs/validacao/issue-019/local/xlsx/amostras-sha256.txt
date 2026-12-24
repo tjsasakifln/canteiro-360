@@ -1,0 +1,3 @@
+e726de43e251012e4e55886f1f71eff1dab86f2169ce680cd9db2c570d8ff3f5  amostra-10000-canonical.csv
+f7d95da30211e70e91d8e1e9afcc2321faea2bbd6f11b62dae4da3834069195c  amostra-10000-pt_br.csv
+e35505b97e8bc76c398218fd0625bdd3ba03cb54e8cf60caaadd5a6a8fb28b6a  amostra-10000-pt_br.xlsx

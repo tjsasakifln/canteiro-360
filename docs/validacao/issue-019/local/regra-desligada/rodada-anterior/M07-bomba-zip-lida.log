@@ -1,0 +1,14 @@
+arquivo: crates/spreadsheet/src/lib.rs
+trecho original: '|| read / compressed > limits.max_ratio && read > 65_536'
+trecho desligado: '|| false'
+comando: cargo test --offline -p canteiro-spreadsheet
+rc: 101
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test macros_password_and_hostile_archives_are_refused ... FAILED
+thread 'macros_password_and_hostile_archives_are_refused' (4309) panicked at crates/spreadsheet/tests/spreadsheet.rs:139:5:
+assertion `left == right` failed
+  left: Malformed
+ right: TooLarge
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.41s
+error: test failed, to rerun pass `-p canteiro-spreadsheet --test spreadsheet`

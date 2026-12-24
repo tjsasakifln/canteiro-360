@@ -1,0 +1,10 @@
+arquivo: crates/application/src/auth/organizations/budget_sheet_format.rs
+trecho original: 'if value.scale() > scale && value'
+trecho desligado: 'if false && value.scale() > scale && value'
+comando: cargo test --offline -p canteiro-application budget_sheet_format
+rc: 101
+
+test auth::organizations::budget_sheet_format::tests::sheet_numbers_are_exact_and_precision_or_scale_beyond_the_limit_is_refused ... FAILED
+thread 'auth::organizations::budget_sheet_format::tests::sheet_numbers_are_exact_and_precision_or_scale_beyond_the_limit_is_refused' (3365) panicked at crates/application/src/auth/organizations/budget_sheet_format.rs:1399:29:
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 175 filtered out; finished in 0.04s
+error: test failed, to rerun pass `-p canteiro-application --lib`

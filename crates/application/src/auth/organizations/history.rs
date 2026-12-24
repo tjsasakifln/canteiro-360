@@ -250,6 +250,13 @@ pub(crate) fn action_label(action: &str) -> &'static str {
         "budget_schedule_percents" => "Percentuais do cronograma alterados",
         "budget_schedule_linearized" => "Cronograma linearizado",
         "budget_schedule_zeroed" => "Cronograma zerado",
+        "budget_sheet_import_queued" => "Planilha enviada para importação",
+        "budget_sheet_import_mapped" => "Colunas da importação ajustadas",
+        "budget_sheet_import_rows_excluded" => "Linhas excluídas da importação",
+        "budget_sheet_import_rows_restored" => "Linhas devolvidas à importação",
+        "budget_sheet_import_discarded" => "Lote de importação descartado",
+        "budget_sheet_imported" => "Planilha importada",
+        "budget_sheet_exported" => "Planilha exportada",
         _ => "Registro da empresa",
     }
 }
@@ -300,6 +307,7 @@ fn entity_label(entity: &str) -> &'static str {
         "budget" => "Orçamento",
         "budget_revision" => "Revisão do orçamento",
         "budget_service_group" => "Grupo de serviço",
+        "budget_sheet_import" => "Lote de importação da planilha",
         _ => "Registro",
     }
 }
@@ -418,6 +426,14 @@ fn field_label(key: &str) -> String {
         "numero" => "Número".into(),
         "atividades" => "Atividades".into(),
         "atividade" => "Atividade".into(),
+        "formato" => "Formato da planilha".into(),
+        "sha256" => "Resumo SHA-256 do arquivo".into(),
+        "mapeamento" => "Colunas usadas".into(),
+        "servicos_incluidos" => "Serviços incluídos".into(),
+        "servicos_alterados" => "Serviços alterados".into(),
+        "niveis" => "Níveis incluídos ou renomeados".into(),
+        "servicos" => "Serviços".into(),
+        "tipo_arquivo" => "Tipo de arquivo".into(),
         "documento_anexado" => "Documento anexado".into(),
         "encerrado_em" => "Encerrado em".into(),
         "registro_ligado" => "Registro ligado".into(),
@@ -680,6 +696,8 @@ fn field_value(key: &str, value: Option<&Value>, contract_link: bool, reader: &R
             "copy" => Some("Copiar com procedência".to_owned()),
             _ => None,
         },
+        "convencao" if t == "pt_br" => Some("Brasileira (1.234,56)".to_owned()),
+        "convencao" if t == "canonical" => Some("Ponto decimal (1234.56)".to_owned()),
         "calendario" => {
             canteiro_domain::budget::SchedulePolicy::parse(t).map(|v| v.label().to_owned())
         }

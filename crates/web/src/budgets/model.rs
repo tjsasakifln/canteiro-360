@@ -41,6 +41,8 @@ pub(super) struct View {
     pub revision: Option<String>,
     pub find: Option<String>,
     pub source: Option<String>,
+    /// Lote de importação aberto.
+    pub import: Option<String>,
 }
 
 /// Serviços recortados ou copiados: modo, revisão de origem e linhas.
@@ -75,6 +77,8 @@ pub(super) struct Budgets {
     key: StoredValue<Option<(String, String)>>,
     pending: StoredValue<Option<BudgetCommand>>,
     active: StoredValue<Arc<AtomicBool>>,
+    /// Consulta de acompanhamento agendada enquanto o lote está na fila.
+    polling: StoredValue<bool>,
 }
 
 impl Budgets {
@@ -103,6 +107,7 @@ impl Budgets {
             key: StoredValue::new(None),
             pending: StoredValue::new(None),
             active: StoredValue::new(active),
+            polling: StoredValue::new(false),
         }
     }
 
@@ -188,9 +193,29 @@ impl Budgets {
             v.budget = budget;
             v.revision = revision;
         });
+        let queued = state
+            .budget
+            .as_ref()
+            .and_then(|b| b.revision.as_ref())
+            .and_then(|r| r.import.as_ref())
+            .is_some_and(|i| i.status == "queued");
         self.csrf.set(response.csrf);
         self.state.set(Some(state));
         self.ready.set(true);
+        // Acompanha o lote na fila; o servidor guarda o lote mesmo se a pessoa sair.
+        if queued && !self.polling.get_value() {
+            self.polling.set_value(true);
+            #[cfg(feature = "hydrate")]
+            set_timeout(
+                move || {
+                    self.polling.set_value(false);
+                    if self.active.get_value().load(Ordering::Acquire) {
+                        self.load(false);
+                    }
+                },
+                std::time::Duration::from_secs(2),
+            );
+        }
     }
 
     fn failed(self, error: Failure, command: Option<BudgetCommand>) {
@@ -238,6 +263,7 @@ impl Budgets {
             ("revisao", v.revision),
             ("busca", v.find),
             ("origem", v.source),
+            ("importacao", v.import),
         ] {
             let Some(value) = value else { continue };
             out.push(if out.is_empty() { '?' } else { '&' });
@@ -333,6 +359,16 @@ impl Budgets {
     }
 
     fn send(self, command: BudgetCommand, clear: Option<&'static str>, after: Option<fn(Self)>) {
+        self.send_at("/api/orcamentos/comando", command, clear, after);
+    }
+
+    fn send_at(
+        self,
+        endpoint: &'static str,
+        command: BudgetCommand,
+        clear: Option<&'static str>,
+        after: Option<fn(Self)>,
+    ) {
         if self.busy.get_untracked() {
             return;
         }
@@ -349,7 +385,8 @@ impl Budgets {
         let csrf = self.csrf.get_untracked();
         let active = self.active.get_value();
         let opens = matches!(command, BudgetCommand::CreateBudget { .. });
-        let path = format!("/api/orcamentos/comando{}", self.query());
+        let imports = matches!(command, BudgetCommand::Import { .. });
+        let path = format!("{endpoint}{}", self.query());
         leptos::task::spawn_local(async move {
             let result =
                 request::<BudgetsResponse>(&path, Some(body), Some(&csrf), key.as_deref()).await;
@@ -370,6 +407,10 @@ impl Budgets {
                     self.accept(response);
                     if let Some(after) = after {
                         after(self);
+                    }
+                    if let Some(subject) = subject.clone().filter(|_| imports) {
+                        self.view.update(|v| v.import = Some(subject));
+                        self.load(false);
                     }
                     if let Some(subject) = subject.filter(|_| opens) {
                         self.view.set(View {
@@ -987,6 +1028,188 @@ impl Budgets {
             None,
             Some(|t| t.cells.set(BTreeMap::new())),
         );
+    }
+    // Importação e exportação de planilha (issue 19).
+
+    fn import_command(self, step: ImportStep) -> Option<BudgetCommand> {
+        let (context, r) = (self.context()?, self.revision()?);
+        Some(BudgetCommand::Import {
+            context,
+            revision_id: r.id,
+            lease_id: self.lease().unwrap_or_default(),
+            expected_version: r.version,
+            step,
+        })
+    }
+
+    fn import_step(self, step: ImportStep, needs_lease: bool) {
+        if needs_lease && self.lease().is_none() {
+            self.local_error(
+                "A planilha está em consulta. Clique em Editar planilha antes de importar.",
+                "ob-edit",
+            );
+            return;
+        }
+        let clear = matches!(step, ImportStep::SetMapping { .. }).then_some("ob-map-");
+        if let Some(command) = self.import_command(step) {
+            self.send_at("/api/orcamentos/planilha/comando", command, clear, None);
+        }
+    }
+
+    pub fn open_import(self, id: String) {
+        self.view.update(|v| v.import = Some(id));
+        self.load(true);
+        later(|| super::focus("ob-imp-title"));
+    }
+
+    pub fn upload_sheet(self) {
+        if self.lease().is_none() {
+            self.local_error(
+                "A planilha está em consulta. Clique em Editar planilha antes de importar.",
+                "ob-edit",
+            );
+            return;
+        }
+        let convention = self.take("ob-imp-convention");
+        let convention = if convention.is_empty() {
+            "pt_br".to_owned()
+        } else {
+            convention
+        };
+        #[cfg(feature = "hydrate")]
+        {
+            use crate::catalogs::model::{base64, chosen_file, clear_file, read_file};
+            let Some(file) = chosen_file("ob-imp-file") else {
+                self.local_error("Escolha o arquivo XLSX ou CSV da planilha.", "ob-imp-file");
+                return;
+            };
+            if file.size() > 10.0 * 1024.0 * 1024.0 {
+                self.local_error(
+                    "O arquivo passa de 10 MiB. Divida a planilha ou remova abas e imagens que não fazem parte do orçamento.",
+                    "ob-imp-file",
+                );
+                return;
+            }
+            let name = file.name();
+            let active = self.active.get_value();
+            self.busy.set(true);
+            leptos::task::spawn_local(async move {
+                let bytes = read_file(&file).await;
+                if !active.load(Ordering::Acquire) {
+                    return;
+                }
+                self.busy.set(false);
+                let Some(bytes) = bytes else {
+                    self.local_error(
+                        "O navegador não conseguiu ler o arquivo. Escolha-o de novo.",
+                        "ob-imp-file",
+                    );
+                    return;
+                };
+                self.view.update(|v| v.import = None);
+                self.import_step(
+                    ImportStep::Upload {
+                        file_name: name,
+                        numeric_convention: convention,
+                        content_base64: base64(&bytes),
+                    },
+                    true,
+                );
+                clear_file("ob-imp-file");
+            });
+        }
+        #[cfg(not(feature = "hydrate"))]
+        let _ = convention;
+    }
+
+    pub fn save_mapping(self, preview: &ImportPreview) {
+        let mapping = preview
+            .fields
+            .iter()
+            .map(|f| {
+                let id = mapping_id(&f.field);
+                let chosen = self
+                    .vals
+                    .with_untracked(|m| m.get(id).cloned())
+                    .unwrap_or_else(|| f.column.map(|c| c.to_string()).unwrap_or_default());
+                MappingInput {
+                    field: f.field.clone(),
+                    column: chosen.parse().ok(),
+                }
+            })
+            .collect();
+        let convention = self
+            .vals
+            .with_untracked(|m| m.get("ob-map-convention").cloned())
+            .unwrap_or_else(|| preview.numeric_convention.clone());
+        self.import_step(
+            ImportStep::SetMapping {
+                import_id: preview.id.clone(),
+                mapping,
+                numeric_convention: convention,
+            },
+            true,
+        );
+    }
+
+    pub fn exclude_lines(self, import_id: String, lines: Vec<u32>, excluded: bool) {
+        self.import_step(
+            ImportStep::Exclude {
+                import_id,
+                lines,
+                excluded,
+            },
+            true,
+        );
+    }
+
+    /// Exclui de uma vez todas as linhas rejeitadas mostradas na prévia.
+    pub fn exclude_rejected(self, preview: &ImportPreview) {
+        let lines: Vec<u32> = preview
+            .lines
+            .iter()
+            .filter(|l| l.action == "rejected")
+            .map(|l| l.line)
+            .collect();
+        if lines.is_empty() {
+            return;
+        }
+        self.exclude_lines(preview.id.clone(), lines, true);
+    }
+
+    pub fn confirm_import(self, preview: &ImportPreview) {
+        if preview.version != self.revision().map(|r| r.version).unwrap_or_default() {
+            self.load(false);
+            return;
+        }
+        self.import_step(
+            ImportStep::Confirm {
+                import_id: preview.id.clone(),
+                preview_hash: preview.preview_hash.clone(),
+            },
+            true,
+        );
+    }
+
+    pub fn discard_import(self, import_id: String) {
+        self.import_step(ImportStep::Discard { import_id }, false);
+    }
+}
+
+/// Campo do mapeamento para o identificador do controle na tela.
+pub(super) fn mapping_id(field: &str) -> &'static str {
+    match field {
+        "item" => "ob-map-item",
+        "level" => "ob-map-level",
+        "code" => "ob-map-code",
+        "description" => "ob-map-description",
+        "unit" => "ob-map-unit",
+        "quantity" => "ob-map-quantity",
+        "unit_price" => "ob-map-unit_price",
+        "total" => "ob-map-total",
+        "service_group" => "ob-map-service_group",
+        "origin" => "ob-map-origin",
+        _ => "ob-map-id",
     }
 }
 

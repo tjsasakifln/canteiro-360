@@ -16,4 +16,23 @@
 .ob-cell { width: 5.5rem; min-height: 2.5rem; text-align: right; }
 .ob-find { margin: .5rem 0; }
 #ob-confirm { margin: .75rem 0; }
+/* Exportar e importar planilha (issue 19). */
+.ob-files-part { border: 1px solid var(--border); border-radius: 8px; padding: .5rem .75rem; margin: .75rem 0; }
+.ob-files-part h3 { margin: 0 0 .25rem; font-size: 1rem; }
+.ob-preview { border-top: 1px solid var(--border); margin-top: .75rem; padding-top: .5rem; }
+.ob-counts { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: .5rem; margin: .75rem 0; }
+.ob-counts div { border: 1px solid var(--border); border-radius: 6px; padding: .35rem .5rem; }
+.ob-counts dt { font-size: .85rem; }
+.ob-counts dd { margin: 0; font-size: 1.15rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.ob-import-lines { table-layout: fixed; width: 100%; min-width: 65rem; }
+.ob-import-lines th:nth-child(1) { width: 4rem; }
+.ob-import-lines th:nth-child(2) { width: 5rem; }
+.ob-import-lines th:nth-child(3) { width: 6rem; }
+.ob-import-lines th:nth-child(4) { width: 7rem; }
+.ob-import-lines th:nth-child(5) { width: 16rem; }
+.ob-import-lines th:nth-child(7) { width: 9rem; }
+.ob-import-lines td, .ob-import-lines th { vertical-align: top; }
+#ob-imp-problems { color: #991b1b; }
+.ob-import-lines ul { margin: 0; padding-left: 1rem; }
+.ob-import-lines tr[data-action="rejected"] td { background: #fef2f2; }
 @media (max-width: 480px) { .ob-total strong { font-size: 1.15rem; } .ob-sheet td.ob-title { min-width: 9rem; } }

@@ -1,0 +1,11 @@
+M01-linha-rejeitada-importa rc=101 FALHOU (esperado) restaurado=IGUAL
+M02-previa-alterada-aceita rc=101 FALHOU (esperado) restaurado=IGUAL
+M03-versao-antiga-aceita rc=101 FALHOU (esperado) restaurado=IGUAL
+M04-formula-externa-aceita rc=101 FALHOU (esperado) restaurado=IGUAL
+M05-casas-arredondadas rc=101 FALHOU (esperado) restaurado=IGUAL
+M06-csv-sem-neutralizar rc=101 FALHOU (esperado) restaurado=IGUAL
+M07-bomba-zip-lida rc=101 FALHOU (esperado) restaurado=IGUAL
+M08-doctype-aceito rc=101 FALHOU (esperado) restaurado=IGUAL
+M09-linha-gravada-pela-pessoa rc=101 FALHOU (esperado) restaurado=IGUAL
+M10-lote-alheio-visivel rc=101 FALHOU (esperado) restaurado=IGUAL
+M11-decidido-muda rc=101 FALHOU (esperado) restaurado=IGUAL

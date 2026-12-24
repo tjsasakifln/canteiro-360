@@ -210,6 +210,69 @@ pub enum BudgetCommand {
         expected_version: i64,
         change: SheetChange,
     },
+    /// Importação de planilha em CSV ou XLSX (issue 19).
+    Import {
+        context: BudgetsContext,
+        revision_id: String,
+        lease_id: String,
+        expected_version: i64,
+        step: ImportStep,
+    },
+}
+
+/// Coluna do arquivo escolhida para um campo do formato.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MappingInput {
+    /// Chave do campo: `item`, `level`, `code`, `description`, `unit`, `quantity`,
+    /// `unit_price`, `total`, `service_group`, `origin` ou `id`.
+    pub field: String,
+    /// Coluna do arquivo, a partir de 0 (A); vazio deixa o campo sem coluna.
+    pub column: Option<u32>,
+}
+
+/// Etapa de um lote de importação. Só quem enviou o lote age sobre ele.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ImportStep {
+    /// Envia o arquivo para a fila de leitura.
+    Upload {
+        file_name: String,
+        /// `pt_br` (1.234,56) ou `canonical` (1234.56) para números escritos como texto.
+        numeric_convention: String,
+        content_base64: String,
+    },
+    SetMapping {
+        import_id: String,
+        mapping: Vec<MappingInput>,
+        numeric_convention: String,
+    },
+    /// Exclui (ou devolve) linhas do lote; as linhas abaixo delas vão junto.
+    Exclude {
+        import_id: String,
+        lines: Vec<u32>,
+        excluded: bool,
+    },
+    /// Aplica o lote inteiro, de uma vez, conforme a prévia vista.
+    Confirm {
+        import_id: String,
+        preview_hash: String,
+    },
+    Discard {
+        import_id: String,
+    },
+}
+
+impl ImportStep {
+    pub const fn act(&self) -> &'static str {
+        match self {
+            Self::Upload { .. } => "budget.import_upload",
+            Self::SetMapping { .. } => "budget.import_mapping",
+            Self::Exclude { .. } => "budget.import_exclude",
+            Self::Confirm { .. } => "budget.import_confirm",
+            Self::Discard { .. } => "budget.import_discard",
+        }
+    }
 }
 
 impl BudgetCommand {
@@ -225,7 +288,8 @@ impl BudgetCommand {
             | Self::OpenEdit { context, .. }
             | Self::RenewEdit { context, .. }
             | Self::ReleaseEdit { context, .. }
-            | Self::Sheet { context, .. } => context,
+            | Self::Sheet { context, .. }
+            | Self::Import { context, .. } => context,
         }
     }
 }
@@ -411,6 +475,91 @@ pub struct RevisionDetail {
     pub source: Option<SourceView>,
     pub sources: Vec<OptionView>,
     pub editions: Vec<OptionView>,
+    /// Lotes de importação recentes da própria pessoa nesta revisão.
+    pub imports: Vec<ImportSummary>,
+    /// Prévia do lote aberto.
+    pub import: Option<ImportPreview>,
+    /// Número de serviços e total que a exportação leva.
+    pub export: ExportView,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ExportView {
+    pub services: u32,
+    pub levels: u32,
+    pub total: String,
+    pub filter: String,
+    pub format: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ImportSummary {
+    pub id: String,
+    pub file_name: String,
+    /// `queued`, `ready`, `failed`, `applied` ou `discarded`.
+    pub status: String,
+    pub status_label: String,
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct MappingView {
+    pub field: String,
+    pub label: String,
+    pub required: bool,
+    pub column: Option<u32>,
+}
+
+/// Linha da prévia: o que acontece com ela e por quê.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ImportLine {
+    pub line: u32,
+    pub item: String,
+    pub level: String,
+    /// `insert`, `update`, `unchanged`, `rejected` ou `excluded`.
+    pub action: String,
+    pub action_label: String,
+    pub text: String,
+    pub issues: Vec<String>,
+    pub warnings: Vec<String>,
+    pub changes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ImportPreview {
+    pub id: String,
+    pub file_name: String,
+    pub file_kind: String,
+    pub file_sha256: String,
+    pub status: String,
+    pub status_label: String,
+    /// Motivo da recusa do arquivo, ou resultado da aplicação.
+    pub message: String,
+    pub sheet: String,
+    pub numeric_convention: String,
+    pub fields: Vec<MappingView>,
+    pub columns: Vec<OptionView>,
+    pub missing: Vec<String>,
+    pub rows: u32,
+    pub valid: u32,
+    pub inserts: u32,
+    pub updates: u32,
+    pub unchanged: u32,
+    pub rejected: u32,
+    pub excluded: u32,
+    pub warnings: u32,
+    /// Linhas da revisão que não aparecem no arquivo e ficam como estão.
+    pub absent: u32,
+    pub total_before: String,
+    pub total_after: String,
+    pub effect: String,
+    /// Rejeitadas primeiro; depois alterações, inclusões e avisos, até o limite exibido.
+    pub lines: Vec<ImportLine>,
+    pub lines_omitted: u32,
+    pub preview_hash: String,
+    pub version: i64,
+    pub can_confirm: bool,
+    pub blocked_reason: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]

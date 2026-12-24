@@ -1,0 +1,7 @@
+abas: ['Orçamento', 'Metadados']
+cabeçalho: ('Item', 'Nível', 'Código', 'Descrição', 'Unidade', 'Quantidade', 'Preço unitário (R$)', 'Total (R$)', 'Grupo de serviço', 'Origem', 'ID Canteiro')
+células com fórmula: 0
+linhas: 10260 serviços: 10000 diferenças: 0 textos neutralizados só no CSV: 910 soma dos totais: 6736925731651118.20
+metadados: {'Formato': 'C360-ORCAMENTO-1', 'Serviços': '10000', 'Total (R$)': '6736925731651118.20', 'Versão da revisão': '7', 'Filtro': 'Todos os níveis e serviços ativos da revisão', 'Emitido em': '24/12/2026 10:00'}
+painel congelado: A2
+openpyxl 3.1.5

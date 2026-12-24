@@ -1,0 +1,13 @@
+arquivo: crates/persistence/migrations/0033_budget_sheet_files.sql
+trecho original: "IF canteiro.budget_actor() IS NOT NULL OR parent.status IS DISTINCT FROM 'queued'"
+trecho desligado: "IF parent.status IS DISTINCT FROM 'queued'"
+comando: cargo test --offline -p canteiro-persistence sheet_imports_hold -- --ignored
+rc: 101
+
+test database_tests::technical::catalogs::compositions::budgets::sheets::sheet_imports_hold_against_direct_sql ... FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::sheets::sheet_imports_hold_against_direct_sql' (5049) panicked at crates/persistence/src/budget_sheets_database_tests.rs:153:5:
+assertion `left == right` failed: linha pela pessoa durante a leitura
+  left: None
+ right: Some("42501")
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 94 filtered out; finished in 0.82s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

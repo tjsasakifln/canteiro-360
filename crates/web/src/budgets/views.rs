@@ -572,10 +572,226 @@ fn revision_panel() -> AnyView {
                 {edit_item_view()}
                 {if editing { tools_view(&r) } else { ().into_any() }}
             </section>
+            {files_view(&r, editing)}
             {schedule_view(&r, editing)}
         }
         .into_any()
     })
+    .into_any()
+}
+
+/// Exportação reconciliável e importação em lote, com prévia antes de qualquer mudança.
+fn files_view(r: &RevisionDetail, editing: bool) -> AnyView {
+    let t = ob();
+    let Some(d) = t.detail() else {
+        return ().into_any();
+    };
+    let link = |format: &str, convention: &str| {
+        format!(
+            "/api/orcamentos/planilha/exportar?orcamento={}&revisao={}&formato={format}&convencao={convention}",
+            d.id, r.id
+        )
+    };
+    let e = r.export.clone();
+    let imports = r.imports.clone();
+    let can_import = d.can.edit;
+    view! {
+        <section class="documents-card" aria-labelledby="ob-files-title">
+            <h2 id="ob-files-title" tabindex="-1">"Exportar e importar planilha"</h2>
+            <div id="ob-export" class="ob-files-part">
+                <h3>"Exportar"</h3>
+                <p class="history-meta">{format!(
+                    "O arquivo leva a revisão {}, versão {}, com {} serviços e {} níveis, total {}. Filtro: {}. Formato {}, com a data de emissão e o resumo dos dados na aba Metadados (XLSX) ou nas primeiras linhas (CSV). Reimportado sem mudanças, não altera nada.",
+                    r.sequence, r.version, e.services, e.levels, e.total, e.filter, e.format
+                )}</p>
+                <div class="form-actions">
+                    <a id="ob-export-xlsx" class="secondary-button" href=link("xlsx", "pt_br") download="">"Baixar XLSX"</a>
+                    <a id="ob-export-csv" class="secondary-button" href=link("csv", "pt_br") download="">"Baixar CSV (1.234,56)"</a>
+                    <a id="ob-export-csv-point" class="text-link" href=link("csv", "canonical") download="">"CSV com ponto decimal"</a>
+                </div>
+            </div>
+            {can_import.then(|| import_view(r, editing, imports))}
+        </section>
+    }
+    .into_any()
+}
+
+fn conventions(_: Budgets) -> Vec<(String, String)> {
+    vec![
+        ("pt_br".into(), "Brasileira: 1.234,56 ou 1234,56".into()),
+        ("canonical".into(), "Ponto decimal: 1234.56".into()),
+    ]
+}
+
+const UPLOAD: &[Spec] = &[Spec(
+    "ob-imp-convention",
+    "Números escritos como texto",
+    "Células numéricas do XLSX são lidas pelo valor exato, sem conversão. A convenção vale para o CSV e para números digitados como texto.",
+    Kind::Choice(conventions),
+)];
+
+fn import_view(r: &RevisionDetail, editing: bool, imports: Vec<ImportSummary>) -> AnyView {
+    let t = ob();
+    let preview = r.import.clone();
+    // A convenção brasileira vem escolhida; a pessoa troca se o arquivo usar ponto.
+    if t.take("ob-imp-convention").is_empty() {
+        t.set("ob-imp-convention", "pt_br".into());
+    }
+    view! {
+        <div id="ob-import" class="ob-files-part">
+            <h3>"Importar"</h3>
+            <p class="history-meta">"Envie um arquivo XLSX ou CSV no formato da exportação (colunas Item, Nível, Código, Descrição, Unidade, Quantidade e Preço unitário). Nada muda na planilha até você conferir a prévia e clicar em Importar lote. Fórmulas, macros e vínculos do arquivo não são executados."</p>
+            {if editing {
+                view! {
+                    <form novalidate=true on:submit=move |e: ev::SubmitEvent| { e.prevent_default(); t.upload_sheet(); }>
+                        <div class="documents-grid">
+                            <div class="field"><label for="ob-imp-file">"Arquivo da planilha"</label>
+                                <input id="ob-imp-file" type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-describedby="ob-imp-file-hint"/>
+                                <p id="ob-imp-file-hint" class="field-hint">"Até 10 MiB e 13.000 linhas. XLS, XLSM e arquivos com senha não são aceitos."</p></div>
+                            {UPLOAD.iter().map(spec_view).collect_view()}
+                        </div>
+                        <div class="form-actions"><button id="ob-imp-send" type="submit" class="primary-button" disabled=move || t.busy.get()>"Enviar para prévia"</button></div>
+                    </form>
+                }.into_any()
+            } else {
+                view! { <p class="history-meta">"Para importar, clique em Editar planilha."</p> }.into_any()
+            }}
+            {(!imports.is_empty()).then(|| view! {
+                <details class="ct-details"><summary>"Seus lotes recentes nesta revisão"</summary>
+                    <ul id="ob-imp-list" class="cp-lines">{imports.into_iter().map(|i| {
+                        let id = i.id.clone();
+                        view! { <li><button type="button" class="text-link" on:click=move |_| t.open_import(id.clone())>
+                            {format!("{}: {} ({})", i.file_name, i.status_label, i.created_at)}</button></li> }
+                    }).collect_view()}</ul>
+                </details>
+            })}
+            {preview.map(|p| preview_view(p, editing))}
+        </div>
+    }
+    .into_any()
+}
+
+fn preview_view(p: ImportPreview, editing: bool) -> AnyView {
+    let t = ob();
+    let ready = p.status == "ready";
+    let (p1, p2, p3, p4) = (p.clone(), p.clone(), p.clone(), p.clone());
+    let discard_id = p.id.clone();
+    let effect_class = if p.rejected > 0 {
+        "ct-warning"
+    } else {
+        "history-meta"
+    };
+    let discardable = matches!(p.status.as_str(), "queued" | "ready" | "failed");
+    let mapping = (ready && editing).then(|| {
+        let columns = p.columns.clone();
+        view! {
+            <details class="ct-details" open=!p.missing.is_empty()>
+                <summary>"Campos reconhecidos e colunas do arquivo"</summary>
+                <form novalidate=true on:submit=move |e: ev::SubmitEvent| { e.prevent_default(); t.save_mapping(&p1); }>
+                    <div class="documents-grid">
+                        {p.fields.iter().map(|f| {
+                            let id = super::model::mapping_id(&f.field);
+                            let saved = f.column.map(|c| c.to_string()).unwrap_or_default();
+                            let columns = columns.clone();
+                            let label = format!("{}{}", f.label, if f.required { " (obrigatório)" } else { "" });
+                            view! {
+                                <div class="field"><label for=id>{label}</label>
+                                    <select id=id on:change=move |e| t.set(id, event_target_value(&e))>
+                                        <option value="" selected=saved.is_empty()>"Sem coluna"</option>
+                                        {columns.iter().map(|c| {
+                                            let selected = c.id == saved;
+                                            view! { <option value=c.id.clone() selected=selected>{c.label.clone()}</option> }
+                                        }).collect_view()}
+                                    </select></div>
+                            }
+                        }).collect_view()}
+                        <div class="field"><label for="ob-map-convention">"Convenção numérica"</label>
+                            <select id="ob-map-convention" on:change=move |e| t.set("ob-map-convention", event_target_value(&e))>
+                                {conventions(t).into_iter().map(|(v, l)| {
+                                    let selected = v == p.numeric_convention;
+                                    view! { <option value=v selected=selected>{l}</option> }
+                                }).collect_view()}
+                            </select></div>
+                    </div>
+                    <div class="form-actions"><button id="ob-map-save" type="submit" class="secondary-button" disabled=move || t.busy.get()>"Refazer prévia com estas colunas"</button></div>
+                </form>
+            </details>
+        }
+    });
+    let counts = ready.then(|| {
+        view! {
+            <dl id="ob-imp-counts" class="ob-counts">
+                <div><dt>"Linhas lidas"</dt><dd>{p.rows}</dd></div>
+                <div><dt>"Válidas"</dt><dd>{p.valid}</dd></div>
+                <div><dt>"Inclusões"</dt><dd id="ob-imp-inserts">{p.inserts}</dd></div>
+                <div><dt>"Alterações"</dt><dd id="ob-imp-updates">{p.updates}</dd></div>
+                <div><dt>"Sem mudança"</dt><dd>{p.unchanged}</dd></div>
+                <div><dt>"Rejeitadas"</dt><dd id="ob-imp-rejected">{p.rejected}</dd></div>
+                <div><dt>"Excluídas por você"</dt><dd>{p.excluded}</dd></div>
+                <div><dt>"Fora do arquivo (ficam como estão)"</dt><dd>{p.absent}</dd></div>
+            </dl>
+        }
+    });
+    let lines = (ready && !p.lines.is_empty()).then(|| {
+        let id = p.id.clone();
+        view! {
+            <div class="tc-table-wrap" tabindex="0" role="region" aria-label="Prévia da importação por linha">
+                <table id="ob-imp-lines" class="tc-table ob-import-lines">
+                    <caption class="visually-hidden">"Prévia: o que acontece com cada linha do arquivo"</caption>
+                    <thead><tr><th scope="col">"Linha"</th><th scope="col">"Item"</th><th scope="col">"Nível"</th><th scope="col">"Resultado"</th><th scope="col">"Conteúdo"</th><th scope="col">"Detalhes"</th><th scope="col"><span class="visually-hidden">"Ação"</span></th></tr></thead>
+                    <tbody>{p.lines.iter().map(|l| {
+                        let (import, line) = (id.clone(), l.line);
+                        let excluded = l.action == "excluded";
+                        let details: Vec<String> = l.issues.iter().chain(l.changes.iter()).chain(l.warnings.iter()).cloned().collect();
+                        view! {
+                            <tr data-action=l.action.clone()>
+                                <td>{l.line}</td><td>{l.item.clone()}</td><td>{l.level.clone()}</td>
+                                <td><strong>{l.action_label.clone()}</strong></td><td>{l.text.clone()}</td>
+                                <td><ul class="cp-lines">{details.into_iter().map(|d| view! { <li>{d}</li> }).collect_view()}</ul></td>
+                                <td>{editing.then(|| view! {
+                                    <button type="button" class="text-link" disabled=move || t.busy.get()
+                                        on:click=move |_| t.exclude_lines(import.clone(), vec![line], !excluded)>
+                                        {if excluded { "Devolver" } else { "Excluir da importação" }}</button>
+                                })}</td>
+                            </tr>
+                        }
+                    }).collect_view()}</tbody>
+                </table>
+            </div>
+            {(p.lines_omitted > 0).then(|| view! { <p class="history-meta">{format!("Mais {} linhas sem rejeição não aparecem aqui; elas entram como descrito no resumo.", p.lines_omitted)}</p> })}
+        }
+    });
+    view! {
+        <div id="ob-imp-preview" class="ob-preview" data-status=p.status.clone()>
+            <h4 id="ob-imp-title" tabindex="-1">{format!("Lote {}: {}", p.file_name, p.status_label)}</h4>
+            <p class="history-meta">{format!("Arquivo {} com resumo SHA-256 {}. Versão da revisão na prévia: {}.", p.file_kind, p.file_sha256.get(..16).unwrap_or_default(), p.version)}</p>
+            {(!p.message.is_empty()).then(|| view! { <p id="ob-imp-message" role="status">{p.message.clone()}</p> })}
+            {mapping}
+            {counts}
+            {(!p.effect.is_empty()).then(|| view! { <p id="ob-imp-effect" class=effect_class>{p.effect.clone()}</p> })}
+            {(ready && p.rejected > 0).then(|| view! {
+                <ul id="ob-imp-problems" class="cp-lines" aria-label="Linhas rejeitadas e motivo">
+                    {p.lines.iter().filter(|l| l.action == "rejected").map(|l| view! {
+                        <li>{format!("Linha {} (item {}): {}", l.line, l.item, l.issues.join(" "))}</li>
+                    }).collect_view()}
+                </ul>
+            })}
+            {lines}
+            <div class="form-actions">
+                {(ready && editing).then(|| view! {
+                    <button id="ob-imp-confirm" type="button" class="primary-button" disabled=move || t.busy.get() || !p2.can_confirm
+                        aria-describedby="ob-imp-blocked" on:click=move |_| t.confirm_import(&p3)>"Importar lote"</button>
+                    <button id="ob-imp-exclude-rejected" type="button" class="secondary-button" hidden=p4.rejected == 0 disabled=move || t.busy.get()
+                        on:click=move |_| t.exclude_rejected(&p4)>"Excluir as linhas rejeitadas"</button>
+                })}
+                {discardable.then(|| view! {
+                    <button id="ob-imp-discard" type="button" class="secondary-button" disabled=move || t.busy.get()
+                        on:click=move |_| t.discard_import(discard_id.clone())>"Descartar lote"</button>
+                })}
+            </div>
+            <p id="ob-imp-blocked" class="history-meta" hidden=p.blocked_reason.is_empty() || p.blocked_reason == p.effect>{p.blocked_reason.clone()}</p>
+        </div>
+    }
     .into_any()
 }
 

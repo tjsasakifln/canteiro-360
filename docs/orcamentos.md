@@ -28,6 +28,16 @@ Esta etapa não aprova orçamento nem cria contrato a partir dele. Nova revisão
 9. **Localizar:** filtra por código ou descrição sem mudar a planilha.
 10. **Cronograma:** informar início, prazo em dias e calendário. O padrão são períodos de 30 dias; meses do calendário civil exigem justificativa e ficam registrados como adaptação. Mudar início, prazo ou calendário zera a distribuição e pede confirmação. Informar o percentual por grupo e período (até 2 casas), linearizar (distribui 100% pelos dias de cada período) ou zerar. Cada grupo mostra se fecha 100%, quanto falta ou quanto passa, e o valor de cada período.
 
+## Exportar e importar planilha (issue 19)
+
+Decisões pendentes de confirmação em [0017](decisoes/0017-planilhas-orcamentarias.md). ORC27 vem do manual do SICOP (SIC-016, p. 5) só como a existência de "Importar do Excel"; formato, campos, validações e fila são decisões do produto.
+
+- **Exportar:** quem lê a revisão baixa XLSX, CSV brasileiro (`1234,56`) ou CSV com ponto (`1234.56`). O arquivo traz a hierarquia, códigos, unidades, quantidades, preços, totais, origem e o ID de cada linha, e os metadados: formato `C360-ORCAMENTO-1`, revisão e versão, filtro, número de serviços, total, data de emissão e o resumo SHA-256 dos dados. Quem emitiu fica no histórico, não no arquivo.
+- **Enviar:** com a edição aberta, escolha um XLSX ou CSV de até 10 MiB e 13.000 linhas e a convenção dos números escritos como texto (a brasileira vem escolhida). Células numéricas do XLSX valem pelo valor exato. XLS, XLSM, arquivos com macro e com senha são recusados com o motivo. O arquivo entra na fila; você pode sair da tela e voltar depois pelo endereço ou por "Seus lotes recentes".
+- **Prévia:** mostra linhas lidas, inclusões, alterações (campo, antes e depois), sem mudança, rejeições com a célula e o motivo, linhas excluídas por você, linhas da revisão fora do arquivo (ficam como estão) e o total antes e depois. Fórmulas não são executadas: a fórmula interna usa o valor guardado no arquivo, com aviso; vínculo com outro arquivo é rejeitado. Se as colunas não forem reconhecidas, escolha a coluna de cada campo e refaça a prévia.
+- **Importar:** uma linha rejeitada impede importar o lote inteiro. Corrija o arquivo e envie de novo, ou exclua a linha da importação (ou todas as rejeitadas). Importar grava o lote de uma vez, numa nova versão da revisão. Se a planilha mudou depois da prévia, a importação é recusada e a prévia é refeita. Importação não é desfeita pelo Desfazer: corrija na planilha ou importe um arquivo corrigido.
+- **Reenviar:** o mesmo arquivo com o lote ainda aberto abre o mesmo lote. Reenviar o arquivo corrigido depois de importar não duplica: as linhas já gravadas aparecem como sem mudança. A importação nunca exclui serviços.
+
 ## Erros e trabalho preservado
 
 Todo erro aparece no topo da área de trabalho, diz o motivo e como resolver, e nada é gravado. Os campos preenchidos continuam na tela, também quando a reserva venceu ou outra pessoa gravou antes (versão antiga). Nesse caso, atualize a planilha e repita.

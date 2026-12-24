@@ -1,0 +1,22 @@
+[package]
+name = "canteiro-spreadsheet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# Leitura e escrita de planilhas CSV e XLSX no servidor (issue 19; decisão 0017). Sem
+# regra de negócio e sem avaliar fórmulas: números são lidos e gravados como texto
+# decimal, nunca como ponto flutuante. Não entra no navegador.
+[dependencies]
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+quick-xml = { version = "=0.43.0", default-features = false }
+csv = "=1.4.0"
+thiserror.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
