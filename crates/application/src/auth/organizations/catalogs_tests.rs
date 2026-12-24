@@ -1220,3 +1220,6 @@ async fn catalog_review_fixes_keep_the_reviewer_independent_and_explain_each_ref
 
 #[path = "compositions_tests.rs"]
 mod compositions_tests;
+
+#[path = "budgets_tests.rs"]
+mod budgets_tests;

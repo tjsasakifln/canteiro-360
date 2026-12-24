@@ -1,0 +1,19 @@
+.ob-summary { border: 1px solid var(--border); border-radius: 10px; padding: .5rem 1rem; margin: .75rem 0; }
+.ob-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; margin: .25rem 0; }
+.ob-total strong { font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+.ob-pending { border-left: 4px solid #b45309; background: #fffbeb; color: #78350f; padding: .5rem .75rem; border-radius: 6px; margin: .75rem 0; }
+.ob-pending h3 { margin: 0; font-size: 1rem; }
+.ob-sheet { min-width: 54rem; }
+.ob-schedule { min-width: max-content; }
+.ob-sheet th, .ob-schedule thead th { white-space: nowrap; }
+.ob-sheet td, .ob-sheet th { vertical-align: top; }
+.ob-sheet .ct-price { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ob-sheet tr.ob-node td { font-weight: 650; background: #f1f5f9; }
+.ob-sheet td.ob-title { padding-left: calc(.5rem + var(--ob-depth, 0) * 1rem); min-width: 12rem; overflow-wrap: anywhere; }
+.ob-schedule th[scope="row"] { min-width: 10rem; overflow-wrap: anywhere; }
+.ob-schedule td[data-closed="true"] { color: #166534; font-weight: 650; }
+.ob-schedule td[data-closed="false"] { color: #b45309; font-weight: 650; }
+.ob-cell { width: 5.5rem; min-height: 2.5rem; text-align: right; }
+.ob-find { margin: .5rem 0; }
+#ob-confirm { margin: .75rem 0; }
+@media (max-width: 480px) { .ob-total strong { font-size: 1.15rem; } .ob-sheet td.ob-title { min-width: 9rem; } }

@@ -1,0 +1,5 @@
+Prova antes da correção: gatilho guard_budget_allocation removido de uma cópia temporária da 0031 em banco de teste descartável; restaurado depois (cmp idêntico).
+thread 'database_tests::technical::catalogs::compositions::budgets::sheet_changes_need_manager_grant_live_lease_and_a_new_version' (15030) panicked at crates/persistence/src/budgets_database_tests.rs:402:5:
+assertion `left == right` failed: tomar reserva vigente
+  left: None
+ right: Some("42501")

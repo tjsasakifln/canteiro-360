@@ -777,3 +777,6 @@ async fn composition_review_fixes_hold_in_the_database_against_direct_sql() {
     run(&mut tx, &child_sql(t, c2, 1, child)).await;
     tx.commit().await.unwrap();
 }
+
+#[path = "budgets_database_tests.rs"]
+mod budgets;

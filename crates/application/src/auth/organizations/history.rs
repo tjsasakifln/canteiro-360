@@ -234,6 +234,22 @@ pub(crate) fn action_label(action: &str) -> &'static str {
         "pricing_set_saved" => "Rascunho de parâmetros de preço salvo",
         "pricing_set_derived" => "Nova revisão de parâmetros de preço em rascunho",
         "pricing_set_published" => "Revisão de parâmetros de preço publicada",
+        "budget_service_group_created" => "Grupo de serviço cadastrado",
+        "budget_created" => "Orçamento criado",
+        "budget_header_updated" => "Cabeçalho do orçamento alterado",
+        "budget_manager_added" => "Gestor do orçamento incluído",
+        "budget_manager_inactivated" => "Gestor do orçamento inativado",
+        "budget_variation_created" => "Variação do orçamento criada",
+        "budget_edit_opened" => "Edição da planilha reservada",
+        "budget_edit_taken_over" => "Edição da planilha retomada após reserva vencida",
+        "budget_edit_released" => "Edição da planilha concluída",
+        "budget_sheet_changed" => "Planilha do orçamento alterada",
+        "budget_items_deleted" => "Serviços excluídos da planilha",
+        "budget_undone" => "Alteração da planilha desfeita",
+        "budget_schedule_set" => "Cronograma orçamentário definido",
+        "budget_schedule_percents" => "Percentuais do cronograma alterados",
+        "budget_schedule_linearized" => "Cronograma linearizado",
+        "budget_schedule_zeroed" => "Cronograma zerado",
         _ => "Registro da empresa",
     }
 }
@@ -281,6 +297,9 @@ fn entity_label(entity: &str) -> &'static str {
         "catalog_unit_conversion" => "Conversão de unidade",
         "composition" => "Composição",
         "pricing_parameter_set" => "Conjunto de parâmetros de preço",
+        "budget" => "Orçamento",
+        "budget_revision" => "Revisão do orçamento",
+        "budget_service_group" => "Grupo de serviço",
         _ => "Registro",
     }
 }
@@ -439,6 +458,31 @@ fn field_label(key: &str) -> String {
         "observacao" => "Recado do encaminhamento".into(),
         "categoria" => "Categoria".into(),
         "silenciada" => "Silenciada".into(),
+        "natureza_orcamento" => "Natureza do orçamento".into(),
+        "politica_orcamento" => "Política de orçamento".into(),
+        "referencia_orcamento" => "Referência do orçamento".into(),
+        "variacao" => "Variação".into(),
+        "gestor" => "Gestor".into(),
+        "reservas_encerradas" => "Reservas de edição encerradas".into(),
+        "versao" => "Versão da revisão".into(),
+        "liberada" => "Reserva encerrada agora".into(),
+        "operacao" => "Operação".into(),
+        "total" => "Total da revisão".into(),
+        "nivel" => "Nível".into(),
+        "total_linha" => "Total da linha".into(),
+        "antes" => "Antes".into(),
+        "depois" => "Depois".into(),
+        "acrescimo" => "Acréscimo no total".into(),
+        "reducao" => "Redução no total".into(),
+        "copias_mantidas" => "Cópias mantidas em outros orçamentos".into(),
+        "modo_colagem" => "Forma de colagem".into(),
+        "prazo_dias" => "Prazo (dias)".into(),
+        "calendario" => "Calendário".into(),
+        "justificativa" => "Justificativa".into(),
+        "grupos_zerados" => "Grupos com percentuais zerados".into(),
+        "celulas" => "Percentuais alterados".into(),
+        "grupos" => "Grupos".into(),
+        "responsavel_tecnico" => "Responsável técnico".into(),
         other => other.replace('_', " "),
     }
 }
@@ -627,6 +671,23 @@ fn field_value(key: &str, value: Option<&Value>, contract_link: bool, reader: &R
             "informed" => Some("Custo informado".to_owned()),
             _ => None,
         },
+        "politica_orcamento" if t == "C360-ORCAMENTO-1" => {
+            Some("Política de orçamento do Canteiro 360, versão 1".to_owned())
+        }
+        "nivel" => canteiro_domain::budget::NodeKind::parse(t).map(|v| v.label().to_owned()),
+        "modo_colagem" => match t {
+            "move" => Some("Recortar e colar na mesma revisão".to_owned()),
+            "copy" => Some("Copiar com procedência".to_owned()),
+            _ => None,
+        },
+        "calendario" => {
+            canteiro_domain::budget::SchedulePolicy::parse(t).map(|v| v.label().to_owned())
+        }
+        "total" | "total_linha" | "acrescimo" | "reducao" => t
+            .parse::<canteiro_domain::decimal::ExactDecimal>()
+            .ok()
+            .and_then(|v| v.fixed_text(2).ok())
+            .map(|v| format!("R$ {}", canteiro_contracts::forms::format_decimal_pt_br(&v))),
         "politica" if t == "C360-PRECO-1" => {
             Some("Política de preço do Canteiro 360, versão 1".to_owned())
         }
@@ -1343,5 +1404,70 @@ mod unit {
             "{all}"
         );
         assert!(!all.contains("formula") && !all.contains("C360"), "{all}");
+    }
+
+    /// Issue 18: atos de orçamento com rótulos e valores legíveis, sem identificador interno.
+    #[test]
+    fn budget_events_have_readable_labels_and_values() {
+        for action in [
+            "budget_service_group_created",
+            "budget_created",
+            "budget_header_updated",
+            "budget_manager_added",
+            "budget_manager_inactivated",
+            "budget_variation_created",
+            "budget_edit_opened",
+            "budget_edit_taken_over",
+            "budget_edit_released",
+            "budget_sheet_changed",
+            "budget_items_deleted",
+            "budget_undone",
+            "budget_schedule_set",
+            "budget_schedule_percents",
+            "budget_schedule_linearized",
+            "budget_schedule_zeroed",
+        ] {
+            assert_ne!(action_label(action), "Registro da empresa", "{action}");
+        }
+        assert_eq!(entity_label("budget_revision"), "Revisão do orçamento");
+        let event = StoredAuditEvent {
+            sequence: 5,
+            id: Uuid::nil(),
+            recorded_at: Utc::now(),
+            occurred_at: Utc::now(),
+            actor_id: None,
+            actor_email: None,
+            origin: "web".into(),
+            scope_id: None,
+            entity_type: "budget_revision".into(),
+            entity_id: None,
+            entity_version: Some(3),
+            previous_version: Some(2),
+            action: "budget_sheet_changed".into(),
+            reason: String::new(),
+            before: Some(r#"{"total":"100.00"}"#.into()),
+            after: Some(r#"{"politica_orcamento":"C360-ORCAMENTO-1","total":"1234.56","nivel":"stage","modo_colagem":"move","calendario":"DIAS_FIXOS_SICOP"}"#.into()),
+            hash: vec![0xcd; 32],
+        };
+        let view = event_view(&event, &Reader::default());
+        let all: Vec<String> = view
+            .changes
+            .iter()
+            .map(|c| format!("{}: {} -> {}", c.label, c.before, c.after))
+            .collect();
+        let all = all.join("\n");
+        assert!(
+            all.contains("Total da revisão: R$ 100,00 -> R$ 1.234,56"),
+            "{all}"
+        );
+        assert!(
+            all.contains(
+                "Política de orçamento:  -> Política de orçamento do Canteiro 360, versão 1"
+            ),
+            "{all}"
+        );
+        assert!(all.contains("Nível:  -> Etapa"), "{all}");
+        assert!(all.contains("Recortar e colar na mesma revisão"), "{all}");
+        assert!(all.contains("Períodos de 30 dias"), "{all}");
     }
 }

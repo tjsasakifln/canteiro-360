@@ -1,0 +1,9 @@
+Prova antes da correção: políticas budget_reader das tabelas filhas removidas de uma cópia temporária da 0031 em banco de teste descartável; restaurado depois (cmp idêntico).
+thread 'database_tests::technical::catalogs::compositions::budgets::sheet_changes_need_manager_grant_live_lease_and_a_new_version' (15767) panicked at crates/persistence/src/budgets_database_tests.rs:397:9:
+assertion `left == right` failed: planilha lida por <id de teste>
+  left: true
+ right: false
+thread 'database_tests::technical::catalogs::compositions::budgets::budgets_creation_reading_and_variations_hold_against_direct_sql' (15766) panicked at crates/persistence/src/budgets_database_tests.rs:246:9:
+assertion `left == right` failed: variações e gestores de <id de teste>
+  left: true
+ right: false

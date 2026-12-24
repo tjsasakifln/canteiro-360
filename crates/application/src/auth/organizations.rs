@@ -13,6 +13,7 @@ use canteiro_persistence::{
 use chrono::{DateTime, Duration, Utc};
 use uuid::Uuid;
 mod access;
+mod budgets;
 mod catalog_import;
 mod catalogs;
 mod compositions;
@@ -23,6 +24,7 @@ mod parties;
 mod portfolio;
 mod projects;
 mod technical;
+pub use budgets::BudgetQuery;
 pub use catalogs::CatalogQuery;
 pub use compositions::CompositionQuery;
 pub use documents::{

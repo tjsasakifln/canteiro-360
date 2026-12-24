@@ -44,6 +44,8 @@ Cadastros da empresa (issue 11) não usam papéis por obra: há permissões por 
 
 As mesmas três permissões valem para composições e conjuntos de parâmetros (issue 17): consultar, preparar rascunhos e publicar. Quem editou um rascunho não o publica, mesmo com as duas permissões; quem só consulta não vê os e-mails de quem preparou e publicou. Ver o [guia de composições](composicoes-precos.md) e a [decisão 0015](decisoes/0015-composicoes-precos.md).
 
+O orçamento (issue 18) é lido por quem tem Consultar ou Editar orçamento na referência exata do orçamento, ou pelo administrador; vínculo na obra ou no contrato não basta. Editar exige também ser gestor ativo, indicado pelo administrador, e ter a reserva de edição da revisão em conferência. Criar orçamento, grupos de serviço e indicar ou inativar gestores é do administrador com verificação em duas etapas. Incluir serviço pelo código de catálogo exige também Consultar catálogos. Ver o [guia de orçamentos](orcamentos.md) e a [decisão 0016](decisoes/0016-orcamentos.md).
+
 Administrador configura direitos, mas não recebe função técnica ou aprovação financeira automaticamente. A consulta aos valores dos pedidos exige vínculo no escopo exato da obra, do contrato ou do orçamento. Funções distintas exigem vínculos pertinentes; múltiplos papéis não anulam conflito de interesse.
 
 ## Valores, política e conflito

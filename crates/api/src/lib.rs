@@ -1,6 +1,7 @@
 //! Servidor HTTP e fronteira de configuração da fundação.
 mod access;
 pub mod auth;
+mod budgets;
 mod calculations;
 mod catalogs;
 mod compositions;
@@ -48,6 +49,7 @@ pub fn router(config: &Config) -> Router {
         .merge(projects::routes())
         .merge(technical::routes())
         .merge(catalogs::routes())
+        .merge(budgets::routes())
         .merge(compositions::routes())
         .merge(inbox::routes())
         .route(

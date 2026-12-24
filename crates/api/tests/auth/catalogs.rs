@@ -203,3 +203,6 @@ async fn catalogs_http_reads_need_a_session_and_commands_need_origin_csrf_and_ke
 
 #[path = "compositions.rs"]
 mod compositions;
+
+#[path = "budgets.rs"]
+mod budgets;

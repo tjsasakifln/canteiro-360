@@ -61,6 +61,20 @@ Decisão do produto, pendente de confirmação ([0015](../decisoes/0015-composic
 - Vetores independentes: [vetores-preco.json](../validacao/issue-017/vetores-preco.json), conferidos contra o domínio por `tools/calculation-verification/tests/pricing.rs`.
 - Faixas: desconto de 0% a 100%; BDI, encargos e incidência de 0% a 1.000% (limite do produto, não legal).
 
+### 3.2 Política `C360-ORCAMENTO-1` (issue 18)
+
+Decisão do produto, pendente de confirmação ([0016](../decisoes/0016-orcamentos.md)); complementa `C360-DECIMAL-1` sem alterá-la. Vale para a planilha e o cronograma orçamentário em conferência.
+
+- Quantidade e preço unitário: até 6 casas, não negativos; entrada com mais casas é recusada, nunca arredondada. Entrada brasileira: vírgula decimal; ponto só como separador de milhar acompanhado de vírgula (`1.234,50`); `1.234` sem vírgula é ambíguo e recusado.
+- Total da linha: `truncar2(quantidade × PU)`, produto exato truncado em direção a zero. Exemplo: 3,333333 × 0,335 = 1,116666555 resulta R$ 1,11.
+- Totais de subetapa, etapa, grupo e orçamento: soma exata dos totais de linha, sem novo arredondamento. Linhas excluídas não somam. O total do orçamento é igual à soma dos grupos.
+- Percentual do cronograma: até 2 casas, de 0 a 100, por grupo e período.
+- Linearização: 100% distribuído na proporção dos dias de cada período, a 2 casas, pelo método dos maiores restos (§10), com desempate por posição estável crescente e depois identificador do período. Três períodos de 30 dias resultam 33,34%; 33,33%; 33,33%.
+- Valor do período: total do grupo distribuído pelos percentuais do grupo com `allocate_money` (maiores restos a 2 casas, mesmo desempate), de modo que a soma dos períodos é exatamente o total do grupo. Grupo sem percentual não mostra valor.
+- Fechamento: soma dos percentuais do grupo comparada com 100, mostrada como "Fecha 100%", "Faltam X pontos" ou "Passa X pontos de 100%". O bloqueio de aprovação com soma diferente de 100% pertence à issue da aprovação.
+- Períodos: término exclusivo = início + prazo; cadência mensal pela política do cronograma, com períodos de 30 dias (`DIAS_FIXOS_SICOP`) como padrão e meses civis (`CALENDARIO_CIVIL`) como adaptação registrada (§9).
+- Exibição: valores em reais com 2 casas e milhar com ponto; quantidades e preços com as casas informadas; nenhum valor passa por ponto flutuante.
+
 ## 4. Medição por preço unitário
 
 Para cada item e segmento econômico com preço fixado:

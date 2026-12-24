@@ -1,0 +1,281 @@
+{
+  "editing": {
+    "fields": [
+      {
+        "id": "ob-hd-title",
+        "label": true
+      },
+      {
+        "id": "ob-hd-nature",
+        "label": true
+      },
+      {
+        "id": "ob-hd-professional",
+        "label": true
+      },
+      {
+        "id": "ob-find",
+        "label": true
+      },
+      {
+        "id": "",
+        "label": true
+      },
+      {
+        "id": "",
+        "label": true
+      },
+      {
+        "id": "ob-nd-kind",
+        "label": true
+      },
+      {
+        "id": "ob-nd-parent",
+        "label": true
+      },
+      {
+        "id": "ob-nd-title",
+        "label": true
+      },
+      {
+        "id": "ob-nd-group",
+        "label": true
+      },
+      {
+        "id": "ob-it-node",
+        "label": true
+      },
+      {
+        "id": "ob-it-code",
+        "label": true
+      },
+      {
+        "id": "ob-it-description",
+        "label": true
+      },
+      {
+        "id": "ob-it-unit",
+        "label": true
+      },
+      {
+        "id": "ob-it-quantity",
+        "label": true
+      },
+      {
+        "id": "ob-it-price",
+        "label": true
+      },
+      {
+        "id": "ob-pr-node",
+        "label": true
+      },
+      {
+        "id": "ob-pr-text",
+        "label": true
+      },
+      {
+        "id": "ob-rn-node",
+        "label": true
+      },
+      {
+        "id": "ob-rn-title",
+        "label": true
+      },
+      {
+        "id": "ob-mv-node",
+        "label": true
+      },
+      {
+        "id": "ob-mv-parent",
+        "label": true
+      },
+      {
+        "id": "ob-dn-node",
+        "label": true
+      },
+      {
+        "id": "ob-source",
+        "label": true
+      },
+      {
+        "id": "ob-sc-start",
+        "label": true
+      },
+      {
+        "id": "ob-sc-days",
+        "label": true
+      },
+      {
+        "id": "ob-sc-policy",
+        "label": true
+      },
+      {
+        "id": "ob-sc-reason",
+        "label": true
+      },
+      {
+        "id": "",
+        "label": true
+      },
+      {
+        "id": "",
+        "label": true
+      },
+      {
+        "id": "",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 360,
+    "width": 360
+  },
+  "error": {
+    "fields": [
+      {
+        "id": "ob-hd-title",
+        "label": true
+      },
+      {
+        "id": "ob-hd-nature",
+        "label": true
+      },
+      {
+        "id": "ob-hd-professional",
+        "label": true
+      },
+      {
+        "id": "ob-find",
+        "label": true
+      },
+      {
+        "id": "",
+        "label": true
+      },
+      {
+        "id": "",
+        "label": true
+      },
+      {
+        "id": "ob-nd-kind",
+        "label": true
+      },
+      {
+        "id": "ob-nd-parent",
+        "label": true
+      },
+      {
+        "id": "ob-nd-title",
+        "label": true
+      },
+      {
+        "id": "ob-nd-group",
+        "label": true
+      },
+      {
+        "id": "ob-it-node",
+        "label": true
+      },
+      {
+        "id": "ob-it-code",
+        "label": true
+      },
+      {
+        "id": "ob-it-description",
+        "label": true
+      },
+      {
+        "id": "ob-it-unit",
+        "label": true
+      },
+      {
+        "id": "ob-it-quantity",
+        "label": true
+      },
+      {
+        "id": "ob-it-price",
+        "label": true
+      },
+      {
+        "id": "ob-pr-node",
+        "label": true
+      },
+      {
+        "id": "ob-pr-text",
+        "label": true
+      },
+      {
+        "id": "ob-rn-node",
+        "label": true
+      },
+      {
+        "id": "ob-rn-title",
+        "label": true
+      },
+      {
+        "id": "ob-mv-node",
+        "label": true
+      },
+      {
+        "id": "ob-mv-parent",
+        "label": true
+      },
+      {
+        "id": "ob-dn-node",
+        "label": true
+      },
+      {
+        "id": "ob-source",
+        "label": true
+      },
+      {
+        "id": "ob-sc-start",
+        "label": true
+      },
+      {
+        "id": "ob-sc-days",
+        "label": true
+      },
+      {
+        "id": "ob-sc-policy",
+        "label": true
+      },
+      {
+        "id": "ob-sc-reason",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 360,
+    "width": 360
+  },
+  "logs": [
+    {
+      "level": "SEVERE",
+      "message": "http://127.0.0.1:34287/api/orcamentos/comando?orcamento=28ee8023-fb29-4d33-acc6-7bf06b85d233&revisao=3d4d3281-f5b2-405b-8126-71cc5f23830d - Failed to load resource: the server responded with a status of 400 (Bad Request)",
+      "source": "network",
+      "timestamp": 1798085762612
+    }
+  ],
+  "messages": {
+    "opened": "Edição reservada para você por 5 minutos, renovada enquanto esta página estiver aberta. Outras pessoas consultam, mas não alteram.",
+    "refused": "Confira a quantidade: ponto sem vírgula é ambíguo: use 1.234,00 ou 1234. Use vírgula para decimais, como 1.234,56. Nada foi gravado.",
+    "released": "Edição concluída. A planilha voltou a ficar só para consulta e outra pessoa pode reservar a edição.",
+    "scheduled": "Cronograma definido: 3 períodos, períodos de 30 dias."
+  },
+  "pending": "Pendências da revisão\nDefina o responsável técnico pelo orçamento.\nInclua ao menos um grupo de serviços.\nDefina início e prazo do cronograma orçamentário.",
+  "schedule": "Grupo 1: 01/01/2027 a 30/01/2027 (30 dias) 2: 31/01/2027 a 01/03/2027 (30 dias) 3: 02/03/2027 a 31/03/2027 (30 dias) Fechamento\n1 Fundações (R$ 26,11) R$ 8,71 R$ 8,70 R$ 8,70 Fecha 100%",
+  "sheet": "Planilha com total R$ 26,11\nMarcar\nItem Código Descrição Un. Quantidade Preço unitário Total Origem Ações\n1 Fundações (FUND Fundações fictícias) R$ 26,11\n1.1 Estacas R$ 26,11\n1.1.1 EST-1 Serviço fictício EST-1 m² 3,333333 R$ 0,335 R$ 1,11 Digitado\nAlterar\n1.1.2 EST-2 Serviço fictício EST-2 m² 10 R$ 2,50 R$ 25,00 Digitado\nAlterar",
+  "summary": "Total da revisão\nR$ 0,00\nObra: Obra fictícia do navegador. Em conferência. Versão 1.\nEm consulta. Ninguém está editando esta revisão.",
+  "viewer": {
+    "fields": [
+      {
+        "id": "ob-find",
+        "label": true
+      }
+    ],
+    "ids": [],
+    "scroll": 360,
+    "width": 360
+  }
+}

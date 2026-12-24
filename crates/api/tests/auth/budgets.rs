@@ -1,0 +1,205 @@
+//! Issue 18 pela fronteira HTTP: leitura exige sessão e não grava; orçamento de outra
+//! empresa, inexistente ou malformado recebe a mesma resposta; o comando exige CSRF e chave
+//! de operação, recusa campo desconhecido sem gravar e repete a mesma operação sem gravar
+//! de novo; a planilha só muda com a reserva de edição.
+use super::*;
+
+async fn budgets(f: &Fixture, session: &Reply, query: &str) -> Sent {
+    send(
+        f,
+        Some(session),
+        "GET",
+        &format!("/api/orcamentos/contexto{query}"),
+        None,
+        None,
+        None,
+    )
+    .await
+}
+
+async fn bsend(
+    f: &Fixture,
+    session: &Reply,
+    csrf: Option<&str>,
+    key: Option<&str>,
+    body: &Value,
+) -> Sent {
+    send(
+        f,
+        Some(session),
+        "POST",
+        "/api/orcamentos/comando",
+        Some(body.to_string()),
+        csrf,
+        key,
+    )
+    .await
+}
+
+/// Obra, contrato e referência de orçamento criados em Permissões pelo administrador.
+async fn budget_scope(f: &Fixture, session: &Reply) -> (String, String) {
+    let token = session.bearer();
+    let now = || async {
+        let c = f.service.organizations_context(&token).await.unwrap();
+        OrganizationScope {
+            organization_id: c.state.active.as_ref().unwrap().organization.id.clone(),
+            context_version: c.state.context_version,
+            organization_version: c.state.active.unwrap().organization.version,
+        }
+    };
+    let mut parent = None;
+    let mut ids = vec![];
+    for (kind, name) in [
+        (ScopeKind::Work, "Obra fictícia HTTP Orçamento"),
+        (ScopeKind::Contract, "Contrato fictício HTTP Orçamento"),
+        (ScopeKind::Budget, "Orçamento fictício HTTP"),
+    ] {
+        let state = f
+            .service
+            .access_execute(
+                &token,
+                AccessCommand::CreateScope {
+                    context: now().await,
+                    kind,
+                    name: name.into(),
+                    parent_id: parent.clone(),
+                },
+            )
+            .await
+            .unwrap()
+            .state;
+        let id = state
+            .scopes
+            .iter()
+            .find(|s| s.name == name)
+            .unwrap()
+            .id
+            .clone();
+        parent = Some(id.clone());
+        ids.push(id);
+    }
+    (ids[0].clone(), ids[2].clone())
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL de desenvolvimento provisionado"]
+async fn budgets_http_reads_need_a_session_and_commands_need_csrf_key_and_lease() {
+    let f = Fixture::new().await;
+    let a = company(&f, "Construtora Fictícia HTTP Orçamentos").await;
+    let b = company(&f, "Construtora Fictícia HTTP Orçamentos Outra").await;
+    let anonymous = send(
+        &f,
+        None,
+        "GET",
+        "/api/orcamentos/contexto",
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        anonymous.status,
+        StatusCode::UNAUTHORIZED,
+        "{}",
+        anonymous.text
+    );
+    let (work, scope) = budget_scope(&f, &a).await;
+    let start = budgets(&f, &a, "").await;
+    assert_eq!(start.status, StatusCode::OK, "{}", start.text);
+    assert_eq!(start.headers[header::CACHE_CONTROL], "no-store");
+    let s = start.json();
+    assert_eq!(s["state"]["policy"], "C360-ORCAMENTO-1");
+    assert_eq!(s["state"]["administer"], true);
+    let csrf = s["csrf"].as_str().unwrap().to_owned();
+    let ctx = json!({"organization_id": s["state"]["organization"]["id"], "context_version": s["state"]["context_version"]});
+    let create = json!({"command":"create_budget","context":ctx,"scope_id":scope,"nature":"work","title":"Reforma fictícia HTTP","work_id":work,"variation_name":"Bloco A"});
+    // Sem CSRF, sem chave e com campo desconhecido: recusado sem gravar.
+    let key = Uuid::new_v4().to_string();
+    let no_csrf = bsend(&f, &a, None, Some(&key), &create).await;
+    assert_eq!(no_csrf.status, StatusCode::FORBIDDEN, "{}", no_csrf.text);
+    let no_key = bsend(&f, &a, Some(&csrf), None, &create).await;
+    assert_eq!(no_key.status, StatusCode::BAD_REQUEST, "{}", no_key.text);
+    let mut extra = create.clone();
+    extra["approved"] = json!(true);
+    let unknown = bsend(
+        &f,
+        &a,
+        Some(&csrf),
+        Some(&Uuid::new_v4().to_string()),
+        &extra,
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST, "{}", unknown.text);
+    assert!(
+        budgets(&f, &a, "").await.json()["state"]["budgets"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    // Válido e repetido com a mesma chave: um só orçamento.
+    let done = bsend(&f, &a, Some(&csrf), Some(&key), &create).await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.text);
+    let again = bsend(&f, &a, Some(&csrf), Some(&key), &create).await;
+    assert_eq!(again.json()["replayed"], true, "{}", again.text);
+    let list = budgets(&f, &a, "").await.json();
+    assert_eq!(list["state"]["budgets"].as_array().unwrap().len(), 1);
+    // Leitura repetida do orçamento não muda a versão nem abre edição.
+    let path = format!("?orcamento={scope}");
+    let first = budgets(&f, &a, &path).await.json();
+    let second = budgets(&f, &a, &path).await.json();
+    assert_eq!(first["state"]["budget"]["revision"]["version"], 1);
+    assert_eq!(first["state"]["budget"], second["state"]["budget"]);
+    assert!(first["state"]["budget"]["revision"]["allocation"].is_null());
+    let revision = first["state"]["budget"]["revision"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // Administrador sem ser gestor não altera a planilha pelo navegador.
+    let open = json!({"command":"open_edit","context":ctx,"revision_id":revision});
+    let denied = bsend(
+        &f,
+        &a,
+        Some(&csrf),
+        Some(&Uuid::new_v4().to_string()),
+        &open,
+    )
+    .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.text);
+    assert_eq!(denied.json()["code"], "budget_forbidden");
+    let sheet = json!({"command":"sheet","context":ctx,"revision_id":revision,"lease_id":Uuid::new_v4(),"expected_version":1,
+        "change":{"change":"add_node","kind":"group","parent_id":null,"title":"Grupo forjado","service_group_id":null}});
+    let forged = bsend(
+        &f,
+        &a,
+        Some(&csrf),
+        Some(&Uuid::new_v4().to_string()),
+        &sheet,
+    )
+    .await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN, "{}", forged.text);
+    // Outra empresa, inexistente e malformado: a mesma resposta, sem conteúdo.
+    let foreign = budgets(&f, &b, &path).await;
+    let missing = budgets(&f, &a, &format!("?orcamento={}", Uuid::new_v4())).await;
+    let malformed = budgets(&f, &a, "?orcamento=nao-e-id").await;
+    assert_eq!(foreign.status, StatusCode::NOT_FOUND, "{}", foreign.text);
+    assert_eq!(foreign.text, missing.text);
+    assert_eq!(malformed.text, missing.text);
+    assert!(!foreign.text.contains("Reforma fictícia HTTP"));
+    assert_eq!(
+        budgets(&f, &a, "?outro=1").await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let other = budgets(&f, &b, "").await.json();
+    let bctx = json!({"organization_id": other["state"]["organization"]["id"], "context_version": other["state"]["context_version"]});
+    let bcsrf = other["csrf"].as_str().unwrap().to_owned();
+    let cross = bsend(
+        &f,
+        &b,
+        Some(&bcsrf),
+        Some(&Uuid::new_v4().to_string()),
+        &json!({"command":"open_edit","context":bctx,"revision_id":revision}),
+    )
+    .await;
+    assert_eq!(cross.status, StatusCode::NOT_FOUND, "{}", cross.text);
+    assert_eq!(cross.json()["code"], "budget_unavailable");
+}

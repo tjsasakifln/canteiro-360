@@ -114,6 +114,18 @@ pub async fn migrate(
         REVOKE UPDATE (description) ON canteiro.compositions FROM {role}; \
         GRANT UPDATE (status, edition_id, cost_mode, informed_cost, informed_basis, informed_origin, productivity, editors, version, published_by, published_at, updated_at) ON canteiro.composition_revisions TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.pricing_actor(), canteiro.composition_graph_guard(uuid) TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.budget_service_groups, canteiro.budgets, canteiro.budget_managers, canteiro.budget_variations, canteiro.budget_revisions, canteiro.budget_nodes, canteiro.budget_items, canteiro.budget_operations, canteiro.budget_schedules, canteiro.budget_schedule_periods, canteiro.budget_schedule_cells, canteiro.budget_selections TO {role}; \
+        GRANT UPDATE (title, nature, technical_professional_id, version, updated_by, updated_at) ON canteiro.budgets TO {role}; \
+        GRANT UPDATE (inactivated_by, inactivated_at, reason) ON canteiro.budget_managers TO {role}; \
+        GRANT UPDATE (version, updated_by, updated_at) ON canteiro.budget_revisions TO {role}; \
+        GRANT UPDATE (parent_id, position, title, removed_at, removed_by) ON canteiro.budget_nodes TO {role}; \
+        GRANT UPDATE (node_id, position, description, quantity, unit_price, line_total, removed_at, removed_by) ON canteiro.budget_items TO {role}; \
+        GRANT UPDATE (undone_by) ON canteiro.budget_operations TO {role}; \
+        GRANT UPDATE (start_date, duration_days, calendar_policy, civil_reason, updated_by, updated_at) ON canteiro.budget_schedules TO {role}; \
+        GRANT UPDATE (percent) ON canteiro.budget_schedule_cells TO {role}; \
+        GRANT UPDATE (budget_id, revision_id, updated_at) ON canteiro.budget_selections TO {role}; \
+        GRANT DELETE ON canteiro.budget_schedule_periods, canteiro.budget_schedule_cells TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.budget_actor(), canteiro.budget_grant(uuid, text), canteiro.budget_editor(uuid), canteiro.budget_sheet_writable(uuid), canteiro.budget_revision_visible(uuid, uuid), canteiro.budget_visible(uuid, uuid) TO {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \

@@ -20,6 +20,7 @@ pub enum ProcessStatus {
 }
 pub mod access;
 pub mod auth;
+pub mod budgets;
 pub mod catalogs;
 pub mod compositions;
 pub mod documents;
