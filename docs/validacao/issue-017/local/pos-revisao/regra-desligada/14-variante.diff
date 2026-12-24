@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0030.orig	2026-12-24 02:07:16.836298640 +0000
++++ crates/persistence/migrations/0030_composition_review.sql	2026-12-24 02:07:54.397084087 +0000
+@@ -300,7 +300,7 @@
+         END IF;
+         SELECT sum((l ->> 'value')::NUMERIC) INTO total FROM jsonb_array_elements(lines) l;
+         IF round(total, 6) <> NEW.direct_cost THEN
+-            RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'A soma das linhas da memória difere do custo direto.';
++            NULL; -- regra desligada para a prova de falha
+         END IF;
+     END IF;
+     RETURN NEW;

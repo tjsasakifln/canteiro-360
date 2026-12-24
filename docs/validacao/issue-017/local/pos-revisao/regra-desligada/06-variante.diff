@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0030.orig	2026-12-24 02:07:16.836298640 +0000
++++ crates/persistence/migrations/0030_composition_review.sql	2026-12-24 02:07:32.015081196 +0000
+@@ -149,7 +149,7 @@
+         )
+         SELECT EXISTS (SELECT 1 FROM reach WHERE id = NEW.composition_id) INTO cycle;
+         IF cycle THEN
+-            RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'A composição não pode depender de si mesma.';
++            NULL; -- regra desligada para a prova de falha
+         END IF;
+     END IF;
+     RETURN NEW;

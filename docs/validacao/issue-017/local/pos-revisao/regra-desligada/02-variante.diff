@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0030.orig	2026-12-24 02:07:16.836298640 +0000
++++ crates/persistence/migrations/0030_composition_review.sql	2026-12-24 02:07:20.652084023 +0000
+@@ -38,7 +38,7 @@
+     IF TG_OP = 'UPDATE' AND NOT (OLD.status = 'draft' AND NEW.status = 'draft') AND (NEW.edition_id, NEW.cost_mode,
+         NEW.informed_cost, NEW.informed_basis, NEW.informed_origin, NEW.productivity) IS DISTINCT FROM (OLD.edition_id,
+         OLD.cost_mode, OLD.informed_cost, OLD.informed_basis, OLD.informed_origin, OLD.productivity) THEN
+-        RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'Revisão publicada não muda, nem na publicação; crie nova revisão.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     IF (TG_OP = 'INSERT' OR NEW.status = 'published') AND NOT EXISTS (SELECT 1 FROM canteiro.compositions c
+             WHERE c.tenant_id = NEW.tenant_id AND c.id = NEW.composition_id AND c.status = 'active') THEN

@@ -430,6 +430,17 @@ impl AuthTransaction {
             .execute(&mut *self.tx).await)
     }
 
+    /// E-mails de quem preparou ou publicou, pelos identificadores, inclusive de quem
+    /// teve o vínculo encerrado (revisão 017, M-3).
+    pub async fn pricing_people(
+        &mut self,
+        tenant: Uuid,
+        ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, String)>, AuthStoreError> {
+        Ok(sqlx::query_as("SELECT m.user_id,u.email FROM canteiro.organization_members m JOIN canteiro_auth.users u ON u.id=m.user_id WHERE m.tenant_id=$1 AND m.user_id=ANY($2)")
+            .bind(tenant).bind(ids).fetch_all(&mut *self.tx).await?)
+    }
+
     /// Revisões de composições que usam um código de item, para a consulta de uso.
     pub async fn composition_item_uses(
         &mut self,

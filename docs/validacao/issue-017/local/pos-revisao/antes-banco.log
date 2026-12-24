@@ -1,0 +1,27 @@
+   Compiling canteiro-persistence v0.1.0 (/home/user/canteiro-360/crates/persistence)
+    Finished `test` profile [unoptimized] target(s) in 2.38s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_persistence-8936845893b919c2)
+
+running 4 tests
+test database_tests::technical::catalogs::compositions::composition_review_fixes_hold_in_the_database_against_direct_sql ... FAILED
+test database_tests::technical::catalogs::compositions::published_revisions_and_calculations_never_change_and_price_follows_the_policy ... ok
+test database_tests::technical::catalogs::compositions::compositions_need_the_permission_the_company_and_an_independent_publisher ... ok
+test database_tests::technical::catalogs::compositions::cycles_are_refused_also_between_two_transactions_and_used_compositions_stay ... ok
+
+failures:
+
+---- database_tests::technical::catalogs::compositions::composition_review_fixes_hold_in_the_database_against_direct_sql stdout ----
+
+thread 'database_tests::technical::catalogs::compositions::composition_review_fixes_hold_in_the_database_against_direct_sql' (20880) panicked at crates/persistence/src/compositions_database_tests.rs:503:9:
+assertion `left == right` failed: INSERT INTO canteiro.compositions(tenant_id,id,code,description,unit,kind,status,archived_by,archived_at,archived_reason,created_by) VALUES('bbff6476-44bb-4981-8716-0223e8956e14','8d5f7508-86d7-43f0-8f0b-cfd28b677731','R003','Arquivada ao nascer','m²','service','archived','328703e8-d91e-4368-994b-bff46c61a87f',clock_timestamp(),'Motivo inventado por outra pessoa.','4a30d8a8-d3d1-49fc-917a-6b824ca1406f')
+  left: None
+ right: Some("23514")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    database_tests::technical::catalogs::compositions::composition_review_fixes_hold_in_the_database_against_direct_sql
+
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 85 filtered out; finished in 1.02s
+
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

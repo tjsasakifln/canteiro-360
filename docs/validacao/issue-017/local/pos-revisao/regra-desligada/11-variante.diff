@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0030.orig	2026-12-24 02:07:16.836298640 +0000
++++ crates/persistence/migrations/0030_composition_review.sql	2026-12-24 02:07:45.890722554 +0000
+@@ -267,7 +267,7 @@
+     END IF;
+     -- Quem grava o cálculo publicou, nesta transação, a composição ou o conjunto.
+     IF NOT ((c.published_by = actor AND c.row_xid = current_xid) OR (p.published_by = actor AND p.row_xid = current_xid)) THEN
+-        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'O cálculo é registrado só na publicação, por quem publicou.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     IF c.cost_mode = 'informed' AND (NEW.direct_cost <> c.informed_cost OR NEW.basis <> c.informed_basis) THEN
+         RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'Custo informado diferente do registrado na revisão.';

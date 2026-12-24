@@ -336,12 +336,32 @@ fn revision_of_set(set: &ParameterSetView, r: &ParameterRevisionView) -> AnyView
             <ul class="cp-lines">{r.lines.iter().map(|l| view! { <li>{l.clone()}</li> }).collect_view()}</ul>
             <p class="history-meta">{r.author_text.clone()}</p>
             {note(r.publish_block.clone(), "ct-warning")}
+            {effects_view(&set.id, &r.effects)}
             <div class="form-actions" hidden=!draft>
                 <button type="button" class="secondary-button" hidden=!t.can().manage
                     on:click=move |_| t.edit_set(&set_for_edit, &r_for_edit)>"Alterar rascunho"</button>
                 <button type="button" class="primary-button" hidden=!can_publish disabled=move || t.busy.get()
                     on:click=move |_| t.publish_set(publish.0.clone(), publish.1, publish.2)>"Publicar revisão"</button>
             </div>
+        </div>
+    }
+    .into_any()
+}
+
+/// Prévia do rascunho de conjunto (ORC18): efeito no PU das composições publicadas.
+fn effects_view(set_id: &str, effects: &[EffectView]) -> AnyView {
+    if effects.is_empty() {
+        return ().into_any();
+    }
+    view! {
+        <p class="field-hint">"Prévia do efeito deste rascunho nas composições publicadas. Nada é registrado até outra pessoa publicar."</p>
+        <div class="tc-table-wrap" tabindex="0" role="region" aria-label="Efeito do rascunho no preço unitário">
+            <table id=format!("cp-effects-{set_id}") class="tc-table cp-effects">
+                <thead><tr><th scope="col">"Composição"</th><th scope="col">"PU publicado"</th><th scope="col">"PU com o rascunho"</th><th scope="col">"Diferença"</th></tr></thead>
+                <tbody>{effects.iter().map(|e| view! {
+                    <tr><td>{e.code.clone()}</td><td class="ct-price">{e.before.clone()}</td><td class="ct-price">{e.after.clone()}</td><td class="ct-price">{e.difference.clone()}</td></tr>
+                }).collect_view()}</tbody>
+            </table>
         </div>
     }
     .into_any()
@@ -389,8 +409,10 @@ pub(super) fn list_panel() -> AnyView {
 }
 
 fn memory(groups: Vec<MemoryGroupView>, id: String) -> AnyView {
+    let empty = groups.is_empty();
     view! {
         <div class="cp-memory" id=id>
+            <p class="field-hint" hidden=empty>"Valores mostrados com 6 casas. Cada linha é calculada com 10 casas e o custo direto é arredondado uma vez, a partir da soma; por isso a soma das linhas na tela pode diferir na última casa."</p>
             {groups.into_iter().map(|g| view! {
                 <p class="cp-group">{format!("{}: subtotal {}", g.label, g.subtotal_text)}</p>
                 <div class="tc-table-wrap" tabindex="0" role="region" aria-label=format!("Memória: {}", g.label)>
@@ -417,12 +439,12 @@ fn memory(groups: Vec<MemoryGroupView>, id: String) -> AnyView {
 
 fn price_panel(p: PriceView, revision: i32) -> AnyView {
     let origin = if p.recorded {
-        "Cálculo registrado na publicação"
+        format!("Cálculo registrado na publicação. {}", p.recorded_text)
     } else {
-        "Prévia calculada agora pelo servidor; não registrada"
+        p.recorded_text.clone()
     };
-    let id = format!("cp-price-{revision}-{}", p.set_id);
-    let memory_id = format!("cp-memory-{revision}-{}", p.set_id);
+    let id = format!("cp-price-{revision}-{}-{}", p.set_id, p.set_revision);
+    let memory_id = format!("cp-memory-{revision}-{}-{}", p.set_id, p.set_revision);
     view! {
         <div class="cp-price" id=id data-recorded=p.recorded.to_string() data-free=p.free.to_string()>
             <h4>{p.set_label.clone()}</h4>
@@ -500,16 +522,29 @@ pub(super) fn detail_panel() -> AnyView {
                 <ul id="cp-dependents" class="cp-lines">
                     {move || d().map(|d| d.dependents).unwrap_or_default().into_iter().map(|u| view! { <li>{u.text}</li> }).collect_view()}
                 </ul>
-                {move || d().and_then(|d| d.comparison).map(|(title, lines)| view! {
-                    <h3>"Comparação entre conjuntos"</h3>
-                    <p class="history-meta">{title}</p>
-                    <div class="tc-table-wrap" tabindex="0" role="region" aria-label="Comparação entre conjuntos">
-                        <table id="cp-comparison" class="tc-table">
-                            <thead><tr><th scope="col">"Parcela"</th><th scope="col">"Antes"</th><th scope="col">"Depois"</th><th scope="col">"Diferença"</th></tr></thead>
-                            <tbody>{lines.into_iter().map(|l| view! { <tr><td>{l.field}</td><td class="ct-price">{l.before}</td><td class="ct-price">{l.after}</td><td class="ct-price">{l.difference}</td></tr> }).collect_view()}</tbody>
-                        </table>
-                    </div>
-                })}
+                {move || {
+                    let mut drafts = 0;
+                    d().map(|d| d.comparisons).unwrap_or_default().into_iter().map(|c| {
+                        let id = if c.draft {
+                            drafts += 1;
+                            format!("cp-draft-comparison-{drafts}")
+                        } else {
+                            "cp-comparison".to_owned()
+                        };
+                        let heading = if c.draft { "Prévia com rascunho de conjunto" } else { "Comparação entre conjuntos" };
+                        view! {
+                            <h3>{heading}</h3>
+                            <p class="history-meta">{c.title.clone()}</p>
+                            <p class="field-hint">{c.note.clone()}</p>
+                            <div class="tc-table-wrap" tabindex="0" role="region" aria-label=c.title.clone()>
+                                <table id=id class="tc-table" data-draft=c.draft.to_string()>
+                                    <thead><tr><th scope="col">"Parcela"</th><th scope="col">"Antes"</th><th scope="col">"Depois"</th><th scope="col">"Diferença"</th></tr></thead>
+                                    <tbody>{c.lines.into_iter().map(|l| view! { <tr><td>{l.field}</td><td class="ct-price">{l.before}</td><td class="ct-price">{l.after}</td><td class="ct-price">{l.difference}</td></tr> }).collect_view()}</tbody>
+                                </table>
+                            </div>
+                        }
+                    }).collect_view()
+                }}
                 {editor()}
                 {move || d().map(|d| d.revisions).unwrap_or_default().into_iter().map(revision_panel).collect_view()}
                 <details class="ct-details" hidden=move || !t.can().manage || d().is_none_or(|d| d.status != "active")>

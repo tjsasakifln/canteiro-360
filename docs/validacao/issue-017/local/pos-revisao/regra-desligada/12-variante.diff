@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0030.orig	2026-12-24 02:07:16.836298640 +0000
++++ crates/persistence/migrations/0030_composition_review.sql	2026-12-24 02:07:48.627312285 +0000
+@@ -278,7 +278,7 @@
+     bdi := CASE WHEN p.bdi_mode = 'apply' AND NEW.basis = 'direct_cost' THEN p.bdi_percent ELSE 0 END;
+     expected := round(NEW.direct_cost * (1 + bdi / 100) * (1 - p.discount_percent / 100), 6);
+     IF NEW.unit_price <> expected OR NEW.free <> (p.discount_percent = 100) THEN
+-        RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'Preço unitário diferente da política C360-PRECO-1 para estes parâmetros.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     -- Memória coerente com as colunas.
+     lines := NEW.memory -> 'memory' -> 'lines';

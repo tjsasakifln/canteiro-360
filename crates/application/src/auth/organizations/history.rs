@@ -225,6 +225,15 @@ pub(crate) fn action_label(action: &str) -> &'static str {
         "catalog_conversion_registered" => "Conversão de unidade registrada",
         "catalog_edition_published" => "Edição de catálogo disponibilizada",
         "catalog_edition_withdrawn" => "Edição de catálogo retirada de novas escolhas",
+        "composition_created" => "Composição cadastrada",
+        "composition_draft_saved" => "Rascunho de composição salvo",
+        "composition_revision_derived" => "Nova revisão de composição em rascunho",
+        "composition_published" => "Revisão de composição publicada",
+        "composition_archived" => "Composição arquivada",
+        "pricing_set_created" => "Conjunto de parâmetros de preço cadastrado",
+        "pricing_set_saved" => "Rascunho de parâmetros de preço salvo",
+        "pricing_set_derived" => "Nova revisão de parâmetros de preço em rascunho",
+        "pricing_set_published" => "Revisão de parâmetros de preço publicada",
         _ => "Registro da empresa",
     }
 }
@@ -270,6 +279,8 @@ fn entity_label(entity: &str) -> &'static str {
         "catalog_edition" => "Edição de catálogo",
         "catalog_import" => "Importação de catálogo",
         "catalog_unit_conversion" => "Conversão de unidade",
+        "composition" => "Composição",
+        "pricing_parameter_set" => "Conjunto de parâmetros de preço",
         _ => "Registro",
     }
 }
@@ -406,6 +417,16 @@ fn field_label(key: &str) -> String {
         "licenca" => "Licença de uso".into(),
         "validade" => "Licença válida até".into(),
         "edicao" => "Edição".into(),
+        "politica" => "Política de preço".into(),
+        "calculos" => "Cálculos registrados".into(),
+        "sem_calculo" => "Composições sem cálculo".into(),
+        "filhas_atualizadas" => "Composições filhas atualizadas".into(),
+        "componentes" => "Componentes".into(),
+        "modo" => "Forma de custo".into(),
+        "bdi" => "BDI (%)".into(),
+        "desconto" => "Desconto (%)".into(),
+        "unidade" => "Unidade".into(),
+        "revisao_origem" => "Revisão de origem".into(),
         "importacao" => "Importação".into(),
         "itens" => "Itens".into(),
         "hash_conteudo" => "Identificação do conteúdo revisado (SHA-256)".into(),
@@ -601,6 +622,18 @@ fn field_value(key: &str, value: Option<&Value>, contract_link: bool, reader: &R
             "source_cancelled" => Some("A origem foi cancelada ou mudou".to_owned()),
             _ => None,
         },
+        "modo" => match t {
+            "formula" => Some("Calculada pelos componentes".to_owned()),
+            "informed" => Some("Custo informado".to_owned()),
+            _ => None,
+        },
+        "politica" if t == "C360-PRECO-1" => {
+            Some("Política de preço do Canteiro 360, versão 1".to_owned())
+        }
+        // Registros de composição gravados antes da revisão 017 guardavam o identificador.
+        "edicao" if Uuid::parse_str(t).is_ok() => {
+            Some("Edição de catálogo (identificação em registro anterior)".to_owned())
+        }
         "latitude" | "longitude" => t
             .parse::<canteiro_domain::decimal::ExactDecimal>()
             .ok()
@@ -1242,5 +1275,73 @@ mod unit {
             .find(|c| c.label == "Versão da empresa")
             .unwrap();
         assert_eq!(version.before, "");
+    }
+
+    /// Revisão 017, M-4: atos de composições e conjuntos com rótulos e valores legíveis,
+    /// sem identificador interno da edição.
+    #[test]
+    fn composition_events_have_readable_labels_and_values() {
+        for action in [
+            "composition_created",
+            "composition_draft_saved",
+            "composition_revision_derived",
+            "composition_published",
+            "composition_archived",
+            "pricing_set_created",
+            "pricing_set_saved",
+            "pricing_set_derived",
+            "pricing_set_published",
+        ] {
+            assert_ne!(action_label(action), "Registro da empresa", "{action}");
+        }
+        assert_eq!(entity_label("composition"), "Composição");
+        assert_eq!(
+            entity_label("pricing_parameter_set"),
+            "Conjunto de parâmetros de preço"
+        );
+        let event = StoredAuditEvent {
+            sequence: 4,
+            id: Uuid::nil(),
+            recorded_at: Utc::now(),
+            occurred_at: Utc::now(),
+            actor_id: None,
+            actor_email: None,
+            origin: "web".into(),
+            scope_id: None,
+            entity_type: "composition".into(),
+            entity_id: None,
+            entity_version: Some(2),
+            previous_version: Some(1),
+            action: "composition_draft_saved".into(),
+            reason: String::new(),
+            before: None,
+            after: Some(format!(
+                r#"{{"politica":"C360-PRECO-1","modo":"formula","sem_calculo":0,"filhas_atualizadas":1,"edicao":"{}"}}"#,
+                Uuid::new_v4()
+            )),
+            hash: vec![0xcd; 32],
+        };
+        let view = event_view(&event, &Reader::default());
+        let text: Vec<String> = view
+            .changes
+            .iter()
+            .map(|c| format!("{}: {}", c.label, c.after))
+            .collect();
+        let all = text.join("\n");
+        assert!(
+            all.contains("Forma de custo: Calculada pelos componentes"),
+            "{all}"
+        );
+        assert!(
+            all.contains("Política de preço: Política de preço do Canteiro 360, versão 1"),
+            "{all}"
+        );
+        assert!(all.contains("Composições sem cálculo: 0"), "{all}");
+        assert!(all.contains("Composições filhas atualizadas: 1"), "{all}");
+        assert!(
+            all.contains("Edição: Edição de catálogo (identificação em registro anterior)"),
+            "{all}"
+        );
+        assert!(!all.contains("formula") && !all.contains("C360"), "{all}");
     }
 }

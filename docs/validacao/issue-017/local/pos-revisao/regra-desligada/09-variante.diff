@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0030.orig	2026-12-24 02:07:16.836298640 +0000
++++ crates/persistence/migrations/0030_composition_review.sql	2026-12-24 02:07:40.325322447 +0000
+@@ -193,7 +193,7 @@
+                 AND r.revision = c.revision AND r.status IN ('draft','published')
+             JOIN canteiro.compositions p ON p.tenant_id = r.tenant_id AND p.id = r.composition_id AND p.status = 'active'
+             WHERE c.tenant_id = NEW.tenant_id AND c.child_id = NEW.id) THEN
+-            RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'Composição usada por outra composição ativa não é arquivada.';
++            NULL; -- regra desligada para a prova de falha
+         END IF;
+     END IF;
+     IF NEW.current_revision IS DISTINCT FROM OLD.current_revision AND NOT EXISTS (

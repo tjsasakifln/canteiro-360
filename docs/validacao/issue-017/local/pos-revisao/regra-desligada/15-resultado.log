@@ -1,0 +1,7 @@
+Regra desligada: POLICY:pricing_calculation_reviewer
+test database_tests::technical::catalogs::compositions::composition_review_fixes_hold_in_the_database_against_direct_sql ... ok
+test database_tests::technical::catalogs::compositions::published_revisions_and_calculations_never_change_and_price_follows_the_policy ... ok
+test database_tests::technical::catalogs::compositions::compositions_need_the_permission_the_company_and_an_independent_publisher ... ok
+test database_tests::technical::catalogs::compositions::cycles_are_refused_also_between_two_transactions_and_used_compositions_stay ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 85 filtered out; finished in 1.21s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

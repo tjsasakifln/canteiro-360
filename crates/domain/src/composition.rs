@@ -7,7 +7,9 @@
 //! - valor de cada linha arredondado a 10 casas, empate afastando de zero; somas exatas;
 //! - incidência = arredondar10(base × taxa ÷ 100), base declarada, sem a própria linha;
 //! - custo direto = arredondar6(soma das linhas e incidências);
+//! - linha com conversão e transporte: produto exato, um só arredondamento a 10 casas;
 //! - PU = `negotiated_unit_price` (calculos.md §3), BDI só quando "aplicar" e a base é custo;
+//!   desconto também sobre preço de venda informado (decisão 0015, P20);
 //! - custo informado substitui a fórmula: as linhas ficam como apoio e não são calculadas.
 use crate::decimal::{
     Coefficient, DecimalError, ExactDecimal, Factor, Money, Percent, Quantity, UnitPrice,
@@ -20,7 +22,7 @@ use std::fmt;
 use std::str::FromStr;
 
 pub const PRICING_POLICY: &str = "C360-PRECO-1";
-/// Limites do produto (decisão 0015, P6), não de norma.
+/// Limites do produto (decisão 0015, P7), não de norma.
 pub const MAX_DEPTH: usize = 32;
 pub const MAX_LINES: usize = 200;
 const LINE_SCALE: u32 = 10;
@@ -158,6 +160,12 @@ pub enum CompositionError {
     Bdi,
     #[error("Os encargos devem ficar entre 0% e 1.000%.")]
     Charges,
+    #[error(
+        "Os juros de equipamento devem ficar entre 0% e 1.000%. Este é um limite do produto, não um limite legal."
+    )]
+    EquipmentInterest,
+    #[error("As horas por mês precisam ser maiores que zero.")]
+    HoursPerMonth,
     #[error("A taxa de incidência deve ficar entre 0% e 1.000%.")]
     IncidenceRate,
     #[error("Coeficiente, custo e preço não podem ser negativos.")]
@@ -217,7 +225,7 @@ pub struct PriceParameters {
     pub bdi: Percent,
     pub bdi_mode: ApplyMode,
     pub discount: Percent,
-    /// Registrado e exibido; nenhuma fórmula de juros é aplicada (decisão 0015, P4).
+    /// Registrado e exibido; nenhuma fórmula de juros é aplicada (decisão 0015, P12).
     pub equipment_interest: Option<Percent>,
     pub reference_salary: Option<Money>,
     pub hours_per_month: Option<Quantity>,
@@ -234,7 +242,7 @@ impl PriceParameters {
             return Err(CompositionError::MissingCharges);
         }
         if let Some(i) = self.equipment_interest {
-            bounded(i, "1000", CompositionError::Charges)?;
+            bounded(i, "1000", CompositionError::EquipmentInterest)?;
         }
         if self
             .reference_salary
@@ -243,7 +251,7 @@ impl PriceParameters {
             return Err(CompositionError::Negative);
         }
         if self.hours_per_month.is_some_and(|h| h.value().is_zero()) {
-            return Err(CompositionError::MissingProductivity);
+            return Err(CompositionError::HoursPerMonth);
         }
         Ok(())
     }
@@ -273,16 +281,19 @@ pub struct Conversion {
     pub factor: Factor,
 }
 
-/// Quantidade da linha expressa na unidade do item, pela conversão explícita.
-pub fn to_item_unit(
+/// Valor da linha: quantidade × preço do item, com a quantidade levada à unidade do item
+/// pela conversão explícita. Produto e quociente exatos, arredondados uma só vez a 10
+/// casas (decisão 0015, P23): a conversão não é arredondada antes do preço.
+pub fn priced_in_item_unit(
     position: u32,
     quantity: ExactDecimal,
+    price: ExactDecimal,
     line: MeasureUnit,
     item: MeasureUnit,
     conversion: Option<Conversion>,
 ) -> Result<(ExactDecimal, Option<String>), CompositionError> {
     if line == item {
-        return Ok((quantity, None));
+        return Ok((quantity.checked_mul_rounded(price, LINE_SCALE)?, None));
     }
     let mismatch = || CompositionError::UnitMismatch {
         position,
@@ -293,12 +304,18 @@ pub fn to_item_unit(
     let factor = c.factor.value();
     if c.from == item && c.to == line {
         // 1 unidade da linha = fator unidades do item.
-        let q = quantity.checked_mul_rounded(factor, LINE_SCALE)?;
-        Ok((q, Some(format!("1 {line} = {} {item}", c.factor))))
+        let q = quantity.checked_mul(factor)?;
+        Ok((
+            q.checked_mul_rounded(price, LINE_SCALE)?,
+            Some(format!("1 {line} = {} {item}", c.factor)),
+        ))
     } else if c.from == line && c.to == item {
         // 1 unidade do item = fator unidades da linha.
-        let q = quantity.divide_rounded(factor, LINE_SCALE)?;
-        Ok((q, Some(format!("1 {item} = {} {line}", c.factor))))
+        let amount = quantity.checked_mul(price)?;
+        Ok((
+            amount.divide_rounded(factor, LINE_SCALE)?,
+            Some(format!("1 {item} = {} {line}", c.factor)),
+        ))
     } else {
         Err(mismatch())
     }
@@ -512,7 +529,7 @@ pub fn incidence_order(lines: &[Line]) -> Result<Vec<usize>, CompositionError> {
         let ready = pending.iter().find(|(_, d)| d.is_empty()).map(|(p, _)| *p);
         let Some(p) = ready else {
             return Err(CompositionError::IncidenceCycle {
-                path: incidence_cycle(&deps, lines),
+                path: incidence_cycle(&pending, lines),
             });
         };
         pending.remove(&p);
@@ -524,7 +541,7 @@ pub fn incidence_order(lines: &[Line]) -> Result<Vec<usize>, CompositionError> {
     Ok(order)
 }
 
-fn incidence_cycle(deps: &BTreeMap<u32, BTreeSet<u32>>, lines: &[Line]) -> Vec<String> {
+fn incidence_cycle(remaining: &BTreeMap<u32, BTreeSet<u32>>, lines: &[Line]) -> Vec<String> {
     let label = |p: u32| {
         lines
             .iter()
@@ -532,22 +549,29 @@ fn incidence_cycle(deps: &BTreeMap<u32, BTreeSet<u32>>, lines: &[Line]) -> Vec<S
             .map(|l| format!("{} ({})", l.position, l.label))
             .unwrap_or_else(|| p.to_string())
     };
-    for start in deps.keys() {
-        let mut path = vec![*start];
-        let mut seen = BTreeSet::from([*start]);
-        let mut current = *start;
-        while let Some(next) = deps.get(&current).and_then(|d| d.iter().next().copied()) {
-            path.push(next);
-            if next == *start {
-                return path.into_iter().map(label).collect();
-            }
-            if !seen.insert(next) {
-                break;
-            }
-            current = next;
+    // Depois do Kahn, toda incidência que sobrou depende de outra que sobrou: seguir a
+    // menor dependência pendente sempre fecha um ciclo, que é cortado no primeiro nó
+    // repetido.
+    let Some(start) = remaining.keys().next().copied() else {
+        return vec![];
+    };
+    let mut path = vec![start];
+    let mut current = start;
+    loop {
+        let Some(next) = remaining
+            .get(&current)
+            .and_then(|d| d.iter().find(|n| remaining.contains_key(n)).copied())
+        else {
+            return vec![];
+        };
+        if let Some(i) = path.iter().position(|p| *p == next) {
+            let mut cycle = path.split_off(i);
+            cycle.push(next);
+            return cycle.into_iter().map(label).collect();
         }
+        path.push(next);
+        current = next;
     }
-    vec![]
 }
 
 /// Custo direto e memória da composição. Com custo informado, a fórmula não é executada:
@@ -660,9 +684,14 @@ fn line_value(
             equipment_use,
         } => {
             let price = missing(p, *price)?;
-            let (qty, conv) =
-                to_item_unit(p, coefficient.value(), *line_unit, *item_unit, *conversion)?;
-            let base = qty.checked_mul_rounded(price.value(), LINE_SCALE)?;
+            let (base, conv) = priced_in_item_unit(
+                p,
+                coefficient.value(),
+                price.value(),
+                *line_unit,
+                *item_unit,
+                *conversion,
+            )?;
             let (value, extra) = with_charges(line.category, base, charges, params)?;
             let usage = equipment_use
                 .map(|u| format!(" ({})", u.label().to_lowercase()))
@@ -717,7 +746,8 @@ fn line_value(
         } => {
             let price = missing(p, *price)?;
             let (km, conv) = distance.kilometres()?;
-            let moment = mass.value().checked_mul_rounded(km, LINE_SCALE)?;
+            // Produto exato, um só arredondamento (decisão 0015, P23).
+            let moment = mass.value().checked_mul(km)?;
             let value = moment.checked_mul_rounded(price.value(), LINE_SCALE)?;
             Ok((
                 value,
@@ -770,27 +800,18 @@ pub struct ServicePrice {
     pub note: String,
 }
 
-/// BDI e desconto aplicados uma única vez. Base já em preço de venda não recebe BDI nem
-/// desconto automático (calculos.md §3: "não reaplicar BDI sobre esse preço").
+/// BDI e desconto aplicados uma única vez. Base em preço de venda não recebe BDI
+/// (calculos.md §3: "não reaplicar BDI sobre esse preço"), mas recebe o desconto do
+/// conjunto, e desconto de 100% marca gratuito nos dois casos (decisão 0015, P20).
 pub fn price_service(
     direct_cost: UnitPrice,
     basis: PriceBasis,
     params: &PriceParameters,
 ) -> Result<ServicePrice, CompositionError> {
     params.validate()?;
-    if basis == PriceBasis::SellingPrice {
-        return Ok(ServicePrice {
-            direct_cost,
-            bdi_applied: false,
-            bdi_amount: ExactDecimal::ZERO,
-            discount_amount: ExactDecimal::ZERO,
-            unit_price: direct_cost,
-            free: false,
-            note: "Valor informado como preço de venda: BDI e desconto já incorporados na fonte; nada foi aplicado de novo.".into(),
-        });
-    }
     let zero = Percent::new(ExactDecimal::ZERO)?;
-    let apply = params.bdi_mode == ApplyMode::Apply;
+    let selling = basis == PriceBasis::SellingPrice;
+    let apply = params.bdi_mode == ApplyMode::Apply && !selling;
     let bdi = if apply { params.bdi } else { zero };
     let gross = negotiated_unit_price(direct_cost, bdi, zero)?;
     let unit_price = negotiated_unit_price(direct_cost, bdi, params.discount)?;
@@ -802,13 +823,17 @@ pub fn price_service(
         discount_amount: gross.value().checked_sub(unit_price.value())?,
         unit_price,
         free,
-        note: match (apply, free) {
-            (_, true) => "Desconto de 100%: item gratuito.".into(),
-            (true, false) => format!(
+        note: match (selling, apply, free) {
+            (_, _, true) => "Desconto de 100%: item gratuito.".into(),
+            (true, _, false) => format!(
+                "Valor informado como preço de venda: o BDI já está incorporado e não foi aplicado de novo; o desconto de {}% foi aplicado.",
+                params.discount
+            ),
+            (false, true, false) => format!(
                 "PU = custo × (1 + BDI {}%) × (1 − desconto {}%), arredondado a 6 casas.",
                 params.bdi, params.discount
             ),
-            (false, false) => format!(
+            (false, false, false) => format!(
                 "BDI já incorporado na fonte: só o desconto de {}% foi aplicado.",
                 params.discount
             ),

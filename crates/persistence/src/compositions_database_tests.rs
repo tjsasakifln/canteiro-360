@@ -56,9 +56,17 @@ fn publish_composition_sql(t: Uuid, c: Uuid, by: Uuid) -> [String; 2] {
     ]
 }
 fn calculation_sql(t: Uuid, c: Uuid, set: Uuid, cost: &str, price: &str, by: Uuid) -> String {
-    format!(
-        "INSERT INTO canteiro.composition_calculations(tenant_id,id,composition_id,revision,set_id,set_revision,policy,basis,direct_cost,unit_price,free,memory,input_hash,created_by) VALUES('{t}','{}','{c}',1,'{set}',1,'C360-PRECO-1','direct_cost',{cost},{price},false,'{{}}'::jsonb,sha256('x'::bytea),'{by}')",
-        Uuid::new_v4()
+    // Revisão 017, I-2: a memória traz política, custo, PU e linhas que somam o custo.
+    calculation_with(
+        t,
+        c,
+        set,
+        "direct_cost",
+        cost,
+        price,
+        false,
+        &memory_json(cost, price, false, &[cost]),
+        by,
     )
 }
 
@@ -405,5 +413,367 @@ async fn cycles_are_refused_also_between_two_transactions_and_used_compositions_
         attempt(&mut tx, &child_sql(t, c, 1, a)).await.as_deref(),
         Some("23514")
     );
+    tx.commit().await.unwrap();
+}
+
+/// Memória coerente com custo e PU, no formato gravado pela aplicação.
+fn memory_json(cost: &str, price: &str, free: bool, lines: &[&str]) -> String {
+    let lines: Vec<String> = lines
+        .iter()
+        .enumerate()
+        .map(|(i, v)| format!("{{\"position\":{},\"label\":\"L\",\"category\":\"material\",\"formula\":\"f\",\"conversion\":null,\"value\":\"{v}\"}}", i + 1))
+        .collect();
+    format!(
+        "{{\"memory\":{{\"policy\":\"C360-PRECO-1\",\"informed\":false,\"basis\":\"direct_cost\",\"lines\":[{}],\"categories\":[],\"direct_cost\":\"{cost}\"}},\"price\":{{\"direct_cost\":\"{cost}\",\"bdi_applied\":true,\"bdi_amount\":\"0\",\"discount_amount\":\"0\",\"unit_price\":\"{price}\",\"free\":{free},\"note\":\"n\"}}}}",
+        lines.join(",")
+    )
+}
+#[allow(clippy::too_many_arguments)]
+fn calculation_with(
+    t: Uuid,
+    c: Uuid,
+    set: Uuid,
+    basis: &str,
+    cost: &str,
+    price: &str,
+    free: bool,
+    memory: &str,
+    by: Uuid,
+) -> String {
+    format!(
+        "INSERT INTO canteiro.composition_calculations(tenant_id,id,composition_id,revision,set_id,set_revision,policy,basis,direct_cost,unit_price,free,memory,input_hash,created_by) VALUES('{t}','{}','{c}',1,'{set}',1,'C360-PRECO-1','{basis}',{cost},{price},{free},'{memory}'::jsonb,sha256('x'::bytea),'{by}')",
+        Uuid::new_v4()
+    )
+}
+
+/// Revisão independente da issue 17: o banco garante, também por SQL direto do papel de
+/// execução, que a publicação não muda o conteúdo (I-1), que o cálculo só é gravado por
+/// quem publicou na mesma transação e com memória coerente (I-2), que o preço de venda
+/// recebe o desconto (I-3), que composição e conjunto nascem limpos (M-5), que a
+/// descrição não muda (M-6), que o grafo exige leitura confirmada (M-7) e que a filha fica
+/// na categoria do seu tipo (M-8).
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn composition_review_fixes_hold_in_the_database_against_direct_sql() {
+    let fixture = Fixture::ready().await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let (s, edition) = priced_shop(&fixture, &store, "Composicao R").await;
+    let t = s.tenant;
+    let (a, informed, set, sale_set) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    let mut tx = scoped(&store, t, s.prep).await;
+    for sql in composition_sql(t, a, "R001", edition, s.prep) {
+        run(&mut tx, &sql).await;
+    }
+    run(&mut tx, &item_sql(t, a, 1, 1, "MAT-1", "kg")).await;
+    run(&mut tx, &format!("INSERT INTO canteiro.compositions(tenant_id,id,code,description,unit,kind,created_by) VALUES('{t}','{informed}','R002','Serviço informado fictício','m²','service','{}')", s.prep)).await;
+    run(&mut tx, &format!("INSERT INTO canteiro.composition_revisions(tenant_id,composition_id,revision,policy,edition_id,cost_mode,informed_cost,informed_basis,informed_origin,editors,created_by) VALUES('{t}','{informed}',1,'C360-PRECO-1','{edition}','informed',200,'selling_price','Proposta fictícia de fornecedor.',ARRAY['{}'::uuid],'{}')", s.prep, s.prep)).await;
+    run(&mut tx, &set_sql(t, set, "Conjunto R", s.prep)).await;
+    run(&mut tx, &set_revision_sql(t, set, "20", "10", s.prep)).await;
+    run(
+        &mut tx,
+        &set_sql(t, sale_set, "Conjunto R gratuito", s.prep),
+    )
+    .await;
+    run(&mut tx, &set_revision_sql(t, sale_set, "20", "100", s.prep)).await;
+    // M-5: composição e conjunto nascem ativos, na versão 1 e sem revisão vigente.
+    for sql in [
+        format!(
+            "INSERT INTO canteiro.compositions(tenant_id,id,code,description,unit,kind,status,archived_by,archived_at,archived_reason,created_by) VALUES('{t}','{}','R003','Arquivada ao nascer','m²','service','archived','{}',clock_timestamp(),'Motivo inventado por outra pessoa.','{}')",
+            Uuid::new_v4(),
+            s.rev,
+            s.prep
+        ),
+        format!(
+            "INSERT INTO canteiro.compositions(tenant_id,id,code,description,unit,kind,version,created_by) VALUES('{t}','{}','R004','Versão forjada','m²','service',7,'{}')",
+            Uuid::new_v4(),
+            s.prep
+        ),
+        format!(
+            "INSERT INTO canteiro.pricing_parameter_sets(tenant_id,id,name,version,created_by) VALUES('{t}','{}','Conjunto forjado',3,'{}')",
+            Uuid::new_v4(),
+            s.prep
+        ),
+    ] {
+        assert_eq!(
+            attempt(&mut tx, &sql).await.as_deref(),
+            Some("23514"),
+            "{sql}"
+        );
+    }
+    // M-8: composição usada como componente fica na categoria do seu tipo.
+    let child = Uuid::new_v4();
+    for sql in composition_sql(t, child, "R005", edition, s.prep) {
+        run(&mut tx, &sql).await;
+    }
+    let c2 = Uuid::new_v4();
+    for sql in composition_sql(t, c2, "R006", edition, s.prep) {
+        run(&mut tx, &sql).await;
+    }
+    assert_eq!(
+        attempt(&mut tx, &format!("INSERT INTO canteiro.composition_components(tenant_id,composition_id,revision,position,kind,category,coefficient,child_id,child_revision) VALUES('{t}','{c2}',1,1,'child','labor',1,'{child}',1)")).await.as_deref(),
+        Some("23514")
+    );
+    tx.commit().await.unwrap();
+    // M-5: quem só revisa não cria composição nem conjunto.
+    let only = member(&fixture, t, "so-revisa").await;
+    allow(&store, t, s.owner, only, "catalog_review").await;
+    let mut tx = scoped(&store, t, only).await;
+    assert_eq!(
+        attempt(
+            &mut tx,
+            &composition_sql(t, Uuid::new_v4(), "R007", edition, only)[0]
+        )
+        .await
+        .as_deref(),
+        Some("42501")
+    );
+    assert_eq!(
+        attempt(
+            &mut tx,
+            &set_sql(t, Uuid::new_v4(), "Conjunto do revisor", only)
+        )
+        .await
+        .as_deref(),
+        Some("42501")
+    );
+    tx.commit().await.unwrap();
+    let mut tx = scoped(&store, t, s.rev).await;
+    // I-1: quem publica não muda o conteúdo no mesmo comando da publicação.
+    for sql in [
+        format!(
+            "UPDATE canteiro.pricing_parameter_revisions SET status='published',published_by='{}',published_at=clock_timestamp(),bdi_percent=35,discount_percent=0,version=version+1 WHERE tenant_id='{t}' AND set_id='{set}' AND revision=1",
+            s.rev
+        ),
+        format!(
+            "UPDATE canteiro.composition_revisions SET status='published',published_by='{}',published_at=clock_timestamp(),informed_cost=1000,version=version+1 WHERE tenant_id='{t}' AND composition_id='{informed}' AND revision=1",
+            s.rev
+        ),
+        format!(
+            "UPDATE canteiro.composition_revisions SET status='published',published_by='{}',published_at=clock_timestamp(),productivity=3,version=version+1 WHERE tenant_id='{t}' AND composition_id='{a}' AND revision=1",
+            s.rev
+        ),
+    ] {
+        assert_eq!(
+            attempt(&mut tx, &sql).await.as_deref(),
+            Some("23514"),
+            "{sql}"
+        );
+    }
+    // Publicação limpa da composição calculada e do conjunto, sem cálculo nesta transação.
+    for sql in publish_composition_sql(t, a, s.rev)
+        .iter()
+        .chain(publish_set_sql(t, set, s.rev).iter())
+    {
+        run(&mut tx, sql).await;
+    }
+    tx.commit().await.unwrap();
+    // I-2: depois da transação de publicação, ninguém grava cálculo para o par, nem quem
+    // publicou, com PU e memória coerentes.
+    let good = memory_json("60.000000", "64.800000", false, &["60"]);
+    let mut tx = scoped(&store, t, s.rev).await;
+    assert_eq!(
+        attempt(
+            &mut tx,
+            &calculation_with(t, a, set, "direct_cost", "60", "64.8", false, &good, s.rev)
+        )
+        .await
+        .as_deref(),
+        Some("42501")
+    );
+    tx.commit().await.unwrap();
+    // Quem só prepara não grava cálculo, nem em nome próprio.
+    let mut tx = scoped(&store, t, s.prep).await;
+    assert_eq!(
+        attempt(
+            &mut tx,
+            &calculation_with(t, a, set, "direct_cost", "60", "64.8", false, &good, s.prep)
+        )
+        .await
+        .as_deref(),
+        Some("42501")
+    );
+    tx.commit().await.unwrap();
+    // Na transação em que publica a composição de preço de venda, quem publica grava o
+    // cálculo; memória incoerente e preço sem desconto são recusados (I-3).
+    let mut tx = scoped(&store, t, s.rev).await;
+    run(&mut tx, &format!("UPDATE canteiro.composition_revisions SET status='published',published_by='{}',published_at=clock_timestamp(),version=version+1 WHERE tenant_id='{t}' AND composition_id='{informed}' AND revision=1", s.rev)).await;
+    run(&mut tx, &format!("UPDATE canteiro.compositions SET current_revision=1,version=version+1 WHERE tenant_id='{t}' AND id='{informed}'")).await;
+    let sale = |price: &str, memory: &str| {
+        calculation_with(
+            t,
+            informed,
+            set,
+            "selling_price",
+            "200",
+            price,
+            false,
+            memory,
+            s.rev,
+        )
+    };
+    let sale_memory = |price: &str| {
+        memory_json("200.000000", price, false, &[])
+            .replace("\"basis\":\"direct_cost\"", "\"basis\":\"selling_price\"")
+    };
+    for (sql, why) in [
+        (
+            sale("200", &sale_memory("200.000000")),
+            "preço de venda sem o desconto",
+        ),
+        (sale("180", "{}"), "memória vazia"),
+        (
+            sale("180", &sale_memory("170.000000")),
+            "PU da memória diferente da coluna",
+        ),
+        (
+            sale(
+                "180",
+                &sale_memory("180.000000").replace("C360-PRECO-1", "OUTRA"),
+            ),
+            "outra política",
+        ),
+    ] {
+        assert_eq!(
+            attempt(&mut tx, &sql).await.as_deref(),
+            Some("23514"),
+            "{why}"
+        );
+    }
+    run(&mut tx, &sale("180", &sale_memory("180.000000"))).await;
+    tx.commit().await.unwrap();
+    // Conjunto com desconto de 100%: o preço de venda vira gratuito, na transação em que o
+    // conjunto é publicado; linhas cuja soma não é o custo direto são recusadas.
+    let mut tx = scoped(&store, t, s.rev).await;
+    for sql in publish_set_sql(t, sale_set, s.rev) {
+        run(&mut tx, &sql).await;
+    }
+    let free_memory = memory_json("200.000000", "0.000000", true, &[])
+        .replace("\"basis\":\"direct_cost\"", "\"basis\":\"selling_price\"");
+    assert_eq!(
+        attempt(
+            &mut tx,
+            &calculation_with(
+                t,
+                informed,
+                sale_set,
+                "selling_price",
+                "200",
+                "0",
+                false,
+                &free_memory,
+                s.rev
+            )
+        )
+        .await
+        .as_deref(),
+        Some("23514"),
+        "gratuito não marcado"
+    );
+    run(
+        &mut tx,
+        &calculation_with(
+            t,
+            informed,
+            sale_set,
+            "selling_price",
+            "200",
+            "0",
+            true,
+            &free_memory,
+            s.rev,
+        ),
+    )
+    .await;
+    assert_eq!(
+        attempt(
+            &mut tx,
+            &calculation_with(
+                t,
+                a,
+                sale_set,
+                "direct_cost",
+                "60",
+                "0",
+                true,
+                &memory_json("60.000000", "0.000000", true, &["30", "20"]),
+                s.rev
+            )
+        )
+        .await
+        .as_deref(),
+        Some("23514"),
+        "soma das linhas diferente do custo"
+    );
+    assert_eq!(
+        attempt(
+            &mut tx,
+            &calculation_with(
+                t,
+                a,
+                sale_set,
+                "direct_cost",
+                "60",
+                "0",
+                true,
+                &memory_json("60.000000", "0.000000", true, &[]),
+                s.rev
+            )
+        )
+        .await
+        .as_deref(),
+        Some("23514"),
+        "composição calculada sem linhas"
+    );
+    run(
+        &mut tx,
+        &calculation_with(
+            t,
+            a,
+            sale_set,
+            "direct_cost",
+            "60",
+            "0",
+            true,
+            &memory_json("60.000000", "0.000000", true, &["30", "30"]),
+            s.rev,
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    // M-6: a descrição não muda.
+    let mut tx = scoped(&store, t, s.prep).await;
+    assert!(matches!(
+        attempt(&mut tx, &format!("UPDATE canteiro.compositions SET description='Serviço fictício trocado',version=version+1 WHERE tenant_id='{t}' AND id='{a}'")).await.as_deref(),
+        Some("42501")
+    ));
+    tx.commit().await.unwrap();
+    // M-7: no nível REPEATABLE READ a trava não protege a consulta recursiva; recusado.
+    let mut tx = store.begin().await.unwrap();
+    sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        .execute(&mut *tx.tx)
+        .await
+        .unwrap();
+    tx.org_set_actor(s.prep).await.unwrap();
+    tx.org_set_tenant(t).await.unwrap();
+    assert_eq!(
+        attempt(&mut tx, &child_sql(t, c2, 1, child))
+            .await
+            .as_deref(),
+        Some("0A000")
+    );
+    assert_eq!(
+        attempt(&mut tx, &format!("UPDATE canteiro.compositions SET status='archived',archived_by='{}',archived_at=clock_timestamp(),archived_reason='Sem uso previsto na empresa.',version=version+1 WHERE tenant_id='{t}' AND id='{c2}'", s.prep)).await.as_deref(),
+        Some("0A000")
+    );
+    drop(tx);
+    // Na leitura confirmada, a mesma filha na categoria Serviço é aceita.
+    let mut tx = scoped(&store, t, s.prep).await;
+    run(&mut tx, &child_sql(t, c2, 1, child)).await;
     tx.commit().await.unwrap();
 }

@@ -1,7 +1,8 @@
 //! Issue 17: composições, incidências, encargos, BDI e desconto (política C360-PRECO-1).
-//! Dados fictícios. Os casos P, I, K, U, T, G e O são os do plano e da validação; os
-//! valores esperados foram conferidos também por método independente
-//! (docs/validacao/issue-017/reference-vectors.json).
+//! Dados fictícios. Os casos P, I, K, U, T, G e O são os do plano e da validação. Os
+//! vetores independentes, calculados à mão a partir da política, estão em
+//! docs/validacao/issue-017/vetores-preco.json e são conferidos por
+//! tools/calculation-verification/tests/pricing.rs.
 use canteiro_domain::composition::*;
 use canteiro_domain::decimal::*;
 use canteiro_domain::units::MeasureUnit;
@@ -173,16 +174,27 @@ fn p5_p6_o1_out_of_range_negative_and_overflow_are_refused() {
 }
 
 #[test]
-fn p7_selling_price_receives_no_bdi_nor_discount_and_cannot_compose_another() {
+fn p7_selling_price_receives_the_discount_but_no_bdi_and_cannot_compose_another() {
+    // Decisão 0015, P20 (revisão 017, I-3): calculos.md §3.1 zera só o BDI do preço de
+    // venda; o desconto do conjunto se aplica, e 100% marca gratuito.
     let p = price_service(
         up("120"),
         PriceBasis::SellingPrice,
         &params("20", ApplyMode::Apply, "10"),
     )
     .unwrap();
-    assert_eq!(p.unit_price.to_string(), "120.000000");
+    assert_eq!(p.unit_price.to_string(), "108.000000");
+    assert_eq!(p.discount_amount, d("12"));
     assert!(!p.bdi_applied && !p.free);
-    assert!(p.note.contains("já incorporados"));
+    assert!(p.note.contains("o desconto de 10% foi aplicado"));
+    let free = price_service(
+        up("200"),
+        PriceBasis::SellingPrice,
+        &params("20", ApplyMode::Apply, "100"),
+    )
+    .unwrap();
+    assert_eq!(free.unit_price.to_string(), "0.000000");
+    assert!(free.free && !free.bdi_applied);
     let parent = formula(vec![Line {
         position: 1,
         label: "B002".into(),
@@ -622,4 +634,101 @@ fn categories_follow_the_catalog_and_texts_have_no_dashes() {
         let t = e.to_string();
         assert!(!t.contains('—') && !t.contains('–'), "{t}");
     }
+}
+
+#[test]
+fn review_017_m1_conversion_and_transport_are_rounded_once() {
+    let p = params("0", ApplyMode::Apply, "0");
+    // 1 m³ = 3 t; linha em t, item em m³ a R$ 1.000.000: 1 ÷ 3 × 1.000.000 com um só
+    // arredondamento a 10 casas, não 0,3333333333 × 1.000.000.
+    let line = Line {
+        position: 1,
+        label: "AGREGADO".into(),
+        category: ComponentCategory::Material,
+        kind: LineKind::Item {
+            coefficient: coef("1"),
+            line_unit: MeasureUnit::Tonne,
+            item_unit: MeasureUnit::CubicMetre,
+            conversion: Some(Conversion {
+                from: MeasureUnit::Tonne,
+                to: MeasureUnit::CubicMetre,
+                factor: "3".parse().unwrap(),
+            }),
+            price: Some(up("1000000")),
+            equipment_use: None,
+        },
+    };
+    let m = compute(&formula(vec![line]), &p).unwrap();
+    assert_eq!(
+        m.lines[0].value.unwrap().fixed_text(10).unwrap(),
+        "333333.3333333333"
+    );
+    assert_eq!(m.direct_cost.to_string(), "333333.333333");
+    // Transporte: 0,3333333 t × 3 km × 1.000.000 por t·km sem arredondar o momento.
+    let transport = Line {
+        position: 1,
+        label: "FRETE".into(),
+        category: ComponentCategory::Transport,
+        kind: LineKind::Transport {
+            mass: qty("0.333333"),
+            distance: Distance::Metres {
+                value: qty("3333.333333"),
+                confirmed: true,
+            },
+            price: Some(up("1000000")),
+        },
+    };
+    let m = compute(&formula(vec![transport]), &p).unwrap();
+    // 0,333333 × 3,333333333 = 1,111109999888889 (exato); × 1.000.000 =
+    // 1.111.109,999888889 → 1.111.109,9998888890 a 10 casas. Arredondar o momento antes
+    // daria 1.111.109,9999.
+    assert_eq!(
+        m.lines[0].value.unwrap().fixed_text(10).unwrap(),
+        "1111109.9998888890"
+    );
+}
+
+#[test]
+fn review_017_m2_incidence_cycle_path_is_never_empty() {
+    // 1 sobre material; 3 sobre 1 e 4; 4 sobre 3: o ciclo é 3 → 4 → 3.
+    let lines = vec![
+        item(
+            5,
+            ComponentCategory::Material,
+            "1",
+            "100",
+            MeasureUnit::Unit,
+        ),
+        incidence(
+            1,
+            "10",
+            vec![IncidenceBase::Category(ComponentCategory::Material)],
+        ),
+        incidence(
+            3,
+            "10",
+            vec![IncidenceBase::Position(1), IncidenceBase::Position(4)],
+        ),
+        incidence(4, "10", vec![IncidenceBase::Position(3)]),
+    ];
+    let Err(CompositionError::IncidenceCycle { path }) =
+        compute(&formula(lines), &params("0", ApplyMode::Apply, "0"))
+    else {
+        panic!("ciclo esperado");
+    };
+    assert_eq!(path, vec!["3 (INC-3)", "4 (INC-4)", "3 (INC-3)"]);
+    let text = CompositionError::IncidenceCycle { path }.to_string();
+    assert!(text.contains("3 (INC-3) → 4 (INC-4) → 3 (INC-3)"), "{text}");
+}
+
+#[test]
+fn review_017_m3_interest_and_hours_have_their_own_messages() {
+    let mut p = params("0", ApplyMode::Apply, "0");
+    p.equipment_interest = Some(pct("1000.000001"));
+    let e = p.validate().unwrap_err().to_string();
+    assert!(e.contains("juros de equipamento"), "{e}");
+    let mut p = params("0", ApplyMode::Apply, "0");
+    p.hours_per_month = Some(qty("0"));
+    let e = p.validate().unwrap_err().to_string();
+    assert!(e.contains("horas por mês"), "{e}");
 }

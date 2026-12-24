@@ -1,0 +1,24 @@
+   Compiling canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+    Finished `test` profile [unoptimized] target(s) in 4.44s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_application-d0130158ddbeab71)
+
+running 1 test
+test auth::organizations::history::unit::composition_events_have_readable_labels_and_values ... FAILED
+
+failures:
+
+---- auth::organizations::history::unit::composition_events_have_readable_labels_and_values stdout ----
+
+thread 'auth::organizations::history::unit::composition_events_have_readable_labels_and_values' (30587) panicked at crates/application/src/auth/organizations/history.rs:1261:13:
+assertion `left != right` failed: composition_created
+  left: "Registro da empresa"
+ right: "Registro da empresa"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    auth::organizations::history::unit::composition_events_have_readable_labels_and_values
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 160 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`

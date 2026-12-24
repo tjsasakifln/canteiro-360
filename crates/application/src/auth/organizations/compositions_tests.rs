@@ -7,7 +7,7 @@
 use super::*;
 use crate::auth::organizations::CompositionQuery;
 use canteiro_contracts::compositions::*;
-use canteiro_domain::composition::{ApplyMode, CompositionKind, PriceBasis};
+use canteiro_domain::composition::{ApplyMode, ComponentCategory, CompositionKind, PriceBasis};
 
 const CSV: &str = "codigo;descricao;categoria;unidade;preco_unitario\n\
 SRV-01;Serviço fictício base;servico;m²;100,00\n\
@@ -820,6 +820,187 @@ async fn composition_commands_check_company_identifier_version_key_race_and_lost
     );
     assert_eq!(
         f.kcount(&format!("SELECT count(*) FROM canteiro.composition_revisions WHERE composition_id='{a}' AND status='published'")).await,
+        1
+    );
+}
+
+impl Fixture {
+    /// Nova revisão do conjunto, salva com outros valores por quem prepara.
+    async fn c_revise_set(&self, p: &Person, id: &str, values: ParameterInput) {
+        let state = self.cstate(p, &none()).await.unwrap();
+        let set = state.parameter_sets.iter().find(|s| s.id == id).unwrap();
+        let context = self.cctx(p).await;
+        self.cx(
+            p,
+            CompositionCommand::DeriveParameterRevision {
+                context,
+                set_id: id.into(),
+                expected_version: set.version,
+            },
+        )
+        .await
+        .unwrap();
+        let state = self.cstate(p, &none()).await.unwrap();
+        let set = state.parameter_sets.iter().find(|s| s.id == id).unwrap();
+        let draft = set.revisions.iter().find(|r| r.status == "draft").unwrap();
+        let context = self.cctx(p).await;
+        self.cx(
+            p,
+            CompositionCommand::SaveParameterDraft {
+                context,
+                set_id: id.into(),
+                revision: draft.revision,
+                expected_version: draft.version,
+                parameters: values,
+            },
+        )
+        .await
+        .unwrap();
+    }
+}
+
+/// Revisão independente da issue 17: I-3 (preço de venda recebe o desconto e 100% é
+/// gratuito), I-5 (o cálculo registrado com a revisão anterior do conjunto continua
+/// visível e a prévia identifica a revisão usada) e M-8 (composição usada como componente
+/// fica na categoria do seu tipo, qualquer que seja a enviada).
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn review_017_recorded_prices_selling_discount_and_child_category() {
+    let f = Fixture::new(8).await;
+    let (t, edition) = f.pricing_team("cmp-r").await;
+    let s = f.c_set(&t, "Conjunto R", params("20", "10", "")).await;
+    let free = f
+        .c_set(&t, "Conjunto R gratuito", params("20", "100", ""))
+        .await;
+    // I-3: custo informado 200 como preço de venda; desconto 10% leva a 180.
+    let v = f.c_composition(&t.prep, "V", &edition).await;
+    f.c_save(
+        &t.prep,
+        &v,
+        DraftInput {
+            edition_id: edition.clone(),
+            informed: true,
+            informed_cost: "200".into(),
+            informed_basis: Some(PriceBasis::SellingPrice),
+            informed_origin: "Proposta fictícia de fornecedor".into(),
+            ..DraftInput::default()
+        },
+    )
+    .await
+    .unwrap();
+    f.c_publish_composition(&t.rev, &v).await.unwrap();
+    let d = f.c_detail(&t.viewer, &v).await;
+    let sale = d.revisions[0]
+        .prices
+        .iter()
+        .find(|p| p.set_id == s && p.recorded)
+        .unwrap();
+    assert_eq!(sale.unit_price, "180.000000", "{sale:?}");
+    assert!(sale.discount_text.contains("10%"), "{}", sale.discount_text);
+    let gift = d.revisions[0]
+        .prices
+        .iter()
+        .find(|p| p.set_id == free && p.recorded)
+        .unwrap();
+    assert!(gift.free && gift.unit_price == "0.000000", "{gift:?}");
+
+    // I-5: A rev. 1 calculada com S rev. 1 (108); A rev. 2 publicada; S rev. 2 (BDI 30%).
+    let a = f.c_composition(&t.prep, "A", &edition).await;
+    f.c_save(&t.prep, &a, formula(&edition, vec![item("SRV-01", "1")]))
+        .await
+        .unwrap();
+    f.c_publish_composition(&t.rev, &a).await.unwrap();
+    f.c_derive(&t.prep, &a).await.unwrap();
+    f.c_save(&t.prep, &a, formula(&edition, vec![item("SRV-01", "2")]))
+        .await
+        .unwrap();
+    f.c_publish_composition(&t.rev, &a).await.unwrap();
+    f.c_revise_set(&t.prep, &s, params("30", "10", "")).await;
+    f.c_publish_set(&t.rev, &s).await.unwrap();
+    let d = f.c_detail(&t.viewer, &a).await;
+    let r1 = d.revisions.iter().find(|r| r.revision == 1).unwrap();
+    let old = r1
+        .prices
+        .iter()
+        .find(|p| p.set_id == s && p.recorded)
+        .expect("cálculo registrado com a revisão 1 do conjunto");
+    assert_eq!(old.unit_price, "108.000000");
+    assert!(old.set_label.contains("revisão 1"), "{}", old.set_label);
+    let preview = r1
+        .prices
+        .iter()
+        .find(|p| p.set_id == s && !p.recorded)
+        .expect("prévia com a revisão 2 do conjunto");
+    assert!(
+        preview.set_label.contains("revisão 2"),
+        "{}",
+        preview.set_label
+    );
+    assert_eq!(preview.unit_price, "117.000000");
+    let r2 = d.revisions.iter().find(|r| r.revision == 2).unwrap();
+    let recorded: Vec<&str> = r2
+        .prices
+        .iter()
+        .filter(|p| p.set_id == s && p.recorded)
+        .map(|p| p.unit_price.as_str())
+        .collect();
+    assert_eq!(recorded, vec!["216.000000", "234.000000"]);
+
+    // I-4: rascunho da revisão 3 de S com BDI 40% mostra o efeito antes de publicar.
+    f.c_revise_set(&t.prep, &s, params("40", "10", "")).await;
+    let state = f.cstate(&t.viewer, &none()).await.unwrap();
+    let set = state.parameter_sets.iter().find(|x| x.id == s).unwrap();
+    let draft = set.revisions.iter().find(|r| r.status == "draft").unwrap();
+    let effect = draft.effects.iter().find(|e| e.code == "A").unwrap();
+    assert_eq!(
+        (
+            effect.before.as_str(),
+            effect.after.as_str(),
+            effect.difference.as_str()
+        ),
+        ("R$ 234,000000", "R$ 252,000000", "R$ 18,000000"),
+        "{effect:?}"
+    );
+    let d = f.c_detail(&t.viewer, &a).await;
+    let cmp = d
+        .comparisons
+        .iter()
+        .find(|c| c.draft)
+        .expect("comparação com o rascunho");
+    assert!(cmp.title.contains("rascunho da revisão 3"), "{}", cmp.title);
+    let pu = cmp
+        .lines
+        .iter()
+        .find(|l| l.field == "Preço unitário")
+        .unwrap();
+    assert_eq!(
+        (pu.before.as_str(), pu.after.as_str()),
+        ("R$ 234,000000", "R$ 252,000000")
+    );
+    // Nada foi registrado com o rascunho.
+    assert_eq!(
+        f.kcount(&format!("SELECT count(*) FROM canteiro.composition_calculations WHERE set_id='{s}' AND set_revision=3")).await,
+        0
+    );
+
+    // M-8: a filha enviada como mão de obra fica na categoria Serviço.
+    let m = f.c_composition(&t.prep, "M", &edition).await;
+    let mut labor_child = child("A", "1");
+    labor_child.category = Some(ComponentCategory::Labor);
+    f.c_save(&t.prep, &m, formula(&edition, vec![labor_child]))
+        .await
+        .unwrap();
+    f.c_publish_composition(&t.rev, &m).await.unwrap();
+    let d = f.c_detail(&t.viewer, &m).await;
+    let p = d.revisions[0]
+        .prices
+        .iter()
+        .find(|p| p.set_id == s && p.recorded)
+        .unwrap();
+    let labels: Vec<&str> = p.groups.iter().map(|g| g.label.as_str()).collect();
+    assert_eq!(labels, vec!["Serviço"]);
+    assert_eq!(
+        f.kcount(&format!("SELECT count(*) FROM canteiro.composition_components WHERE composition_id='{m}' AND category='service'")).await,
         1
     );
 }

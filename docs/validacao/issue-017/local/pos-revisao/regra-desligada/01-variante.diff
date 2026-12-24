@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0030.orig	2026-12-24 02:07:16.836298640 +0000
++++ crates/persistence/migrations/0030_composition_review.sql	2026-12-24 02:07:16.859746969 +0000
+@@ -25,7 +25,7 @@
+         NEW.equipment_interest_percent) IS DISTINCT FROM (OLD.base_month, OLD.reference_label, OLD.reference_salary,
+         OLD.hours_per_month, OLD.charges_percent, OLD.charges_mode, OLD.bdi_percent, OLD.bdi_mode,
+         OLD.discount_percent, OLD.equipment_interest_percent) THEN
+-        RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'Parâmetros publicados não mudam, nem na publicação; crie nova revisão.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     RETURN NEW;
+ END $$;

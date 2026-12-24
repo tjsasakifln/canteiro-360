@@ -1,0 +1,104 @@
+   Compiling canteiro-domain v0.1.0 (/home/user/canteiro-360/crates/domain)
+    Finished `test` profile [unoptimized] target(s) in 1.79s
+     Running tests/composition.rs (target/debug/deps/composition-03f003316cec036b)
+
+running 15 tests
+test categories_follow_the_catalog_and_texts_have_no_dashes ... ok
+test g1_to_g5_cycles_are_refused_with_the_path_and_diamonds_accepted ... ok
+test k6_informed_cost_does_not_run_the_formula ... ok
+test i1_to_i4_incidence_has_a_declared_base_without_itself ... ok
+test k3_k5_crew_productivity_and_rounding ... ok
+test missing_price_is_not_zero ... ok
+test p5_p6_o1_out_of_range_negative_and_overflow_are_refused ... ok
+test p1_to_p4_price_follows_the_policy_and_identifies_free_items ... ok
+test policy_is_versioned_and_unknown_versions_are_refused ... ok
+test k1_k2_two_parameter_sets_give_distinct_results_with_memory_by_category ... ok
+test p7_selling_price_receives_the_discount_but_no_bdi_and_cannot_compose_another ... FAILED
+test review_017_m1_conversion_and_transport_are_rounded_once ... FAILED
+test review_017_m2_incidence_cycle_path_is_never_empty ... FAILED
+test review_017_m3_interest_and_hours_have_their_own_messages ... FAILED
+test u1_u2_t1_t2_units_need_explicit_conversion_and_keep_the_physical_value ... ok
+
+failures:
+
+---- p7_selling_price_receives_the_discount_but_no_bdi_and_cannot_compose_another stdout ----
+
+thread 'p7_selling_price_receives_the_discount_but_no_bdi_and_cannot_compose_another' (20114) panicked at crates/domain/tests/composition.rs:186:5:
+assertion `left == right` failed
+  left: "120.000000"
+ right: "108.000000"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- review_017_m1_conversion_and_transport_are_rounded_once stdout ----
+
+thread 'review_017_m1_conversion_and_transport_are_rounded_once' (20116) panicked at crates/domain/tests/composition.rs:662:5:
+assertion `left == right` failed
+  left: "333333.3333000000"
+ right: "333333.3333333333"
+
+---- review_017_m2_incidence_cycle_path_is_never_empty stdout ----
+
+thread 'review_017_m2_incidence_cycle_path_is_never_empty' (20117) panicked at crates/domain/tests/composition.rs:719:5:
+assertion `left == right` failed
+  left: []
+ right: ["3 (INC-3)", "4 (INC-4)", "3 (INC-3)"]
+
+---- review_017_m3_interest_and_hours_have_their_own_messages stdout ----
+
+thread 'review_017_m3_interest_and_hours_have_their_own_messages' (20118) panicked at crates/domain/tests/composition.rs:729:5:
+Os encargos devem ficar entre 0% e 1.000%.
+
+
+failures:
+    p7_selling_price_receives_the_discount_but_no_bdi_and_cannot_compose_another
+    review_017_m1_conversion_and_transport_are_rounded_once
+    review_017_m2_incidence_cycle_path_is_never_empty
+    review_017_m3_interest_and_hours_have_their_own_messages
+
+test result: FAILED. 11 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p canteiro-domain --test composition`
+   Compiling canteiro-calculation-verification v0.1.0 (/home/user/canteiro-360/tools/calculation-verification)
+    Finished `test` profile [unoptimized] target(s) in 0.70s
+     Running tests/pricing.rs (target/debug/deps/pricing-b9553bf39483bd69)
+
+running 13 tests
+test every_vector_belongs_to_a_tested_rule ... ok
+test child_enters_by_direct_cost_and_selling_price_cannot_compose ... ok
+test charges_apply_only_to_labor_and_are_not_reapplied_when_incorporated ... ok
+test crew_cost_is_divided_by_productivity ... ok
+test hundred_percent_discount_marks_free_and_zero_cost_does_not ... ok
+test informed_cost_replaces_the_formula ... ok
+test line_values_keep_ten_places_and_the_direct_cost_six ... ok
+test incidence_has_a_declared_base_in_topological_order_without_cycles ... ok
+test ranges_and_signs_are_refused ... ok
+test pu_follows_bdi_and_discount_rounded_once ... ok
+test selling_price_receives_the_discount_but_not_the_bdi ... FAILED
+test unit_conversion_is_explicit_and_rounded_once ... FAILED
+test transport_uses_tonne_kilometres_and_confirmed_metres ... ok
+
+failures:
+
+---- selling_price_receives_the_discount_but_not_the_bdi stdout ----
+
+thread 'selling_price_receives_the_discount_but_not_the_bdi' (20316) panicked at tools/calculation-verification/tests/pricing.rs:18:9:
+assertion `left == right` failed: "PU-6"
+  left: Object {"free": Bool(false), "unit_price": String("200.000000")}
+ right: Object {"free": Bool(false), "unit_price": String("180.000000")}
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- unit_conversion_is_explicit_and_rounded_once stdout ----
+
+thread 'unit_conversion_is_explicit_and_rounded_once' (20318) panicked at tools/calculation-verification/tests/pricing.rs:18:9:
+assertion `left == right` failed: "CD-11"
+  left: Object {"direct_cost": String("333333.333300"), "lines": Object {"1": String("333333.3333000000")}}
+ right: Object {"direct_cost": String("333333.333333"), "lines": Object {"1": String("333333.3333333333")}}
+
+
+failures:
+    selling_price_receives_the_discount_but_not_the_bdi
+    unit_conversion_is_explicit_and_rounded_once
+
+test result: FAILED. 11 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p canteiro-calculation-verification --test pricing`

@@ -216,6 +216,19 @@ pub struct ParameterRevisionView {
     pub author_text: String,
     /// Motivo de não poder publicar, quando houver.
     pub publish_block: Option<String>,
+    /// Prévia do rascunho (ORC18): efeito no PU de cada composição publicada, contra a
+    /// revisão publicada do mesmo conjunto. Vazio fora de rascunho.
+    pub effects: Vec<EffectView>,
+}
+
+/// Efeito de um rascunho de conjunto no PU de uma composição publicada.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct EffectView {
+    pub composition_id: String,
+    pub code: String,
+    pub before: String,
+    pub after: String,
+    pub difference: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -263,6 +276,7 @@ pub struct MemoryGroupView {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct PriceView {
     pub set_id: String,
+    pub set_revision: i32,
     pub set_label: String,
     pub direct_cost: String,
     pub direct_cost_text: String,
@@ -274,6 +288,8 @@ pub struct PriceView {
     pub note: String,
     /// Registrado no banco (revisão publicada) ou só prévia do rascunho.
     pub recorded: bool,
+    /// "Registrado em 24/12/2026 às 10:00" ou o aviso de prévia.
+    pub recorded_text: String,
     /// Grupos por categoria sob este conjunto.
     pub groups: Vec<MemoryGroupView>,
     /// Erro de cálculo sob este conjunto (por exemplo, encargos ausentes).
@@ -312,6 +328,18 @@ pub struct RevisionView {
 pub struct UseView {
     pub composition_id: String,
     pub text: String,
+    /// Usa diretamente (componente de uma revisão em rascunho ou publicada).
+    pub direct: bool,
+}
+
+/// Comparação de preço sob duas revisões de conjunto (ORC18).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ComparisonView {
+    pub title: String,
+    pub note: String,
+    /// A comparação usa um rascunho de conjunto: nada está registrado.
+    pub draft: bool,
+    pub lines: Vec<DiffLineView>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -328,8 +356,9 @@ pub struct CompositionDetail {
     pub revisions: Vec<RevisionView>,
     /// Composições que usam esta (grafo reverso), a recalcular se ela mudar (ORC16).
     pub dependents: Vec<UseView>,
-    /// Comparação de preço entre os dois primeiros conjuntos publicados (ORC18).
-    pub comparison: Option<(String, Vec<DiffLineView>)>,
+    /// Comparações de preço (ORC18): entre os dois primeiros conjuntos publicados e, para
+    /// cada conjunto com rascunho, entre a revisão publicada e o rascunho.
+    pub comparisons: Vec<ComparisonView>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

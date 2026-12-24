@@ -16,18 +16,18 @@ Esta etapa não cria orçamento nem altera contrato: o orçamento (issue 18) vai
 
 ## Fluxo
 
-1. **Conjunto de parâmetros:** data-base, tabela de referência, salário e horas por mês (só exibidos), encargos e se são aplicados ou já incorporados, BDI e modo, desconto e juros de equipamento (só registrados). Nada vem preenchido. Outra pessoa publica; nova revisão parte da publicada e não muda o que já foi calculado.
+1. **Conjunto de parâmetros:** data-base, tabela de referência, salário e horas por mês (só exibidos), encargos e se são aplicados ou já incorporados, BDI e modo, desconto e juros de equipamento (só registrados). Nada vem preenchido. Outra pessoa publica; nova revisão parte da publicada e não muda o que já foi calculado. Enquanto a nova revisão está em rascunho, o conjunto mostra o efeito no PU de cada composição publicada (PU publicado, PU com o rascunho e diferença), sem registrar nada.
 2. **Composição:** código, descrição, unidade, tipo (serviço ou transporte) e edição do catálogo. Nasce em rascunho.
 3. **Componentes do rascunho:**
    - insumo do catálogo: código, coeficiente, unidade da linha (diferente da do item só com conversão registrada), categoria (combustível ou material para itens de material) e uso do equipamento;
    - integrante de equipe: item por hora e quantidade, dividido pela produtividade da equipe;
-   - outra composição: fica fixada na revisão publicada vigente;
+   - outra composição: fica fixada na revisão publicada vigente e entra na categoria do seu tipo (Serviço ou Transporte);
    - transporte por fórmula: massa × distância × preço por t·km; metros só com confirmação;
    - incidência: taxa sobre componentes ou categorias marcadas, nunca sobre ela mesma.
-4. **Custo informado:** marcar a opção, informar valor, se é custo direto ou preço de venda e a origem. A fórmula não roda; os componentes ficam como apoio. A faixa azul mostra valor, base e origem em toda revisão.
+4. **Custo informado:** marcar a opção, informar valor, se é custo direto ou preço de venda e a origem. A fórmula não roda; os componentes ficam como apoio. A faixa azul mostra valor, base e origem em toda revisão. Preço de venda não recebe BDI, mas recebe o desconto do conjunto; com desconto de 100%, o item é gratuito.
 5. **Salvar:** o servidor confere unidades, conversões, preços, incidências e referências circulares. Erro aparece no topo, nada é gravado e o que foi digitado continua na tela. A prévia por conjunto publicado aparece abaixo, marcada como não registrada.
-6. **Publicar:** outra pessoa com a permissão de revisão publica. O cálculo com cada conjunto publicado fica registrado e não muda. Publicar um conjunto novo registra o cálculo de todas as composições publicadas com ele.
-7. **Comparar e acompanhar:** a composição mostra a diferença de preço entre os dois primeiros conjuntos publicados, as composições que a usam e, na lista, os usos de um código de item.
+6. **Publicar:** outra pessoa com a permissão de revisão publica. A publicação não muda o conteúdo do rascunho. O cálculo com cada conjunto publicado fica registrado, por quem publicou, e não muda. Publicar um conjunto novo registra o cálculo de todas as composições publicadas com ele. Cada revisão mostra todos os cálculos registrados, com a revisão do conjunto e a data; a prévia só aparece para conjunto ainda sem cálculo registrado para aquela revisão.
+7. **Comparar e acompanhar:** a composição mostra a diferença de preço entre os dois primeiros conjuntos publicados e, quando um conjunto tem rascunho, a diferença entre a revisão publicada e o rascunho (prévia), as composições que a usam e, na lista, os usos de um código de item.
 8. **Arquivar:** com motivo; recusado enquanto outra composição ativa a usa, com a lista dos usos.
 
 ## Mensagens principais

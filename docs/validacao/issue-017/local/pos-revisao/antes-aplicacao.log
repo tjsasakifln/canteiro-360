@@ -1,0 +1,24 @@
+   Compiling canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+    Finished `test` profile [unoptimized] target(s) in 6.73s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_application-d0130158ddbeab71)
+
+running 1 test
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::review_017_recorded_prices_selling_discount_and_child_category ... FAILED
+
+failures:
+
+---- auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::review_017_recorded_prices_selling_discount_and_child_category stdout ----
+
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::review_017_recorded_prices_selling_discount_and_child_category' (21333) panicked at crates/application/src/auth/organizations/compositions_tests.rs:898:5:
+assertion `left == right` failed: PriceView { set_id: "f2974664-3fdc-450a-8dfd-b8f5bddac09c", set_label: "Conjunto R (revisão 1)", direct_cost: "200.000000", direct_cost_text: "R$ 200,000000", bdi_text: "BDI já incorporado no preço de venda informado", discount_text: "Desconto 10%: R$ 0,000000", unit_price: "200.000000", unit_price_text: "R$ 200,000000", free: false, note: "Valor informado como preço de venda: BDI e desconto já incorporados na fonte; nada foi aplicado de novo.", recorded: true, groups: [], problem: None }
+  left: "200.000000"
+ right: "180.000000"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::review_017_recorded_prices_selling_discount_and_child_category
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 159 filtered out; finished in 3.68s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`

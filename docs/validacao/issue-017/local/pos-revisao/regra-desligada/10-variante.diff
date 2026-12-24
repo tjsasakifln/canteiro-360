@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0030.orig	2026-12-24 02:07:16.836298640 +0000
++++ crates/persistence/migrations/0030_composition_review.sql	2026-12-24 02:07:43.109082707 +0000
+@@ -216,7 +216,7 @@
+     END IF;
+     IF TG_OP = 'INSERT' THEN
+         IF NOT canteiro.actor_has('catalog_manage') OR NEW.created_by IS DISTINCT FROM canteiro.pricing_actor() THEN
+-            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Conjunto só por quem prepara, em nome próprio.';
++            NULL; -- regra desligada para a prova de falha
+         END IF;
+         IF NEW.version <> 1 OR NEW.current_revision IS NOT NULL THEN
+             RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'Conjunto nasce na versão 1, sem revisão vigente.';

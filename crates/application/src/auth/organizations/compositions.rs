@@ -303,13 +303,29 @@ impl Book {
             editions,
             items: BTreeMap::new(),
             conversions: BTreeMap::new(),
-            emails: tx
-                .org_members(tenant, "", 500, 0)
+            emails: BTreeMap::new(),
+        };
+        // Revisão 017, M-3: e-mails pelos identificadores de quem preparou ou publicou,
+        // sem limite de quantidade de membros.
+        let people: Vec<Uuid> = book
+            .revisions
+            .values()
+            .flat_map(|r| r.editors.iter().copied().chain(r.published_by))
+            .chain(
+                book.set_revisions
+                    .iter()
+                    .flat_map(|r| r.editors.iter().copied().chain(r.published_by)),
+            )
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if !people.is_empty() {
+            book.emails = tx
+                .pricing_people(tenant, &people)
                 .await?
                 .into_iter()
-                .map(|m| (m.user_id, m.email))
-                .collect(),
-        };
+                .collect();
+        }
         let used: BTreeSet<Uuid> = book
             .revisions
             .values()
@@ -792,11 +808,12 @@ fn price_view(
     set_rev: &StoredParameterRevision,
     memory: &CostMemory,
     price: &ServicePrice,
-    recorded: bool,
+    recorded_text: Option<String>,
 ) -> PriceView {
     PriceView {
         set_id: set.id.to_string(),
-        set_label: format!("{} (revisão {})", set.name, set_rev.revision),
+        set_revision: set_rev.revision,
+        set_label: set_label(set, set_rev),
         direct_cost: price.direct_cost.to_string(),
         direct_cost_text: money(price.direct_cost.value()),
         bdi_text: if price.bdi_applied {
@@ -819,10 +836,100 @@ fn price_view(
         unit_price_text: money(price.unit_price.value()),
         free: price.free,
         note: localize(&price.note),
-        recorded,
+        recorded: recorded_text.is_some(),
+        recorded_text: recorded_text.unwrap_or_else(|| {
+            if set_rev.status == "draft" {
+                "Prévia com o rascunho do conjunto; nada registrado.".into()
+            } else {
+                "Prévia calculada agora pelo servidor; não registrada.".into()
+            }
+        }),
         groups: groups(memory),
         problem: None,
     }
+}
+
+fn set_label(set: &StoredParameterSet, set_rev: &StoredParameterRevision) -> String {
+    if set_rev.status == "draft" {
+        format!("{} (rascunho da revisão {})", set.name, set_rev.revision)
+    } else {
+        format!("{} (revisão {})", set.name, set_rev.revision)
+    }
+}
+
+fn local_time(at: chrono::DateTime<chrono::Utc>) -> String {
+    at.with_timezone(&chrono_tz::America::Sao_Paulo)
+        .format("%d/%m/%Y às %H:%M")
+        .to_string()
+}
+
+/// Preço calculado agora, sem registro, de uma revisão sob uma revisão de conjunto.
+fn computed(
+    book: &Book,
+    composition: Uuid,
+    revision: i32,
+    set: &StoredParameterSet,
+    set_rev: &StoredParameterRevision,
+) -> PriceView {
+    let result = parameters(&set_rev.fields)
+        .map_err(|e| e.to_string())
+        .and_then(|p| {
+            let m = Calculator::new(book, &p)
+                .revision(composition, revision, 0)
+                .map_err(|e| e.to_string())?;
+            let price = price_of(&m, &p).map_err(|e| e.to_string())?;
+            Ok((m, price))
+        });
+    match result {
+        Ok((m, price)) => price_view(set, set_rev, &m, &price, None),
+        Err(text) => PriceView {
+            set_id: set.id.to_string(),
+            set_revision: set_rev.revision,
+            set_label: set_label(set, set_rev),
+            direct_cost: String::new(),
+            direct_cost_text: String::new(),
+            bdi_text: String::new(),
+            discount_text: String::new(),
+            unit_price: String::new(),
+            unit_price_text: String::new(),
+            free: false,
+            note: String::new(),
+            recorded: false,
+            recorded_text: String::new(),
+            groups: vec![],
+            problem: Some(text),
+        },
+    }
+}
+
+/// Cálculos registrados de uma revisão de composição, em ordem de conjunto e revisão.
+fn recorded_prices(book: &Book, composition: Uuid, revision: i32) -> Vec<PriceView> {
+    let mut out: Vec<(String, i32, PriceView)> = book
+        .calculations
+        .iter()
+        .filter(|c| c.composition_id == composition && c.revision == revision)
+        .filter_map(|c| {
+            let set = book.sets.iter().find(|s| s.id == c.set_id)?;
+            let set_rev = book
+                .set_revisions
+                .iter()
+                .find(|r| r.set_id == c.set_id && r.revision == c.set_revision)?;
+            let m = serde_json::from_str::<RecordedMemory>(&c.memory).ok()?;
+            Some((
+                set.name.clone(),
+                c.set_revision,
+                price_view(
+                    set,
+                    set_rev,
+                    &m.memory,
+                    &m.price,
+                    Some(format!("Registrado em {}", local_time(c.created_at))),
+                ),
+            ))
+        })
+        .collect();
+    out.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+    out.into_iter().map(|(_, _, v)| v).collect()
 }
 
 fn status_label(status: &str) -> &'static str {
@@ -1116,16 +1223,12 @@ fn draft_parts(
                         child.code
                     ))
                 })?;
-                k.category = c
-                    .category
+                // Revisão 017, M-8: a filha entra na categoria do seu tipo (Serviço ou
+                // Transporte), qualquer que seja a enviada; o banco confere o mesmo.
+                k.category = ComponentCategory::parse(&child.kind)
                     .unwrap_or(ComponentCategory::Service)
                     .as_str()
                     .into();
-                if k.category == "incidence" {
-                    return Err(rule(CompositionError::CategoryMismatch {
-                        position: position as u32,
-                    }));
-                }
                 let coefficient = required(
                     &c.coefficient,
                     &format!("o coeficiente do componente {position}"),
@@ -1240,46 +1343,16 @@ fn revision_view(book: &Book, reach: &Reach, actor: Uuid, r: &StoredRevision) ->
     if let Err(e) = &structural {
         problem = Some(e.to_string());
     }
+    // Revisão 017, I-5: todos os cálculos registrados desta revisão, com a revisão do
+    // conjunto usada; prévia só para conjunto publicado sem registro.
+    prices.extend(recorded_prices(book, r.composition_id, r.revision));
     for (set, set_rev) in book.published_sets() {
-        let stored = book.calculations.iter().find(|c| {
-            c.composition_id == r.composition_id
-                && c.revision == r.revision
-                && c.set_id == set.id
-                && c.set_revision == set_rev.revision
-        });
-        if let Some(c) = stored
-            && let Ok(m) = serde_json::from_str::<RecordedMemory>(&c.memory)
-        {
-            prices.push(price_view(set, set_rev, &m.memory, &m.price, true));
+        if prices.iter().any(|p| {
+            p.recorded && p.set_id == set.id.to_string() && p.set_revision == set_rev.revision
+        }) {
             continue;
         }
-        let result = parameters(&set_rev.fields)
-            .map_err(|e| e.to_string())
-            .and_then(|p| {
-                let m = Calculator::new(book, &p)
-                    .revision(r.composition_id, r.revision, 0)
-                    .map_err(|e| e.to_string())?;
-                let price = price_of(&m, &p).map_err(|e| e.to_string())?;
-                Ok((m, price))
-            });
-        match result {
-            Ok((m, price)) => prices.push(price_view(set, set_rev, &m, &price, false)),
-            Err(text) => prices.push(PriceView {
-                set_id: set.id.to_string(),
-                set_label: format!("{} (revisão {})", set.name, set_rev.revision),
-                direct_cost: String::new(),
-                direct_cost_text: String::new(),
-                bdi_text: String::new(),
-                discount_text: String::new(),
-                unit_price: String::new(),
-                unit_price_text: String::new(),
-                free: false,
-                note: String::new(),
-                recorded: false,
-                groups: vec![],
-                problem: Some(text),
-            }),
-        }
+        prices.push(computed(book, r.composition_id, r.revision, set, set_rev));
     }
     let informed_text = (r.fields.cost_mode == "informed").then(|| {
         format!(
@@ -1353,6 +1426,138 @@ fn revision_view(book: &Book, reach: &Reach, actor: Uuid, r: &StoredRevision) ->
     }
 }
 
+/// Preço de uma revisão de composição sob uma revisão de conjunto: o registrado, quando
+/// houver, senão o calculado agora.
+fn price_under(
+    book: &Book,
+    composition: Uuid,
+    revision: i32,
+    set_rev: &StoredParameterRevision,
+) -> Option<ServicePrice> {
+    if let Some(c) = book.calculations.iter().find(|c| {
+        c.composition_id == composition
+            && c.revision == revision
+            && c.set_id == set_rev.set_id
+            && c.set_revision == set_rev.revision
+    }) {
+        return serde_json::from_str::<RecordedMemory>(&c.memory)
+            .ok()
+            .map(|m| m.price);
+    }
+    let p = parameters(&set_rev.fields).ok()?;
+    let m = Calculator::new(book, &p)
+        .revision(composition, revision, 0)
+        .ok()?;
+    price_of(&m, &p).ok()
+}
+
+fn diff_lines(a: &ServicePrice, b: &ServicePrice) -> Option<Vec<DiffLineView>> {
+    Some(
+        rules::price_diff(a, b)
+            .ok()?
+            .into_iter()
+            .map(|d| DiffLineView {
+                field: d.field,
+                before: money(d.before),
+                after: money(d.after),
+                difference: money(d.difference),
+            })
+            .collect(),
+    )
+}
+
+/// Comparações de preço da revisão publicada (ORC18).
+fn comparisons(book: &Book, id: Uuid, revision: i32) -> Vec<ComparisonView> {
+    let mut out = vec![];
+    let published = book.published_sets();
+    let priced: Vec<_> = published
+        .iter()
+        .filter_map(|(s, r)| Some((*s, *r, price_under(book, id, revision, r)?)))
+        .collect();
+    if let (Some(a), Some(b)) = (priced.first(), priced.get(1))
+        && let Some(lines) = diff_lines(&a.2, &b.2)
+    {
+        out.push(ComparisonView {
+            title: format!("De {} para {}", set_label(a.0, a.1), set_label(b.0, b.1)),
+            note: "Os dois primeiros conjuntos publicados, para a revisão publicada.".into(),
+            draft: false,
+            lines,
+        });
+    }
+    // Revisão 017, I-4: rascunho de conjunto contra a revisão publicada do mesmo conjunto.
+    for (set, published_rev) in published {
+        let Some(draft) = book
+            .set_revisions
+            .iter()
+            .find(|r| r.set_id == set.id && r.status == "draft")
+        else {
+            continue;
+        };
+        let before = price_under(book, id, revision, published_rev);
+        let after = price_under(book, id, revision, draft);
+        if let (Some(before), Some(after)) = (before, after)
+            && let Some(lines) = diff_lines(&before, &after)
+        {
+            out.push(ComparisonView {
+                title: format!(
+                    "{}: revisão {} publicada e rascunho da revisão {}",
+                    set.name, published_rev.revision, draft.revision
+                ),
+                note: "Prévia com o rascunho do conjunto: nada foi registrado. O preço muda só quando outra pessoa publicar o rascunho.".into(),
+                draft: true,
+                lines,
+            });
+        }
+    }
+    out
+}
+
+/// Efeito de um rascunho de conjunto no PU das revisões publicadas vigentes (ORC18).
+fn effects(
+    book: &Book,
+    set: &StoredParameterSet,
+    draft: &StoredParameterRevision,
+) -> Vec<EffectView> {
+    let published = book
+        .set_revisions
+        .iter()
+        .find(|r| r.set_id == set.id && r.status == "published");
+    book.compositions
+        .values()
+        .filter(|c| c.status == "active")
+        .filter_map(|c| {
+            let revision = book.current_published(c.id)?;
+            let after = price_under(book, c.id, revision, draft);
+            let before = published.and_then(|p| price_under(book, c.id, revision, p));
+            let text = |p: &Option<ServicePrice>| {
+                p.as_ref()
+                    .map(|p| money(p.unit_price.value()))
+                    .unwrap_or_else(|| "Sem preço calculável".into())
+            };
+            let difference = match (&before, &after) {
+                (Some(b), Some(a)) => a
+                    .unit_price
+                    .value()
+                    .checked_sub(b.unit_price.value())
+                    .map(money)
+                    .unwrap_or_default(),
+                _ => String::new(),
+            };
+            Some(EffectView {
+                composition_id: c.id.to_string(),
+                code: c.code.clone(),
+                before: if published.is_none() {
+                    "Sem revisão publicada".into()
+                } else {
+                    text(&before)
+                },
+                after: text(&after),
+                difference,
+            })
+        })
+        .collect()
+}
+
 fn uses_of(book: &Book, id: Uuid) -> Vec<UseView> {
     let graph = book.graph();
     rules::dependents(&graph, id)
@@ -1379,6 +1584,7 @@ fn uses_of(book: &Book, id: Uuid) -> Vec<UseView> {
                 .collect();
             UseView {
                 composition_id: d.to_string(),
+                direct: !direct.is_empty(),
                 text: if direct.is_empty() {
                     format!("{}: usa por meio de outra composição", book.code(d))
                 } else {
@@ -1486,6 +1692,11 @@ async fn compositions_state(
                             }
                         })
                         .flatten(),
+                    effects: if r.status == "draft" {
+                        effects(&book, s, r)
+                    } else {
+                        vec![]
+                    },
                 })
                 .collect();
             ParameterSetView {
@@ -1548,6 +1759,7 @@ async fn compositions_state(
             uses.into_iter()
                 .map(|u| UseView {
                     composition_id: u.composition_id.to_string(),
+                    direct: true,
                     text: format!(
                         "{}: revisão {} ({})",
                         u.code,
@@ -1593,49 +1805,10 @@ async fn compositions_state(
                 })
                 .collect();
         }
-        let comparison = book.current_published(id).and_then(|r| {
-            let rv = revisions.iter().find(|v| v.revision == r)?;
-            let ok: Vec<&PriceView> = rv.prices.iter().filter(|p| p.problem.is_none()).collect();
-            let (a, b) = (ok.first()?, ok.get(1)?);
-            let parse = |p: &PriceView| -> Option<ServicePrice> {
-                let direct = p.direct_cost.parse().ok()?;
-                let unit = p.unit_price.parse().ok()?;
-                let (set_a, rev_a) = book
-                    .published_sets()
-                    .into_iter()
-                    .find(|(s, _)| s.id.to_string() == p.set_id)?;
-                let _ = set_a;
-                let params = parameters(&rev_a.fields).ok()?;
-                let m = CostMemory {
-                    policy: rules::PRICING_POLICY.into(),
-                    informed: false,
-                    basis: PriceBasis::DirectCost,
-                    lines: vec![],
-                    categories: vec![],
-                    direct_cost: direct,
-                };
-                let basis = book
-                    .revisions
-                    .get(&(id, r))
-                    .and_then(|x| x.fields.informed_basis.as_deref())
-                    .and_then(PriceBasis::parse)
-                    .unwrap_or(PriceBasis::DirectCost);
-                let price = rules::price_service(m.direct_cost, basis, &params).ok()?;
-                (price.unit_price == unit).then_some(price)
-            };
-            let diff = rules::price_diff(&parse(a)?, &parse(b)?).ok()?;
-            Some((
-                format!("De {} para {}", a.set_label, b.set_label),
-                diff.into_iter()
-                    .map(|d| DiffLineView {
-                        field: d.field,
-                        before: money(d.before),
-                        after: money(d.after),
-                        difference: money(d.difference),
-                    })
-                    .collect(),
-            ))
-        });
+        let comparisons = book
+            .current_published(id)
+            .map(|r| comparisons(&book, id, r))
+            .unwrap_or_default();
         state.composition = Some(CompositionDetail {
             id: c.id.to_string(),
             code: c.code.clone(),
@@ -1655,7 +1828,7 @@ async fn compositions_state(
             archived_reason: c.archived_reason.clone(),
             revisions,
             dependents: uses_of(&book, id),
-            comparison,
+            comparisons,
         });
     }
     Ok(state)
@@ -1695,11 +1868,69 @@ fn allowed(command: &CompositionCommand, reach: &Reach) -> Result<(), AuthError>
     }
 }
 
-fn input_hash(value: &impl serde::Serialize) -> Vec<u8> {
+/// Hash das entradas do cálculo (revisão 017, M-9): SHA-256 de
+/// `"canteiro-composition-v2\n"` seguido do JSON canônico (chaves em ordem alfabética,
+/// sem espaços) da revisão, dos componentes, dos parâmetros completos do conjunto e das
+/// linhas da memória, que trazem preço, conversão e revisão de filha usados.
+fn input_hash(value: &serde_json::Value) -> Vec<u8> {
     let mut digest = Sha256::new();
-    digest.update(b"canteiro-composition-v1\n");
-    digest.update(serde_json::to_vec(value).unwrap_or_default());
+    digest.update(b"canteiro-composition-v2\n");
+    digest.update(value.to_string().as_bytes());
     digest.finalize().to_vec()
+}
+
+fn hash_inputs(
+    book: &Book,
+    composition: Uuid,
+    revision: i32,
+    set: &StoredParameterRevision,
+    memory: &CostMemory,
+) -> serde_json::Value {
+    use serde_json::json;
+    let r = book.revisions.get(&(composition, revision));
+    let components: Vec<serde_json::Value> = book
+        .components
+        .get(&(composition, revision))
+        .map(|ks| {
+            ks.iter()
+                .map(|k| {
+                    json!({
+                        "position": k.position, "kind": k.kind, "category": k.category,
+                        "item_code": k.item_code, "line_unit": k.line_unit,
+                        "coefficient": k.coefficient, "equipment_use": k.equipment_use,
+                        "child_id": k.child_id, "child_revision": k.child_revision,
+                        "mass": k.mass, "distance": k.distance, "distance_unit": k.distance_unit,
+                        "distance_confirmed": k.distance_confirmed,
+                        "incidence_rate": k.incidence_rate, "base_positions": k.base_positions,
+                        "base_categories": k.base_categories,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let f = &set.fields;
+    json!({
+        "policy": rules::PRICING_POLICY,
+        "composition": composition, "revision": revision,
+        "edition": r.map(|r| r.fields.edition_id),
+        "cost_mode": r.map(|r| r.fields.cost_mode.clone()),
+        "informed_cost": r.and_then(|r| r.fields.informed_cost.clone()),
+        "informed_basis": r.and_then(|r| r.fields.informed_basis.clone()),
+        "productivity": r.and_then(|r| r.fields.productivity.clone()),
+        "components": components,
+        "set": set.set_id, "set_revision": set.revision,
+        "parameters": {
+            "base_month": f.base_month, "reference_label": f.reference_label,
+            "reference_salary": f.reference_salary, "hours_per_month": f.hours_per_month,
+            "charges_percent": f.charges_percent, "charges_mode": f.charges_mode,
+            "bdi_percent": f.bdi_percent, "bdi_mode": f.bdi_mode,
+            "discount_percent": f.discount_percent,
+            "equipment_interest_percent": f.equipment_interest_percent,
+        },
+        "lines": memory.lines.iter().map(|l| json!({
+            "position": l.position, "formula": l.formula, "conversion": l.conversion,
+        })).collect::<Vec<_>>(),
+    })
 }
 
 /// Registra o cálculo de uma revisão publicada sob uma revisão publicada de conjunto.
@@ -1724,17 +1955,9 @@ async fn record_calculation(
         Ok(p) => p,
         Err(e) => return Ok(Err(format!("Composição {}: {e}", book.code(composition)))),
     };
+    let hash = input_hash(&hash_inputs(book, composition, revision, set, &memory));
     let recorded = RecordedMemory { memory, price };
     let text = serde_json::to_string(&recorded).map_err(|_| AuthError::unavailable())?;
-    let hash = input_hash(&(
-        composition,
-        revision,
-        format!("{:?}", book.components.get(&(composition, revision))),
-        &set.fields.bdi_percent,
-        &set.fields.discount_percent,
-        &set.fields.charges_percent,
-        &text,
-    ));
     let stored = StoredCalculation {
         composition_id: composition,
         revision,
@@ -1751,7 +1974,9 @@ async fn record_calculation(
         .composition_calculation_insert(tenant, &stored, &hash, actor)
         .await?
     {
-        Saved::Done | Saved::Stale => Ok(Ok(recorded.price.unit_price.to_string())),
+        Saved::Done => Ok(Ok(recorded.price.unit_price.to_string())),
+        // Revisão 017, I-2: cálculo já existente não é tratado como gravado agora.
+        Saved::Stale => Err(version_conflict()),
         _ => Err(refused()),
     }
 }
@@ -1983,7 +2208,7 @@ async fn compositions_apply(
                 actor.id,
                 audit("pricing_set_derived", "pricing_parameter_set", set)
                     .after("revisao", next)
-                    .after("origem", current.revision),
+                    .after("revisao_origem", current.revision),
             )
             .await?;
             Ok((
@@ -2100,10 +2325,24 @@ async fn compositions_apply(
             let kind = kind.ok_or_else(|| input("Escolha se é serviço ou transporte."))?;
             let edition = Uuid::parse_str(edition_id)
                 .map_err(|_| input("Escolha uma edição disponível do catálogo."))?;
-            let usable = tx
-                .catalog_edition(tenant, edition, false)
-                .await?
+            let found = tx.catalog_edition(tenant, edition, false).await?;
+            let usable = found
+                .as_ref()
                 .is_some_and(|e| e.status == "published" && e.withdrawn_at.is_none());
+            // Revisão 017, M-4: o histórico guarda o rótulo da edição, não o identificador.
+            let edition_text = found
+                .map(|e| {
+                    format!(
+                        "{} {}, {}, revisão {}",
+                        Competence::from_str(&e.competence)
+                            .map(|c| c.to_string())
+                            .unwrap_or_else(|_| e.competence.clone()),
+                        e.locality_label,
+                        regime_label(&e.regime),
+                        e.revision
+                    )
+                })
+                .unwrap_or_default();
             if !usable {
                 return Err(input(
                     "Escolha uma edição disponibilizada e não retirada do catálogo.",
@@ -2144,7 +2383,7 @@ async fn compositions_apply(
                     .versions(None, 1)
                     .after("codigo", code.as_str())
                     .after("unidade", unit.symbol())
-                    .after("edicao", edition.to_string()),
+                    .after("edicao", edition_text),
             )
             .await?;
             Ok((
@@ -2327,7 +2566,7 @@ async fn compositions_apply(
                 actor.id,
                 audit("composition_revision_derived", "composition", composition)
                     .after("revisao", next)
-                    .after("origem", current)
+                    .after("revisao_origem", current)
                     .after("filhas_atualizadas", repinned.len()),
             )
             .await?;
@@ -2478,7 +2717,7 @@ async fn compositions_apply(
             let book = Book::load(tx, tenant).await?;
             let direct: Vec<String> = uses_of(&book, composition)
                 .into_iter()
-                .filter(|u| !u.text.contains("por meio de"))
+                .filter(|u| u.direct)
                 .map(|u| u.text)
                 .collect();
             if !direct.is_empty() {

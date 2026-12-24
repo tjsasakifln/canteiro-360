@@ -1,0 +1,8 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0030.orig	2026-12-24 02:07:16.836298640 +0000
++++ crates/persistence/migrations/0030_composition_review.sql	2026-12-24 02:07:57.666339707 +0000
+@@ -305,3 +305,5 @@
+     END IF;
+     RETURN NEW;
+ END $$;
++
++DROP POLICY pricing_calculation_reviewer ON canteiro.composition_calculations;

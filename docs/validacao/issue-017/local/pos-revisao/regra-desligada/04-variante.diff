@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0030.orig	2026-12-24 02:07:16.836298640 +0000
++++ crates/persistence/migrations/0030_composition_review.sql	2026-12-24 02:07:26.336931661 +0000
+@@ -125,7 +125,7 @@
+             WHERE v.tenant_id = NEW.tenant_id AND e.id = r_edition AND v.code = NEW.item_code
+               AND LEAST(v.from_unit, v.to_unit) = LEAST(NEW.line_unit, row_unit)
+               AND GREATEST(v.from_unit, v.to_unit) = GREATEST(NEW.line_unit, row_unit)) THEN
+-            RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'Unidade diferente da do item exige conversão registrada.';
++            NULL; -- regra desligada para a prova de falha
+         END IF;
+     END IF;
+     IF NEW.child_id IS NOT NULL THEN

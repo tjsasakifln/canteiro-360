@@ -110,9 +110,10 @@ pub async fn migrate(
         GRANT DELETE ON canteiro.composition_components TO {role}; \
         GRANT UPDATE (current_revision, version) ON canteiro.pricing_parameter_sets TO {role}; \
         GRANT UPDATE (status, base_month, reference_label, reference_salary, hours_per_month, charges_percent, charges_mode, bdi_percent, bdi_mode, discount_percent, equipment_interest_percent, editors, version, published_by, published_at, updated_at) ON canteiro.pricing_parameter_revisions TO {role}; \
-        GRANT UPDATE (description, status, archived_reason, archived_by, archived_at, current_revision, version) ON canteiro.compositions TO {role}; \
+        GRANT UPDATE (status, archived_reason, archived_by, archived_at, current_revision, version) ON canteiro.compositions TO {role}; \
+        REVOKE UPDATE (description) ON canteiro.compositions FROM {role}; \
         GRANT UPDATE (status, edition_id, cost_mode, informed_cost, informed_basis, informed_origin, productivity, editors, version, published_by, published_at, updated_at) ON canteiro.composition_revisions TO {role}; \
-        GRANT EXECUTE ON FUNCTION canteiro.pricing_actor() TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.pricing_actor(), canteiro.composition_graph_guard(uuid) TO {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \

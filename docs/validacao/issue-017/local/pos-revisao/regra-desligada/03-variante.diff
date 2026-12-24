@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0030.orig	2026-12-24 02:07:16.836298640 +0000
++++ crates/persistence/migrations/0030_composition_review.sql	2026-12-24 02:07:23.499729101 +0000
+@@ -70,7 +70,7 @@
+     SET search_path = pg_catalog AS $$
+ BEGIN
+     IF current_setting('transaction_isolation') <> 'read committed' THEN
+-        RAISE EXCEPTION USING ERRCODE = '0A000', MESSAGE = 'Alterações entre composições exigem o nível de isolamento padrão.';
++        NULL; -- regra desligada para a prova de falha
+     END IF;
+     PERFORM pg_advisory_xact_lock(hashtext('canteiro.composition_graph'), hashtext(tenant::text));
+ END $$;

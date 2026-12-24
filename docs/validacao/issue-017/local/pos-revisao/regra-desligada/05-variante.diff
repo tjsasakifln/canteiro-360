@@ -1,0 +1,11 @@
+--- /tmp/claude-0/s/186163064272/scratchpad/0030.orig	2026-12-24 02:07:16.836298640 +0000
++++ crates/persistence/migrations/0030_composition_review.sql	2026-12-24 02:07:29.206848971 +0000
+@@ -135,7 +135,7 @@
+             RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'Composição arquivada não compõe outra.';
+         END IF;
+         IF NEW.category IS DISTINCT FROM child_kind THEN
+-            RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'Composição usada como componente fica na categoria do seu tipo.';
++            NULL; -- regra desligada para a prova de falha
+         END IF;
+         PERFORM canteiro.composition_graph_guard(NEW.tenant_id);
+         WITH RECURSIVE reach(id) AS (

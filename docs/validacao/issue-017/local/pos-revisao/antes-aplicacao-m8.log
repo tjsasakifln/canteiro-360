@@ -1,0 +1,44 @@
+   Compiling canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+warning: unused variable: `free`
+   --> crates/application/src/auth/organizations/compositions_tests.rs:872:9
+    |
+872 |     let free = f
+    |         ^^^^ help: if this is intentional, prefix it with an underscore: `_free`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `c_revise_set` is never used
+   --> crates/application/src/auth/organizations/compositions_tests.rs:829:14
+    |
+827 | impl Fixture {
+    | ------------ method in this implementation
+828 |     /// Nova revisão do conjunto, salva com outros valores por quem prepara.
+829 |     async fn c_revise_set(&self, p: &Person, id: &str, values: ParameterInput) {
+    |              ^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `canteiro-application` (lib test) generated 2 warnings (run `cargo fix --lib -p canteiro-application --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 4.45s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_application-d0130158ddbeab71)
+
+running 1 test
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::review_017_recorded_prices_selling_discount_and_child_category ... FAILED
+
+failures:
+
+---- auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::review_017_recorded_prices_selling_discount_and_child_category stdout ----
+
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::review_017_recorded_prices_selling_discount_and_child_category' (22195) panicked at crates/application/src/auth/organizations/compositions_tests.rs:910:5:
+assertion `left == right` failed
+  left: ["Mão de obra"]
+ right: ["Serviço"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::compositions_tests::review_017_recorded_prices_selling_discount_and_child_category
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 159 filtered out; finished in 4.38s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`

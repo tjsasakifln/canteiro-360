@@ -729,13 +729,78 @@ async fn compositions_work_in_the_browser() -> TestResult {
     );
     let informed = layout(&browser, &h, "informed", 360).await?;
     layout(&browser, &h, "informed", 1280).await?;
+
+    eprintln!("composições: passo 5");
+    // 5. Revisão 017, I-4 (ORC18): quem prepara cria pela tela a revisão 2 do conjunto com
+    //    BDI 30%; antes de publicar, o efeito aparece no conjunto e na composição.
+    let set_id = h
+        .auth
+        .compositions_context(&p.session, &CompositionQuery::default())
+        .await?
+        .state
+        .parameter_sets
+        .into_iter()
+        .find(|s| s.name == "Obra privada fictícia")
+        .ok_or("set")?
+        .id;
+    open(&h, &browser, &p, "").await?;
+    press(
+        &browser,
+        "button[aria-label=\"Nova revisão de Obra privada fictícia\"]",
+    )
+    .await?;
+    feedback(&browser).await?;
+    browser
+        .wait("return !!document.querySelector('li[data-set=\"Obra privada fictícia\"] .cp-revision[data-status=\"draft\"]');", WAIT)
+        .await?;
+    press(
+        &browser,
+        "li[data-set=\"Obra privada fictícia\"] .cp-revision[data-status=\"draft\"] .form-actions .secondary-button",
+    )
+    .await?;
+    browser.fill("#cp-ed-bdi", "30").await?;
+    press(&browser, "#cp-ed-submit").await?;
+    let draft_saved = feedback(&browser).await?;
+    let effects_selector = format!("#cp-effects-{set_id}");
+    browser
+        .wait(
+            &format!(
+                "return (document.querySelector({})?.innerText||'').includes('128,7');",
+                serde_json::to_string(&effects_selector)?
+            ),
+            WAIT,
+        )
+        .await?;
+    let effects = browser.text(&effects_selector).await?;
+    assert!(
+        effects.contains("118,800000")
+            && effects.contains("128,700000")
+            && effects.contains("9,900000"),
+        "{effects}"
+    );
+    let set_draft = layout(&browser, &h, "set-draft-effects", 360).await?;
+    layout(&browser, &h, "set-draft-effects", 1280).await?;
+    open(&h, &browser, &v, &format!("?composicao={a_id}")).await?;
+    let draft_comparison = browser.text("#cp-draft-comparison-1").await?;
+    assert!(
+        draft_comparison.contains("118,800000") && draft_comparison.contains("128,700000"),
+        "{draft_comparison}"
+    );
+    let detail_text = browser
+        .text("#cp-detail-title ~ p.history-meta")
+        .await
+        .unwrap_or_default();
+    let draft_view = layout(&browser, &h, "draft-comparison", 360).await?;
+    layout(&browser, &h, "draft-comparison", 1280).await?;
     let logs = browser.logs().await?;
     browser.close().await?;
     write_json(
         &h.evidence.join("compositions-interface.json"),
         &json!({"draft":draft,"memory":memory,"refused":refused,"informed":informed,
         "messages":{"created":created,"saved":saved,"published":published,"cycle":cycle},
-        "list":list,"preview":preview,"recorded":recorded,"comparison":comparison,"band":band,"logs":logs}),
+        "list":list,"preview":preview,"recorded":recorded,"comparison":comparison,"band":band,
+        "draft_saved":draft_saved,"effects":effects,"set_draft":set_draft,
+        "draft_comparison":draft_comparison,"draft_view":draft_view,"detail":detail_text,"logs":logs}),
     )?;
     Ok(())
 }

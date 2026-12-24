@@ -49,14 +49,16 @@ Decisão do produto, pendente de confirmação ([0014](../decisoes/0014-catalogo
 Decisão do produto, pendente de confirmação ([0015](../decisoes/0015-composicoes-precos.md)); complementa `C360-DECIMAL-1` sem alterá-la. Todo cálculo registrado leva o nome da política; outra política exige nova versão e não recalcula o que já foi registrado.
 
 - Coeficiente e quantidade: até 6 casas, não negativos; entrada com mais casas é recusada, nunca arredondada.
-- Linha de insumo: coeficiente × preço do item, com conversão registrada quando a unidade da linha difere da do item; resultado intermediário com 10 casas, arredondado ao mais próximo, empate afastando de zero.
-- Mão de obra com encargos aplicados: valor × (1 + encargos/100). Encargos incorporados não somam.
+- Linha de insumo: coeficiente × preço do item, com conversão registrada quando a unidade da linha difere da do item; o produto (ou o quociente pelo fator) é exato e arredondado uma só vez a 10 casas, ao mais próximo, empate afastando de zero.
+- Mão de obra com encargos aplicados: valor da linha (já com 10 casas) × (1 + encargos/100), arredondado de novo a 10 casas. Encargos incorporados não somam.
 - Equipe: Σ(quantidade × preço por hora) ÷ produtividade (unidades por hora, maior que zero).
-- Transporte por fórmula do Canteiro 360: massa (t) × distância (km) × preço por t·km.
+- Transporte por fórmula do Canteiro 360: massa (t) × distância (km) × preço por t·km, produto exato arredondado uma só vez a 10 casas.
 - Incidência: taxa/100 × soma das bases explícitas, em ordem topológica; a própria incidência não entra na base.
 - Composição filha: coeficiente × custo direto da filha calculado com o mesmo conjunto.
 - Custo direto: soma das linhas arredondada a 6 casas. Com custo informado, é o valor informado e as linhas não somam.
-- PU: `arredondar6(custo_direto × (1 + BDI/100) × (1 − desconto/100))`, com BDI zerado quando incorporado ou quando o custo informado é preço de venda. Desconto de 100% marca item gratuito; custo zero com desconto menor não é gratuito; preço ausente é recusado, nunca vira zero.
+- PU: `arredondar6(custo_direto × (1 + BDI/100) × (1 − desconto/100))`, com BDI zerado quando incorporado ou quando o custo informado é preço de venda. O desconto vale também para o preço de venda informado (decisão 0015, P20, pendente de confirmação). Desconto de 100% marca item gratuito, também para preço de venda; custo zero com desconto menor não é gratuito; preço ausente é recusado, nunca vira zero.
+- Exibição: linhas e subtotais da memória aparecem com 6 casas; o cálculo usa os valores de 10 casas e só o custo direto é arredondado a 6.
+- Vetores independentes: [vetores-preco.json](../validacao/issue-017/vetores-preco.json), conferidos contra o domínio por `tools/calculation-verification/tests/pricing.rs`.
 - Faixas: desconto de 0% a 100%; BDI, encargos e incidência de 0% a 1.000% (limite do produto, não legal).
 
 ## 4. Medição por preço unitário

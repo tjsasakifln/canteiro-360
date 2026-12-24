@@ -9,6 +9,7 @@
 use canteiro_domain::{
     CivilDate,
     calendar::{self, Cadence, CalendarPolicy, PauseInterval},
+    composition,
     decimal::{
         self, Allocation, AllocationWeight, ExactDecimal, IndexValue, Money, Percent, Quantity,
         UnitPrice,
@@ -242,6 +243,213 @@ fn pause_days(input: &Value) -> Outcome {
     }))
 }
 
+// Política C360-PRECO-1 (issue 17). Só transporte: nenhum valor esperado aqui.
+
+fn variant<E: Debug>(error: E) -> String {
+    let text = format!("{error:?}");
+    text.split([' ', '{', '('])
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn rule<T, E: Debug>(result: Result<T, E>) -> Result<T, String> {
+    result.map_err(variant)
+}
+
+fn rule_parse<T: FromStr>(value: &Value, key: &str) -> Result<T, String>
+where
+    T::Err: Debug,
+{
+    rule(text(value, key)?.parse())
+}
+
+fn optional<T: FromStr>(value: &Value, key: &str) -> Result<Option<T>, String>
+where
+    T::Err: Debug,
+{
+    match value.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(_) => rule_parse(value, key).map(Some),
+    }
+}
+
+fn apply_mode(value: &Value, key: &str) -> Result<composition::ApplyMode, String> {
+    match value.get(key).and_then(Value::as_str) {
+        None | Some("incorporated") => Ok(composition::ApplyMode::Incorporated),
+        Some("apply") => Ok(composition::ApplyMode::Apply),
+        _ => Err("Format".to_owned()),
+    }
+}
+
+fn basis(value: &Value, key: &str) -> Result<composition::PriceBasis, String> {
+    composition::PriceBasis::parse(text(value, key)?).ok_or_else(|| "Format".to_owned())
+}
+
+fn price_parameters(input: &Value) -> Result<composition::PriceParameters, String> {
+    let zero = || -> Result<Percent, String> { rule("0".parse()) };
+    Ok(composition::PriceParameters {
+        charges: optional(input, "charges")?,
+        charges_mode: apply_mode(input, "charges_mode")?,
+        bdi: optional(input, "bdi")?.map_or_else(zero, Ok)?,
+        bdi_mode: apply_mode(input, "bdi_mode")?,
+        discount: optional(input, "discount")?.map_or_else(zero, Ok)?,
+        equipment_interest: None,
+        reference_salary: None,
+        hours_per_month: None,
+    })
+}
+
+fn service_price(input: &Value) -> Outcome {
+    let price = rule(composition::price_service(
+        rule_parse(input, "direct_cost")?,
+        basis(input, "basis")?,
+        &price_parameters(input)?,
+    ))?;
+    Ok(json!({
+        "unit_price": checked(price.unit_price.value().fixed_text(6))?,
+        "free": price.free,
+    }))
+}
+
+fn unit(value: &Value, key: &str) -> Result<MeasureUnit, String> {
+    rule_parse(value, key)
+}
+
+fn line(raw: &Value) -> Result<composition::Line, String> {
+    use composition::{Conversion, Distance, IncidenceBase, LineKind};
+    let position = number(raw, "position")?;
+    let category = composition::ComponentCategory::parse(text(raw, "category")?)
+        .ok_or_else(|| "Format".to_owned())?;
+    let kind = match text(raw, "kind")? {
+        "item" => {
+            let line_unit = unit(raw, "unit")?;
+            let item_unit = match raw.get("item_unit") {
+                Some(_) => unit(raw, "item_unit")?,
+                None => line_unit,
+            };
+            let conversion = match raw.get("conversion") {
+                Some(c) => Some(Conversion {
+                    from: unit(c, "from")?,
+                    to: unit(c, "to")?,
+                    factor: rule_parse(c, "factor")?,
+                }),
+                None => None,
+            };
+            LineKind::Item {
+                coefficient: rule_parse(raw, "coefficient")?,
+                line_unit,
+                item_unit,
+                conversion,
+                price: optional(raw, "price")?,
+                equipment_use: None,
+            }
+        }
+        "crew" => LineKind::Crew {
+            quantity: rule_parse(raw, "quantity")?,
+            price: optional(raw, "price")?,
+        },
+        "transport" => {
+            let value = rule_parse(raw, "distance")?;
+            LineKind::Transport {
+                mass: rule_parse(raw, "mass")?,
+                distance: match text(raw, "distance_unit")? {
+                    "km" => Distance::Kilometres(value),
+                    "m" => Distance::Metres {
+                        value,
+                        confirmed: raw.get("confirmed").and_then(Value::as_bool) == Some(true),
+                    },
+                    _ => return Err("Format".to_owned()),
+                },
+                price: optional(raw, "price")?,
+            }
+        }
+        "child" => LineKind::Child {
+            coefficient: rule_parse(raw, "coefficient")?,
+            code: format!("FILHA-{position}"),
+            direct_cost: rule_parse(raw, "child_direct_cost")?,
+            basis: basis(raw, "child_basis")?,
+        },
+        "incidence" => {
+            let mut bases = Vec::new();
+            for p in raw
+                .get("positions")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let p = p
+                    .as_u64()
+                    .and_then(|p| u32::try_from(p).ok())
+                    .ok_or_else(|| "Format".to_owned())?;
+                bases.push(IncidenceBase::Position(p));
+            }
+            for c in raw
+                .get("categories")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let c = c
+                    .as_str()
+                    .and_then(composition::ComponentCategory::parse)
+                    .ok_or_else(|| "Format".to_owned())?;
+                bases.push(IncidenceBase::Category(c));
+            }
+            LineKind::Incidence {
+                rate: rule_parse(raw, "rate")?,
+                bases,
+            }
+        }
+        _ => return Err("Format".to_owned()),
+    };
+    Ok(composition::Line {
+        position,
+        label: format!("L{position}"),
+        category,
+        kind,
+    })
+}
+
+fn composition_cost(input: &Value) -> Outcome {
+    let mut lines = Vec::new();
+    for raw in field(input, "lines")?
+        .as_array()
+        .ok_or_else(|| "Format".to_owned())?
+    {
+        lines.push(line(raw)?);
+    }
+    let mode = match input.get("informed") {
+        Some(i) => composition::CostMode::Informed {
+            cost: rule_parse(i, "cost")?,
+            basis: basis(i, "basis")?,
+        },
+        None => composition::CostMode::Formula,
+    };
+    let memory = rule(composition::compute(
+        &composition::CompositionInput {
+            mode,
+            productivity: optional(input, "productivity")?,
+            lines,
+        },
+        &price_parameters(input)?,
+    ))?;
+    let mut values = serde_json::Map::new();
+    for l in &memory.lines {
+        values.insert(
+            l.position.to_string(),
+            match l.value {
+                Some(v) => Value::String(checked(v.fixed_text(10))?),
+                None => Value::Null,
+            },
+        );
+    }
+    Ok(json!({
+        "lines": values,
+        "direct_cost": checked(memory.direct_cost.value().fixed_text(6))?,
+    }))
+}
+
 fn dispatch(request: &Value) -> Outcome {
     let input = field(request, "inputs")?;
     match text(request, "operation")? {
@@ -256,6 +464,8 @@ fn dispatch(request: &Value) -> Outcome {
             ))?;
             rendered(result.value(), 6)
         }
+        "service_price" => service_price(input),
+        "composition_cost" => composition_cost(input),
         "unit_measurement" => measurement(input),
         "telescopic" => telescopic(input),
         "allocate_money" => allocation_result(checked(decimal::allocate_money(
