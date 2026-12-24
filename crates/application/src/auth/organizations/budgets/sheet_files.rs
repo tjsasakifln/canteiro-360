@@ -341,6 +341,9 @@ pub struct SheetReadSummary {
     pub skipped: u32,
     /// Lotes encerrados ou com o nome apagado pelo prazo de guarda.
     pub expired: u32,
+    /// A manutenção dos prazos falhou nesta volta (revisão 020, N2): a leitura da fila
+    /// segue e a manutenção é tentada de novo na volta seguinte.
+    pub expire_failed: bool,
 }
 
 impl BudgetSheetWorker {
@@ -351,10 +354,18 @@ impl BudgetSheetWorker {
     pub async fn run_once(&self, batch: i32) -> Result<SheetReadSummary, AuthError> {
         // Prazos de guarda (decisão 0017, P20): lotes abertos há mais de 30 dias são
         // encerrados e nomes de arquivo antigos, apagados.
-        let mut summary = SheetReadSummary {
-            expired: self.jobs.expire(200).await?.max(0) as u32,
-            ..SheetReadSummary::default()
-        };
+        // Uma falha nessa manutenção (bloqueio, tempo esgotado) não para a leitura dos
+        // lotes na fila (revisão 020, N2).
+        let mut summary = SheetReadSummary::default();
+        match self.jobs.expire(200).await {
+            Ok(n) => summary.expired = n.max(0) as u32,
+            Err(_) => {
+                summary.expire_failed = true;
+                tracing::warn!(
+                    "a manutenção dos prazos de guarda dos lotes de importação falhou; a fila segue e a manutenção é tentada de novo na próxima volta"
+                );
+            }
+        }
         for queued in self.jobs.ready(batch).await? {
             let lease = Uuid::new_v4();
             let Some(claimed) = self.jobs.claim(queued, lease, IMPORT_LEASE_SECONDS).await? else {
@@ -696,29 +707,8 @@ fn preview_view(
             );
         }
         "discarded" => view.message = "Lote descartado. Nada foi importado.".into(),
-        "applied" => {
-            let s: Value = import
-                .applied_summary
-                .as_deref()
-                .and_then(|t| serde_json::from_str(t).ok())
-                .unwrap_or(Value::Null);
-            view.message = format!(
-                "Importado em {} na versão {} da revisão: {} serviços incluídos, {} alterados e {} níveis incluídos ou renomeados. Total de R$ {} para R$ {}.",
-                import.decided_at.map(local_time).unwrap_or_default(),
-                import.applied_version.unwrap_or_default(),
-                s["servicos_incluidos"].as_u64().unwrap_or(0),
-                s["servicos_alterados"].as_u64().unwrap_or(0),
-                s["niveis"].as_u64().unwrap_or(0),
-                s["total_antes"]
-                    .as_str()
-                    .map(format_decimal_pt_br)
-                    .unwrap_or_default(),
-                s["total_depois"]
-                    .as_str()
-                    .map(format_decimal_pt_br)
-                    .unwrap_or_default(),
-            );
-        }
+        // Montada por `applied_message`, a partir do registro de auditoria.
+        "applied" => {}
         _ => {}
     }
     let Some(c) = c else {
@@ -895,9 +885,54 @@ pub(super) async fn revision_imports(
     } else {
         None
     };
-    Ok((
-        summaries,
-        Some(preview_view(import, computed.as_ref(), r, before, editing)),
+    let mut view = preview_view(import, computed.as_ref(), r, before, editing);
+    // Revisão 020, N4: o resumo do lote importado vem do registro de auditoria da
+    // importação (encadeado e só de inclusão), não do resumo gravado no lote.
+    if import.status == "applied" {
+        view.message = applied_message(tx, tenant, r, import).await?;
+    }
+    Ok((summaries, Some(view)))
+}
+
+/// Resumo do lote importado lido do registro de auditoria da importação, na versão que
+/// ela produziu (revisão 020, N4). Sem o registro, a tela diz que o resumo não está
+/// disponível em vez de mostrar números do lote.
+async fn applied_message(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    r: &StoredBudgetRevision,
+    import: &StoredSheetImport,
+) -> Result<String, AuthError> {
+    let when = import.decided_at.map(local_time).unwrap_or_default();
+    let version = import.applied_version.unwrap_or_default();
+    let record = match import.applied_version {
+        Some(v) => {
+            tx.audit_at_version(tenant, "budget_sheet_imported", r.id, v)
+                .await?
+        }
+        None => None,
+    };
+    let Some(record) = record else {
+        return Ok(format!(
+            "Importado em {when} na versão {version} da revisão. O resumo da importação não está disponível; confira o histórico do orçamento."
+        ));
+    };
+    let parse = |t: Option<&str>| -> Value {
+        t.and_then(|t| serde_json::from_str(t).ok())
+            .unwrap_or(Value::Null)
+    };
+    let (before, after) = (
+        parse(record.before.as_deref()),
+        parse(record.after.as_deref()),
+    );
+    let money_of = |v: &Value| v.as_str().map(format_decimal_pt_br).unwrap_or_default();
+    Ok(format!(
+        "Importado em {when} na versão {version} da revisão: {} serviços incluídos, {} alterados e {} níveis incluídos ou renomeados. Total de R$ {} para R$ {}.",
+        after["servicos_incluidos"].as_u64().unwrap_or(0),
+        after["servicos_alterados"].as_u64().unwrap_or(0),
+        after["niveis"].as_u64().unwrap_or(0),
+        money_of(&before["total"]),
+        money_of(&after["total"]),
     ))
 }
 
@@ -973,7 +1008,11 @@ pub(super) async fn apply_import(
                 Err(e) => return Err(input(read_problem(e).1)),
             };
             let sha = sha256_hex(&bytes);
-            if let Some(open) = tx.sheet_import_open(tenant, r.id, actor.id, &sha).await? {
+            let open = tx.sheet_import_open(tenant, r.id, actor.id, &sha).await?;
+            // Teste da corrida (revisão 020, N3): finge que o outro envio ainda não gravou.
+            #[cfg(test)]
+            let open = open.filter(|_| !races::open_check_skipped(r.id));
+            if let Some(open) = open {
                 return Ok((
                     "Este mesmo arquivo já está em um lote aberto desta revisão. Abrimos a mesma prévia; nada foi duplicado.".into(),
                     Some(open.id),
@@ -1640,7 +1679,8 @@ impl AuthService {
         token: &str,
         import: &str,
     ) -> Result<SheetExportFile, AuthError> {
-        self.limit("budgets-export", token, 30, 60).await?;
+        // Balde próprio (revisão 020, N5), separado do da exportação.
+        self.limit("budgets-import-report", token, 30, 60).await?;
         let import_id = uuid(import)?;
         let (mut tx, actor) = self.organization_transaction(token).await?;
         let selection = tx.org_selection(actor.session).await?;
@@ -1671,7 +1711,6 @@ impl AuthService {
         let r = r.ok_or_else(unavailable_budget)?;
         let sheet = Sheet::load(&mut tx, tenant, r.id).await?;
         let c = compute(&mut tx, tenant, &r, &import, &sheet).await?;
-        tx.commit().await?;
         let mut rows: Vec<Vec<String>> = vec![
             vec![format!(
                 "Prévia da importação do arquivo {} (SHA-256 {}), versão {} da revisão. Nada foi importado por este relatório.",
@@ -1748,10 +1787,32 @@ impl AuthService {
                 note,
             ]);
         }
+        let bytes = sheetio::write_csv(&rows, b';');
+        // Revisão 020, N5: o relatório traz o conteúdo do arquivo; o download fica no
+        // histórico como a exportação, sem o conteúdo.
+        protection::record(
+            &mut tx,
+            tenant,
+            actor.id,
+            AuditDraft::new(
+                "budget_sheet_import_report_downloaded",
+                "budget_sheet_import",
+                Some(import.id),
+            )
+            .scope(Some(import.budget_id))
+            .after("formato", FORMAT)
+            .after("revisao", r.sequence)
+            .after("versao", r.version)
+            .after("linhas", rows.len().saturating_sub(2) as u64)
+            .after("sha256", import.file_sha256.as_str())
+            .after("sha256_relatorio", sha256_hex(&bytes)),
+        )
+        .await?;
+        tx.commit().await?;
         Ok(SheetExportFile {
             file_name: format!("previa_importacao_{}.csv", import.id.simple()),
             media_type: "text/csv; charset=utf-8",
-            bytes: sheetio::write_csv(&rows, b';'),
+            bytes,
         })
     }
 }
@@ -2099,5 +2160,28 @@ mod tests {
             parsed.rows.iter().map(|r| r.number).collect::<Vec<_>>(),
             vec![3, 4]
         );
+    }
+}
+
+/// Ponto de corrida usado só pelos testes (revisão 020, N3): a próxima conferência de lote
+/// aberto da revisão informada não vê o lote já gravado, como se o outro envio tivesse
+/// gravado entre a consulta e a inclusão.
+#[cfg(test)]
+pub(crate) mod races {
+    use std::{
+        collections::BTreeSet,
+        sync::{Mutex, OnceLock},
+    };
+    use uuid::Uuid;
+
+    fn armed() -> &'static Mutex<BTreeSet<Uuid>> {
+        static A: OnceLock<Mutex<BTreeSet<Uuid>>> = OnceLock::new();
+        A.get_or_init(Default::default)
+    }
+    pub(crate) fn skip_open_check(revision: Uuid) {
+        armed().lock().unwrap().insert(revision);
+    }
+    pub(crate) fn open_check_skipped(revision: Uuid) -> bool {
+        armed().lock().unwrap().remove(&revision)
     }
 }

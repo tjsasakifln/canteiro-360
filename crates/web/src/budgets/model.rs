@@ -27,6 +27,21 @@ fn unavailable() -> Failure {
     }
 }
 
+/// Aviso depois de refazer a prévia (revisão 020, M3).
+const PREVIEW_REDONE: &str = "A planilha mudou depois da prévia e nada foi gravado. A prévia foi refeita com a versão atual: confira os valores, marque de novo as confirmações e confirme.";
+
+/// Comando que confirma uma prévia (leva o resumo dela).
+fn confirms_preview(command: &BudgetCommand) -> bool {
+    match command {
+        BudgetCommand::CreateRevision { preview_hash, .. } => !preview_hash.is_empty(),
+        BudgetCommand::Sheet {
+            change: SheetChange::UpdatePrices { preview_hash, .. },
+            ..
+        } => !preview_hash.is_empty(),
+        _ => false,
+    }
+}
+
 pub(super) fn later(action: impl FnOnce() + 'static) {
     #[cfg(feature = "hydrate")]
     request_animation_frame(action);
@@ -235,6 +250,24 @@ impl Budgets {
         if error.code == "preview_changed" {
             self.preview.set(None);
         }
+        // Revisão 020, M3 (decisão 0018, R8): a confirmação recusada porque a planilha
+        // mudou depois da prévia refaz a prévia com a versão atual, com as confirmações
+        // desmarcadas; nada foi gravado.
+        let redo = command
+            .as_ref()
+            .filter(|_| matches!(error.code.as_str(), "preview_changed" | "version_conflict"))
+            .filter(|c| confirms_preview(c))
+            .cloned();
+        if let Some(command) = redo {
+            self.preview.set(None);
+            self.vals
+                .update(|m| m.retain(|k, _| !k.starts_with("ob-pv-")));
+            self.message.set(String::new());
+            self.error.set(Some(error));
+            later(|| super::focus("ob-feedback"));
+            self.redo_preview(command);
+            return;
+        }
         if canteiro_contracts::budgets::CONFIRMATION_CODES.contains(&error.code.as_str()) {
             self.pending.set_value(command);
             self.confirm
@@ -261,6 +294,92 @@ impl Budgets {
         if reload {
             self.load(false);
         }
+    }
+
+    /// Recarrega a tela e pede de novo a prévia do comando cuja confirmação foi recusada,
+    /// com a versão atual da revisão e sem o resumo da prévia antiga.
+    fn redo_preview(self, command: BudgetCommand) {
+        let active = self.active.get_value();
+        let path = format!("/api/orcamentos/contexto{}", self.query());
+        self.busy.set(true);
+        leptos::task::spawn_local(async move {
+            let result = request::<BudgetsResponse>(&path, None, None, None).await;
+            if !active.load(Ordering::Acquire) {
+                return;
+            }
+            self.busy.set(false);
+            match result {
+                Ok(response) => self.accept(response),
+                Err(error) => return self.failed(error, None),
+            }
+            let Some(r) = self.revision() else {
+                return;
+            };
+            let fresh = match command {
+                BudgetCommand::CreateRevision {
+                    context,
+                    source_revision_id,
+                    mode,
+                    edition_id,
+                    reason,
+                    ..
+                } if source_revision_id == r.id => BudgetCommand::CreateRevision {
+                    context: self.context().unwrap_or(context),
+                    source_revision_id,
+                    expected_version: r.version,
+                    mode,
+                    edition_id,
+                    reason,
+                    preview_hash: String::new(),
+                },
+                BudgetCommand::Sheet {
+                    context,
+                    revision_id,
+                    lease_id,
+                    change:
+                        SheetChange::UpdatePrices {
+                            basis,
+                            factor,
+                            index_name,
+                            index_base,
+                            index_current,
+                            base_month,
+                            reference_month,
+                            reason,
+                            scope,
+                            item_ids,
+                            ..
+                        },
+                    ..
+                } if revision_id == r.id => BudgetCommand::Sheet {
+                    context: self.context().unwrap_or(context),
+                    revision_id,
+                    lease_id: self.lease().unwrap_or(lease_id),
+                    expected_version: r.version,
+                    change: SheetChange::UpdatePrices {
+                        basis,
+                        factor,
+                        index_name,
+                        index_base,
+                        index_current,
+                        base_month,
+                        reference_month,
+                        reason,
+                        scope,
+                        item_ids,
+                        confirm_all: false,
+                        confirm_accumulate: false,
+                        preview_hash: String::new(),
+                    },
+                },
+                _ => return,
+            };
+            self.send(
+                fresh,
+                None,
+                Some(|t: Self| later(move || t.message.set(PREVIEW_REDONE.into()))),
+            );
+        });
     }
 
     fn query(self) -> String {

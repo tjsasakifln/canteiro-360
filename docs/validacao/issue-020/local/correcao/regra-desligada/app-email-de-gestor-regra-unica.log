@@ -1,0 +1,25 @@
+Regra desligada: app-email-de-gestor-regra-unica
+Arquivo alterado só durante esta execução: crates/application/src/auth/organizations/budgets.rs
+Trecho:
+    if reach.administrator || person == actor.id {
+Trocado por:
+    if true || reach.administrator || person == actor.id {
+SHA-256 do arquivo de teste usado:
+2217b6c31cb15446131a9a8a0e51aa281304c7df29d53f63aa76987d7507e0c6  crates/application/src/auth/organizations/budgets_tests.rs
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_access_company_version_replay_races_lease_and_manager_are_enforced ... FAILED
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_revisions_tests::budget_command_response_and_future_sizes_stay_under_the_ceiling ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_revisions_tests::factor_and_index_update_only_the_chosen_lines_of_the_revision_in_preparation ... FAILED
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_revisions_tests::new_revisions_duplicate_or_update_prices_and_never_touch_the_source ... FAILED
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::budget_sheet_files_never_run_formulas_or_macros ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::budget_sheet_import_access_version_key_race_and_lost_link_are_enforced ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::budget_sheet_import_is_previewed_atomic_and_resent_without_duplicates ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::double_upload_of_the_same_file_opens_the_same_lot ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::hidden_rows_are_warned_and_the_full_preview_report_is_downloadable ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::stored_hostile_numbers_reach_preview_exclude_and_confirm_without_panic ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::ten_thousand_services_exported_and_reimported_keep_hierarchy_values_and_totals ... FAILED
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_structure_totals_move_copy_delete_and_schedule_follow_the_acceptance ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::catalog_codes_moves_between_groups_and_deletion_preview_follow_the_rules ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::review_018_manager_data_levels_origin_confirmation_and_variation_race ... FAILED
+
+failures:
+Arquivo restaurado (conferido por comparação).

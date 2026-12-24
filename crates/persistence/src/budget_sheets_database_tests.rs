@@ -592,7 +592,7 @@ async fn sheet_import_retention_holds_in_the_database() {
         Saved::Refused
     );
     let read = ReadSheet {
-        sheet: "",
+        sheet: "Aba fictícia de Fulano",
         header_line: 1,
         titles: "[\"Item\"]",
         mapping: "{\"item\":0}",
@@ -624,8 +624,28 @@ async fn sheet_import_retention_holds_in_the_database() {
     assert_eq!(counts(format!("SELECT count(*) FROM canteiro.budget_sheet_imports WHERE tenant_id='{t}' AND id='{decided}' AND titles IS NULL")).await, 1, "títulos do lote decidido");
     // Nada vencido: a manutenção não muda nada.
     assert_eq!(jobs.expire(100).await.unwrap(), 0);
-    // O tempo passa (fora das regras): 31 dias.
-    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.budget_sheet_imports SET created_at=created_at-interval '31 days',decided_at=decided_at-interval '31 days' WHERE tenant_id='{t}'; COMMIT")).await;
+    let kept = |id: Uuid| {
+        let admin = fixture.admin.clone();
+        async move {
+            sqlx::query_as::<_, (String, bool, Option<String>)>(sqlx::AssertSqlSafe(format!("SELECT file_name,name_purged,sheet_name FROM canteiro.budget_sheet_imports WHERE tenant_id='{t}' AND id='{id}'")))
+                .fetch_one(&admin).await.unwrap()
+        }
+    };
+    // O tempo passa (fora das regras): 29 dias, ainda dentro do prazo; nada muda.
+    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.budget_sheet_imports SET created_at=created_at-interval '29 days',decided_at=decided_at-interval '29 days' WHERE tenant_id='{t}'; COMMIT")).await;
+    assert_eq!(jobs.expire(100).await.unwrap(), 0, "29 dias");
+    assert_eq!(
+        kept(decided).await,
+        (
+            "planilha-ficticia.csv".to_owned(),
+            false,
+            Some("Aba fictícia de Fulano".to_owned())
+        )
+    );
+    // 31 dias: o lote nunca lido é encerrado e perde o nome no próprio encerramento (o
+    // prazo conta do envio, revisão 020, N2); o decidido perde o nome do arquivo e o da
+    // aba.
+    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.budget_sheet_imports SET created_at=created_at-interval '2 days',decided_at=decided_at-interval '2 days' WHERE tenant_id='{t}'; COMMIT")).await;
     assert_eq!(jobs.expire(100).await.unwrap(), 2);
     let (status, code, content): (String, Option<String>, bool) = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT status,failure_code,content IS NULL FROM canteiro.budget_sheet_imports WHERE tenant_id='{t}' AND id='{old_open}'")))
         .fetch_one(&fixture.admin).await.unwrap();
@@ -633,12 +653,8 @@ async fn sheet_import_retention_holds_in_the_database() {
         (status.as_str(), code.as_deref(), content),
         ("failed", Some("expired"), true)
     );
-    let (name, purged): (String, bool) = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT file_name,name_purged FROM canteiro.budget_sheet_imports WHERE tenant_id='{t}' AND id='{decided}'")))
-        .fetch_one(&fixture.admin).await.unwrap();
-    assert_eq!((name.as_str(), purged), ("arquivo.csv", true));
-    // O encerrado ainda tem o nome até completar 30 dias decidido; depois, some também.
-    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.budget_sheet_imports SET processed_at=processed_at-interval '31 days' WHERE tenant_id='{t}' AND id='{old_open}'; COMMIT")).await;
-    assert_eq!(jobs.expire(100).await.unwrap(), 1);
+    assert_eq!(kept(old_open).await, ("arquivo.csv".to_owned(), true, None));
+    assert_eq!(kept(decided).await, ("arquivo.csv".to_owned(), true, None));
     assert_eq!(jobs.expire(100).await.unwrap(), 0);
     // A manutenção não faz outra mudança: o dono do esquema não troca o resumo nem
     // reabre o lote encerrado.

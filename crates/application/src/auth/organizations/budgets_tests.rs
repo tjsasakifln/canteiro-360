@@ -939,7 +939,15 @@ async fn budget_access_company_version_replay_races_lease_and_manager_are_enforc
     };
     let shown = f.revision(waiting, &budget).await.allocation.unwrap();
     assert!(!shown.mine && shown.lease_id.is_none());
-    assert_eq!(shown.holder, holder.email);
+    // Revisão 020, M1 (decisão 0018, R12): outro gestor vê o papel, não o e-mail de quem
+    // edita; a própria pessoa e o administrador com segundo fator veem o e-mail.
+    assert_eq!(shown.holder, "Gestor do orçamento");
+    let own = f.revision(holder, &budget).await.allocation.unwrap();
+    assert_eq!(own.holder, holder.email);
+    let by_admin = f.revision(&s.admin, &budget).await.allocation.unwrap();
+    assert_eq!(by_admin.holder, holder.email);
+    let by_viewer = f.revision(&s.viewer, &budget).await.allocation.unwrap();
+    assert_eq!(by_viewer.holder, "Gestor do orçamento");
     // A chave de reserva de outra pessoa não vale.
     error(
         f.change(waiting, &budget, &lease, add_item(&rev.id, "X", "1", "1"))
@@ -1524,24 +1532,25 @@ async fn review_018_manager_data_levels_origin_confirmation_and_variation_race()
         .unwrap()
         .budget
         .unwrap();
-    let gone = edit
-        .managers
-        .iter()
-        .find(|m| m.email == s.second.email)
-        .unwrap();
+    // Revisão 020, M1: quem edita vê o inativado pelo papel, sem o e-mail.
+    let gone = edit.managers.iter().find(|m| !m.active).unwrap();
+    assert_eq!(gone.email, "Gestor do orçamento");
     assert!(!gone.ended.contains(reason) && gone.user_id.is_empty());
+    assert!(
+        edit.managers
+            .iter()
+            .any(|m| m.active && m.email == s.editor.email),
+        "o próprio e-mail"
+    );
     let admin = f
         .bstate(&s.admin, &open(&budget))
         .await
         .unwrap()
         .budget
         .unwrap();
-    assert!(
-        admin
-            .managers
-            .iter()
-            .any(|m| m.ended.contains(reason) && m.user_id == s.second.id.to_string())
-    );
+    assert!(admin.managers.iter().any(|m| m.ended.contains(reason)
+        && m.user_id == s.second.id.to_string()
+        && m.email == s.second.email));
     // No histórico, quem consulta não lê o e-mail nem o motivo, nem o identificador.
     let viewer_history = f
         .service

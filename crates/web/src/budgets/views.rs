@@ -565,7 +565,12 @@ fn managers_view(d: &BudgetDetail) -> AnyView {
             {d.managers.iter().map(|m| {
                 let user = m.user_id.clone();
                 let label = format!("Inativar gestor {}", m.email);
-                let text = if m.active { format!("{}, gestor desde {}", m.email, m.since) } else { format!("{}, inativado em {}", m.email, m.ended) };
+                // Sem o e-mail (decisão 0018, R12), o servidor manda só o papel.
+                let text = match (m.active, m.email.contains('@')) {
+                    (true, true) => format!("{}, gestor desde {}", m.email, m.since),
+                    (true, false) => format!("{} desde {}", m.email, m.since),
+                    (false, _) => format!("{}, inativado em {}", m.email, m.ended),
+                };
                 view! {
                     <li>{text}
                         <button type="button" class="secondary-button" hidden=!(admin && m.active) aria-label=label
@@ -629,7 +634,11 @@ fn revision_panel() -> AnyView {
         let other = r.allocation.as_ref().filter(|a| !a.mine).cloned();
         let status = match (&r.allocation, editing) {
             (Some(a), true) => format!("Você está editando. Reserva até {}, renovada enquanto esta página estiver aberta.", a.until),
-            (Some(a), false) => format!("Em edição por {} até {}. Você consulta; alterar fica para depois que a edição terminar.", a.holder, a.until),
+            (Some(a), false) => format!(
+                "Em edição por {} até {}. Você consulta; alterar fica para depois que a edição terminar.",
+                if a.holder.contains('@') { a.holder.clone() } else { "outro gestor do orçamento".to_owned() },
+                a.until
+            ),
             (None, _) => "Em consulta. Ninguém está editando esta revisão.".into(),
         };
         let can_open = can.edit && r.editable && !editing && other.is_none();

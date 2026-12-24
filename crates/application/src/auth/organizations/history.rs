@@ -259,6 +259,7 @@ pub(crate) fn action_label(action: &str) -> &'static str {
         "budget_sheet_import_discarded" => "Lote de importação descartado",
         "budget_sheet_imported" => "Planilha importada",
         "budget_sheet_exported" => "Planilha exportada",
+        "budget_sheet_import_report_downloaded" => "Relatório da prévia da importação baixado",
         _ => "Registro da empresa",
     }
 }
@@ -430,6 +431,7 @@ fn field_label(key: &str) -> String {
         "atividade" => "Atividade".into(),
         "formato" => "Formato da planilha".into(),
         "sha256" => "Resumo SHA-256 do arquivo".into(),
+        "sha256_relatorio" => "Resumo SHA-256 do relatório".into(),
         "mapeamento" => "Colunas usadas".into(),
         "servicos_incluidos" => "Serviços incluídos".into(),
         "servicos_alterados" => "Serviços alterados".into(),
@@ -783,6 +785,7 @@ fn manager_act(action: &str) -> bool {
         )
 }
 const REASON_MASK: &str = "Registrado; visível ao administrador";
+const FREE_TEXT_MASK: &str = "Registrado; visível ao administrador e a quem registrou";
 
 fn changes(event: &StoredAuditEvent, reader: &Reader) -> Vec<ChangeView> {
     let mut before = parse(event.before.as_deref());
@@ -811,6 +814,23 @@ fn changes(event: &StoredAuditEvent, reader: &Reader) -> Vec<ChangeView> {
         for side in [&mut before, &mut after] {
             if side.contains_key("gestor") {
                 side.insert("gestor".into(), Value::String(MANAGER_MASK.into()));
+            }
+        }
+    }
+    // Revisão 020, M2 (decisão 0018, R13): motivo e nome do índice, textos livres das
+    // revisões e das atualizações de preço, só para o administrador com segundo fator e
+    // para quem registrou.
+    if matches!(
+        event.action.as_str(),
+        "budget_revision_created" | "budget_sheet_prices_updated"
+    ) && !reader.full
+        && event.actor_id != Some(reader.actor)
+    {
+        for side in [&mut before, &mut after] {
+            for key in ["motivo_revisao", "motivo_atualizacao", "indice"] {
+                if side.contains_key(key) {
+                    side.insert(key.into(), Value::String(FREE_TEXT_MASK.into()));
+                }
             }
         }
     }
@@ -1526,6 +1546,7 @@ mod unit {
             "budget_schedule_percents",
             "budget_schedule_linearized",
             "budget_schedule_zeroed",
+            "budget_sheet_import_report_downloaded",
         ] {
             assert_ne!(action_label(action), "Registro da empresa", "{action}");
         }
@@ -1569,5 +1590,61 @@ mod unit {
         assert!(all.contains("Nível:  -> Etapa"), "{all}");
         assert!(all.contains("Recortar e colar na mesma revisão"), "{all}");
         assert!(all.contains("Períodos de 30 dias"), "{all}");
+    }
+
+    /// Revisão 020, M2: motivo e nome do índice das revisões e das atualizações de preço
+    /// ficam ocultos no histórico para quem não registrou e não é administrador com
+    /// segundo fator.
+    #[test]
+    fn free_text_of_revisions_and_price_updates_is_masked() {
+        let author = Uuid::from_u128(7);
+        let event = |action: &str| {
+            StoredAuditEvent {
+            sequence: 6,
+            id: Uuid::nil(),
+            recorded_at: Utc::now(),
+            occurred_at: Utc::now(),
+            actor_id: Some(author),
+            actor_email: None,
+            origin: "web".into(),
+            scope_id: None,
+            entity_type: "budget_revision".into(),
+            entity_id: None,
+            entity_version: Some(3),
+            previous_version: Some(2),
+            action: action.into(),
+            reason: String::new(),
+            before: None,
+            after: Some(r#"{"motivo_revisao":"Pedido de Fulano","motivo_atualizacao":"Reajuste pedido por Fulano","indice":"Índice de Fulano: 100 em 01/2026 e 105 em 02/2026"}"#.into()),
+            hash: vec![0xcd; 32],
+        }
+        };
+        for action in ["budget_revision_created", "budget_sheet_prices_updated"] {
+            let other = event_view(&event(action), &Reader::default());
+            let text = serde_json::to_string(&other.changes).unwrap();
+            assert!(!text.contains("Fulano"), "{action}: {text}");
+            assert!(text.contains(FREE_TEXT_MASK), "{action}: {text}");
+            let own = event_view(
+                &event(action),
+                &Reader {
+                    actor: author,
+                    ..Reader::default()
+                },
+            );
+            let text = serde_json::to_string(&own.changes).unwrap();
+            assert!(
+                text.contains("Reajuste pedido por Fulano"),
+                "{action}: {text}"
+            );
+            let admin = event_view(
+                &event(action),
+                &Reader {
+                    full: true,
+                    ..Reader::default()
+                },
+            );
+            let text = serde_json::to_string(&admin.changes).unwrap();
+            assert!(text.contains("Pedido de Fulano"), "{action}: {text}");
+        }
     }
 }

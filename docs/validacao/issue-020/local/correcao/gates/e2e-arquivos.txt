@@ -1,0 +1,17 @@
+tools/e2e/tests/access.rs
+tools/e2e/tests/auth.rs
+tools/e2e/tests/browser.rs
+tools/e2e/tests/budgets.rs
+tools/e2e/tests/calculations.rs
+tools/e2e/tests/catalogs.rs
+tools/e2e/tests/compositions.rs
+tools/e2e/tests/documents.rs
+tools/e2e/tests/forms.rs
+tools/e2e/tests/history.rs
+tools/e2e/tests/inbox.rs
+tools/e2e/tests/organizations.rs
+tools/e2e/tests/parties.rs
+tools/e2e/tests/portfolio.rs
+tools/e2e/tests/projects.rs
+tools/e2e/tests/prototype.rs
+tools/e2e/tests/technical.rs

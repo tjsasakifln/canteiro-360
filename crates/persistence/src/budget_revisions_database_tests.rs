@@ -748,3 +748,329 @@ async fn revisions_and_price_updates_hold_against_direct_sql() {
     }
     fixture.cleanup().await;
 }
+
+/// Revisão 020, I2: a cópia com preços atualizados, em SQL direto. O serviço que está na
+/// edição escolhida, com a mesma unidade, recebe o preço e a procedência da edição; o
+/// serviço com outra unidade ou fora da edição mantém o preço e a procedência da origem.
+/// Revisão 020, I3 e revisão 019, N6: a revisão aprovada ou vinculada a contrato não é
+/// reservada nem muda, mesmo com uma reserva anterior ainda vigente.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn revisions_and_price_copies_follow_the_edition_and_locks_hold() {
+    let fixture = Fixture::ready().await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let p = plant(&fixture, &store, "Orcamento P").await;
+    let t = p.tenant;
+    // Catálogo da empresa com uma edição disponibilizada: SRV-1 em m² a 0,50 e SRV-2 em m
+    // a 7,00. SRV-3 não está na edição.
+    let prep = member(&fixture, t, "prepara-p").await;
+    let rev = member(&fixture, t, "revisa-p").await;
+    for (user, cap) in [
+        (prep, "catalog_manage"),
+        (rev, "catalog_review"),
+        (p.editor, "catalog_view"),
+    ] {
+        allow(&store, t, p.owner, user, cap).await;
+    }
+    let catalog = Uuid::new_v4();
+    let mut tx = scoped(&store, t, prep).await;
+    run(&mut tx, &catalog_sql(t, catalog, "Base fictícia P", prep)).await;
+    tx.commit().await.unwrap();
+    let shop = Shop {
+        tenant: t,
+        owner: p.owner,
+        prep,
+        rev,
+        viewer: p.viewer,
+        catalog,
+    };
+    let (edition, import) = prepared(
+        &store,
+        &shop,
+        prep,
+        "2026-02-01",
+        &[
+            ("SRV-1", "service", "m²", "0.50"),
+            ("SRV-2", "service", "m", "7.00"),
+        ],
+    )
+    .await;
+    let mut tx = scoped(&store, t, rev).await;
+    run(&mut tx, &publish_sql(t, edition, import, rev)).await;
+    run(&mut tx, &imported_sql(t, import)).await;
+    tx.commit().await.unwrap();
+    // Revisão 1 com três serviços em m², aprovada (etapa seguinte do fluxo, simulada).
+    let (variation, rev1) = created(&fixture, &store, &p).await;
+    let s = session(&fixture, p.editor).await;
+    let (group, stage) = (Uuid::new_v4(), Uuid::new_v4());
+    let (a, b, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let mut tx = scoped(&store, t, p.editor).await;
+    run(&mut tx, &lease_sql(&p, rev1, p.editor, s)).await;
+    run(&mut tx, &advance_sql(&p, rev1, p.editor)).await;
+    run(
+        &mut tx,
+        &node_sql(&p, group, rev1, "group", None, Some(p.group), p.editor),
+    )
+    .await;
+    run(
+        &mut tx,
+        &node_sql(&p, stage, rev1, "stage", Some(group), None, p.editor),
+    )
+    .await;
+    run(&mut tx, &item_row_sql(&p, a, rev1, stage, "1.11", p.editor)).await;
+    for (id, code, position, price, total) in
+        [(b, "SRV-2", 2, "100", "200"), (c, "SRV-3", 3, "9", "18")]
+    {
+        run(
+            &mut tx,
+            &item_row_sql(&p, id, rev1, stage, total, p.editor)
+                .replace("'SRV-1'", &format!("'{code}'"))
+                .replace(&format!(",1,'{code}'"), &format!(",{position},'{code}'"))
+                .replace("3.333333,0.335", &format!("2,{price}")),
+        )
+        .await;
+    }
+    tx.commit().await.unwrap();
+    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.budget_revisions SET state='approved' WHERE tenant_id='{t}' AND id='{rev1}'; COMMIT")).await;
+    let expect = |m: &str| Some(m.to_owned());
+    let src = format!("'{rev1}'");
+    let ed = format!("'{edition}'");
+    // Revisão 2 com preços atualizados: cada serviço copiado à mão, para testar cada regra.
+    let rev2 = Uuid::new_v4();
+    let mut tx = scoped(&store, t, p.editor).await;
+    run(
+        &mut tx,
+        &new_revision_sql(&p, rev2, variation, 2, &src, "update", &ed, p.editor),
+    )
+    .await;
+    run(&mut tx, &lease_sql(&p, rev2, p.editor, s)).await;
+    copy_into(&mut tx, &p, rev1, rev2, None).await;
+    let copied_stage: Uuid = sqlx::query_scalar(
+        "SELECT id FROM canteiro.budget_nodes WHERE revision_id=$1 AND predecessor_node_id=$2",
+    )
+    .bind(rev2)
+    .bind(stage)
+    .fetch_one(&mut *tx.tx)
+    .await
+    .unwrap();
+    let copy = |pred: Uuid,
+                code: &str,
+                position: i32,
+                quantity: &str,
+                price: &str,
+                total: &str,
+                origin: &str,
+                from: &str| {
+        format!(
+            "INSERT INTO canteiro.budget_items(tenant_id,id,revision_id,node_id,position,code,description,unit,quantity,unit_price,line_total,origin_kind,origin_edition_id,created_by,predecessor_item_id) VALUES('{t}','{}','{rev2}','{copied_stage}',{position},'{code}','Serviço fictício','m²',{quantity},{price},{total},'{origin}',{from},'{}','{pred}')",
+            Uuid::new_v4(),
+            p.editor
+        )
+    };
+    let new_price = "23514: Na revisão com preços atualizados, o serviço que está na edição escolhida recebe o preço dela.";
+    let keep = "23514: O serviço copiado mantém o preço e a procedência da origem quando não há preço novo da edição.";
+    let other_edition = format!("'{}'", Uuid::new_v4());
+    for (sql, message, case) in [
+        // SRV-1 está na edição, na mesma unidade: o preço antigo não serve.
+        (
+            copy(a, "SRV-1", 1, "3.333333", "0.335", "1.11", "manual", "NULL"),
+            new_price,
+            "preço da origem",
+        ),
+        // Preço diferente do da edição, mesmo com a procedência dela.
+        (
+            copy(a, "SRV-1", 1, "3.333333", "0.60", "1.99", "catalog", &ed),
+            new_price,
+            "preço diferente da edição",
+        ),
+        // Preço da edição com procedência errada: manual, sem edição ou outra edição.
+        (
+            copy(a, "SRV-1", 1, "3.333333", "0.50", "1.66", "manual", "NULL"),
+            new_price,
+            "procedência manual",
+        ),
+        (
+            copy(a, "SRV-1", 1, "3.333333", "0.50", "1.66", "catalog", "NULL"),
+            new_price,
+            "procedência sem edição",
+        ),
+        (
+            copy(
+                a,
+                "SRV-1",
+                1,
+                "3.333333",
+                "0.50",
+                "1.66",
+                "catalog",
+                &other_edition,
+            ),
+            new_price,
+            "outra edição",
+        ),
+        // SRV-2 está na edição com outra unidade: não recebe o preço da edição.
+        (
+            copy(b, "SRV-2", 2, "2", "7.00", "14", "catalog", &ed),
+            keep,
+            "unidade diferente",
+        ),
+        (
+            copy(b, "SRV-2", 2, "2", "7.00", "14", "manual", "NULL"),
+            keep,
+            "unidade diferente, preço da edição",
+        ),
+        // SRV-3 fora da edição: mantém o preço da origem.
+        (
+            copy(c, "SRV-3", 3, "2", "8", "16", "manual", "NULL"),
+            keep,
+            "fora da edição, outro preço",
+        ),
+        (
+            copy(c, "SRV-3", 3, "2", "9", "18", "catalog", &ed),
+            keep,
+            "fora da edição, procedência da edição",
+        ),
+    ] {
+        assert_eq!(refusal(&mut tx, &sql).await, expect(message), "{case}");
+    }
+    // Cópia correta: aceita.
+    for sql in [
+        copy(a, "SRV-1", 1, "3.333333", "0.50", "1.66", "catalog", &ed),
+        copy(b, "SRV-2", 2, "2", "100", "200", "manual", "NULL"),
+        copy(c, "SRV-3", 3, "2", "9", "18", "manual", "NULL"),
+    ] {
+        run(&mut tx, &sql).await;
+    }
+    tx.commit().await.unwrap();
+    type CopiedRow = (String, String, String, Option<Uuid>, Option<String>);
+    let rows: Vec<CopiedRow> = sqlx::query_as(
+        "SELECT code,unit_price::text,origin_kind,origin_edition_id,origin_unit_price::text FROM canteiro.budget_items WHERE revision_id=$1 ORDER BY position",
+    )
+    .bind(rev2)
+    .fetch_all(&fixture.admin)
+    .await
+    .unwrap();
+    let origin_ref: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT origin_unit_price::text FROM canteiro.budget_items WHERE revision_id=$1 ORDER BY position",
+    )
+    .bind(rev1)
+    .fetch_all(&fixture.admin)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(
+        (rows[0].1.as_str(), rows[0].2.as_str(), rows[0].3),
+        ("0.50", "catalog", Some(edition)),
+        "{rows:?}"
+    );
+    assert!(rows[0].4.as_deref() == Some("0.500000"), "{rows:?}");
+    assert_eq!(
+        (rows[1].1.as_str(), rows[1].2.as_str()),
+        ("100", "manual"),
+        "{rows:?}"
+    );
+    assert_eq!(
+        (rows[2].1.as_str(), rows[2].2.as_str()),
+        ("9", "manual"),
+        "{rows:?}"
+    );
+    assert_eq!(rows[1].4, origin_ref[1], "referência da origem");
+    assert_eq!(rows[2].4, origin_ref[2], "referência da origem");
+
+    // I3 e N6: a revisão aprovada não muda nem é reservada, mesmo com reserva vigente.
+    let writable = "42501: A planilha só muda com a reserva de edição vigente de gestor com vínculo de edição, em revisão em conferência.";
+    let header =
+        "42501: A revisão só muda com a reserva de edição vigente de gestor com vínculo de edição.";
+    let lease_refused = "42501: Só a revisão em conferência e sem contrato é reservada para edição; a aprovada ou vinculada fica para consulta.";
+    for (state, linked, case) in [
+        ("approved", false, "aprovada sem contrato"),
+        ("in_review", true, "em conferência vinculada"),
+    ] {
+        let mut tx = scoped(&store, t, p.editor).await;
+        run(&mut tx, &advance_sql(&p, rev2, p.editor)).await;
+        tx.commit().await.unwrap();
+        admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.budget_revisions SET state='{state}',contract_linked={linked} WHERE tenant_id='{t}' AND id='{rev2}'; COMMIT")).await;
+        let mut tx = scoped(&store, t, p.editor).await;
+        for (sql, message) in [
+            (advance_sql(&p, rev2, p.editor), header),
+            (format!("UPDATE canteiro.budget_items SET description='Outra descrição fictícia' WHERE tenant_id='{t}' AND revision_id='{rev2}'"), writable),
+            (node_sql(&p, Uuid::new_v4(), rev2, "stage", Some(group), None, p.editor)
+                .replace(&format!("'{group}'"), &format!("(SELECT id FROM canteiro.budget_nodes WHERE revision_id='{rev2}' AND kind='group')")), writable),
+        ] {
+            assert_eq!(refusal(&mut tx, &sql).await, expect(message), "{case}: {sql}");
+        }
+        // Renovar a reserva vigente ou reservar de novo: recusado.
+        assert_eq!(
+            refusal(&mut tx, &lease_sql(&p, rev2, p.editor, s)).await,
+            expect(lease_refused),
+            "{case}"
+        );
+        drop(tx);
+        // Encerrar a reserva continua possível.
+        let mut tx = scoped(&store, t, p.editor).await;
+        run(
+            &mut tx,
+            &format!(
+                "DELETE FROM canteiro.edit_allocations WHERE tenant_id='{t}' AND entity_id='{rev2}'"
+            ),
+        )
+        .await;
+        tx.commit().await.unwrap();
+        let mut tx = scoped(&store, t, p.editor).await;
+        assert_eq!(
+            refusal(&mut tx, &lease_sql(&p, rev2, p.editor, s)).await,
+            expect(lease_refused),
+            "{case}: nova reserva"
+        );
+        drop(tx);
+        // Volta ao estado editável e reserva de novo, para o caso seguinte.
+        admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.budget_revisions SET state='in_review',contract_linked=false WHERE tenant_id='{t}' AND id='{rev2}'; COMMIT")).await;
+        let mut tx = scoped(&store, t, p.editor).await;
+        run(&mut tx, &lease_sql(&p, rev2, p.editor, s)).await;
+        tx.commit().await.unwrap();
+    }
+    // M6: a revisão em conferência vinculada a contrato não conta como em preparação: a
+    // variação aceita a revisão seguinte; com a revisão 2 editável, não.
+    let mut tx = scoped(&store, t, p.editor).await;
+    let dup = refusal(
+        &mut tx,
+        &new_revision_sql(
+            &p,
+            Uuid::new_v4(),
+            variation,
+            3,
+            &format!("'{rev2}'"),
+            "duplicate",
+            "NULL",
+            p.editor,
+        ),
+    )
+    .await;
+    assert!(
+        dup.as_deref().is_some_and(|m| m.starts_with("23505")),
+        "{dup:?}"
+    );
+    drop(tx);
+    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.budget_revisions SET contract_linked=true WHERE tenant_id='{t}' AND id='{rev2}'; COMMIT")).await;
+    let rev3 = Uuid::new_v4();
+    let mut tx = scoped(&store, t, p.editor).await;
+    run(
+        &mut tx,
+        &new_revision_sql(
+            &p,
+            rev3,
+            variation,
+            3,
+            &format!("'{rev2}'"),
+            "duplicate",
+            "NULL",
+            p.editor,
+        ),
+    )
+    .await;
+    run(&mut tx, &lease_sql(&p, rev3, p.editor, s)).await;
+    copy_into(&mut tx, &p, rev2, rev3, Some(|_: &mut ItemCopy| {})).await;
+    tx.commit().await.unwrap();
+    fixture.cleanup().await;
+}

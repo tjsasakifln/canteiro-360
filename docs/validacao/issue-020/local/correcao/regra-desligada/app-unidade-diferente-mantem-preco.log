@@ -1,0 +1,21 @@
+Regra desligada: app-unidade-diferente-mantem-preco
+Arquivo alterado só durante esta execução: crates/domain/src/budget_revision.rs
+Trecho:
+        (RevisionMode::Update, CatalogMatch::Found { unit: u, price: p }) if u == unit => {
+Trocado por:
+        (RevisionMode::Update, CatalogMatch::Found { unit: _, price: p }) => {
+SHA-256 do arquivo de teste usado:
+603f29991623882055be18781a70d388e91a9c5f6fee58b4cfaec2750ac3246c  crates/application/src/auth/organizations/budget_revisions_tests.rs
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_revisions_tests::budget_command_response_and_future_sizes_stay_under_the_ceiling ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_revisions_tests::factor_and_index_update_only_the_chosen_lines_of_the_revision_in_preparation ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_revisions_tests::new_revisions_duplicate_or_update_prices_and_never_touch_the_source ... warning: unreachable pattern
+   --> crates/domain/src/budget_revision.rs:285:9
+--
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_revisions_tests::new_revisions_duplicate_or_update_prices_and_never_touch_the_source' (17559) panicked at crates/application/src/auth/organizations/budget_revisions_tests.rs:128:14:
+called `Result::unwrap()` on an `Err` value: AuthError { kind: Conflict, code: "budget_refused", message: "A operação não atende às conferências do orçamento neste momento, provavelmente porque a reserva de edição, o vínculo ou a planilha mudaram. Atualize a tela e confira antes de tentar de novo. Nada foi gravado." }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+--
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 188 filtered out; finished in 25.16s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`
+Arquivo restaurado (conferido por comparação).

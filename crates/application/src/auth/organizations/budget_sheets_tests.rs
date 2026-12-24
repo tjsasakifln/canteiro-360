@@ -282,6 +282,32 @@ async fn budget_sheet_import_is_previewed_atomic_and_resent_without_duplicates()
         )
     );
     assert_eq!(f.bcount(&format!("SELECT count(*) FROM canteiro.budget_operations WHERE revision_id='{}' AND kind='import'", rev.id)).await, 1);
+    // Revisão 020, N4: o resumo do lote importado vem da auditoria. Um resumo forjado no
+    // lote (fora das regras) não aparece na tela.
+    let shown = f.sheet_preview(&s.editor, &budget, &id).await;
+    assert!(
+        shown.message.contains("999 serviços incluídos"),
+        "{}",
+        shown.message
+    );
+    let mut tx = f.admin.begin().await.unwrap();
+    sqlx::query("SET LOCAL session_replication_role = replica")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE canteiro.budget_sheet_imports SET applied_summary=jsonb_set(jsonb_set(applied_summary,'{servicos_incluidos}','1000'),'{total_antes}','\"9999999.00\"') WHERE id=$1")
+        .bind(Uuid::parse_str(&id).unwrap())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let forged = f.sheet_preview(&s.editor, &budget, &id).await;
+    assert_eq!(forged.message, shown.message);
+    assert!(
+        !forged.message.contains("1000 serviços") && !forged.message.contains("9.999.999"),
+        "{}",
+        forged.message
+    );
     assert_eq!(f.bcount(&format!("SELECT count(*) FROM canteiro.audit_events WHERE scope_id='{budget}' AND action='budget_sheet_imported'")).await, 1);
     // O nome do arquivo (que pode trazer dado pessoal) não vai para a auditoria.
     assert_eq!(
@@ -1000,6 +1026,48 @@ async fn double_upload_of_the_same_file_opens_the_same_lot() {
         let (a, b) = (a.unwrap(), b.unwrap());
         assert_eq!(a.subject, b.subject);
     }
+    // Revisão 020, N3: o outro envio grava entre a consulta do lote aberto e a inclusão.
+    // A inclusão esbarra no índice único, volta ao ponto de salvamento e a mesma
+    // transação ainda encontra e abre o lote existente.
+    let first = f
+        .import_step(
+            &s.editor,
+            &budget,
+            &lease,
+            ImportStep::Upload {
+                file_name: "duplo.csv".into(),
+                numeric_convention: "pt_br".into(),
+                content_base64: b64(&bytes),
+            },
+        )
+        .await
+        .unwrap();
+    crate::auth::organizations::budgets::races::skip_open_check(Uuid::parse_str(&rev.id).unwrap());
+    let raced = f
+        .import_step(
+            &s.editor,
+            &budget,
+            &lease,
+            ImportStep::Upload {
+                file_name: "duplo-outra-aba.csv".into(),
+                numeric_convention: "pt_br".into(),
+                content_base64: b64(&bytes),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(raced.subject, first.subject, "abre o mesmo lote");
+    assert!(
+        raced.message.contains("já está em um lote aberto"),
+        "{}",
+        raced.message
+    );
+    assert!(
+        !crate::auth::organizations::budgets::races::open_check_skipped(
+            Uuid::parse_str(&rev.id).unwrap()
+        ),
+        "o ponto de corrida foi usado"
+    );
     assert_eq!(
         f.bcount(&format!(
             "SELECT count(*) FROM canteiro.budget_sheet_imports WHERE revision_id='{}'",
@@ -1050,6 +1118,9 @@ async fn hidden_rows_are_warned_and_the_full_preview_report_is_downloadable() {
             &["1.1.2", "Serviço", "O-2", "Serviço oculto", "m", "1", "1"],
         )
         .replace("<row r=\"5\">", "<row r=\"5\" hidden=\"1\">"),
+        // Revisão 020, N5: texto que uma planilha leria como fórmula sai neutralizado.
+        inline(6, &["1.2", "Etapa", "", "=1+1"]),
+        inline(7, &["1.3", "Etapa", "", "@SOMA(A1)"]),
     ]
     .concat();
     let id = f
@@ -1063,7 +1134,7 @@ async fn hidden_rows_are_warned_and_the_full_preview_report_is_downloadable() {
         .await;
     f.read_queue().await;
     let p = f.sheet_preview(&s.editor, &budget, &id).await;
-    assert_eq!(p.inserts, 4);
+    assert_eq!(p.inserts, 6);
     assert!(
         p.file_notes
             .iter()
@@ -1082,9 +1153,28 @@ async fn hidden_rows_are_warned_and_the_full_preview_report_is_downloadable() {
         "Linha;Item;Nível;Resultado",
         "5;1.1.2;Serviço;Inclui;O-2 Serviço oculto",
         "linha oculta",
+        ";'=1+1",
+        ";'@SOMA(A1)",
     ] {
         assert!(text.contains(expected), "{expected}: {text}");
     }
+    assert!(
+        !text.contains(";=1+1") && !text.contains(";@SOMA"),
+        "{text}"
+    );
+    // O download do relatório fica no histórico, como a exportação, sem o conteúdo.
+    let audited: Vec<String> = sqlx::query_scalar(
+        "SELECT after::text FROM canteiro.audit_events WHERE action='budget_sheet_import_report_downloaded' AND entity_id=$1",
+    )
+    .bind(Uuid::parse_str(&id).unwrap())
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(audited.len(), 1, "{audited:?}");
+    assert!(
+        audited[0].contains("sha256") && !audited[0].contains("Serviço oculto"),
+        "{audited:?}"
+    );
     // Quem só consulta, o administrador e outra empresa não baixam o relatório.
     for (who, code) in [
         (&s.viewer, "budget_unavailable"),

@@ -1530,6 +1530,37 @@ async fn budget_revisions_and_price_updates_work_in_the_browser() -> TestResult 
     total_is(&browser, "R$ 300,00").await?;
     let preview_report = layout(&browser, &h, "revisoes-previa-fator", 360).await?;
     layout(&browser, &h, "revisoes-previa-fator", 1280).await?;
+    // Revisão 020, M3: a planilha muda depois da prévia (outro ato do mesmo gestor, como
+    // em outra aba). A confirmação é recusada, nada é gravado e a prévia é refeita com a
+    // versão atual, com as confirmações desmarcadas.
+    on_sheet(
+        &h,
+        &e,
+        &budget,
+        &lease,
+        SheetChange::RenameNode {
+            node_id: stage.clone(),
+            title: "Etapa única revista".into(),
+        },
+    )
+    .await?;
+    press(&browser, "#ob-preview-confirm").await?;
+    browser
+        .wait(
+            "return (document.getElementById('ob-feedback')?.innerText||'').includes('A prévia foi refeita');",
+            WAIT,
+        )
+        .await?;
+    let redone = preview_open(&browser).await?;
+    assert!(
+        redone.contains("R$ 200,00 para R$ 220,00") && redone.contains("Nada foi gravado"),
+        "{redone}"
+    );
+    total_is(&browser, "R$ 300,00").await?;
+    price_is(&browser, "P-01", "R$ 100,00").await?;
+    let redone_feedback = browser.text("#ob-feedback").await?;
+    eprintln!("revisões: prévia refeita: {redone_feedback}");
+    layout(&browser, &h, "revisoes-previa-refeita", 1280).await?;
     press(&browser, "#ob-preview-confirm").await?;
     let updated = feedback(&browser).await?;
     assert!(updated.contains("2 serviço(s)"), "{updated}");
@@ -1650,6 +1681,18 @@ async fn budget_revisions_and_price_updates_work_in_the_browser() -> TestResult 
         seen.contains("Gestor do orçamento") && !seen.contains(&e.email),
         "{seen}"
     );
+    // Revisão 020, M1 e M2: em nenhum ponto da tela (lista de gestores, aviso de edição,
+    // origem, atualizações) quem só consulta lê o e-mail de gestor ou o motivo livre.
+    let page = browser.text("main").await?;
+    assert!(
+        !page.contains(&e.email) && !page.contains(&a.email),
+        "e-mail na tela de consulta: {page}"
+    );
+    assert!(
+        !page.contains("Reajuste fictício combinado")
+            && !page.contains("Nova rodada fictícia de preços"),
+        "{page}"
+    );
     assert_eq!(
         browser
             .execute("return !!document.getElementById('ob-nr-title');")
@@ -1662,7 +1705,7 @@ async fn budget_revisions_and_price_updates_work_in_the_browser() -> TestResult 
     browser.close().await?;
     write_json(
         &h.evidence.join("budget-revisions-interface.json"),
-        &json!({"messages":{"updated":updated,"refused":refused,"created":created},"selection":selection,"all":all,
+        &json!({"messages":{"updated":updated,"refused":refused,"created":created,"preview_redone":redone_feedback},"selection":selection,"all":all,
             "copy":copy,"history":history,"lineage":lineage,"viewer_lineage":seen,"preview":preview_report,"copy_layout":copy_report,"logs":logs}),
     )?;
     Ok(())

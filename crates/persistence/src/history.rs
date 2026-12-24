@@ -210,6 +210,27 @@ impl AuthTransaction {
             .await?)
     }
 
+    /// Registro de um ato sobre um objeto numa versão (por exemplo, a importação que
+    /// produziu a versão da revisão).
+    pub async fn audit_at_version(
+        &mut self,
+        tenant: Uuid,
+        action: &str,
+        entity_id: Uuid,
+        version: i64,
+    ) -> Result<Option<StoredAuditEvent>, AuthStoreError> {
+        let query = format!(
+            "SELECT {AUDIT_COLUMNS} FROM canteiro.audit_events e LEFT JOIN canteiro_auth.users u ON u.id=e.actor_id WHERE e.tenant_id=$1 AND e.action=$2 AND e.entity_id=$3 AND e.entity_version=$4 ORDER BY e.sequence LIMIT 1"
+        );
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(query))
+            .bind(tenant)
+            .bind(action)
+            .bind(entity_id)
+            .bind(version)
+            .fetch_optional(&mut *self.tx)
+            .await?)
+    }
+
     /// Último ato que produziu a versão vigente do cadastro (criação ou alteração do nome).
     pub async fn audit_last_profile_change(
         &mut self,

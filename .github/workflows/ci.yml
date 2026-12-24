@@ -125,9 +125,14 @@ jobs:
         env:
           CANTEIRO_ENV: development
           CANTEIRO_FIXTURE_RUNTIME: postgres://canteiro_development_runtime@127.0.0.1:5432/canteiro_development
+          # Superusuário do serviço PostgreSQL descartável deste fluxo, sem senha e só local.
+          # Os testes de navegador o usam para simular estados que etapas seguintes ainda não
+          # gravam (a aprovação da revisão, issue 20); nunca vai para o servidor.
+          CANTEIRO_FIXTURE_ADMIN: postgres://canteiro_test_admin@127.0.0.1:5432/canteiro_development
         run: |
           export CANTEIRO_DATABASE_URL="${CANTEIRO_FIXTURE_RUNTIME}"
-          unset CANTEIRO_FIXTURE_RUNTIME
+          export CANTEIRO_E2E_ADMIN_DATABASE_URL="${CANTEIRO_FIXTURE_ADMIN}"
+          unset CANTEIRO_FIXTURE_RUNTIME CANTEIRO_FIXTURE_ADMIN
           cargo test --locked -p canteiro-e2e --no-fail-fast -- --ignored --nocapture
       - name: Preservar medidas da revisão
         if: always()

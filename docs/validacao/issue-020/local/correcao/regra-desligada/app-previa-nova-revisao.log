@@ -1,0 +1,24 @@
+Regra desligada: app-previa-nova-revisao
+Arquivo alterado só durante esta execução: crates/application/src/auth/organizations/budgets/revisions.rs
+Trecho:
+    let plan = copy_plan(tx, reach, b, r, command).await?;
+    if plan.hash != preview_hash.trim() {
+Trocado por:
+    let plan = copy_plan(tx, reach, b, r, command).await?;
+    if false && plan.hash != preview_hash.trim() {
+SHA-256 do arquivo de teste usado:
+603f29991623882055be18781a70d388e91a9c5f6fee58b4cfaec2750ac3246c  crates/application/src/auth/organizations/budget_revisions_tests.rs
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_revisions_tests::budget_command_response_and_future_sizes_stay_under_the_ceiling ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_revisions_tests::factor_and_index_update_only_the_chosen_lines_of_the_revision_in_preparation ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_revisions_tests::new_revisions_duplicate_or_update_prices_and_never_touch_the_source ... FAILED
+
+failures:
+--
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_revisions_tests::new_revisions_duplicate_or_update_prices_and_never_touch_the_source' (13070) panicked at crates/application/src/auth/organizations/budget_revisions_tests.rs:384:5:
+unexpected successful authorization
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+--
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 188 filtered out; finished in 19.52s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`
+Arquivo restaurado (conferido por comparação).

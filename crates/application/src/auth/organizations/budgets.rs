@@ -31,9 +31,28 @@ use std::str::FromStr;
 
 mod revisions;
 mod sheet_files;
+#[cfg(test)]
+pub(crate) use sheet_files::races;
 pub use sheet_files::{BudgetSheetWorker, SheetExportFile, SheetReadSummary};
 
 const REVISION: &str = "budget_revision";
+/// Papel mostrado no lugar do e-mail de gestor (decisão 0018, R12).
+const MANAGER_ROLE: &str = "Gestor do orçamento";
+/// Texto livre (motivo, nome do índice) que só quem edita e o administrador leem
+/// (decisão 0018, R13).
+const REASON_HIDDEN: &str = "Registrado; visível a quem edita este orçamento e ao administrador";
+
+/// Regra única do e-mail de gestor nas telas do orçamento (revisão 020, M1; decisão
+/// 0018, R12): o e-mail aparece só para o administrador com segundo fator e para a
+/// própria pessoa; os demais, inclusive outros gestores, veem o papel. É a mesma regra
+/// do histórico (revisão 019 da correção 018, M1).
+fn manager_label(actor: &Actor, reach: &Reach, person: Uuid, email: &str) -> String {
+    if reach.administrator || person == actor.id {
+        email.to_owned()
+    } else {
+        MANAGER_ROLE.to_owned()
+    }
+}
 
 fn unavailable_budget() -> AuthError {
     AuthError::new(
@@ -791,7 +810,7 @@ async fn budget_detail(
             } else {
                 String::new()
             },
-            email: m.email,
+            email: manager_label(actor, reach, m.user_id, &m.email),
             active: m.inactivated_at.is_none(),
             since: local_time(m.added_at),
             ended: m
@@ -894,7 +913,7 @@ async fn revision_detail(
     let editable = RevisionState::parse(&r.state).is_some_and(|s| s.editable(r.contract_linked));
     let allocation = tx.allocation_peek(tenant, REVISION, r.id).await?;
     let allocation = allocation.filter(|a| a.live).map(|a| AllocationView {
-        holder: a.holder_email.clone(),
+        holder: manager_label(actor, reach, a.holder_id, &a.holder_email),
         until: local_time(a.expires_at),
         mine: a.holder_id == actor.id && a.session_id == actor.session,
         lease_id: (a.holder_id == actor.id && a.session_id == actor.session)
@@ -1052,7 +1071,7 @@ async fn revision_detail(
     };
     let export = sheet_files::export_view(&sheet)?;
     let (lineage, price_updates, new_revision) =
-        Box::pin(revisions::revision_extras(tx, reach, b, r, edit)).await?;
+        Box::pin(revisions::revision_extras(tx, actor, reach, b, r, edit)).await?;
     Ok(RevisionDetail {
         id: r.id.to_string(),
         sequence: r.sequence,

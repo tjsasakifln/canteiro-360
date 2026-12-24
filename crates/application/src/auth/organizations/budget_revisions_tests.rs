@@ -7,6 +7,7 @@
 //! reserva vencida e prévia que mudou.
 use super::*;
 use canteiro_contracts::access::ScopeKind;
+use canteiro_contracts::forms::format_decimal_pt_br;
 use canteiro_domain::decimal::ExactDecimal;
 
 fn at(budget: &str, revision: &str) -> BudgetQuery {
@@ -169,7 +170,8 @@ async fn new_revisions_duplicate_or_update_prices_and_never_touch_the_source() {
             &t,
             &catalog,
             "2026-04",
-            &format!("{HEAD}SRV-10;Serviço fictício de catálogo;servico;m²;11,00\n"),
+            // Revisão 020, I2: SRV-40 está na edição de abril em outra unidade.
+            &format!("{HEAD}SRV-10;Serviço fictício de catálogo;servico;m²;11,00\nSRV-40;Serviço fictício em outra unidade;servico;m;6,00\n"),
         )
         .await;
     let no_catalog = f.person("rev1-sem-catalogo", true).await;
@@ -297,6 +299,10 @@ async fn new_revisions_duplicate_or_update_prices_and_never_touch_the_source() {
         .await
         .unwrap();
     let r = f.rev_at(m, &budget, &r1.id).await;
+    f.on_rev(m, &r, &lease, add_item(&stage, "SRV-40", "2", "5"))
+        .await
+        .unwrap();
+    let r = f.rev_at(m, &budget, &r1.id).await;
     f.on_rev(
         m,
         &r,
@@ -358,7 +364,7 @@ async fn new_revisions_duplicate_or_update_prices_and_never_touch_the_source() {
         .preview
         .unwrap();
     assert_eq!(preview.affected, 0);
-    assert_eq!(preview.unchanged, 2);
+    assert_eq!(preview.unchanged, 3);
     assert_eq!(preview.total_before, preview.total_after);
     assert_eq!(
         f.bcount(&format!(
@@ -380,6 +386,46 @@ async fn new_revisions_duplicate_or_update_prices_and_never_touch_the_source() {
             .await,
         "preview_changed",
     );
+    // Revisão 020, M8: documento anexado no alcance do orçamento antes da nova revisão.
+    let storage = Storage::new(Scanner::Structural);
+    let files = &storage.files;
+    f.give_access(&t.admin, &t.admin, &scope, Role::Manager, "0", false)
+        .await;
+    let memorial = samples::pdf("Memorial fictício do orçamento");
+    let (_, sent) = f
+        .send(
+            &t.admin,
+            files,
+            Send {
+                bytes: memorial.clone(),
+                ..pdf_send(&scope, "")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        sent.settled,
+        Settled::Accepted {
+            number: 1,
+            copied: true
+        }
+    );
+    let documents_before = f.docs(&t.admin, Some(&scope), None).await.state.documents;
+    assert_eq!(documents_before.len(), 1);
+    let document_rows = |f: &Fixture| {
+        let admin = f.admin.clone();
+        let scope = scope.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT d.id::text||'|'||d.scope_id::text||'|'||d.version::text||'|'||(SELECT count(*) FROM canteiro.document_versions v WHERE v.document_id=d.id)::text FROM canteiro.documents d WHERE d.scope_id=$1 ORDER BY d.id",
+            )
+            .bind(Uuid::parse_str(&scope).unwrap())
+            .fetch_all(&admin)
+            .await
+            .unwrap()
+        }
+    };
+    let rows_of_documents = document_rows(&f).await;
     // Duplicar mantém 10,00 (ORC07); a mesma chave com o mesmo conteúdo repete a resposta;
     // com outro conteúdo é recusada.
     let key = Uuid::new_v4();
@@ -436,6 +482,27 @@ async fn new_revisions_duplicate_or_update_prices_and_never_touch_the_source() {
         s2.groups.iter().all(|g| g.closed),
         "cronograma copiado fecha"
     );
+    // Revisão 020, M8: o documento do orçamento continua o mesmo, na mesma versão e no
+    // mesmo alcance; a revisão 2 não herda nem copia documento.
+    assert_eq!(document_rows(&f).await, rows_of_documents);
+    let documents_after = f.docs(&t.admin, Some(&scope), None).await.state.documents;
+    assert_eq!(documents_after, documents_before);
+    let detail = f
+        .docs(&t.admin, None, Some(&documents_after[0].id))
+        .await
+        .state
+        .detail
+        .unwrap();
+    assert_eq!(detail.versions.len(), 1);
+    assert_eq!(detail.versions[0].sha256, sha_hex(&memorial));
+    assert_eq!(
+        f.bcount(&format!(
+            "SELECT count(*) FROM canteiro.documents WHERE scope_id::text IN ('{r2_id}','{}')",
+            r1.id
+        ))
+        .await,
+        0
+    );
     // A edição da nova revisão fica reservada para quem criou.
     assert!(r2.allocation.as_ref().is_some_and(|a| a.mine));
     // Quem só consulta vê a origem sem o e-mail do autor e não pode criar revisão.
@@ -453,10 +520,26 @@ async fn new_revisions_duplicate_or_update_prices_and_never_touch_the_source() {
     let (p3, r3_id) = f.create_from(m, &r1, "update", &april).await;
     assert_eq!(p3.affected, 1);
     assert_eq!(p3.warnings.len(), 1);
+    assert!(
+        p3.warnings[0].starts_with("2 serviço(s) mantêm o preço"),
+        "{:?}",
+        p3.warnings
+    );
     let r3 = f.rev_at(m, &budget, &r3_id).await;
     assert_eq!(r3.sequence, 3);
     assert_eq!(price_of(&r3, "SRV-10"), d("11"));
     assert_eq!(price_of(&r3, "SRV-30"), d("7"));
+    // Revisão 020, I2: unidade diferente na edição; mantém o preço e a procedência da
+    // origem (manual), sem receber o preço de 6,00.
+    assert_eq!(price_of(&r3, "SRV-40"), d("5"));
+    let kept: (String, Option<String>) = sqlx::query_as(
+        "SELECT origin_kind,origin_edition_id::text FROM canteiro.budget_items WHERE revision_id=$1 AND code='SRV-40' AND removed_at IS NULL",
+    )
+    .bind(Uuid::parse_str(&r3_id).unwrap())
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!((kept.0.as_str(), kept.1), ("manual", None));
     assert_eq!(
         r3.lineage.unwrap().mode_label,
         "Criada com preços atualizados"
@@ -827,16 +910,62 @@ async fn factor_and_index_update_only_the_chosen_lines_of_the_revision_in_prepar
     if let SheetChange::UpdatePrices { preview_hash, .. } = &mut index {
         *preview_hash = p.hash.clone();
     }
+    let before_index = r.clone();
     f.on_rev(m, &r, &lease, index).await.unwrap();
     let r = f.rev_at(m, &budget, &rid).await;
     assert_eq!(price_of(&r, "P-03"), d("105"));
     assert_eq!(r.price_updates[0].factor, "1,05");
-    // Quem só consulta vê o histórico sem o e-mail de quem atualizou.
+    // Revisão 020, M5: só a linha escolhida muda; as outras nove ficam como estavam e o
+    // total sobe exatamente 5,00.
+    for n in (1..=10).filter(|n| *n != 3) {
+        let code = format!("P-{n:02}");
+        assert_eq!(
+            price_of(&r, &code),
+            price_of(&before_index, &code),
+            "{code}"
+        );
+    }
+    let sum = |rev: &RevisionDetail| {
+        rev.rows
+            .iter()
+            .filter(|x| x.code.starts_with("P-"))
+            .fold(ExactDecimal::ZERO, |acc, x| {
+                acc.checked_add(price_of(rev, &x.code)).unwrap()
+            })
+    };
+    assert_eq!(sum(&r), sum(&before_index).checked_add(d("5")).unwrap());
+    assert_eq!(
+        r.total,
+        format!(
+            "R$ {}",
+            format_decimal_pt_br(&sum(&r).fixed_text(2).unwrap())
+        )
+    );
+    // Quem edita lê o motivo e o índice informado.
+    assert!(
+        r.price_updates[0].index.contains("Índice fictício"),
+        "{}",
+        r.price_updates[0].index
+    );
+    // Quem só consulta vê o histórico sem o e-mail de quem atualizou, sem o motivo e sem
+    // o nome do índice, textos livres (revisão 020, M2).
     let seen = f.rev_at(&s.viewer, &budget, &rid).await;
     assert!(
         seen.price_updates
             .iter()
             .all(|u| u.author == "Gestor do orçamento")
+    );
+    assert!(
+        seen.price_updates
+            .iter()
+            .all(|u| u.reason.is_empty() || u.reason.starts_with("Registrado; visível")),
+        "{:?}",
+        seen.price_updates
+    );
+    assert!(
+        !seen.price_updates[0].index.contains("Índice fictício"),
+        "{}",
+        seen.price_updates[0].index
     );
     // Reserva vencida: nem a prévia vale.
     let mut tx = f.admin.begin().await.unwrap();
@@ -880,21 +1009,34 @@ async fn factor_and_index_update_only_the_chosen_lines_of_the_revision_in_prepar
         .await,
         "budget_unavailable",
     );
-    // ORC21: a mesma operação é recusada na revisão aprovada e vinculada.
+    // ORC21: a mesma operação é recusada na revisão aprovada sem contrato, na revisão em
+    // conferência já vinculada e na aprovada e vinculada (revisão 020, I3: cada estado
+    // conferido em separado).
     let r = f.rev_at(m, &budget, &rid).await;
-    f.force_state(&rid, "approved", true).await;
-    error(
-        f.on_rev(
-            m,
-            &r,
-            &lease,
-            prices("factor", "1,10", "selection", two.clone(), false, false, ""),
-        )
-        .await,
-        "revision_locked",
-    );
-    let locked = f.rev_at(m, &budget, &rid).await;
-    assert!(locked.locked_reason.contains("nova revisão"));
+    for (state, linked) in [("approved", false), ("in_review", true), ("approved", true)] {
+        f.force_state(&rid, state, linked).await;
+        error(
+            f.on_rev(
+                m,
+                &r,
+                &lease,
+                prices("factor", "1,10", "selection", two.clone(), false, false, ""),
+            )
+            .await,
+            "revision_locked",
+        );
+        let locked = f.rev_at(m, &budget, &rid).await;
+        assert!(!locked.editable, "{state} {linked}");
+        assert!(
+            locked.locked_reason.contains("nova revisão"),
+            "{state} {linked}: {}",
+            locked.locked_reason
+        );
+        assert!(
+            f.open_edit(m, &rid).await.is_err(),
+            "reserva: {state} {linked}"
+        );
+    }
     // Histórico em linguagem do produto.
     let labels: Vec<String> = sqlx::query_scalar(
         "SELECT action FROM canteiro.audit_events WHERE scope_id=$1 AND action='budget_sheet_prices_updated'",
@@ -904,5 +1046,38 @@ async fn factor_and_index_update_only_the_chosen_lines_of_the_revision_in_prepar
     .await
     .unwrap();
     assert_eq!(labels.len(), 3);
+    f.close().await;
+}
+
+/// Revisão 020, M4: teto de tamanho do comando, da resposta e do futuro de
+/// `budgets_execute`. O estouro de pilha da issue 20 em depuração veio de dados grandes
+/// carregados por valor nos futuros; uma variante nova grande demais falha aqui antes de
+/// estourar a pilha de 2 MiB dos testes. Medido em depuração na correção da revisão 020
+/// (comando 360 B, resposta 1.984 B, futuro 9.864 B); o teto deixa folga para as próximas
+/// variantes sem esconder um salto.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn budget_command_response_and_future_sizes_stay_under_the_ceiling() {
+    let f = Fixture::new(2).await;
+    let s = f.budget_shop("tamanho").await;
+    let p = s.admin;
+    let context = f.bctx(&p).await;
+    let command = BudgetCommand::CreateServiceGroup {
+        context,
+        code: "SG-T".into(),
+        name: "Estrutura fictícia".into(),
+    };
+    let command_size = std::mem::size_of::<BudgetCommand>();
+    let response_size = std::mem::size_of::<BudgetsResponse>();
+    let query = none();
+    let future = f.service.budgets_execute(&p.token, command, None, &query);
+    let future_size = std::mem::size_of_val(&future);
+    drop(future);
+    println!(
+        "tamanhos: comando {command_size} B, resposta {response_size} B, futuro de budgets_execute {future_size} B"
+    );
+    assert!(command_size <= 512, "comando: {command_size} B");
+    assert!(response_size <= 3_072, "resposta: {response_size} B");
+    assert!(future_size <= 16_384, "futuro: {future_size} B");
     f.close().await;
 }

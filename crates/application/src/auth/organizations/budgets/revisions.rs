@@ -154,7 +154,12 @@ async fn copy_plan(
         .iter()
         .filter(|x| x.variation_id == r.variation_id)
         .collect();
-    if let Some(open) = siblings.iter().find(|x| x.state == "in_review") {
+    // Revisão 020, M6: a revisão em conferência já vinculada a contrato não está em
+    // preparação (fica só para consulta) e não impede nova revisão.
+    if let Some(open) = siblings
+        .iter()
+        .find(|x| x.state == "in_review" && !x.contract_linked)
+    {
         return Err(in_preparation(open.sequence));
     }
     let sequence = siblings
@@ -893,10 +898,13 @@ pub(super) async fn preview(
 // Leitura.
 
 /// Origem, atualizações registradas e criação de nova revisão. O autor aparece por e-mail
-/// só para quem altera o orçamento; quem só consulta vê o papel (decisão 0018, R7).
+/// só para o administrador com segundo fator e para a própria pessoa; os demais veem o
+/// papel (decisão 0018, R12). Motivos e nome do índice, textos livres, só para quem edita
+/// o orçamento e para o administrador (R13).
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn revision_extras(
     tx: &mut AuthTransaction,
+    actor: &Actor,
     reach: &Reach,
     b: &StoredBudget,
     r: &StoredBudgetRevision,
@@ -911,11 +919,12 @@ pub(super) async fn revision_extras(
 > {
     let tenant = reach.tenant;
     let full = edit || reach.administrator;
-    let who = |email: &str| {
-        if full {
-            email.to_owned()
+    let who = |id: Uuid, email: &str| super::manager_label(actor, reach, id, email);
+    let free = |text: String| {
+        if full || text.is_empty() {
+            text
         } else {
-            "Gestor do orçamento".to_owned()
+            super::REASON_HIDDEN.to_owned()
         }
     };
     let lineage = match tx.budget_revision_lineage(tenant, r.id).await? {
@@ -937,8 +946,8 @@ pub(super) async fn revision_extras(
                     .map(|m| m.label().to_owned())
                     .unwrap_or_default(),
                 edition,
-                reason: l.creation_reason.unwrap_or_default(),
-                author: who(&l.author_email),
+                reason: free(l.creation_reason.unwrap_or_default()),
+                author: who(l.created_by, &l.author_email),
                 created_at: local_time(l.created_at),
             })
         }
@@ -951,14 +960,19 @@ pub(super) async fn revision_extras(
         .map(|u| PriceUpdateView {
             id: u.id.to_string(),
             created_at: local_time(u.created_at),
-            author: who(&u.author_email),
+            author: who(u.actor_id, &u.author_email),
             basis_label: PriceBasis::parse(&u.basis)
                 .map(|x| x.label().to_owned())
                 .unwrap_or_default(),
             factor: factor_text(dec(&u.factor)),
             index: match (&u.index_name, &u.index_base, &u.index_current, u.base_month) {
                 (Some(n), Some(b), Some(c), Some(m)) => format!(
-                    "{n}: {} em {} e {} em {}",
+                    "{}: {} em {} e {} em {}",
+                    if full {
+                        n.as_str()
+                    } else {
+                        "Índice informado"
+                    },
                     factor_text(dec(b)),
                     month_text(m),
                     factor_text(dec(c)),
@@ -967,7 +981,7 @@ pub(super) async fn revision_extras(
                 _ => String::new(),
             },
             reference_month: month_text(u.reference_month),
-            reason: u.reason,
+            reason: free(u.reason),
             scope_label: PriceScope::parse(&u.scope)
                 .map(|x| x.label().to_owned())
                 .unwrap_or_default(),
@@ -984,7 +998,9 @@ pub(super) async fn revision_extras(
             .iter()
             .filter(|x| x.variation_id == r.variation_id)
             .collect();
-        let open = siblings.iter().find(|x| x.state == "in_review");
+        let open = siblings
+            .iter()
+            .find(|x| x.state == "in_review" && !x.contract_linked);
         let next = siblings
             .iter()
             .map(|x| x.sequence)

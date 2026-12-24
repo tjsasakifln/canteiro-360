@@ -50,6 +50,26 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
     }
 }
 
+/// Depois da hidratação, o roteador trata os links da página e o link de pular deixaria
+/// de levar o foco ao conteúdo (revisão 020, I1). Sem WebAssembly, o navegador segue o
+/// próprio link `#conteudo`; com ele, o foco vai ao conteúdo aqui.
+fn skip_to_content(event: leptos::ev::MouseEvent) {
+    #[cfg(feature = "hydrate")]
+    {
+        use wasm_bindgen::JsCast;
+        if let Some(main) = web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.get_element_by_id("conteudo"))
+            .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
+        {
+            event.prevent_default();
+            let _ = main.focus();
+        }
+    }
+    #[cfg(not(feature = "hydrate"))]
+    let _ = event;
+}
+
 /// Shared route tree for server rendering and browser hydration.
 #[component]
 pub fn App() -> impl IntoView {
@@ -65,7 +85,7 @@ pub fn App() -> impl IntoView {
             content="Canteiro 360: gestão de obras e projetos privados. Ambiente em desenvolvimento, ainda sem operação comercial."
         />
         <Router>
-            <a class="skip-link" href="#conteudo">"Pular para o conteúdo"</a>
+            <a class="skip-link" href="#conteudo" on:click=skip_to_content>"Pular para o conteúdo"</a>
             <header class="site-header">
                 <div class="page-width header-inner">
                     <a class="brand" href="/" aria-label="Canteiro 360, página inicial">

@@ -533,4 +533,62 @@ async fn budget_sheet_files_over_http_need_csrf_limits_and_isolation() {
         (response.status(), (), ())
     };
     assert_eq!(anon, StatusCode::UNAUTHORIZED);
+    // Revisão 020, N5: relatório completo da prévia pela fronteira HTTP. O lote é lido
+    // pela fila; só quem enviou baixa; outra empresa recebe a mesma resposta de lote
+    // inexistente; parâmetro desconhecido é recusado; sem sessão, 401; anexo isolado.
+    let read = canteiro_application::auth::organizations::BudgetSheetWorker::new(
+        canteiro_persistence::budget_sheets::BudgetSheetJobs::new(f.database.clone()),
+    )
+    .run_once(10)
+    .await
+    .unwrap();
+    assert!(read.ready >= 1, "{read:?}");
+    let report = format!("/api/orcamentos/planilha/previa?lote={import}");
+    let (status, headers, body) = raw(&f, &a, &report).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert!(
+        headers[header::CONTENT_DISPOSITION]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment;")
+    );
+    assert!(
+        headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .contains("sandbox")
+    );
+    assert!(
+        headers[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/csv")
+    );
+    let text = String::from_utf8(body).unwrap();
+    assert!(
+        text.contains("Nada foi importado por este relatório"),
+        "{text}"
+    );
+    let (foreign, _, foreign_body) = raw(&f, &b, &report).await;
+    let (missing, _, missing_body) = raw(
+        &f,
+        &a,
+        &report.replace(&import, &Uuid::new_v4().to_string()),
+    )
+    .await;
+    assert_eq!(foreign, StatusCode::NOT_FOUND);
+    assert_eq!(missing, StatusCode::NOT_FOUND);
+    assert_eq!(foreign_body, missing_body);
+    let (unknown, _, _) = raw(&f, &a, &format!("{report}&formato=xlsx")).await;
+    assert_eq!(unknown, StatusCode::BAD_REQUEST);
+    let anon = f
+        .app
+        .clone()
+        .oneshot(Request::builder().uri(&report).body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(anon, StatusCode::UNAUTHORIZED);
 }

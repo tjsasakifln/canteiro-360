@@ -1,0 +1,20 @@
+Regra desligada: db-lote-decidido-perde-nome-da-aba
+Arquivo alterado só durante esta execução: crates/persistence/migrations/0036_budget_revisions_review.sql
+Trecho:
+        titles = NULL, sheet_name = NULL
+Trocado por:
+        titles = NULL
+SHA-256 do arquivo de teste usado:
+7e865911401b2cf01e1e472e88fa86226fb636268ae7f29283cc1692f9da6f3a  crates/persistence/src/budget_sheets_database_tests.rs
+test database_tests::technical::catalogs::compositions::budgets::sheets::sheet_import_retention_holds_in_the_database ... FAILED
+
+failures:
+--
+thread 'database_tests::technical::catalogs::compositions::budgets::sheets::sheet_import_retention_holds_in_the_database' (11712) panicked at crates/persistence/src/budget_sheets_database_tests.rs:649:39:
+called `Result::unwrap()` on an `Err` value: AuthStoreError
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+--
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 99 filtered out; finished in 0.91s
+
+error: test failed, to rerun pass `-p canteiro-persistence --lib`
+Arquivo restaurado (conferido por comparação).

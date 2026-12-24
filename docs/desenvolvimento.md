@@ -147,12 +147,16 @@ Os testes iniciam os processos e usam cópias temporárias dos arquivos compilad
 
 O navegador e seu driver ausentes fazem o ensaio falhar. Os testes marcados `ignored` no comando básico são executados explicitamente pela integração contínua depois da compilação dos artefatos.
 
+Alguns ensaios simulam estados que etapas seguintes do produto ainda não gravam, como a revisão aprovada (issue 20, até a issue 21). Para isso, precisam de `CANTEIRO_E2E_ADMIN_DATABASE_URL` com uma conexão de superusuário da mesma base descartável de desenvolvimento, por exemplo `postgres://canteiro_test_admin@127.0.0.1:5432/canteiro_development` na instância local sem senha. Sem a variável, esses ensaios falham com a explicação; não são pulados. A variável nunca vai para o servidor iniciado pelo ensaio e não deve apontar para base com dados reais.
+
+Rode o pacote inteiro (`cargo test --locked -p canteiro-e2e -- --ignored --nocapture`), como a integração contínua, e não só os arquivos da issue: foi assim que a falha de `browser.rs` entre as issues 13 e 20 passou sem ser vista ([registro da issue 20](validacao/ISSUE-020.md)).
+
 Medidas, imagens e resultados ficam em `target/evidence/`. O workflow preserva esse diretório como artefato associado ao commit. As evidências anteriores da fundação permanecem no [registro da issue 1](validacao/ISSUE-001.md); não substituem a execução da revisão atual.
 
 ## 7. Banco real na integração contínua
 
 O workflow mantém as verificações de Rust, dependências, SSR, WASM, orçamento e navegador. Acrescenta PostgreSQL `17.7`, executa explicitamente os testes marcados `ignored` da persistência, provisiona um banco de desenvolvimento com migrador e execução separados e aplica `canteiro-db migrate` antes de iniciar o navegador.
 
-A instância é descartável e não contém dados reais. A porta do contêiner é publicada apenas em `127.0.0.1`; autenticação local sem senha é uma configuração exclusiva desse ensaio. Os endereços fictícios no workflow não são credenciais de cliente e não devem ser reutilizados em hospedagem ou homologação. A conexão administrativa dos testes e a conexão de migração ficam restritas aos respectivos passos. O passo de navegador recebe somente a conexão de execução.
+A instância é descartável e não contém dados reais. A porta do contêiner é publicada apenas em `127.0.0.1`; autenticação local sem senha é uma configuração exclusiva desse ensaio. Os endereços fictícios no workflow não são credenciais de cliente e não devem ser reutilizados em hospedagem ou homologação. A conexão administrativa dos testes e a conexão de migração ficam restritas aos respectivos passos. O passo de navegador recebe a conexão de execução para os servidores e, só para os ensaios que simulam etapas seguintes, a conexão de superusuário da base descartável de desenvolvimento (`CANTEIRO_E2E_ADMIN_DATABASE_URL`).
 
 `target/evidence/persistence.log` e `target/evidence/migrations.log` registram a execução sem imprimir as configurações externas. Os passos usam `pipefail`, de modo que preservar a saída com `tee` não oculta falhas dos testes ou da migração.

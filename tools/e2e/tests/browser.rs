@@ -20,6 +20,8 @@ static BROWSER_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new
 const TAB: &str = "\u{e004}";
 const ENTER: &str = "\u{e007}";
 const TOGGLE: &str = "#foundation-details-toggle";
+/// Teto de Tabs desde o início da página (revisão 020, I1; justificativa no teste).
+const SHELL_TAB_LIMIT: usize = 25;
 const READY: &str =
     "return document.querySelector('.interaction-status')?.dataset.ready === 'true';";
 
@@ -98,7 +100,49 @@ async fn functional_cases(h: &Harness, browser: &Browser) -> TestResult {
         json!("false")
     );
 
-    browser.tab_to(TOGGLE).await?;
+    // Revisão 020, I1: o botão continua alcançável por Tab a partir do início da página,
+    // passando pela casca inteira. Antes dele estão o link de pular, a marca, os links de
+    // navegação da casca e os dois links da apresentação (17 hoje). O teto de 25 deixa
+    // espaço para alguns links novos na casca; passar dele indica que a navegação cresceu
+    // a ponto de pedir outro arranjo, e o teste avisa em vez de esconder.
+    let before_toggle = browser
+        .execute(
+            "const all=[...document.querySelectorAll('a[href],button,input,select,textarea,[tabindex]')].filter(e=>e.tabIndex>=0&&!e.disabled&&e.getClientRects().length>0);return all.indexOf(document.querySelector('#foundation-details-toggle'));",
+        )
+        .await?;
+    let before_toggle = before_toggle.as_u64().ok_or("posição do botão")? as usize;
+    eprintln!("teclado: {before_toggle} elementos alcançáveis por Tab antes do botão");
+    assert!(
+        before_toggle < SHELL_TAB_LIMIT,
+        "{before_toggle} elementos antes do botão"
+    );
+    browser.tab_within(TOGGLE, before_toggle + 1).await?;
+    // O link de pular é o primeiro Tab e leva o foco ao conteúdo; dali o botão está a
+    // poucos Tabs (os dois links da apresentação e ele).
+    browser.navigate(&h.app_url).await?;
+    browser.wait(READY, Duration::from_secs(20)).await?;
+    browser.key(TAB).await?;
+    assert_eq!(
+        browser
+            .execute("return document.activeElement?.className;")
+            .await?,
+        "skip-link"
+    );
+    assert_eq!(
+        browser
+            .execute("return getComputedStyle(document.activeElement).outlineWidth;")
+            .await?,
+        "3px",
+        "o link de pular aparece com foco visível"
+    );
+    browser.key(ENTER).await?;
+    browser
+        .wait(
+            "return document.activeElement?.id==='conteudo';",
+            Duration::from_secs(5),
+        )
+        .await?;
+    browser.tab_within(TOGGLE, 3).await?;
     let focus = browser.execute(
         "const e=document.activeElement;const r=e.getBoundingClientRect();const s=getComputedStyle(e);return {id:e.id,outline:s.outlineWidth,width:r.width,height:r.height,top:r.top,bottom:r.bottom,viewport:innerHeight};",
     ).await?;
@@ -178,7 +222,7 @@ async fn functional_cases(h: &Harness, browser: &Browser) -> TestResult {
             .await?,
         "visible"
     );
-    browser.tab_to(".retry-link").await?;
+    browser.tab_within(".retry-link", SHELL_TAB_LIMIT).await?;
     assert_eq!(
         browser
             .execute("return getComputedStyle(document.activeElement).outlineWidth;")
@@ -500,6 +544,8 @@ impl Harness {
             .current_dir(&root)
             .env("CANTEIRO_ENV", "development")
             .env("CANTEIRO_SITE_ROOT", &site)
+            // Só os testes usam a conexão de superusuário; o servidor nunca a recebe.
+            .env_remove("CANTEIRO_E2E_ADMIN_DATABASE_URL")
             .env("CANTEIRO_BIND_ADDR", format!("127.0.0.1:{app_port}"));
         let api = ChildGuard::start(api_command, &evidence.join(format!("{name}-server.log")))?;
         let mut driver_command = Command::new(&driver_bin);
@@ -686,12 +732,13 @@ impl Browser {
         Ok(())
     }
 
-    async fn tab_to(&self, selector: &str) -> TestResult {
+    /// Pressiona Tab até `limit` vezes, até o foco chegar ao elemento.
+    async fn tab_within(&self, selector: &str, limit: usize) -> TestResult {
         let expression = format!(
             "return document.activeElement?.matches({});",
             serde_json::to_string(selector)?
         );
-        for _ in 0..12 {
+        for _ in 0..limit {
             self.key(TAB).await?;
             if self.execute(&expression).await? == true {
                 return Ok(());

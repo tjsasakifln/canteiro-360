@@ -122,6 +122,8 @@ impl Harness {
             )
             .env_remove("CANTEIRO_AUTH_MAIL_ENDPOINT")
             .env_remove("CANTEIRO_AUTH_MAIL_CREDENTIAL")
+            // Só os testes usam a conexão de superusuário; o servidor nunca a recebe.
+            .env_remove("CANTEIRO_E2E_ADMIN_DATABASE_URL")
             .env("CANTEIRO_BIND_ADDR", format!("127.0.0.1:{app_port}"));
         let api = ChildGuard::start(api_command, &evidence.join(format!("{name}-server.log")))?;
         let mut driver_command = Command::new(&driver_bin);

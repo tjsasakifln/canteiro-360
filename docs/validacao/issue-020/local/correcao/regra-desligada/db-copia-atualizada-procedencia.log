@@ -1,0 +1,25 @@
+Regra desligada: db-copia-atualizada-procedencia
+Arquivo alterado só durante esta execução: crates/persistence/migrations/0035_budget_revisions.sql
+Trecho:
+                IF NEW.unit_price <> c.unit_price OR NEW.origin_kind <> 'catalog'
+                   OR NEW.origin_edition_id IS DISTINCT FROM rev.price_edition_id
+                   OR NEW.origin_item_id IS NOT NULL OR NEW.origin_revision_id IS NOT NULL THEN
+Trocado por:
+                IF NEW.unit_price <> c.unit_price THEN
+SHA-256 do arquivo de teste usado:
+37192a7ca9f8ce57ad9d2825fcb98d0664c880ec916c91c3832af1496c0cf30c  crates/persistence/src/budget_revisions_database_tests.rs
+test database_tests::technical::catalogs::compositions::budgets::revisions::revisions_and_price_copies_follow_the_edition_and_locks_hold ... FAILED
+
+failures:
+--
+thread 'database_tests::technical::catalogs::compositions::budgets::revisions::revisions_and_price_copies_follow_the_edition_and_locks_hold' (9555) panicked at crates/persistence/src/budget_revisions_database_tests.rs:935:9:
+assertion `left == right` failed: procedência manual
+  left: None
+ right: Some("23514: Na revisão com preços atualizados, o serviço que está na edição escolhida recebe o preço dela.")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+--
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 99 filtered out; finished in 0.90s
+
+error: test failed, to rerun pass `-p canteiro-persistence --lib`
+Arquivo restaurado (conferido por comparação).

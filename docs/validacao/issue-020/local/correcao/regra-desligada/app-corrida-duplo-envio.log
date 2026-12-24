@@ -1,0 +1,21 @@
+Regra desligada: app-corrida-duplo-envio
+Arquivo alterado só durante esta execução: crates/application/src/auth/organizations/budgets/sheet_files.rs
+Trecho:
+                tx.rollback_to_savepoint().await?;
+                if let Some(open)
+Trocado por:
+                if let Some(open)
+SHA-256 do arquivo de teste usado:
+56e6e1a8f451dee1d60930980a80e76f3f064759e918a79b3410b1f4e82b914e  crates/application/src/auth/organizations/budget_sheets_tests.rs
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::double_upload_of_the_same_file_opens_the_same_lot ... FAILED
+
+failures:
+--
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::double_upload_of_the_same_file_opens_the_same_lot' (18959) panicked at crates/application/src/auth/organizations/budget_sheets_tests.rs:1058:10:
+called `Result::unwrap()` on an `Err` value: AuthError { kind: Unavailable, code: "unavailable", message: "Não foi possível concluir agora. Seu formulário foi preservado. Tente novamente." }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+--
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 190 filtered out; finished in 5.77s
+
+error: test failed, to rerun pass `-p canteiro-application --lib`
+Arquivo restaurado (conferido por comparação).
