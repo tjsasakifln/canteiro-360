@@ -1,0 +1,15 @@
+N05: B1: pessoa impedida desaprova
+arquivo: crates/persistence/migrations/0039_budget_approval_review.sql
+desligado: "        IF actor = ANY(impeded) OR holder = ANY(impeded) THEN\n            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Quem alterou ou finalizou a revisão, ou está ligado por delegação a essa pessoa, não a desaprova.';"
+virou: "        IF FALSE THEN\n            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Quem alterou ou finalizou a revisão, ou está ligado por delegação a essa pessoa, não a desaprova.';"
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored reviews
+rc=101
+
+database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql --- FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql' (26077) panicked at crates/persistence/src/budget_reviews_database_tests.rs:1289:9:
+assertion `left == right` failed: quem alterou a planilha
+  left: None
+ right: Some("42501")
+    database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 101 filtered out; finished in 2.75s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

@@ -1,0 +1,29 @@
+Regras desligadas uma de cada vez (correção da revisão da issue 21), 2026-12-28T20:37:29.304874+00:00
+sha256 332add9e11cf3f888425617b885ec4841642800de60cd04b1631b51b85846ede  crates/persistence/src/budget_reviews_database_tests.rs
+sha256 6da430947da46581c7ecadb8cd3505bece6b21533dd3f08a69448a666eb34c65  crates/application/src/auth/organizations/budget_reviews_tests.rs
+N01 FALHOU (esperado) rc=101 I1: cabeçalho alterado não entra na lista
+N02 FALHOU (esperado) rc=101 I1: quem alterou cabeçalho ou responsabilidade técnica não conta como autor
+N03 FALHOU (esperado) rc=101 I2: quem alterou finaliza
+N04 FALHOU (esperado) rc=101 B1: desaprovar sem alçada para o total aprovado
+N05 FALHOU (esperado) rc=101 B1: pessoa impedida desaprova
+N06 FALHOU (esperado) rc=101 B1: uma pessoa desaprova o que duas aprovaram
+N07 FALHOU (esperado) rc=101 B1: titular e delegado confirmam duas vezes
+N08 FALHOU (esperado) rc=101 M1: desaprovar com outra revisão em preparação ou mais recente aprovada
+N09 FALHOU (esperado) rc=101 M2: assinatura de membro inativo conta para aprovar
+N10 FALHOU (esperado) rc=101 I3: total da fotografia
+N11 FALHOU (esperado) rc=101 I3: responsável técnico da fotografia
+N12 FALHOU (esperado) rc=101 I3: cronograma da fotografia
+N13 FALHOU (esperado) rc=101 I3: revisão da fotografia
+N14 FALHOU (esperado) rc=101 I3: aprovações exigidas da fotografia
+B01 FALHOU (esperado) rc=101 I2 na aplicação: quem alterou finaliza
+B02 FALHOU (esperado) rc=101 M1 na aplicação: revisão antiga desaprovada
+B03 FALHOU (esperado) rc=101 B1 na aplicação: desaprovar sem segregação
+B04 PASSOU (regra não coberta!) rc=0 B1 na aplicação: desaprovar com uma pessoa
+B05 FALHOU (esperado) rc=101 B1: pedido de confirmação não vai para a caixa de pendências
+B06 FALHOU (esperado) rc=101 I1 na aplicação: autores do cabeçalho fora do impedimento
+
+Observação: na primeira rodada, B04 desligava a quantidade passada ao cálculo de autoridade
+(approvals_above_threshold: required -> 1), que não decide a conclusão da desaprovação; o
+teste passou, ou seja, o trecho não era a regra efetiva. A conclusão é decidida por
+"u.authority.valid_with_mine < u.required". B04 foi refeito com esse trecho e falhou
+(resumo-B04.txt; B04.log é o da segunda forma).

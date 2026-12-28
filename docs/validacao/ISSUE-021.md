@@ -35,7 +35,7 @@ Experiência (UX05): o navegador confere o botão "Aprovar revisão 1 de R$ 352,
 | Versão antiga | Aplicação: `version_conflict` com a versão anterior. Banco: ato com versão anterior recusado (23514). |
 | Mesma chave com outro conteúdo | Aplicação: a mesma chave e o mesmo motivo repetem a resposta sem segundo ato; outro motivo com a mesma chave, `operation_key_reused`. |
 | Concorrência | Banco: duas transações aprovando a mesma versão; trava da referência contra regra, vínculo, gestor e responsável. Aplicação: dois aprovadores com a mesma prévia ao mesmo tempo. |
-| Vínculo perdido | Aplicação: membro com vínculo encerrado não lê mais o orçamento. Banco: o quórum conta só assinatura de membro ativo. |
+| Vínculo perdido | Aplicação: membro com vínculo encerrado não lê mais o orçamento e, desde a correção (M3), tem desaprovar e aprovar recusados, sem ato gravado. Banco: o quórum conta só assinatura de membro ativo, testado desde a correção (M2, `segregation_snapshot_and_unapproval_hold_against_direct_sql`). |
 | CSRF | HTTP `budgets_http_reads_need_a_session_and_commands_need_csrf_key_and_lease`: conferência sem CSRF, 403; sem chave, 400; campo desconhecido no passo, 400; sem Conferir orçamento, 403 `review_denied`; resumo de revisão não aprovada, 409 `not_approved`. |
 | Verificação em duas etapas | Aplicação: aprovador sem a verificação recebe `mfa_required`. |
 | SQL direto do papel de execução | Banco: situação sem ato, ato sem pessoa na transação, ato em nome de outra pessoa, finalizar sem Conferir, versão saltando, horário da planilha trocado junto com a situação, salto direto para aprovada, ato sem transição no fim da transação, total ou aprovações diferentes, regra de outra versão ou ausente, resumo que não é o SHA-256 da fotografia, alteração e exclusão de atos e da lista de quem alterou. |
@@ -84,7 +84,63 @@ Cada regra nova foi desligada uma por vez, na migração (cópia compilada para 
 - **Procedimento de prova**: na primeira rodada das provas de regra desligada, o script restaurava o arquivo com a data de antes da alteração, e a compilação seguinte reaproveitava o binário com a regra desligada. Isso fez a suíte de aplicação falhar numa rodada de gates (desaprovação de revisão vinculada recusada só pelo banco). O script passou a marcar o arquivo restaurado com a data atual, as provas foram refeitas do zero e os gates refeitos depois disso. As provas das issues anteriores usaram cópia com `cp`, que grava data nova, e não têm esse problema.
 - **Imutabilidade dos atos**: a prova de regra desligada mostrou que o gatilho que impede alterar e apagar atos não era exercido, porque a permissão de tabela recusa antes. O teste de banco passou a tentar também com o usuário dono das tabelas, e a prova agora falha como deve.
 - **Limites de tamanho**: lista de atos com as 200 mais recentes, até 50 pendências por tipo com contagem do restante, comparação com até 50 linhas, até 50 avisos por ato, fotografia aprovada de até 32 MiB.
-- **Decimal**: total, alçada e valor da regra em decimal exato; o banco confere o total da fotografia com o da revisão.
+- **Decimal**: total, alçada e valor da regra em decimal exato. Corrigido pela revisão adversarial (I3): no commit da entrega, o banco conferia só o total gravado no ato e o SHA-256 do texto, não o total dentro da fotografia. Desde a migração 0039, confere também o conteúdo (ver Correção da revisão adversarial).
+
+## Correção da revisão adversarial
+
+Objeto: revisão adversarial independente do commit `fbd7471` (1 bloqueante, 4 importantes, 6 menores, mais o menor m1 da revisão 020-fix). A correção está no commit seguinte a `fbd7471` neste ramo, com a migração nova `0039_budget_approval_review.sql` (a 0038 não foi alterada). As regras novas ou revistas da decisão 0019 (A6, A7, A11, A12 e A15 a A18) estão **pendentes de confirmação** do responsável pelo produto.
+
+| Achado | O que mudou | Prova |
+|---|---|---|
+| B1 desaprovar sem alçada, segregação nem quórum | Desaprovar exige Aprovar orçamento com alçada para o total aprovado, a mesma segregação da aprovação e o mesmo número de pessoas e titulares independentes que a aprovação exigiu (ou o da regra atual, se maior). Cada pessoa registra a própria confirmação (`unapprove_sign`); a última conclui. O pedido vai para a caixa de pendências de quem pode confirmar, e quem assinou a aprovação desfeita recebe aviso. Aplicação e banco. Decisão 0019 A11 e A16 e `permissoes-alcadas.md` alinhadas. | Aplicação `header_authors_unapproval_quorum_and_latest_revision_follow_the_rules`: alçada de R$ 100,00 recebe `approval_limit`; quem alterou e quem só alterou o cabeçalho, `approval_conflict`; o primeiro pedido deixa a revisão aprovada ("continua aprovada", "caixa de pendências"); a repetição, `unapproval_signed`; o terceiro aprovador vê "1 de 2" e o item na caixa; a confirmação conclui, encerra o item e avisa quem assinou. Banco `segregation_snapshot_and_unapproval_hold_against_direct_sql`: alçada menor, quem alterou a planilha, quem alterou o cabeçalho e quem finalizou recebem 42501; uma pessoa sozinha, 23514 "Faltam confirmações"; repetição e delegado do mesmo titular, 23505. Teste principal de banco desaprova com duas pessoas. Regras desligadas N04 a N07, B03 a B05. |
+| I1 autor só do cabeçalho | Quem altera o cabeçalho (inclusive o responsável técnico) ou registra, altera ou relaciona responsabilidade técnica na referência do orçamento entra numa lista mantida pelo banco (`budget_scope_editors`) e conta como quem alterou a revisão criada antes disso. | Aplicação: gestor que só troca o responsável técnico não finaliza nem aprova (`review_conflict`, `approval_conflict`); quem registrou a ART não aprova. Banco: a lista registra o cabeçalho; o papel de execução não grava, não altera, não apaga e não chama a função; quem só alterou o cabeçalho não assina. N01, N02, B06. |
+| I2 proponente confere a própria proposta | Com a regra de segregação, ou sem regra, quem alterou a revisão ou está ligado por delegação não finaliza; a tela explica que outra pessoa com Conferir orçamento finaliza. Com a regra explícita sem segregação, pode. Decisão A6 revista. | Aplicação: `review_conflict` para quem alterou. Banco: 42501 com a regra; aceito com a regra sem segregação. Navegador: o gestor que alterou não vê o botão e lê a explicação; um conferente separado finaliza pelo teclado. N03, B01. |
+| I3 fotografia sem conferência de conteúdo | O banco interpreta a fotografia e confere resumo da conferência, orçamento, revisão, versão, total, quantidade de serviços, responsável técnico, início e prazo do cronograma, versão da regra e aprovações exigidas. As frases falsas das linhas de Decimal e de Não verificado foram corrigidas acima. | Banco: nove desvios, cada um com o SHA-256 certo, recebem 23514. N10 a N14. |
+| I4 garantias do banco | "Garantias do banco" e "Limites que ficam" da decisão 0019 reescritos: o que fica só na aplicação (obrigações técnicas, totais por nível, gestor ativo, mudança depois da finalização, prévia e clique) e o limite de `canteiro.actor_id`. A conferência das obrigações técnicas no gatilho não foi feita; fica registrada como limite. | Leitura da decisão. |
+| M1 desaprovar revisão antiga | Só a revisão aprovada mais recente da variação, sem outra em preparação, é desaprovada (A15), com mensagem própria; a tela esconde o botão e explica. | Aplicação: revisão 1 com a 2 criada recebe `unapprove_blocked` e a nota cita a revisão 2; domínio `only_the_latest_approved_revision_without_another_in_preparation_is_unapproved`. Banco: outra em conferência e outra aprovada mais recente, 23514. N08, B02. |
+| M2 segregação e quórum sem teste no banco | Testes de banco novos: conferente com Aprovar orçamento depois de finalizar, delegado do finalizador, titular com o próprio delegado, assinatura de membro inativo. | Mesmo teste de banco. N09. |
+| M3 vínculo perdido sem ato | O `UPDATE` confere uma linha afetada; desaprovar e aprovar com o membro vencido são recusados e nenhum ato fica gravado. | Aplicação, teste principal de desaprovação. |
+| M4 mensagem do motivo | Mensagem e decisão dizem "ao menos duas palavras de quatro letras ou mais" (A18). | Testes de domínio. |
+| M5 resumo aprovado | A fotografia traz a data, as aprovações exigidas e registradas, os papéis (sem e-mail) e a versão da regra. O arquivo segue em JSON; versão impressa fica para relatórios (A12). | Banco confere as aprovações exigidas (N14); aplicação lê a fotografia e confere o SHA-256. |
+| M6 teclado e rodada completa | "Ir para a linha" é acionado por foco e Enter; finalizar e aprovar já eram. Rodada completa do navegador e clippy refeitos no commit final (ver Gates da correção). | Registros em `issue-021/local/correcao/gates`. |
+| 020-fix m1 processos fora do grupo | A conferência em `/proc` percorre também os descendentes dos processos dos grupos, pelo processo pai, mesmo que tenham saído do grupo; `docs/desenvolvimento.md` atualizado. | Exercitada em todos os ensaios de navegador. Não há prova de regra desligada: nenhum processo real carrega a variável, então a conferência só passa. |
+
+### Regras desligadas da correção
+
+Script e saídas em [correcao/regras-desligadas](issue-021/local/correcao/regras-desligadas/). Cada regra foi desligada sozinha, os testes rodaram e o arquivo foi restaurado por cópia, com data nova. Todas as 20 falharam; na primeira forma, B04 desligava um valor que não decide a conclusão e o teste passou, o que mostrou o trecho errado, não regra sem teste; refeita no trecho que decide, falhou (anotado no resumo). SHA-256 das versões finais dos testes:
+
+- `crates/persistence/src/budget_reviews_database_tests.rs`: `332add9e11cf3f888425617b885ec4841642800de60cd04b1631b51b85846ede`
+- `crates/application/src/auth/organizations/budget_reviews_tests.rs`: `6da430947da46581c7ecadb8cd3505bece6b21533dd3f08a69448a666eb34c65`
+
+### Revisão adversarial da correção
+
+- **Concorrência:** a desaprovação toma a mesma trava da referência e a linha da revisão; duas confirmações simultâneas da mesma pessoa batem no índice único; a conclusão confere as confirmações na versão atual.
+- **Empresa errada e versão antiga:** os atos novos passam pela mesma guarda de empresa, pessoa e versão.
+- **Duplicidade:** confirmação repetida da pessoa ou do mesmo titular por delegação recusada (23505 no banco, `unapproval_signed` na aplicação).
+- **Saldo e alçada:** a alçada da desaprovação é conferida contra o total gravado na aprovação, em decimal exato.
+- **Comunicação de erro:** cada recusa nova diz o motivo, que nada foi gravado e o que fazer.
+- **Caixa de pendências:** os destinatários do pedido são escolhidos com a lista inteira de impedidos; o item guarda só os 50 primeiros, como os demais produtores. O pedido não vence sozinho (limite na decisão 0019).
+- **Migração no banco de desenvolvimento:** a primeira tentativa de aplicar a 0039 no banco de desenvolvimento falhou, porque a lista nova já estava com a regra de isolamento valendo para o dono durante a carga inicial (nos bancos de teste a migração roda como superusuário, que não passa por essa regra). A ordem foi corrigida antes de qualquer aplicação (a transação falhou inteira e nada ficou gravado), a carga foi conferida numa transação desfeita com o papel de migração (3 orçamentos com cabeçalho alterado) e a rodada de gates foi refeita do início. As provas de regra desligada são anteriores a essa troca de ordem, que não toca nenhum trecho desligado.
+- **Limites mantidos:** obrigações técnicas e mudança depois da finalização continuam só na aplicação; quem alterou o cabeçalho antes da 0039 consta só pela última gravação.
+
+### Gates da correção
+
+Registros em [correcao/gates](issue-021/local/correcao/gates/) (rodada final, completa, no estado do commit da correção) e [correcao/gates-rodada1](issue-021/local/correcao/gates-rodada1/) (rodada anterior, descartada). Capturas em [correcao/capturas](issue-021/local/correcao/capturas/), abertas e conferidas em 360 e 1280 px: a conferência agora é a visão do conferente separado, e a revisão aprovada mostra o texto novo da desaprovação.
+
+| Gate | Resultado |
+|---|---|
+| `cargo fmt --check`, `cargo xtask check` | rc=0 |
+| clippy SSR (`--workspace --all-targets -D warnings`) e WASM (`hydrate`, `wasm32`) | rc=0 |
+| Testes nativos | 417 passaram, 0 falharam, 272 ignorados |
+| Persistência (`--ignored`) | 102 passaram |
+| Aplicação (`--ignored --test-threads=1`) | 125 passaram |
+| Migração do banco de desenvolvimento | rc=0; 0039 aplicada uma vez, no estado final (SHA-256 do arquivo e soma registrada pelo banco em `migracoes-sha256.txt`) |
+| HTTP | 21 passaram |
+| `cargo xtask build` e `budget` | rc=0; WASM 923.543 de 1.048.576 B em Brotli, JS 9.268, CSS 16.239 |
+| Navegador, mesmo comando e variáveis da integração contínua, todos os arquivos | rc=0: access 1, auth 1, browser 2, budgets 3, calculations 2, catalogs 1, compositions 1, documents 1, forms 3, history 1, inbox 1, organizations 1, parties 1, portfolio 1, projects 1, prototype 1, technical 1 |
+| `cargo deny --locked check` | rc=1 só pelos avisos conhecidos: serde_json (três), url (um), chrono e chrono-tz sem manutenção |
+
+A rodada 1 parou em `budgets.rs`: o e-mail fictício do conferente passava de 64 caracteres antes da arroba, e depois o conferente não via o botão porque o gestor ainda tinha a reserva de edição. O ensaio passou a usar um rótulo curto e o gestor conclui a edição pelo teclado antes do conferente abrir a revisão (o produto já pedia isso: "Outra pessoa está editando a planilha. Finalize depois que a edição terminar."). Depois disso a rodada inteira foi refeita do início.
 
 ## Gates
 
@@ -121,7 +177,7 @@ Sem rolagem horizontal da página, campos com rótulo e sem IDs repetidos (confe
 - Vinculação real a contrato (issue 24): simulada nos testes de aplicação e de banco com o superusuário do banco de teste. O navegador não passa por revisão vinculada.
 - Navegador sem devolução, desaprovação, ART pendente e duas aprovações; esses caminhos estão cobertos na aplicação e no banco.
 - Inativação do membro da empresa no mesmo instante da última aprovação (limite registrado na decisão 0019).
-- O banco confere o SHA-256 e o total da fotografia aprovada, não cada seção do conteúdo; a montagem da fotografia é da aplicação.
+- O banco confere o SHA-256 da fotografia e, desde a migração 0039, o resumo da conferência, o orçamento, a revisão e a versão, o total e a quantidade de serviços, o responsável técnico, o início e o prazo do cronograma, a versão da regra e as aprovações exigidas. Não confere linha a linha os serviços, os períodos do cronograma, os dados do responsável (nome, conselho, registro) nem as obrigações técnicas; essa montagem é da aplicação. (Texto corrigido: na entrega original, esta linha dizia que o banco conferia o total da fotografia, o que não era verdade.)
 - Desempenho da conferência com 10.000 serviços não foi medido.
 - Leitor de tela real não foi usado; o teste confere rótulos, foco na linha da pendência e acesso pelo teclado.
 - Aprovação comercial: nada aqui substitui o aceite do responsável pelo produto. As escolhas da decisão 0019 seguem pendentes de confirmação.

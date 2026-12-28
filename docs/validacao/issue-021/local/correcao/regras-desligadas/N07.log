@@ -1,0 +1,15 @@
+N07: B1: titular e delegado confirmam duas vezes
+arquivo: crates/persistence/migrations/0039_budget_approval_review.sql
+desligado: '                   AND (a.authority_holder = holder OR a.actor_id = actor)) THEN'
+virou: '                   AND a.actor_id = actor) THEN'
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored reviews
+rc=101
+
+database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql --- FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql' (27046) panicked at crates/persistence/src/budget_reviews_database_tests.rs:1324:5:
+assertion `left == right` failed: mesmo titular
+  left: None
+ right: Some("23505")
+    database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 101 filtered out; finished in 2.71s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

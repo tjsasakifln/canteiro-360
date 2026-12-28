@@ -88,10 +88,29 @@ pub enum ReviewError {
     NotApproved,
     ContractLinked,
     Reason,
+    /// Outra revisão da variação está em preparação (número dela).
+    OtherPreparing(i32),
+    /// Uma revisão mais recente da variação já está aprovada (número dela).
+    NewerApproved(i32),
 }
 
 impl std::fmt::Display for ReviewError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OtherPreparing(n) => {
+                return write!(
+                    f,
+                    "A revisão {n} desta variação está em conferência ou finalizada. Só a revisão aprovada mais recente da variação, sem outra em preparação, pode ser desaprovada. Para mudar o orçamento, ajuste a revisão {n}."
+                );
+            }
+            Self::NewerApproved(n) => {
+                return write!(
+                    f,
+                    "A revisão {n} desta variação é mais recente e já está aprovada. Só a revisão aprovada mais recente da variação pode ser desaprovada."
+                );
+            }
+            _ => {}
+        }
         f.write_str(match self {
             Self::NotInReview => {
                 "Só a revisão em conferência é finalizada. Esta revisão já foi finalizada ou aprovada."
@@ -104,8 +123,9 @@ impl std::fmt::Display for ReviewError {
                 "Esta revisão está vinculada a contrato e não pode ser desaprovada. Para mudar escopo ou preço, crie uma nova revisão desta variação."
             }
             Self::Reason => {
-                "Explique o motivo em 10 a 500 caracteres, com ao menos duas palavras. O motivo fica no histórico."
+                "Explique o motivo em 10 a 500 caracteres, com ao menos duas palavras de quatro letras ou mais. O motivo fica no histórico."
             }
+            Self::OtherPreparing(_) | Self::NewerApproved(_) => "",
         })
     }
 }
@@ -133,11 +153,34 @@ pub fn transition(
     }
 }
 
+/// Só a revisão aprovada mais recente da variação, sem outra em preparação, é
+/// desaprovada (decisão 0019, A15). `others` traz número, situação e vínculo com contrato
+/// das demais revisões da variação.
+pub fn unapprove_allowed(
+    sequence: i32,
+    others: &[(i32, RevisionState, bool)],
+) -> Result<(), ReviewError> {
+    if let Some((n, _, _)) = others.iter().find(|(_, s, linked)| {
+        !linked && matches!(s, RevisionState::InReview | RevisionState::Finalized)
+    }) {
+        return Err(ReviewError::OtherPreparing(*n));
+    }
+    if let Some((n, _, _)) = others
+        .iter()
+        .filter(|(n, s, _)| *s == RevisionState::Approved && *n > sequence)
+        .max_by_key(|(n, _, _)| *n)
+    {
+        return Err(ReviewError::NewerApproved(*n));
+    }
+    Ok(())
+}
+
 pub const REASON_MIN: usize = 10;
 pub const REASON_MAX: usize = 500;
 
 /// Motivo de devolução ou desaprovação: 10 a 500 caracteres depois de aparar, sem
-/// caracteres de controle, com ao menos duas palavras de mais de 3 letras.
+/// caracteres de controle, com ao menos duas palavras de quatro letras ou mais (a
+/// mensagem de recusa diz exatamente isso).
 pub fn reason(value: &str) -> Result<String, ReviewError> {
     let value = value.trim();
     let count = value.chars().count();
@@ -707,5 +750,30 @@ mod tests {
             reason("  Corrigir quantidade da escavação  ").unwrap(),
             "Corrigir quantidade da escavação"
         );
+    }
+
+    #[test]
+    fn only_the_latest_approved_revision_without_another_in_preparation_is_unapproved() {
+        use RevisionState as S;
+        assert_eq!(unapprove_allowed(1, &[]), Ok(()));
+        assert_eq!(
+            unapprove_allowed(1, &[(2, S::InReview, false)]),
+            Err(ReviewError::OtherPreparing(2))
+        );
+        assert_eq!(
+            unapprove_allowed(1, &[(2, S::Finalized, false)]),
+            Err(ReviewError::OtherPreparing(2))
+        );
+        assert_eq!(
+            unapprove_allowed(1, &[(2, S::Approved, false), (3, S::Approved, true)]),
+            Err(ReviewError::NewerApproved(3))
+        );
+        assert_eq!(unapprove_allowed(3, &[(1, S::Approved, false)]), Ok(()));
+        let text = ReviewError::OtherPreparing(2).to_string();
+        assert!(
+            text.contains("revisão 2") && text.contains("ajuste"),
+            "{text}"
+        );
+        assert!(ReviewError::Reason.to_string().contains("quatro letras"));
     }
 }

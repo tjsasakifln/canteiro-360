@@ -1,4 +1,4 @@
-//! Conferência, finalização e aprovação de revisão de orçamento (issue 21; migração 0038).
+//! Conferência, finalização e aprovação de revisão de orçamento (issue 21; migrações 0038 e 0039).
 //! A aplicação confere, calcula, autoriza e compara a prévia; o banco repete autoria,
 //! vínculo vigente, alçada, impedimentos, quantidade de aprovações e a transição da
 //! revisão junto do ato. Os atos são definitivos.
@@ -130,14 +130,26 @@ impl AuthTransaction {
             .bind(tenant).bind(budget).fetch_optional(&mut *self.tx).await?)
     }
 
-    /// Quem alterou a revisão, registrado pelo banco.
+    /// Quem alterou a revisão, registrado pelo banco: planilha, cronograma e autoria da
+    /// revisão, e cabeçalho e responsabilidade técnica do orçamento desde que a revisão
+    /// existe (mesma função que o banco usa no impedimento).
     pub async fn budget_revision_editors(
         &mut self,
         tenant: Uuid,
         revision: Uuid,
     ) -> Result<Vec<Uuid>, AuthStoreError> {
-        Ok(sqlx::query_scalar("SELECT user_id FROM canteiro.budget_revision_editors WHERE tenant_id=$1 AND revision_id=$2 ORDER BY user_id")
+        Ok(sqlx::query_scalar("SELECT u FROM canteiro.budget_revisions r, unnest(canteiro.budget_revision_authors(r.tenant_id, r.budget_id, r.id)) u WHERE r.tenant_id=$1 AND r.id=$2 ORDER BY u")
             .bind(tenant).bind(revision).fetch_all(&mut *self.tx).await?)
+    }
+
+    /// Revisões da variação: identificador, número, situação e vínculo com contrato.
+    pub async fn budget_variation_revisions(
+        &mut self,
+        tenant: Uuid,
+        variation: Uuid,
+    ) -> Result<Vec<(Uuid, i32, String, bool)>, AuthStoreError> {
+        Ok(sqlx::query_as("SELECT id,sequence,state,contract_linked FROM canteiro.budget_revisions WHERE tenant_id=$1 AND variation_id=$2 ORDER BY sequence")
+            .bind(tenant).bind(variation).fetch_all(&mut *self.tx).await?)
     }
 
     /// Atos da revisão, do mais antigo ao mais novo (no máximo 200).
@@ -166,7 +178,7 @@ impl AuthTransaction {
         tenant: Uuid,
         revision: Uuid,
     ) -> Result<Option<(Uuid, String)>, AuthStoreError> {
-        Ok(sqlx::query_as("SELECT a.id,a.snapshot_sha256 FROM canteiro.budget_review_acts a WHERE a.tenant_id=$1 AND a.revision_id=$2 AND a.action='approve' AND NOT EXISTS (SELECT 1 FROM canteiro.budget_review_acts u WHERE u.tenant_id=a.tenant_id AND u.approval_id=a.id) ORDER BY a.created_at DESC LIMIT 1")
+        Ok(sqlx::query_as("SELECT a.id,a.snapshot_sha256 FROM canteiro.budget_review_acts a WHERE a.tenant_id=$1 AND a.revision_id=$2 AND a.action='approve' AND NOT EXISTS (SELECT 1 FROM canteiro.budget_review_acts u WHERE u.tenant_id=a.tenant_id AND u.approval_id=a.id AND u.action='unapprove') ORDER BY a.created_at DESC LIMIT 1")
             .bind(tenant).bind(revision).fetch_optional(&mut *self.tx).await?)
     }
 

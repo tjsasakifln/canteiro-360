@@ -1387,6 +1387,18 @@ async fn budget_revisions_and_price_updates_work_in_the_browser() -> TestResult 
         ],
     )
     .await?;
+    // Revisão 021 (I2): quem alterou a revisão não finaliza; o conferente é outra pessoa.
+    let c = account(&h, "rev-conf", false).await?;
+    join(&h, &a, &c, &company_id).await?;
+    grant(
+        &h,
+        &a,
+        &c,
+        &budget_scope,
+        AccessRole::Budgeter,
+        vec![AccessAction::View, AccessAction::ReviewBudget],
+    )
+    .await?;
     // Issue 21: aprovador com alçada e regra de aprovação na referência do orçamento.
     let ap = account(&h, "rev-aprov", true).await?;
     join(&h, &a, &ap, &company_id).await?;
@@ -1727,10 +1739,33 @@ async fn budget_revisions_and_price_updates_work_in_the_browser() -> TestResult 
         "{history}"
     );
     eprintln!("revisões: passo 3");
-    // 3. Conferência e aprovação pelo caminho real (issue 21): o gestor, com Conferir
-    // orçamento, finaliza; o aprovador vê escopo, preço, cronograma e pendências e aprova
-    // pelo botão que descreve o ato.
+    // 3. Conferência e aprovação pelo caminho real (issue 21): o gestor, que alterou a
+    // revisão, não finaliza (revisão 021, I2); o conferente finaliza pelo teclado; o
+    // aprovador vê escopo, preço, cronograma e pendências e aprova pelo botão que descreve
+    // o ato.
     let _ = &r1;
+    browser
+        .wait(
+            "return (document.getElementById('ob-review-notes')?.innerText||'').includes('outra pessoa com Conferir orçamento finaliza');",
+            WAIT,
+        )
+        .await?;
+    assert_eq!(
+        browser
+            .execute("const b=document.getElementById('ob-finalize');return !b||b.hidden;")
+            .await?,
+        true,
+        "quem alterou não finaliza"
+    );
+    // O gestor conclui a edição; com a reserva vigente, o conferente não finaliza.
+    press(&browser, "#ob-release").await?;
+    browser
+        .wait(
+            "const b=document.getElementById('ob-release');return !b||b.hidden;",
+            WAIT,
+        )
+        .await?;
+    open(&h, &browser, &c, &query).await?;
     browser
         .wait(
             "const b=document.getElementById('ob-finalize');return !!b&&!b.hidden;",
@@ -1848,9 +1883,11 @@ async fn budget_revisions_and_price_updates_work_in_the_browser() -> TestResult 
     );
     layout(&browser, &h, "revisoes-pendencia", 360).await?;
     layout(&browser, &h, "revisoes-pendencia", 1280).await?;
+    // Revisão 021 (M6): o atalho é acionado por foco e Enter, como no teclado.
     browser
-        .execute("document.querySelector('ul[data-level=\"finalize\"] li[data-code=\"item_quantity_zero\"] button').click();return true;")
+        .tab_to("ul[data-level=\"finalize\"] li[data-code=\"item_quantity_zero\"] button")
         .await?;
+    browser.key(ENTER).await?;
     browser
         .wait(
             "const t=document.querySelector('ul[data-level=\"finalize\"] li[data-code=\"item_quantity_zero\"]')?.dataset.target;return !!t&&document.activeElement?.id==='ob-row-'+t;",

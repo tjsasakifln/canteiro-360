@@ -1,0 +1,15 @@
+N03: I2: quem alterou finaliza
+arquivo: crates/persistence/migrations/0039_budget_approval_review.sql
+desligado: "            IF actor = ANY(impeded) THEN\n                RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Quem alterou a revisão"
+virou: "            IF FALSE THEN\n                RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'Quem alterou a revisão"
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored reviews
+rc=101
+
+database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql --- FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql' (25121) panicked at crates/persistence/src/budget_reviews_database_tests.rs:1024:5:
+assertion `left == right` failed
+  left: None
+ right: Some("42501: Quem alterou a revisão, ou está ligado por delegação a essa pessoa, não finaliza a conferência.")
+    database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 101 filtered out; finished in 2.71s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

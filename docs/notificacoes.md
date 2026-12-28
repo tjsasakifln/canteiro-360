@@ -24,6 +24,8 @@ Estados da tela: carregando, sem sessão ("Confirme seu acesso"), sem empresa, c
 | Convite criado | Quem convidou (administrador) | Prazo, informativo, com lembretes até o vencimento do convite | Aceite, revogação ou vencimento |
 | Convite aceito | Quem convidou | Aviso informativo | Marcado como lido |
 | Decisão da exceção | Quem pediu (aviso já existente da issue 14) | Aviso pela saída transacional | Entregue |
+| Pedido de desaprovação de orçamento (correção da revisão da issue 21) | Quem tem Aprovar orçamento com alçada para o total aprovado na referência do orçamento, sem quem pediu, sem quem alterou ou finalizou a revisão e sem quem é ligado a eles por delegação | Aprovação, alto, essencial | Desaprovação concluída (resolvido), perda de acesso (retirado) |
+| Aprovação de orçamento desfeita | Quem assinou a aprovação desfeita, sem quem concluiu a desaprovação | Aviso, alto, não essencial, sem motivo, valor nem pessoa no texto | Marcado como lido |
 
 ## Regras aplicadas
 

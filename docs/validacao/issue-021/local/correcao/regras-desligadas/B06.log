@@ -1,0 +1,15 @@
+B06: I1 na aplicação: autores do cabeçalho fora do impedimento
+arquivo: crates/persistence/src/budget_reviews.rs
+desligado: 'unnest(canteiro.budget_revision_authors(r.tenant_id, r.budget_id, r.id))'
+virou: 'unnest(ARRAY(SELECT e.user_id FROM canteiro.budget_revision_editors e WHERE e.tenant_id = r.tenant_id AND e.revision_id = r.id))'
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 budget_reviews_tests
+rc=101
+
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::header_authors_unapproval_quorum_and_latest_revision_follow_the_rules --- FAILED
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::return_key_replay_technical_pending_race_and_linked_revision_follow_the_rules --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::header_authors_unapproval_quorum_and_latest_revision_follow_the_rules' (2052) panicked at crates/application/src/auth/organizations/budget_reviews_tests.rs:924:9:
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::return_key_replay_technical_pending_race_and_linked_revision_follow_the_rules' (2067) panicked at crates/application/src/auth/organizations/budget_reviews_tests.rs:752:5:
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::header_authors_unapproval_quorum_and_latest_revision_follow_the_rules
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::return_key_replay_technical_pending_race_and_linked_revision_follow_the_rules
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 192 filtered out; finished in 21.15s
+error: test failed, to rerun pass `-p canteiro-application --lib`

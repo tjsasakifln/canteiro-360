@@ -77,6 +77,7 @@ struct Ready {
     low_grant: Uuid,
     editor_grant: Uuid,
     item: Uuid,
+    professional: Uuid,
 }
 
 /// Revisão completa: responsável ativo, um grupo com um serviço de R$ 20,00, cronograma de
@@ -142,7 +143,40 @@ async fn ready(fixture: &Fixture, store: &AuthStore, p: &Plant) -> Ready {
         low_grant,
         editor_grant,
         item,
+        professional,
     }
+}
+
+/// Fotografia mínima que o banco confere (revisão, versão, total, serviços, responsável,
+/// cronograma, regra e aprovações exigidas), com o SHA-256 do texto; `change` troca um
+/// trecho ("de|para").
+async fn snapshot_for(
+    fixture: &Fixture,
+    p: &Plant,
+    r: &Ready,
+    version: i64,
+    policy: i64,
+    required: i32,
+    change: &str,
+) -> (String, String) {
+    let base = format!(
+        r#"{{"aprovacao":{{"aprovacoes_exigidas":"{required}"}},"conteudo":{{"cronograma":{{"inicio":"2026-03-02","prazo_dias":"30"}},"regra":{{"versao":"{policy}"}},"responsavel":{{"id":"{}"}},"revisao":{{"orcamento":"{}","revisao_id":"{}","versao_revisao":"{version}"}},"servicos":{{"servicos":[{{"codigo":"SRV-1"}}],"total":"20.00"}}}},"resumo_conferencia":"{HASH}"}}"#,
+        r.professional, p.budget, r.revision
+    );
+    // `change` troca um trecho do texto: "de|para".
+    let text = match change.split_once('|') {
+        Some((from, to)) => {
+            assert!(base.contains(from), "{from}");
+            base.replace(from, to)
+        }
+        None => base,
+    };
+    let sha: String = sqlx::query_scalar("SELECT encode(sha256(convert_to($1,'UTF8')),'hex')")
+        .bind(&text)
+        .fetch_one(&fixture.admin)
+        .await
+        .unwrap();
+    (text, sha)
 }
 
 const HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -453,12 +487,7 @@ async fn review_acts_hold_authorship_state_segregation_and_quorum_against_direct
         ),
     )
     .await;
-    let snapshot = "{\"documento\":\"Resumo fictício\"}";
-    let sha: String = sqlx::query_scalar("SELECT encode(sha256(convert_to($1,'UTF8')),'hex')")
-        .bind(snapshot)
-        .fetch_one(&fixture.admin)
-        .await
-        .unwrap();
+    let (snapshot, sha) = snapshot_for(&fixture, &p, &r, v, policy, 2, "").await;
     let approve_extra = |grant: Uuid, digest: &str| {
         format!(
             "review_hash,sections,grant_id,grant_version,total,required_approvals,policy_version,snapshot,snapshot_sha256|'{HASH}','[]','{grant}',1,20.00,2,{policy},'{snapshot}','{digest}'"
@@ -674,9 +703,32 @@ async fn review_acts_hold_authorship_state_segregation_and_quorum_against_direct
     );
     drop(tx);
     admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.budget_revisions SET contract_linked=false WHERE id='{}'; COMMIT", r.revision)).await;
+    // A aprovação exigiu duas pessoas: uma confirmação sozinha não desaprova.
+    let confirm = |actor: Uuid, grant: Uuid| {
+        act_sql(
+            &p,
+            &r,
+            "unapprove_sign",
+            v,
+            actor,
+            &format!(
+                "reason,grant_id,grant_version,approval_id|'Motivo fictício da desaprovação','{grant}',1,'{approval}'"
+            ),
+        )
+    };
     let mut tx = scoped(&store, t, r.approver).await;
-    run(&mut tx, &unapprove(r.approver, r.approver_grant, approval)).await;
-    run(&mut tx, &transition_sql(&p, &r, "in_review", v, r.approver)).await;
+    run(&mut tx, &confirm(r.approver, r.approver_grant)).await;
+    assert_eq!(
+        refusal(&mut tx, &unapprove(r.approver, r.approver_grant, approval))
+            .await
+            .as_deref(),
+        Some("23514: Faltam confirmações independentes para desaprovar esta revisão."),
+    );
+    tx.commit().await.unwrap();
+    let mut tx = scoped(&store, t, r.second).await;
+    run(&mut tx, &confirm(r.second, r.second_grant)).await;
+    run(&mut tx, &unapprove(r.second, r.second_grant, approval)).await;
+    run(&mut tx, &transition_sql(&p, &r, "in_review", v, r.second)).await;
     tx.commit().await.unwrap();
     let (state, v) = version_of(&fixture, &r).await;
     assert_eq!((state.as_str(), v), ("in_review", 5));
@@ -792,12 +844,7 @@ async fn two_approvers_racing_on_the_same_version_approve_once() {
     run(&mut tx, &act_sql(&p, &r, "finalize", 2, r.reviewer, "")).await;
     run(&mut tx, &transition_sql(&p, &r, "finalized", 2, r.reviewer)).await;
     tx.commit().await.unwrap();
-    let snapshot = "{\"documento\":\"Resumo fictício\"}";
-    let sha: String = sqlx::query_scalar("SELECT encode(sha256(convert_to($1,'UTF8')),'hex')")
-        .bind(snapshot)
-        .fetch_one(&fixture.admin)
-        .await
-        .unwrap();
+    let (snapshot, sha) = snapshot_for(&fixture, &p, &r, 3, policy, 1, "").await;
     let mut tasks = vec![];
     for (who, grant) in [(r.approver, r.approver_grant), (r.second, r.second_grant)] {
         let sqls = vec![
@@ -890,5 +937,434 @@ async fn approval_without_policy_is_refused() {
         Some("23514: A aprovação segue a regra de aprovação vigente do orçamento."),
     );
     drop(tx);
+    fixture.cleanup().await;
+}
+
+/// Revisão 021 no banco, com o papel de execução: quem só altera o cabeçalho entra entre
+/// quem alterou (I1); quem alterou não finaliza (I2); conferente que também aprova,
+/// delegado de quem finalizou, membro inativo e titular com o próprio delegado não
+/// completam a aprovação (M2); a fotografia é conferida contra a revisão (I3); desaprovar
+/// exige alçada, segregação e o mesmo número de pessoas (B1) e só a revisão aprovada mais
+/// recente, sem outra em preparação (M1).
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn segregation_snapshot_and_unapproval_hold_against_direct_sql() {
+    let fixture = Fixture::ready().await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let p = plant(&fixture, &store, "Conferencia E").await;
+    let r = ready(&fixture, &store, &p).await;
+    let t = p.tenant;
+    let b = p.budget;
+    let o = p.owner;
+    // I1: o segundo aprovador passa a ser gestor e troca só o título do orçamento.
+    admin_sql(
+        &fixture,
+        &grant_with(
+            t,
+            Uuid::new_v4(),
+            b,
+            r.second,
+            "'view','edit_budget'",
+            "0",
+            None,
+            o,
+        ),
+    )
+    .await;
+    let mut tx = scoped(&store, t, o).await;
+    run(&mut tx, &format!("INSERT INTO canteiro.budget_managers(tenant_id,budget_id,user_id,added_by) VALUES('{t}','{b}','{}','{o}')", r.second)).await;
+    tx.commit().await.unwrap();
+    let mut tx = scoped(&store, t, r.second).await;
+    run(&mut tx, &format!("UPDATE canteiro.budgets SET title='Orçamento fictício renomeado',version=version+1,updated_by='{}' WHERE tenant_id='{t}' AND id='{b}'", r.second)).await;
+    tx.commit().await.unwrap();
+    let noted: i64 = sqlx::query_scalar("SELECT count(*) FROM canteiro.budget_scope_editors WHERE budget_id=$1 AND user_id=$2 AND section='header'")
+        .bind(b).bind(r.second).fetch_one(&fixture.admin).await.unwrap();
+    assert_eq!(noted, 1, "cabeçalho registrado");
+    // O papel de execução não grava nem apaga a lista.
+    let mut tx = scoped(&store, t, r.second).await;
+    for sql in [
+        format!(
+            "INSERT INTO canteiro.budget_scope_editors(tenant_id,budget_id,user_id,section) VALUES('{t}','{b}','{}','header')",
+            r.low
+        ),
+        format!(
+            "UPDATE canteiro.budget_scope_editors SET last_at=clock_timestamp() WHERE budget_id='{b}'"
+        ),
+        format!("DELETE FROM canteiro.budget_scope_editors WHERE budget_id='{b}'"),
+        format!(
+            "SELECT canteiro.note_budget_scope_editor('{t}','{b}','{}','header')",
+            r.low
+        ),
+    ] {
+        assert_eq!(
+            code(refusal(&mut tx, &sql).await).as_deref(),
+            Some("42501"),
+            "{sql}"
+        );
+    }
+    drop(tx);
+    // I2: o orçamentista recebe Conferir orçamento e não finaliza o que alterou.
+    admin_sql(
+        &fixture,
+        &grant_with(
+            t,
+            Uuid::new_v4(),
+            b,
+            p.editor,
+            "'view','review_budget'",
+            "0",
+            None,
+            o,
+        ),
+    )
+    .await;
+    let (_, v) = version_of(&fixture, &r).await;
+    let mut tx = scoped(&store, t, p.editor).await;
+    assert_eq!(
+        refusal(&mut tx, &act_sql(&p, &r, "finalize", v, p.editor, ""))
+            .await
+            .as_deref(),
+        Some(
+            "42501: Quem alterou a revisão, ou está ligado por delegação a essa pessoa, não finaliza a conferência."
+        ),
+    );
+    drop(tx);
+    // Sem regra de segregação, quem alterou finaliza (o ensaio volta a regra depois).
+    admin_sql(&fixture, &format!("UPDATE canteiro.access_policies SET segregate_proposer=false,version=version+1 WHERE tenant_id='{t}' AND scope_id='{b}'")).await;
+    let mut tx = scoped(&store, t, p.editor).await;
+    assert_eq!(
+        refusal(&mut tx, &act_sql(&p, &r, "finalize", v, p.editor, "")).await,
+        None
+    );
+    drop(tx);
+    admin_sql(&fixture, &format!("UPDATE canteiro.access_policies SET segregate_proposer=true,version=version+1 WHERE tenant_id='{t}' AND scope_id='{b}'")).await;
+    // O conferente também tem Aprovar orçamento e finaliza.
+    let reviewer_grant = Uuid::new_v4();
+    admin_sql(
+        &fixture,
+        &grant_with(
+            t,
+            reviewer_grant,
+            b,
+            r.reviewer,
+            "'view','approve_budget'",
+            "1000",
+            None,
+            o,
+        ),
+    )
+    .await;
+    let mut tx = scoped(&store, t, r.reviewer).await;
+    run(&mut tx, &act_sql(&p, &r, "finalize", v, r.reviewer, "")).await;
+    run(&mut tx, &transition_sql(&p, &r, "finalized", v, r.reviewer)).await;
+    tx.commit().await.unwrap();
+    let v = v + 1;
+    let policy: i64 =
+        sqlx::query_scalar("SELECT version FROM canteiro.access_policies WHERE scope_id=$1")
+            .bind(b)
+            .fetch_one(&fixture.admin)
+            .await
+            .unwrap();
+    // Delegados do finalizador e do primeiro aprovador.
+    let (fin_delegate, fin_delegate_grant) = (
+        member(&fixture, t, "delegado-conferente").await,
+        Uuid::new_v4(),
+    );
+    let (ap_delegate, ap_delegate_grant) = (
+        member(&fixture, t, "delegado-aprovador").await,
+        Uuid::new_v4(),
+    );
+    admin_sql(
+        &fixture,
+        &grant_with(
+            t,
+            fin_delegate_grant,
+            b,
+            fin_delegate,
+            "'view','approve_budget'",
+            "1000",
+            Some(reviewer_grant),
+            r.reviewer,
+        ),
+    )
+    .await;
+    admin_sql(
+        &fixture,
+        &grant_with(
+            t,
+            ap_delegate_grant,
+            b,
+            ap_delegate,
+            "'view','approve_budget'",
+            "1000",
+            Some(r.approver_grant),
+            r.approver,
+        ),
+    )
+    .await;
+    let sign = |who: Uuid, grant: Uuid| {
+        act_sql(
+            &p,
+            &r,
+            "sign",
+            v,
+            who,
+            &sign_extra(grant, "20.00", 2, policy),
+        )
+    };
+    for (who, grant, why) in [
+        (
+            r.reviewer,
+            reviewer_grant,
+            "quem finalizou, com Aprovar orçamento",
+        ),
+        (
+            fin_delegate,
+            fin_delegate_grant,
+            "delegado de quem finalizou",
+        ),
+        (r.second, r.second_grant, "quem só alterou o cabeçalho"),
+    ] {
+        let mut tx = scoped(&store, t, who).await;
+        assert_eq!(
+            code(refusal(&mut tx, &sign(who, grant)).await).as_deref(),
+            Some("42501"),
+            "{why}"
+        );
+        drop(tx);
+    }
+    // Terceiro aprovador independente.
+    let (third, third_grant) = (member(&fixture, t, "aprovador-tres").await, Uuid::new_v4());
+    admin_sql(
+        &fixture,
+        &grant_with(
+            t,
+            third_grant,
+            b,
+            third,
+            "'view','approve_budget'",
+            "1000",
+            None,
+            o,
+        ),
+    )
+    .await;
+    let (snapshot, sha) = snapshot_for(&fixture, &p, &r, v, policy, 2, "").await;
+    let approve = |who: Uuid, grant: Uuid, text: &str, digest: &str| {
+        act_sql(
+            &p,
+            &r,
+            "approve",
+            v,
+            who,
+            &format!(
+                "review_hash,sections,grant_id,grant_version,total,required_approvals,policy_version,snapshot,snapshot_sha256|'{HASH}','[]','{grant}',1,20.00,2,{policy},'{text}','{digest}'"
+            ),
+        )
+    };
+    let mut tx = scoped(&store, t, r.approver).await;
+    run(&mut tx, &sign(r.approver, r.approver_grant)).await;
+    tx.commit().await.unwrap();
+    // Titular e o próprio delegado não completam a aprovação: o delegado assina pelo
+    // mesmo titular, e a segunda assinatura do titular é recusada.
+    let mut tx = scoped(&store, t, ap_delegate).await;
+    assert_eq!(
+        refusal(&mut tx, &sign(ap_delegate, ap_delegate_grant))
+            .await
+            .as_deref(),
+        Some("23505: Esta aprovação já foi registrada para esta versão."),
+        "titular e delegado"
+    );
+    drop(tx);
+    // Assinatura de membro inativo não conta.
+    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.organization_members SET active=false WHERE tenant_id='{t}' AND user_id='{}'; COMMIT", r.approver)).await;
+    let mut tx = scoped(&store, t, third).await;
+    run(&mut tx, &sign(third, third_grant)).await;
+    assert_eq!(
+        refusal(&mut tx, &approve(third, third_grant, &snapshot, &sha))
+            .await
+            .as_deref(),
+        Some("23514: Faltam aprovações independentes para esta revisão."),
+        "membro inativo"
+    );
+    drop(tx);
+    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.organization_members SET active=true WHERE tenant_id='{t}' AND user_id='{}'; COMMIT", r.approver)).await;
+    // I3: a fotografia com o SHA-256 certo, mas outro conteúdo, é recusada.
+    let mut tx = scoped(&store, t, third).await;
+    run(&mut tx, &sign(third, third_grant)).await;
+    for (change, why) in [
+        ("\"total\":\"20.00\"|\"total\":\"2.00\"", "total"),
+        (
+            "\"servicos\":[{\"codigo\":\"SRV-1\"}]|\"servicos\":[]",
+            "serviços",
+        ),
+        (
+            &*format!(
+                "\"id\":\"{}\"|\"id\":\"{}\"",
+                r.professional,
+                Uuid::new_v4()
+            ),
+            "responsável",
+        ),
+        (
+            &*format!(
+                "\"revisao_id\":\"{}\"|\"revisao_id\":\"{}\"",
+                r.revision,
+                Uuid::new_v4()
+            ),
+            "revisão",
+        ),
+        (
+            &*format!(
+                "\"versao_revisao\":\"{v}\"|\"versao_revisao\":\"{}\"",
+                v - 1
+            ),
+            "versão",
+        ),
+        (
+            "\"inicio\":\"2026-03-02\"|\"inicio\":\"2026-04-01\"",
+            "cronograma",
+        ),
+        (
+            "\"aprovacoes_exigidas\":\"2\"|\"aprovacoes_exigidas\":\"1\"",
+            "aprovações",
+        ),
+        (
+            &*format!("\"versao\":\"{policy}\"|\"versao\":\"{}\"", policy + 9),
+            "regra",
+        ),
+        (
+            &*format!(
+                "\"resumo_conferencia\":\"{HASH}\"|\"resumo_conferencia\":\"{}\"",
+                "b".repeat(64)
+            ),
+            "resumo",
+        ),
+    ] {
+        let (text, digest) = snapshot_for(&fixture, &p, &r, v, policy, 2, change).await;
+        assert_eq!(
+            refusal(&mut tx, &approve(third, third_grant, &text, &digest))
+                .await
+                .as_deref(),
+            Some(
+                "23514: A fotografia aprovada não corresponde à revisão, ao total, ao responsável técnico, ao cronograma ou à regra vigentes."
+            ),
+            "{why}"
+        );
+    }
+    run(&mut tx, &approve(third, third_grant, &snapshot, &sha)).await;
+    run(&mut tx, &transition_sql(&p, &r, "approved", v, third)).await;
+    tx.commit().await.unwrap();
+    let v = v + 1;
+    assert_eq!(version_of(&fixture, &r).await, ("approved".to_owned(), v));
+    let approval: Uuid = sqlx::query_scalar(
+        "SELECT id FROM canteiro.budget_review_acts WHERE revision_id=$1 AND action='approve'",
+    )
+    .bind(r.revision)
+    .fetch_one(&fixture.admin)
+    .await
+    .unwrap();
+    let confirm = |who: Uuid, grant: Uuid, action: &str| {
+        act_sql(
+            &p,
+            &r,
+            action,
+            v,
+            who,
+            &format!(
+                "reason,grant_id,grant_version,approval_id|'Motivo fictício da desaprovação','{grant}',1,'{approval}'"
+            ),
+        )
+    };
+    // B1: alçada menor que o total aprovado, quem alterou, quem só alterou o cabeçalho e
+    // quem finalizou não desaprovam.
+    for (who, grant, why) in [
+        (r.low, r.low_grant, "alçada abaixo do total"),
+        (p.editor, r.editor_grant, "quem alterou a planilha"),
+        (r.second, r.second_grant, "quem alterou o cabeçalho"),
+        (r.reviewer, reviewer_grant, "quem finalizou"),
+    ] {
+        let mut tx = scoped(&store, t, who).await;
+        assert_eq!(
+            code(refusal(&mut tx, &confirm(who, grant, "unapprove_sign")).await).as_deref(),
+            Some("42501"),
+            "{why}"
+        );
+        drop(tx);
+    }
+    // Uma pessoa não desaprova o que duas aprovaram; o titular e o próprio delegado não
+    // somam duas.
+    let mut tx = scoped(&store, t, r.approver).await;
+    run(
+        &mut tx,
+        &confirm(r.approver, r.approver_grant, "unapprove_sign"),
+    )
+    .await;
+    assert_eq!(
+        refusal(&mut tx, &confirm(r.approver, r.approver_grant, "unapprove"))
+            .await
+            .as_deref(),
+        Some("23514: Faltam confirmações independentes para desaprovar esta revisão."),
+    );
+    assert_eq!(
+        code(
+            refusal(
+                &mut tx,
+                &confirm(r.approver, r.approver_grant, "unapprove_sign")
+            )
+            .await
+        )
+        .as_deref(),
+        Some("23505"),
+        "confirmação repetida"
+    );
+    tx.commit().await.unwrap();
+    let mut tx = scoped(&store, t, ap_delegate).await;
+    assert_eq!(
+        code(
+            refusal(
+                &mut tx,
+                &confirm(ap_delegate, ap_delegate_grant, "unapprove_sign")
+            )
+            .await
+        )
+        .as_deref(),
+        Some("23505"),
+        "mesmo titular"
+    );
+    drop(tx);
+    // M1: outra revisão da variação em preparação impede desaprovar esta.
+    let copy = Uuid::new_v4();
+    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; INSERT INTO canteiro.budget_revisions SELECT (jsonb_populate_record(NULL::canteiro.budget_revisions, to_jsonb(x) || jsonb_build_object('id','{copy}','sequence',2,'state','in_review','version',1,'source_revision_id',x.id,'creation_mode','duplicate','creation_reason','Revisão fictícia de ensaio'))).* FROM canteiro.budget_revisions x WHERE x.id='{}'; COMMIT", r.revision)).await;
+    let mut tx = scoped(&store, t, third).await;
+    assert_eq!(
+        refusal(&mut tx, &confirm(third, third_grant, "unapprove_sign"))
+            .await
+            .as_deref(),
+        Some(
+            "23514: Só a revisão aprovada mais recente da variação, sem outra revisão em preparação, é desaprovada."
+        ),
+    );
+    drop(tx);
+    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.budget_revisions SET state='approved' WHERE id='{copy}'; COMMIT")).await;
+    let mut tx = scoped(&store, t, third).await;
+    assert_eq!(
+        code(refusal(&mut tx, &confirm(third, third_grant, "unapprove_sign")).await).as_deref(),
+        Some("23514"),
+        "revisão mais recente aprovada"
+    );
+    drop(tx);
+    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; DELETE FROM canteiro.budget_revisions WHERE id='{copy}'; COMMIT")).await;
+    // Segunda pessoa independente confirma e a revisão volta para conferência.
+    let mut tx = scoped(&store, t, third).await;
+    run(&mut tx, &confirm(third, third_grant, "unapprove_sign")).await;
+    run(&mut tx, &confirm(third, third_grant, "unapprove")).await;
+    run(&mut tx, &transition_sql(&p, &r, "in_review", v, third)).await;
+    tx.commit().await.unwrap();
+    assert_eq!(
+        version_of(&fixture, &r).await,
+        ("in_review".to_owned(), v + 1)
+    );
     fixture.cleanup().await;
 }

@@ -10,8 +10,15 @@
 //!   tenha alterado nem finalizado a revisão nem esteja ligada a quem o fez por delegação;
 //! - a prévia é resumida por seção; qualquer mudança entre a prévia e o clique recusa o
 //!   ato e diz o que mudou (ORC08, aceite); a aprovação trava o que confere;
-//! - desaprovar só a revisão sem contrato vinculado, com motivo; os atos são definitivos.
+//! - desaprovar só a revisão aprovada mais recente da variação, sem contrato vinculado e
+//!   sem outra revisão em preparação, com motivo, alçada para o total aprovado, a mesma
+//!   segregação da aprovação e o mesmo número de pessoas independentes (decisão 0019,
+//!   A11 e A15); quem aprovou é avisado pela caixa de pendências;
+//! - quando a regra exige segregação (ou ainda não existe), quem alterou a revisão,
+//!   inclusive o cabeçalho e a responsabilidade técnica, não finaliza (A6);
+//! - os atos são definitivos.
 use super::*;
+use crate::auth::organizations::inbox;
 use crate::auth::organizations::technical::{GateItem, budget_gate};
 use canteiro_domain::access::{AccessAction, ApprovalRule};
 use canteiro_domain::budget_review::{
@@ -21,6 +28,7 @@ use canteiro_domain::budget_review::{
 use canteiro_domain::technical::Gate;
 use canteiro_persistence::budget_reviews::*;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 fn hash_of(text: &str) -> String {
     data_encoding::HEXLOWER.encode(&Sha256::digest(text.as_bytes()))
@@ -572,6 +580,149 @@ async fn approval(
     ))
 }
 
+/// A regra exige segregação, ou ainda não existe: quem alterou a revisão não a finaliza.
+fn segregates(rule: Option<&StoredApprovalRule>) -> bool {
+    rule.is_none_or(|p| p.segregate_proposer)
+}
+
+/// Quem alterou a revisão ou está ligado por delegação a essa pessoa (impedido de
+/// finalizar quando a regra segrega).
+async fn finalize_conflict(
+    tx: &mut AuthTransaction,
+    actor: &Actor,
+    reach: &Reach,
+    b: &StoredBudget,
+    r: &StoredBudgetRevision,
+    rule: Option<&StoredApprovalRule>,
+) -> Result<bool, AuthError> {
+    if !segregates(rule) {
+        return Ok(false);
+    }
+    let authors = tx.budget_revision_editors(reach.tenant, r.id).await?;
+    let linked = Box::pin(access::delegation_linked(
+        tx,
+        reach.tenant,
+        b.id,
+        authors.clone(),
+        &inbox::BUDGET_VIA,
+    ))
+    .await?;
+    Ok(authors.contains(&actor.id) || linked.contains(&actor.id))
+}
+
+fn finalize_conflict_error() -> AuthError {
+    AuthError::new(
+        AuthErrorKind::Forbidden,
+        "review_conflict",
+        "Você alterou esta revisão, ou está ligado por delegação a quem a alterou. Pela regra deste orçamento, outra pessoa com Conferir orçamento finaliza a conferência. Nada foi gravado.",
+    )
+}
+
+/// Desaprovação em curso da aprovação vigente.
+struct Unapproval {
+    approval: Uuid,
+    total: ExactDecimal,
+    required: u8,
+    authority: access::BudgetApproval,
+    mine_signed: bool,
+    /// Quem assinou a aprovação vigente.
+    approvers: BTreeSet<Uuid>,
+    /// Quem alterou ou finalizou a revisão.
+    involved: Vec<Uuid>,
+    /// Confirmações válidas registradas.
+    pending: usize,
+}
+
+async fn unapproval(
+    tx: &mut AuthTransaction,
+    actor: &Actor,
+    reach: &Reach,
+    b: &StoredBudget,
+    r: &StoredBudgetRevision,
+    acts: &[StoredReviewAct],
+    rule: Option<&StoredApprovalRule>,
+) -> Result<Option<Unapproval>, AuthError> {
+    let Some(ap) = acts.iter().rev().find(|a| {
+        a.action == "approve"
+            && a.revision_version == r.version - 1
+            && !acts
+                .iter()
+                .any(|u| u.action == "unapprove" && u.approval_id == Some(a.id))
+    }) else {
+        return Ok(None);
+    };
+    let total = dec(ap.total.as_deref().unwrap_or("0"));
+    let recorded = u8::try_from(ap.required_approvals.unwrap_or(1)).unwrap_or(2);
+    let current = rule.map_or(1, |p| {
+        if total >= dec(&p.threshold) {
+            u8::try_from(p.approvals_above_threshold).unwrap_or(2)
+        } else {
+            1
+        }
+    });
+    let required = recorded.max(current);
+    let mut people = tx.budget_revision_editors(reach.tenant, r.id).await?;
+    let finalizer = acts
+        .iter()
+        .rev()
+        .find(|a| a.action == "finalize" && a.revision_version == ap.revision_version - 1)
+        .map(|a| a.actor_id);
+    if let Some(f) = finalizer {
+        people.push(f);
+    }
+    people.sort();
+    people.dedup();
+    let proposer = finalizer
+        .or_else(|| people.first().copied())
+        .ok_or_else(refused)?;
+    let signed: Vec<(Uuid, Uuid)> = acts
+        .iter()
+        .filter(|a| {
+            a.action == "unapprove_sign"
+                && a.approval_id == Some(ap.id)
+                && a.revision_version == r.version
+        })
+        .filter_map(|a| a.grant_id.map(|g| (a.actor_id, g)))
+        .collect();
+    let approvers = acts
+        .iter()
+        .filter(|a| {
+            a.action == "sign"
+                && a.revision_version == ap.revision_version
+                && a.review_hash == ap.review_hash
+        })
+        .map(|a| a.actor_id)
+        .collect();
+    let authority = Box::pin(access::budget_approval(
+        tx,
+        reach.tenant,
+        actor.id,
+        b.id,
+        (ap.id, r.version),
+        proposer,
+        people.clone(),
+        Money::new(total).map_err(|_| refused())?,
+        ApprovalRule {
+            threshold: Money::new(ExactDecimal::ZERO).map_err(|_| refused())?,
+            approvals_above_threshold: required,
+            segregate_proposer: segregates(rule),
+        },
+        &signed,
+        reach.now,
+    ))
+    .await?;
+    Ok(Some(Unapproval {
+        approval: ap.id,
+        total,
+        required,
+        mine_signed: signed.iter().any(|(who, _)| *who == actor.id),
+        pending: usize::from(authority.valid),
+        authority,
+        approvers,
+        involved: people,
+    }))
+}
+
 fn finding_view(f: &review_rules::Finding) -> FindingView {
     let (kind, id) = target_parts(&f.target);
     FindingView {
@@ -616,6 +767,7 @@ fn act_label(action: &str) -> &'static str {
         "return" => "Devolvida para ajuste",
         "sign" => "Aprovação registrada",
         "approve" => "Revisão aprovada",
+        "unapprove_sign" => "Desaprovação pedida ou confirmada",
         "unapprove" => "Revisão desaprovada",
         _ => "Ato da conferência",
     }
@@ -645,10 +797,25 @@ pub(super) async fn view(
         .is_some_and(|a| a.live && a.holder_id != actor.id);
     let full = reach.administrator || edit || can.review || can.approve;
     let mut notes = vec![];
+    let conflicted = can.review
+        && state.editable(r.contract_linked)
+        && Box::pin(finalize_conflict(
+            tx,
+            actor,
+            reach,
+            b,
+            r,
+            review.rule.as_ref(),
+        ))
+        .await?;
+    if conflicted {
+        notes.push("Você alterou esta revisão, ou está ligado por delegação a quem a alterou. Pela regra deste orçamento, outra pessoa com Conferir orçamento finaliza a conferência.".into());
+    }
     let can_finalize = can.review
         && state.editable(r.contract_linked)
         && review.conference.can_finalize()
-        && !other_editing;
+        && !other_editing
+        && !conflicted;
     if state == RevisionState::InReview && can.review && other_editing {
         notes.push(
             "Outra pessoa está editando a planilha. Finalize depois que a edição terminar."
@@ -690,6 +857,58 @@ pub(super) async fn view(
                 signed = format!(
                     "{} de {} aprovações independentes registradas para este conteúdo.",
                     a.valid, a.required
+                );
+            }
+        }
+    }
+    let mut can_unapprove = false;
+    if state == RevisionState::Approved && !r.contract_linked && can.approve {
+        let others = tx
+            .budget_variation_revisions(tenant, r.variation_id)
+            .await?;
+        let others: Vec<(i32, RevisionState, bool)> = others
+            .into_iter()
+            .filter(|(id, ..)| *id != r.id)
+            .filter_map(|(_, n, st, linked)| RevisionState::parse(&st).map(|st| (n, st, linked)))
+            .collect();
+        if let Err(e) = review_rules::unapprove_allowed(r.sequence, &others) {
+            notes.push(e.to_string());
+        } else if !actor.mfa {
+            notes.push(
+                "Para desaprovar, ative a verificação em duas etapas na página de acesso.".into(),
+            );
+        } else if let Some(u) = Box::pin(unapproval(
+            tx,
+            actor,
+            reach,
+            b,
+            r,
+            &acts,
+            review.rule.as_ref(),
+        ))
+        .await?
+        {
+            match u.authority.mine {
+                access::Authority::Granted(_) if u.mine_signed => notes.push(format!(
+                    "Seu pedido de desaprovação está registrado. Falta a confirmação de outra pessoa com Aprovar orçamento e alçada para {}.",
+                    money(u.total)
+                )),
+                access::Authority::Granted(_) => can_unapprove = true,
+                access::Authority::Conflict => notes.push(
+                    "Você alterou ou finalizou esta revisão, ou está ligado por delegação a quem o fez. Pela regra deste orçamento, outra pessoa desaprova.".into(),
+                ),
+                access::Authority::Limit => notes.push(format!(
+                    "Sua alçada não cobre o total aprovado desta revisão ({}). Peça a desaprovação a quem tem alçada para esse valor.",
+                    money(u.total)
+                )),
+                access::Authority::Denied => notes.push(
+                    "Seu vínculo de aprovação não vale agora. Confira em Permissões.".into(),
+                ),
+            }
+            if u.required > 1 {
+                signed = format!(
+                    "{} de {} confirmações independentes registradas para desaprovar esta revisão.",
+                    u.pending, u.required
                 );
             }
         }
@@ -753,10 +972,7 @@ pub(super) async fn view(
             && !r.contract_linked
             && (can.review || can.approve),
         can_approve,
-        can_unapprove: state == RevisionState::Approved
-            && !r.contract_linked
-            && can.approve
-            && actor.mfa,
+        can_unapprove,
         notes,
         signatures: signed,
         acts: acts
@@ -1049,6 +1265,18 @@ pub(super) async fn act(
                         ),
                     ));
                 }
+                if Box::pin(finalize_conflict(
+                    tx,
+                    actor,
+                    reach,
+                    &b,
+                    r,
+                    review.rule.as_ref(),
+                ))
+                .await?
+                {
+                    return Err(finalize_conflict_error());
+                }
                 match tx.allocation_peek(tenant, REVISION, r.id).await? {
                     Some(a) if a.live && a.holder_id != actor.id => {
                         return Err(protection::edit_allocated());
@@ -1211,8 +1439,17 @@ pub(super) async fn act(
                     Some(b.id),
                 ));
             }
+            // Quem aprovou aparece pela função, sem e-mail (A13); a data é a desta transação.
+            let when = tx.now().await?;
             let snapshot = protection::canonical_json(&json!({
                 "documento": "Resumo aprovado da revisão de orçamento",
+                "aprovacao": {
+                    "data": local_time(when),
+                    "aprovacoes_exigidas": required.to_string(),
+                    "aprovacoes_registradas": a.valid_with_mine.to_string(),
+                    "papeis": (0..a.valid_with_mine).map(|_| "Aprovador do orçamento").collect::<Vec<_>>(),
+                    "versao_regra": rule.version.to_string(),
+                },
                 "resumo_conferencia": review.hash,
                 "secoes": SECTIONS.iter().zip(&review.hashes).map(|(s, h)| json!({"secao": s.key(), "sha256": h})).collect::<Vec<_>>(),
                 "conteudo": review.content,
@@ -1266,37 +1503,12 @@ pub(super) async fn act(
                 Some(b.id),
             ))
         }
-        ReviewStep::Return { reason } | ReviewStep::Unapprove { reason } => {
+        ReviewStep::Unapprove { reason } => {
             let reason = review_rules::reason(reason).map_err(review_error)?;
-            let mut grant = None;
-            let mut approval_id = None;
-            if action == ReviewAction::Unapprove {
-                let access::Decision::Granted(g) = Box::pin(access::decision_grant(
-                    tx,
-                    tenant,
-                    actor.id,
-                    b.id,
-                    AccessAction::ApproveBudget,
-                    (r.id, r.version),
-                    // Desaprovar não tem segregação: o proponente é um identificador
-                    // que não pertence a ninguém (o nulo é recusado pela regra).
-                    Uuid::new_v4(),
-                    vec![],
-                    &[],
-                    reach.now,
-                ))
-                .await?
-                else {
-                    return Err(approve_denied());
-                };
-                grant = Some(g);
-                approval_id = Some(
-                    tx.budget_approval_current(tenant, r.id)
-                        .await?
-                        .map(|(id, _)| id)
-                        .ok_or_else(refused)?,
-                );
-            }
+            Box::pin(unapprove(tx, actor, reach, &b, r, &acts, &people, &reason)).await
+        }
+        ReviewStep::Return { reason } => {
+            let reason = review_rules::reason(reason).map_err(review_error)?;
             done(
                 tx.budget_review_act_insert(
                     tenant,
@@ -1309,12 +1521,12 @@ pub(super) async fn act(
                         review_hash: None,
                         sections: None,
                         reason: Some(&reason),
-                        grant,
+                        grant: None,
                         total: None,
                         required_approvals: None,
                         policy_version: None,
                         snapshot: None,
-                        approval_id,
+                        approval_id: None,
                         actor: actor.id,
                     },
                 )
@@ -1324,39 +1536,209 @@ pub(super) async fn act(
                 tx.budget_revision_transition(tenant, r.id, r.version, to.as_str(), actor.id)
                     .await?,
             )?;
-            let unapprove = action == ReviewAction::Unapprove;
-            let mut draft = base.after("situacao", to.label()).after(
-                if unapprove {
-                    "motivo_desaprovacao"
-                } else {
-                    "motivo_devolucao"
-                },
-                reason.as_str(),
-            );
-            draft.action = if unapprove {
-                "budget_revision_unapproved"
-            } else {
-                "budget_revision_returned"
-            };
+            let mut draft = base
+                .after("situacao", to.label())
+                .after("motivo_devolucao", reason.as_str());
+            draft.action = "budget_revision_returned";
             let seq = protection::record(tx, tenant, actor.id, draft).await?;
             notify_people(tx, tenant, actor.id, &people, seq).await?;
             Ok((
-                if unapprove {
-                    format!(
-                        "Revisão {} desaprovada e devolvida para conferência. A aprovação anterior continua no histórico. Para valer de novo, ajuste se preciso, finalize e aprove.",
-                        r.sequence
-                    )
-                } else {
-                    format!(
-                        "Revisão {} devolvida para ajuste. Quem edita o orçamento pode reservar a edição; depois, a conferência é finalizada de novo.",
-                        r.sequence
-                    )
-                },
+                format!(
+                    "Revisão {} devolvida para ajuste. Quem edita o orçamento pode reservar a edição; depois, a conferência é finalizada de novo.",
+                    r.sequence
+                ),
                 Some(b.id),
                 Some(b.id),
             ))
         }
     }
+}
+
+/// Desaprovar (decisão 0019, A11 e A15): cada pessoa registra a própria confirmação, com
+/// alçada para o total aprovado e sem o impedimento da aprovação; quando as confirmações
+/// independentes alcançam o número exigido pela aprovação, a revisão volta para
+/// conferência na mesma transação.
+#[allow(clippy::too_many_arguments)]
+async fn unapprove(
+    tx: &mut AuthTransaction,
+    actor: &Actor,
+    reach: &Reach,
+    b: &StoredBudget,
+    r: &StoredBudgetRevision,
+    acts: &[StoredReviewAct],
+    people: &[Uuid],
+    reason: &str,
+) -> Result<(String, Option<Uuid>, Option<Uuid>), AuthError> {
+    let tenant = reach.tenant;
+    let others: Vec<(i32, RevisionState, bool)> = tx
+        .budget_variation_revisions(tenant, r.variation_id)
+        .await?
+        .into_iter()
+        .filter(|(id, ..)| *id != r.id)
+        .filter_map(|(_, n, st, linked)| RevisionState::parse(&st).map(|st| (n, st, linked)))
+        .collect();
+    review_rules::unapprove_allowed(r.sequence, &others)
+        .map_err(|e| conflict("unapprove_blocked", format!("{e} Nada foi gravado.")))?;
+    let rule = tx.budget_approval_rule(tenant, b.id).await?;
+    let u = Box::pin(unapproval(tx, actor, reach, b, r, acts, rule.as_ref()))
+        .await?
+        .ok_or_else(refused)?;
+    let grant = match u.authority.mine {
+        access::Authority::Granted(g) => g,
+        access::Authority::Conflict => {
+            return Err(AuthError::new(
+                AuthErrorKind::Forbidden,
+                "approval_conflict",
+                "Você alterou ou finalizou esta revisão, ou está ligado por delegação a quem o fez. Pela regra deste orçamento, outra pessoa desaprova. Nada foi gravado.",
+            ));
+        }
+        access::Authority::Limit => {
+            return Err(AuthError::new(
+                AuthErrorKind::Forbidden,
+                "approval_limit",
+                format!(
+                    "Sua alçada não cobre o total aprovado desta revisão ({}). Peça a desaprovação a quem tem alçada para esse valor. Nada foi gravado.",
+                    money(u.total)
+                ),
+            ));
+        }
+        access::Authority::Denied => return Err(approve_denied()),
+    };
+    let signed_conflict = || {
+        conflict(
+            "unapproval_signed",
+            "Sua confirmação da desaprovação já está registrada. Falta a confirmação de outra pessoa com Aprovar orçamento e alçada. Nada foi gravado.",
+        )
+    };
+    if u.mine_signed {
+        return Err(signed_conflict());
+    }
+    let sign = ReviewAct {
+        id: Uuid::new_v4(),
+        budget_id: b.id,
+        revision_id: r.id,
+        action: "unapprove_sign",
+        revision_version: r.version,
+        review_hash: None,
+        sections: None,
+        reason: Some(reason),
+        grant: Some(grant),
+        total: None,
+        required_approvals: None,
+        policy_version: None,
+        snapshot: None,
+        approval_id: Some(u.approval),
+        actor: actor.id,
+    };
+    match tx.budget_review_act_insert(tenant, &sign).await? {
+        Saved::Done => {}
+        Saved::Duplicate => return Err(signed_conflict()),
+        other => done(other)?,
+    }
+    let base = AuditDraft::new("", "budget_revision", Some(r.id))
+        .scope(Some(b.id))
+        .after("politica_orcamento", rules::BUDGET_POLICY)
+        .after("revisao", r.sequence);
+    let mut draft = base
+        .clone()
+        .versions(None, r.version)
+        .after("motivo_desaprovacao", reason)
+        .after("confirmacoes_exigidas", u.required);
+    draft.action = "budget_revision_unapproval_signed";
+    protection::record(tx, tenant, actor.id, draft).await?;
+    if u.authority.valid_with_mine < u.required {
+        let impeded = if segregates(rule.as_ref()) {
+            Box::pin(access::delegation_linked(
+                tx,
+                tenant,
+                b.id,
+                u.involved.clone(),
+                &inbox::BUDGET_VIA,
+            ))
+            .await?
+        } else {
+            vec![]
+        };
+        let reached = Box::pin(inbox::unapproval_requested(
+            tx,
+            tenant,
+            b.id,
+            r.id,
+            u.approval,
+            actor.id,
+            &impeded,
+            Money::new(u.total).map_err(|_| refused())?,
+        ))
+        .await?;
+        let missing = u.required - u.authority.valid_with_mine;
+        return Ok((
+            format!(
+                "Seu pedido de desaprovação da revisão {} foi registrado. A aprovação exigiu {} aprovações independentes; para desfazê-la falta a confirmação de {missing} outra pessoa com Aprovar orçamento e alçada para {}. A revisão continua aprovada.{}",
+                r.sequence,
+                u.required,
+                money(u.total),
+                if reached > 0 {
+                    " O pedido foi para a caixa de pendências de quem pode confirmar."
+                } else {
+                    " Ninguém mais pode confirmar agora; peça ao administrador um vínculo de aprovação para outra pessoa."
+                }
+            ),
+            Some(b.id),
+            Some(b.id),
+        ));
+    }
+    done(
+        tx.budget_review_act_insert(
+            tenant,
+            &ReviewAct {
+                id: Uuid::new_v4(),
+                action: "unapprove",
+                ..sign
+            },
+        )
+        .await?,
+    )?;
+    let to = RevisionState::InReview;
+    match tx
+        .budget_revision_transition(tenant, r.id, r.version, to.as_str(), actor.id)
+        .await?
+    {
+        Saved::Done => {}
+        Saved::Stale => return Err(version_conflict()),
+        Saved::Duplicate => {
+            return Err(conflict(
+                "unapprove_blocked",
+                "Outra revisão desta variação ficou em preparação. Só a revisão aprovada mais recente, sem outra em preparação, pode ser desaprovada. Nada foi gravado.",
+            ));
+        }
+        Saved::Refused => return Err(refused()),
+    }
+    let mut draft = base
+        .versions(Some(r.version), r.version + 1)
+        .after("situacao", to.label())
+        .after("motivo_desaprovacao", reason)
+        .after("confirmacoes_exigidas", u.required);
+    draft.action = "budget_revision_unapproved";
+    let seq = protection::record(tx, tenant, actor.id, draft).await?;
+    notify_people(tx, tenant, actor.id, people, seq).await?;
+    Box::pin(inbox::unapproval_done(
+        tx,
+        tenant,
+        b.id,
+        r.id,
+        u.approval,
+        actor.id,
+        &u.approvers,
+    ))
+    .await?;
+    Ok((
+        format!(
+            "Revisão {} desaprovada e devolvida para conferência. A aprovação anterior continua no histórico, e quem a assinou foi avisado. Para valer de novo, ajuste se preciso, finalize e aprove.",
+            r.sequence
+        ),
+        Some(b.id),
+        Some(b.id),
+    ))
 }
 
 impl AuthService {

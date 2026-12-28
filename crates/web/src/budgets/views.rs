@@ -1387,8 +1387,8 @@ fn review_view(r: &RevisionDetail) -> AnyView {
             </details>
             <details class="ct-details" hidden=!v.can_unapprove>
                 <summary>"Desaprovar"</summary>
-                <p class="field-hint">"A revisão volta para conferência. A aprovação continua no histórico. Revisão vinculada a contrato não é desaprovada."</p>
-                {form("ob-rv-unapprove-submit", "Desaprovar com este motivo", UNAPPROVE, move || t.unapprove())}
+                <p class="field-hint">"Se a aprovação exigiu duas pessoas, a desaprovação também exige: seu pedido fica registrado e outra pessoa com alçada confirma. Depois, a revisão volta para conferência e a aprovação continua no histórico. Revisão vinculada a contrato não é desaprovada."</p>
+                {form("ob-rv-unapprove-submit", "Desaprovar ou confirmar a desaprovação com este motivo", UNAPPROVE, move || t.unapprove())}
             </details>
             {approved.map(|a| view! {
                 <div id="ob-approved" class="ob-pending">

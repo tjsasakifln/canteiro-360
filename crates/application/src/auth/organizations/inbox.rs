@@ -13,6 +13,7 @@ use canteiro_contracts::inbox::*;
 use canteiro_contracts::parties::Choice;
 use canteiro_domain::CivilDate;
 use canteiro_domain::access::AccessAction;
+use canteiro_domain::decimal::Money;
 use canteiro_domain::notifications::{
     self as rules, Category, Impact, InboxAct, InboxError, ItemStatus, PriorityFacts, Stage,
 };
@@ -24,6 +25,14 @@ use std::str::FromStr;
 const TECHNICAL_VIA: [AccessAction; 2] = [
     AccessAction::ManageTechnical,
     AccessAction::ApproveTechnicalException,
+];
+
+/// Atos pelos quais quem alterou, finalizou ou pediu a desaprovação de uma revisão de
+/// orçamento participou (mesma regra da aprovação, decisão 0019).
+pub(super) const BUDGET_VIA: [AccessAction; 3] = [
+    AccessAction::EditBudget,
+    AccessAction::ReviewBudget,
+    AccessAction::ApproveBudget,
 ];
 
 fn unavailable_item() -> AuthError {
@@ -99,6 +108,7 @@ fn action_str(action: AccessAction) -> Option<&'static str> {
     match action {
         AccessAction::ManageTechnical => Some("manage_technical"),
         AccessAction::ApproveTechnicalException => Some("approve_technical_exception"),
+        AccessAction::ApproveBudget => Some("approve_budget"),
         _ => None,
     }
 }
@@ -106,6 +116,7 @@ fn action_parse(value: &str) -> Option<AccessAction> {
     match value {
         "manage_technical" => Some(AccessAction::ManageTechnical),
         "approve_technical_exception" => Some(AccessAction::ApproveTechnicalException),
+        "approve_budget" => Some(AccessAction::ApproveBudget),
         _ => None,
     }
 }
@@ -379,6 +390,104 @@ pub(super) async fn exception_decided(
     .await
 }
 
+/// Pedido de desaprovação de uma revisão aprovada (decisão 0019, A11): quem pode
+/// confirmar (Aprovar orçamento com alçada para o total, sem o impedimento da aprovação)
+/// recebe o item. Devolve quantas pessoas podem confirmar.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn unapproval_requested(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    budget: Uuid,
+    revision: Uuid,
+    approval: Uuid,
+    requester: Uuid,
+    impeded: &[Uuid],
+    total: Money,
+) -> Result<usize, AuthError> {
+    let now = tx.now().await?;
+    let rights = access::rights(tx, tenant).await?;
+    let mut excluded: Vec<Uuid> = impeded.iter().copied().chain([requester]).collect();
+    excluded.sort();
+    excluded.dedup();
+    // Destinatários escolhidos com a lista inteira; o item guarda só as 50 primeiras.
+    let people: BTreeSet<Uuid> = rights
+        .holders_up_to(
+            budget,
+            AccessAction::ApproveBudget,
+            total,
+            &excluded,
+            &BUDGET_VIA,
+            now,
+        )
+        .into_iter()
+        .collect();
+    excluded.truncate(50);
+    raise(
+        tx,
+        tenant,
+        &Duty {
+            duty_key: format!("budget_unapproval:{approval}:confirm"),
+            event_key: format!("budget_unapproval:{approval}:requested:{requester}"),
+            category: Category::Approval,
+            impact: Impact::High,
+            source_type: "budget_revision",
+            source_id: revision,
+            scope_id: Some(budget),
+            required_action: Some(AccessAction::ApproveBudget),
+            excluded: &excluded,
+            admin_only: false,
+            due_on: None,
+        },
+        &people,
+        Some(requester),
+    )
+    .await?;
+    Ok(people.len())
+}
+
+/// Aprovação desfeita: encerra o pedido de confirmação e avisa quem tinha aprovado.
+pub(super) async fn unapproval_done(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    budget: Uuid,
+    revision: Uuid,
+    approval: Uuid,
+    actor: Uuid,
+    approvers: &BTreeSet<Uuid>,
+) -> Result<(), AuthError> {
+    settle(
+        tx,
+        tenant,
+        &format!("budget_unapproval:{approval}:confirm"),
+        &format!("budget_unapproval:{approval}:done"),
+        true,
+        Some(actor),
+    )
+    .await?;
+    let people: BTreeSet<Uuid> = approvers.iter().copied().filter(|u| *u != actor).collect();
+    raise(
+        tx,
+        tenant,
+        &Duty {
+            duty_key: format!("budget_approval:{approval}:undone"),
+            event_key: format!("budget_approval:{approval}:undone"),
+            category: Category::Notice,
+            impact: Impact::High,
+            source_type: "budget_revision",
+            source_id: revision,
+            scope_id: Some(budget),
+            required_action: Some(AccessAction::ApproveBudget),
+            excluded: &[],
+            admin_only: false,
+            due_on: None,
+        },
+        &people,
+        Some(actor),
+    )
+    .await?;
+    Ok(())
+}
+
 /// Registro técnico com fim de vigência: quem gere obrigações técnicas na referência
 /// acompanha a renovação ou substituição.
 pub(super) async fn record_expires(
@@ -486,10 +595,10 @@ impl Gate {
         }
         match (item.scope_id, item.required_action.as_deref()) {
             (Some(scope), Some(action)) => action_parse(action).is_some_and(|a| {
-                let via: &[AccessAction] = if item.source_type == "technical_exception" {
-                    &TECHNICAL_VIA
-                } else {
-                    &[]
+                let via: &[AccessAction] = match item.source_type.as_str() {
+                    "technical_exception" => &TECHNICAL_VIA,
+                    "budget_revision" => &BUDGET_VIA,
+                    _ => &[],
                 };
                 self.rights
                     .holds(user, scope, a, &item.excluded_users, via, self.now)
@@ -766,6 +875,20 @@ async fn view(
                 "Abrir Obrigações técnicas".to_owned(),
             )
         }
+        ("budget_revision", Category::Approval) => (
+            "Desaprovação de revisão de orçamento aguardando sua confirmação".to_owned(),
+            scope.clone(),
+            "Outra pessoa pediu para desfazer a aprovação de uma revisão deste orçamento. A aprovação exigiu mais de uma pessoa; a desaprovação também. Você tem Aprovar orçamento nesta referência e não alterou nem finalizou a revisão.".to_owned(),
+            item.scope_id.map(|s| format!("/orcamentos?orcamento={s}")),
+            "Abrir Orçamentos para ver o motivo e decidir".to_owned(),
+        ),
+        ("budget_revision", _) => (
+            "Uma aprovação sua de revisão de orçamento foi desfeita".to_owned(),
+            scope.clone(),
+            "Você aprovou esta revisão. Ela voltou para conferência; o motivo e quem confirmou estão em Orçamentos e no histórico.".to_owned(),
+            item.scope_id.map(|s| format!("/orcamentos?orcamento={s}")),
+            "Abrir Orçamentos".to_owned(),
+        ),
         ("invitation", Category::Notice) => {
             let email = tx
                 .inbox_invitation(tenant, item.source_id)

@@ -1,0 +1,15 @@
+N11: I3: responsável técnico da fotografia
+arquivo: crates/persistence/migrations/0039_budget_approval_review.sql
+desligado: "       OR snap#>>'{conteudo,responsavel,id}' IS DISTINCT FROM professional::text\n"
+virou: ''
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored reviews
+rc=101
+
+database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql --- FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql' (28974) panicked at crates/persistence/src/budget_reviews_database_tests.rs:1246:9:
+assertion `left == right` failed: responsável
+  left: None
+ right: Some("23514: A fotografia aprovada não corresponde à revisão, ao total, ao responsável técnico, ao cronograma ou à regra vigentes.")
+    database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 101 filtered out; finished in 2.69s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

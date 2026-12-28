@@ -478,10 +478,28 @@ async fn review_blocks_finalize_segregates_approval_and_detects_changes_after_pr
         .await,
         "invalid_input",
     );
-    // Critério 3: sem contrato, volta para conferência com motivo.
-    let back = f
+    // Critério 3: sem contrato, volta para conferência com motivo. A aprovação exigiu duas
+    // pessoas; a desaprovação também (decisão 0019, A11).
+    let asked = f
         .rx(
             &d.second,
+            &d.budget,
+            ReviewStep::Unapprove {
+                reason: "Valor revisto pelo cliente fictício".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        asked.message.contains("falta a confirmação")
+            && asked.message.contains("continua aprovada"),
+        "{}",
+        asked.message
+    );
+    assert_eq!(f.revision(&s.viewer, &d.budget).await.state, "Aprovada");
+    let back = f
+        .rx(
+            &d.first,
             &d.budget,
             ReviewStep::Unapprove {
                 reason: "Valor revisto pelo cliente fictício".into(),
@@ -513,6 +531,7 @@ async fn review_blocks_finalize_segregates_approval_and_detects_changes_after_pr
         "budget_revision_finalized",
         "budget_revision_approval_signed",
         "budget_revision_approved",
+        "budget_revision_unapproval_signed",
         "budget_revision_unapproved",
     ] {
         assert!(
@@ -525,13 +544,18 @@ async fn review_blocks_finalize_segregates_approval_and_detects_changes_after_pr
 
 /// Revisão vinculada a contrato não é desaprovada (a vinculação real vem na issue 24).
 async fn link_contract(f: &Fixture, revision: &str) {
+    link_contract_as(f, revision, true).await;
+}
+
+async fn link_contract_as(f: &Fixture, revision: &str, linked: bool) {
     let mut tx = f.admin.begin().await.unwrap();
     sqlx::query("SET LOCAL session_replication_role = replica")
         .execute(&mut *tx)
         .await
         .unwrap();
-    sqlx::query("UPDATE canteiro.budget_revisions SET contract_linked=true WHERE id=$1")
+    sqlx::query("UPDATE canteiro.budget_revisions SET contract_linked=$2 WHERE id=$1")
         .bind(Uuid::parse_str(revision).unwrap())
+        .bind(linked)
         .execute(&mut *tx)
         .await
         .unwrap();
@@ -720,6 +744,13 @@ async fn return_key_replay_technical_pending_race_and_linked_revision_follow_the
     let _ = obligation;
     let (_, step) = f.seen(&d.s.second, &d.budget, false).await;
     f.rx(&d.s.second, &d.budget, step).await.unwrap();
+    // I1: quem registrou a ART na referência do orçamento também alterou a revisão e não
+    // a aprova, mesmo com Aprovar orçamento.
+    f.give_access(&s.admin, &tech, &s.scope, Role::Approver, "100000", false)
+        .await;
+    let (rev, approve) = f.seen(&tech, &d.budget, true).await;
+    assert!(!review_of(&rev).can_approve, "{:?}", review_of(&rev).notes);
+    error(f.rx(&tech, &d.budget, approve).await, "approval_conflict");
 
     // Corrida: dois aprovadores com a mesma prévia; um aprova, o outro é recusado.
     let (_, a1) = f.seen(&d.first, &d.budget, true).await;
@@ -778,13 +809,277 @@ async fn return_key_replay_technical_pending_race_and_linked_revision_follow_the
         .await,
         "review_state",
     );
-    // Vínculo de aprovação perdido: nada mais é aprovado nem desaprovado por essa pessoa.
-    sqlx::query("UPDATE canteiro.organization_members SET valid_until=clock_timestamp()-interval '1 minute' WHERE user_id=$1")
+    // Vínculo com a empresa perdido: a pessoa não desaprova, não aprova nem vê o orçamento.
+    link_contract_as(&f, &rev.id, false).await;
+    let unlinked = f.revision(&d.first, &d.budget).await;
+    let ctx = f.bctx(&d.second).await;
+    let ended = sqlx::query("UPDATE canteiro.organization_members SET valid_until=clock_timestamp()-interval '1 minute' WHERE user_id=$1 AND tenant_id=$2")
         .bind(d.second.id)
+        .bind(Uuid::parse_str(&s.company).unwrap())
         .execute(&f.admin)
         .await
-        .ok();
-    let gone = f.bstate(&d.second, &open(&d.budget)).await;
-    assert!(gone.is_err() || gone.unwrap().budget.is_none());
+        .unwrap();
+    assert_eq!(ended.rows_affected(), 1);
+    for step in [
+        ReviewStep::Unapprove {
+            reason: "Valor revisto pelo cliente fictício".into(),
+        },
+        ReviewStep::Approve {
+            review_hash: "0".repeat(64),
+            sections: vec![],
+        },
+    ] {
+        let gone = f
+            .service
+            .budgets_execute(
+                &d.second.token,
+                BudgetCommand::Review {
+                    context: ctx.clone(),
+                    revision_id: unlinked.id.clone(),
+                    expected_version: unlinked.version,
+                    step,
+                },
+                Some(Uuid::new_v4()),
+                &none(),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            [
+                "organization_unavailable",
+                "budget_unavailable",
+                "context_changed",
+                "forbidden"
+            ]
+            .contains(&gone.code()),
+            "{}: {gone}",
+            gone.code()
+        );
+    }
+    assert_eq!(
+        f.bcount(&format!("SELECT count(*) FROM canteiro.budget_review_acts WHERE revision_id='{}' AND actor_id='{}' AND action LIKE 'unapprove%'", rev.id, d.second.id)).await,
+        0
+    );
+    f.close().await;
+}
+
+/// Revisão 021 (B1, I1, I2, M1): quem altera só o cabeçalho ou a responsabilidade técnica
+/// também alterou a revisão; quem alterou não finaliza nem aprova; desaprovar exige
+/// alçada para o total, a mesma segregação e o mesmo número de pessoas da aprovação, e
+/// avisa quem aprovou pela caixa de pendências; só a revisão aprovada mais recente, sem
+/// outra em preparação, é desaprovada.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn header_authors_unapproval_quorum_and_latest_revision_follow_the_rules() {
+    let f = Fixture::new(10).await;
+    let d = f.review_desk("rv3").await;
+    let s = &d.s;
+    f.fix_quantity(&d, "4").await;
+    f.budget_policy(s, "500", 2, true).await;
+    // G: aprovador que também é gestor do orçamento e só troca o responsável técnico.
+    f.give_access(&s.admin, &d.first, &s.scope, Role::Budgeter, "0", false)
+        .await;
+    let context = f.bctx(&s.admin).await;
+    f.bx(
+        &s.admin,
+        BudgetCommand::AddManager {
+            context,
+            budget_id: d.budget.clone(),
+            user_email: d.first.email.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let pro = f
+        .engineer(
+            &s.admin,
+            "Engenheira Fictícia Prado",
+            Council::Crea,
+            "SC765432",
+        )
+        .await;
+    let b = f
+        .bstate(&d.first, &open(&d.budget))
+        .await
+        .unwrap()
+        .budget
+        .unwrap();
+    let context = f.bctx(&d.first).await;
+    f.bx(
+        &d.first,
+        BudgetCommand::UpdateHeader {
+            context,
+            budget_id: d.budget.clone(),
+            expected_version: b.version,
+            title: b.title.clone(),
+            nature: b.nature.clone(),
+            technical_professional_id: Some(pro.clone()),
+        },
+    )
+    .await
+    .unwrap();
+    // I2: quem alterou (planilha ou cabeçalho) não finaliza; o conferente independente sim.
+    for p in [&s.editor, &d.first] {
+        let (rev, step) = f.seen(p, &d.budget, false).await;
+        assert!(!review_of(&rev).can_finalize, "{:?}", review_of(&rev).notes);
+        error(f.rx(p, &d.budget, step).await, "review_conflict");
+    }
+    let (_, step) = f.seen(&d.s.second, &d.budget, false).await;
+    f.rx(&d.s.second, &d.budget, step).await.unwrap();
+    // I1: quem só trocou o responsável técnico não aprova.
+    let (rev, approve) = f.seen(&d.first, &d.budget, true).await;
+    assert!(!review_of(&rev).can_approve);
+    error(
+        f.rx(&d.first, &d.budget, approve).await,
+        "approval_conflict",
+    );
+    // Total 502,00 a partir de 500,00: duas aprovações independentes.
+    let third = f.person("rv3-aprovador3", true).await;
+    let low = f.person("rv3-alcada", true).await;
+    for (p, limit) in [(&third, "100000"), (&low, "100")] {
+        f.join_access_company(&s.admin, p, &s.company).await;
+        f.give_access(&s.admin, p, &s.scope, Role::Approver, limit, false)
+            .await;
+    }
+    f.give_access(
+        &s.admin,
+        &s.editor,
+        &s.scope,
+        Role::Approver,
+        "100000",
+        false,
+    )
+    .await;
+    for p in [&d.second, &third] {
+        let (_, approve) = f.seen(p, &d.budget, true).await;
+        f.rx(p, &d.budget, approve).await.unwrap();
+    }
+    let rev = f.revision(&s.viewer, &d.budget).await;
+    assert_eq!(rev.state, "Aprovada");
+    let unapprove = || ReviewStep::Unapprove {
+        reason: "Cliente fictício pediu revisão do escopo".into(),
+    };
+    // B1: alçada abaixo do total, quem alterou a planilha e quem só trocou o responsável não
+    // desaprovam; nada é gravado.
+    error(f.rx(&low, &d.budget, unapprove()).await, "approval_limit");
+    error(
+        f.rx(&s.editor, &d.budget, unapprove()).await,
+        "approval_conflict",
+    );
+    error(
+        f.rx(&d.first, &d.budget, unapprove()).await,
+        "approval_conflict",
+    );
+    for p in [&low, &s.editor, &d.first] {
+        assert!(!review_of(&f.revision(p, &d.budget).await).can_unapprove);
+    }
+    let sql = |action: &str| {
+        format!(
+            "SELECT count(*) FROM canteiro.budget_review_acts WHERE revision_id='{}' AND action='{action}'",
+            rev.id
+        )
+    };
+    assert_eq!(f.bcount(&sql("unapprove_sign")).await, 0);
+    // Uma pessoa sozinha não desfaz a aprovação de duas: o pedido fica registrado e vai
+    // para a caixa de quem pode confirmar; quem aprovou também recebe.
+    let first = f.rx(&d.second, &d.budget, unapprove()).await.unwrap();
+    assert!(
+        first.message.contains("continua aprovada")
+            && first.message.contains("caixa de pendências"),
+        "{}",
+        first.message
+    );
+    error(
+        f.rx(&d.second, &d.budget, unapprove()).await,
+        "unapproval_signed",
+    );
+    let pending = review_of(&f.revision(&third, &d.budget).await).clone();
+    assert!(pending.can_unapprove);
+    assert!(
+        pending.signatures.contains("1 de 2"),
+        "{}",
+        pending.signatures
+    );
+    let inbox = |who: Uuid, category: &str| {
+        format!(
+            "SELECT count(*) FROM canteiro.inbox_items WHERE recipient_id='{who}' AND source_type='budget_revision' AND category='{category}' AND status='open'"
+        )
+    };
+    assert_eq!(f.bcount(&inbox(third.id, "approval")).await, 1);
+    // Impedidos e quem não tem alçada não recebem o pedido.
+    for p in [&s.editor, &d.first, &low, &d.second] {
+        assert_eq!(f.bcount(&inbox(p.id, "approval")).await, 0, "{}", p.email);
+    }
+    let done = f.rx(&third, &d.budget, unapprove()).await.unwrap();
+    assert!(done.message.contains("desaprovada"), "{}", done.message);
+    assert_eq!(
+        f.revision(&s.viewer, &d.budget).await.state,
+        "Em conferência"
+    );
+    assert_eq!(f.bcount(&sql("unapprove_sign")).await, 2);
+    assert_eq!(f.bcount(&sql("unapprove")).await, 1);
+    // O pedido se encerra; quem aprovou e não confirmou é avisado.
+    assert_eq!(f.bcount(&inbox(third.id, "approval")).await, 0);
+    assert_eq!(f.bcount(&inbox(d.second.id, "notice")).await, 1);
+
+    // M1: com outra revisão da variação em preparação, a aprovada não se desaprova.
+    let (_, step) = f.seen(&d.s.second, &d.budget, false).await;
+    f.rx(&d.s.second, &d.budget, step).await.unwrap();
+    for p in [&d.second, &third] {
+        let (_, approve) = f.seen(p, &d.budget, true).await;
+        f.rx(p, &d.budget, approve).await.unwrap();
+    }
+    let approved = f.revision(&s.editor, &d.budget).await;
+    let mut hash = String::new();
+    for _ in 0..2 {
+        let context = f.bctx(&s.editor).await;
+        let out = f
+            .service
+            .budgets_execute(
+                &s.editor.token,
+                BudgetCommand::CreateRevision {
+                    context,
+                    source_revision_id: approved.id.clone(),
+                    expected_version: approved.version,
+                    mode: "duplicate".into(),
+                    edition_id: String::new(),
+                    reason: "Revisão fictícia por mudança de escopo".into(),
+                    preview_hash: hash.clone(),
+                },
+                Some(Uuid::new_v4()),
+                &none(),
+            )
+            .await
+            .unwrap();
+        if let Some(p) = out.preview {
+            hash = p.hash.clone();
+        }
+    }
+    let old = f
+        .bstate(
+            &third,
+            &BudgetQuery {
+                budget: Some(d.budget.clone()),
+                revision: Some(approved.id.clone()),
+                ..BudgetQuery::default()
+            },
+        )
+        .await
+        .unwrap()
+        .budget
+        .unwrap()
+        .revision
+        .unwrap();
+    assert_eq!(old.state, "Aprovada");
+    let r = review_of(&old);
+    assert!(!r.can_unapprove);
+    assert!(
+        r.notes.iter().any(|n| n.contains("revisão 2")),
+        "{:?}",
+        r.notes
+    );
+    let blocked = f.rx_at(&third, &old, unapprove()).await.unwrap_err();
+    assert_eq!(blocked.code(), "unapprove_blocked");
+    assert!(blocked.to_string().contains("revisão 2"), "{blocked}");
     f.close().await;
 }

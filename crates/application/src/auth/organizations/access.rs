@@ -596,6 +596,22 @@ impl Rights {
             && !excluded.contains(&user)
     }
 
+    /// Pessoas que passam em `holds` agora e têm alçada para o valor.
+    pub(super) fn holders_up_to(
+        &self,
+        scope: Uuid,
+        action: AccessAction,
+        amount: Money,
+        excluded: &[Uuid],
+        via: &[AccessAction],
+        now: DateTime<Utc>,
+    ) -> BTreeSet<Uuid> {
+        self.holders(scope, action, excluded, via, now)
+            .into_iter()
+            .filter(|u| self.0.permits(*u, scope, action, amount, now))
+            .collect()
+    }
+
     /// Pessoas que passam em `holds` agora.
     pub(super) fn holders(
         &self,

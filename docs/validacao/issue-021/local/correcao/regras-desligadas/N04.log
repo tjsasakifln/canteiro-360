@@ -1,0 +1,15 @@
+N04: B1: desaprovar sem alçada para o total aprovado
+arquivo: crates/persistence/migrations/0039_budget_approval_review.sql
+desligado: '               AND g.id = NEW.grant_id AND g.max_amount >= ap.total) THEN'
+virou: '               AND g.id = NEW.grant_id) THEN'
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored reviews
+rc=101
+
+database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql --- FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql' (25603) panicked at crates/persistence/src/budget_reviews_database_tests.rs:1289:9:
+assertion `left == right` failed: alçada abaixo do total
+  left: None
+ right: Some("42501")
+    database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 101 filtered out; finished in 2.76s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

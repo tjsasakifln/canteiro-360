@@ -88,7 +88,7 @@ Documento consolidado tem revisão imutável e hash. Registro de negócio guarda
 | Aprovado | Desaprovar | Em conferência | Nenhum contrato vinculado; motivo e auditoria |
 | Aprovado vinculado | Alterar escopo ou preço | Nova revisão | Original permanece íntegro |
 
-Implementação da issue 21 (migração `0038_budget_approval.sql`, [decisão 0019](decisoes/0019-conferencia-aprovacao-orcamentos.md)): a situação fica em `budget_revisions.state` (`in_review`, `finalized`, `approved`) e muda só junto com um ato em `budget_review_acts` (finalizar, devolver, assinar, aprovar, desaprovar), registrado pela própria pessoa na versão exata. A aprovação guarda a fotografia em JSON canônico e o SHA-256. Quem alterou a revisão fica em `budget_revision_editors`, mantida pelo banco, e é a base da segregação. Revisão finalizada também conta como em preparação da variação.
+Implementação da issue 21 (migração `0038_budget_approval.sql`, [decisão 0019](decisoes/0019-conferencia-aprovacao-orcamentos.md)): a situação fica em `budget_revisions.state` (`in_review`, `finalized`, `approved`) e muda só junto com um ato em `budget_review_acts` (finalizar, devolver, assinar, aprovar, desaprovar), registrado pela própria pessoa na versão exata. A aprovação guarda a fotografia em JSON canônico e o SHA-256. Quem alterou a revisão fica em `budget_revision_editors`, mantida pelo banco, e é a base da segregação. Revisão finalizada também conta como em preparação da variação. Com a migração `0039_budget_approval_review.sql`, quem alterou o cabeçalho ou a responsabilidade técnica do orçamento fica em `budget_scope_editors` e também entra na segregação; a desaprovação registra uma confirmação por pessoa (`unapprove_sign`) antes do ato `unapprove`.
 
 ### Contrato
 

@@ -1,0 +1,4 @@
+Regras desligadas uma de cada vez (correção da revisão da issue 21), 2026-12-28T20:46:25.124051+00:00
+sha256 332add9e11cf3f888425617b885ec4841642800de60cd04b1631b51b85846ede  crates/persistence/src/budget_reviews_database_tests.rs
+sha256 6da430947da46581c7ecadb8cd3505bece6b21533dd3f08a69448a666eb34c65  crates/application/src/auth/organizations/budget_reviews_tests.rs
+B04 FALHOU (esperado) rc=101 B1 na aplicação: desaprovar com uma pessoa

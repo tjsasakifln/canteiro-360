@@ -139,6 +139,8 @@ pub async fn migrate(
         GRANT SELECT ON canteiro.budget_revision_editors TO {role}; \
         GRANT UPDATE (state) ON canteiro.budget_revisions TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.budget_review_scope_lock(uuid, uuid), canteiro.budget_node_group(uuid, uuid), canteiro.budget_review_impeded(uuid, uuid, uuid, bigint), canteiro.budget_revision_complete(uuid, uuid, uuid) TO {role}; \
+        GRANT SELECT ON canteiro.budget_scope_editors TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.budget_revision_authors(uuid, uuid, uuid), canteiro.budget_independent_count(uuid[], uuid[]) TO {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \

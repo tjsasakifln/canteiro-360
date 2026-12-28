@@ -933,11 +933,14 @@ impl Drop for ChildGuard {
 }
 
 /// Confere no Linux que nenhum processo dos grupos do servidor e do driver (o navegador
-/// fica no grupo do driver) recebeu a conexão de superusuário dos ensaios.
+/// fica no grupo do driver), nem descendente deles que tenha saído do grupo (por exemplo
+/// com `setsid`), recebeu a conexão de superusuário dos ensaios.
 fn assert_without_admin_url(groups: &[u32]) -> TestResult {
     #[cfg(target_os = "linux")]
     {
         const NAME: &[u8] = b"CANTEIRO_E2E_ADMIN_DATABASE_URL=";
+        // Processo, processo pai e grupo de cada processo visível.
+        let mut seen: Vec<(u32, u32, u32)> = vec![];
         for entry in fs::read_dir("/proc")? {
             let entry = entry?;
             let Some(pid) = entry
@@ -950,15 +953,40 @@ fn assert_without_admin_url(groups: &[u32]) -> TestResult {
             let Ok(stat) = fs::read_to_string(entry.path().join("stat")) else {
                 continue;
             };
-            // O quinto campo (depois do nome entre parênteses) é o grupo de processos.
-            let group = stat
+            // Depois do nome entre parênteses: situação, processo pai e grupo.
+            let fields: Vec<u32> = stat
                 .rsplit_once(')')
-                .and_then(|(_, rest)| rest.split_whitespace().nth(2))
-                .and_then(|value| value.parse::<u32>().ok());
-            if !group.is_some_and(|group| groups.contains(&group)) {
-                continue;
+                .map(|(_, rest)| {
+                    rest.split_whitespace()
+                        .skip(1)
+                        .take(2)
+                        .filter_map(|value| value.parse::<u32>().ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let [parent, group] = fields[..] {
+                seen.push((pid, parent, group));
             }
-            let Ok(environ) = fs::read(entry.path().join("environ")) else {
+        }
+        let mut chosen: std::collections::BTreeSet<u32> = seen
+            .iter()
+            .filter(|(_, _, group)| groups.contains(group))
+            .map(|(pid, _, _)| *pid)
+            .collect();
+        // Descendentes, mesmo fora dos grupos.
+        loop {
+            let before = chosen.len();
+            for (pid, parent, _) in &seen {
+                if chosen.contains(parent) {
+                    chosen.insert(*pid);
+                }
+            }
+            if chosen.len() == before {
+                break;
+            }
+        }
+        for pid in chosen {
+            let Ok(environ) = fs::read(format!("/proc/{pid}/environ")) else {
                 continue;
             };
             if environ

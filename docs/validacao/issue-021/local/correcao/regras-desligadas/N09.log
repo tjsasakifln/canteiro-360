@@ -1,0 +1,15 @@
+N09: M2: assinatura de membro inativo conta para aprovar
+arquivo: crates/persistence/migrations/0039_budget_approval_review.sql
+desligado: '                AND m.active AND (m.valid_until IS NULL OR m.valid_until > clock_timestamp())\n            WHERE a.tenant_id = NEW.tenant_id AND a.revision_id = NEW.revision_id'
+virou: '                AND TRUE\n            WHERE a.tenant_id = NEW.tenant_id AND a.revision_id = NEW.revision_id'
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored reviews
+rc=101
+
+database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql --- FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql' (28004) panicked at crates/persistence/src/budget_reviews_database_tests.rs:1184:5:
+assertion `left == right` failed: membro inativo
+  left: None
+ right: Some("23514: Faltam aprovações independentes para esta revisão.")
+    database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 101 filtered out; finished in 2.86s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

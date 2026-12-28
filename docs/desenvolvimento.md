@@ -147,7 +147,7 @@ Os testes iniciam os processos e usam cópias temporárias dos arquivos compilad
 
 O navegador e seu driver ausentes fazem o ensaio falhar. Os testes marcados `ignored` no comando básico são executados explicitamente pela integração contínua depois da compilação dos artefatos.
 
-Os ensaios de navegador usam só a conexão de execução. Até a issue 20 alguns simulavam a revisão aprovada com uma conexão de superusuário (`CANTEIRO_E2E_ADMIN_DATABASE_URL`); desde a issue 21 a aprovação segue o caminho real da tela e a variável não é mais necessária. O ensaio continua removendo essa variável do ambiente do servidor, do driver e do navegador, e conferindo no Linux o ambiente de cada processo desses grupos, para que uma conexão administrativa definida por engano nunca chegue a eles.
+Os ensaios de navegador usam só a conexão de execução. Até a issue 20 alguns simulavam a revisão aprovada com uma conexão de superusuário (`CANTEIRO_E2E_ADMIN_DATABASE_URL`); desde a issue 21 a aprovação segue o caminho real da tela e a variável não é mais necessária. O ensaio continua removendo essa variável do ambiente do servidor, do driver e do navegador, e conferindo no Linux o ambiente de cada processo desses grupos e de cada descendente deles, mesmo que tenha saído do grupo (por exemplo, o tratador de falhas do navegador), para que uma conexão administrativa definida por engano nunca chegue a eles.
 
 Rode o pacote inteiro (`cargo test --locked -p canteiro-e2e -- --ignored --nocapture`), como a integração contínua, e não só os arquivos da issue: foi assim que a falha de `browser.rs` entre as issues 13 e 20 passou sem ser vista ([registro da issue 20](validacao/ISSUE-020.md)).
 

@@ -1,0 +1,15 @@
+fmt rc=0
+xtask-check rc=0
+clippy-ssr rc=0
+clippy-wasm rc=0
+native rc=0
+persistence rc=0
+application rc=0
+dev-migrate rc=0
+http rc=0
+build rc=0
+budget rc=0
+verifier rc=0
+e2e-ci rc=0
+deny rc=1
+FIM
