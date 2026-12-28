@@ -688,3 +688,99 @@ async fn sheet_import_retention_holds_in_the_database() {
     }
     fixture.cleanup().await;
 }
+
+/// Revisão 020-fix, M3: a 0037 aplica sobre lotes que a 0034 encerrou pelo prazo sem
+/// apagar o nome do arquivo. Depois dela, esses lotes ficam sem nome de arquivo, de aba e
+/// sem títulos; os outros lotes não mudam.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn expired_names_migration_purges_batches_closed_before_0036() {
+    use sqlx::migrate::Migrator;
+    use std::borrow::Cow;
+    let fixture = Fixture::new().await;
+    let partial = |count: usize| Migrator {
+        migrations: Cow::Owned(MIGRATOR.migrations[..count].to_vec()),
+        ignore_missing: MIGRATOR.ignore_missing,
+        locking: MIGRATOR.locking,
+        no_tx: MIGRATOR.no_tx,
+        table_name: MIGRATOR.table_name.clone(),
+        create_schemas: MIGRATOR.create_schemas.clone(),
+    };
+    let mut connection = PgConnection::connect_with(&fixture.migrator.options())
+        .await
+        .unwrap();
+    sqlx::raw_sql("SET search_path = public")
+        .execute(&mut connection)
+        .await
+        .unwrap();
+    initialize_environment(&mut connection, DatabaseEnvironment::Test)
+        .await
+        .unwrap();
+    partial(36).run(&mut connection).await.unwrap();
+    connection.close().await.unwrap();
+    // Lotes como a 0034 os deixava, gravados fora das regras (sem gatilhos nem chaves
+    // estrangeiras): um encerrado pelo prazo com o nome, um encerrado pelo prazo já
+    // expurgado e um que falhou na leitura há pouco.
+    let (tenant, expired, purged, unread) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    let user = Uuid::new_v4();
+    let row = |id: Uuid, name: &str, code: &str, done: bool| {
+        format!(
+            "INSERT INTO canteiro.budget_sheet_imports(tenant_id,id,budget_id,revision_id,file_name,file_kind,file_size,file_sha256,convention,status,sheet_name,titles,failure_code,failure_message,processed_at,created_by,created_at,name_purged) VALUES('{tenant}','{id}',gen_random_uuid(),gen_random_uuid(),'{name}','csv',3,'{ABC}','pt_br','failed','Aba de Fulano','[\"Código\"]','{code}','Mensagem fictícia.',clock_timestamp()-interval '20 days','{user}',clock_timestamp()-interval '50 days',{done});"
+        )
+    };
+    admin_sql(
+        &fixture,
+        &format!(
+            "BEGIN; SET LOCAL session_replication_role = replica; {}{}{} COMMIT",
+            row(expired, "planilha-de-fulano.csv", "expired", false),
+            row(purged, "arquivo.csv", "expired", true),
+            row(unread, "planilha-com-defeito.csv", "unreadable", false),
+        ),
+    )
+    .await;
+    migrate(
+        &fixture.migrator,
+        &fixture.runtime,
+        DatabaseEnvironment::Test,
+    )
+    .await
+    .expect("a 0037 aplica sobre lotes encerrados pela 0034");
+    let state = |id: Uuid| {
+        let admin = fixture.admin.clone();
+        async move {
+            sqlx::query_as::<_, (String, bool, Option<String>, bool)>(sqlx::AssertSqlSafe(format!("SELECT file_name,name_purged,sheet_name,titles IS NULL FROM canteiro.budget_sheet_imports WHERE tenant_id='{tenant}' AND id='{id}'")))
+                .fetch_one(&admin).await.unwrap()
+        }
+    };
+    assert_eq!(
+        state(expired).await,
+        ("arquivo.csv".to_owned(), true, None, true),
+        "o lote encerrado pelo prazo perde o nome agora"
+    );
+    assert_eq!(
+        state(purged).await,
+        (
+            "arquivo.csv".to_owned(),
+            true,
+            Some("Aba de Fulano".to_owned()),
+            false
+        ),
+        "o lote já expurgado não é tocado pela 0037"
+    );
+    assert_eq!(
+        state(unread).await,
+        (
+            "planilha-com-defeito.csv".to_owned(),
+            false,
+            Some("Aba de Fulano".to_owned()),
+            false
+        ),
+        "o lote que falhou por outro motivo segue o prazo da decisão"
+    );
+    fixture.cleanup().await;
+}

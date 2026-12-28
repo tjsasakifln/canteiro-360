@@ -1,0 +1,11 @@
+# Prova M1: on:click da casca sem prevent_default e sem focus. Trecho de crates/web/src/lib.rs:
+-            event.prevent_default();
+-            let _ = main.focus();
++            // Prova M1: regra desligada (sem prevent_default e sem focus).
++            let _ = (&event, main);
+# SHA-256 do teste: 8d7b493e997ae460e906dbdf1e25bb2bcf9dc2ad5109afd442cd1f7b0a9670fb  tools/e2e/tests/browser.rs
+running 1 test
+teclado: 17 elementos alcançáveis por Tab antes do botão
+Error: "com WebAssembly, o link de pular não levou o foco: Browser condition timed out after 5s: return document.activeElement?.id==='conteudo';"
+test rendered_page_hydrates_and_recovers_with_keyboard ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 6.45s

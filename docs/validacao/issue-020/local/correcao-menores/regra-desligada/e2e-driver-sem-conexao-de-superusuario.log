@@ -1,0 +1,10 @@
+# Prova M4: o driver volta a herdar a variável. Trecho de tools/e2e/tests/browser.rs:
+578c578
+<             .env_remove("CANTEIRO_E2E_ADMIN_DATABASE_URL");
+---
+>             ;
+# SHA-256 do teste final (sem a troca): 8d7b493e997ae460e906dbdf1e25bb2bcf9dc2ad5109afd442cd1f7b0a9670fb
+running 1 test
+Error: "O processo 4116 recebeu a conexão de superusuário dos ensaios"
+test rendered_page_hydrates_and_recovers_with_keyboard ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.22s

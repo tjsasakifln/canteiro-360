@@ -1,0 +1,8 @@
+# Prova: 0037 desligada (WHERE false). Trecho:
+12:    WHERE false AND status = 'failed' AND failure_code = 'expired' AND NOT name_purged;
+# SHA-256 do teste: 44b41954c47652e3a1e16e4e5eae499a41496091b7dd69563ac713c030af5dda  crates/persistence/src/budget_sheets_database_tests.rs
+thread 'database_tests::technical::catalogs::compositions::budgets::sheets::expired_names_migration_purges_batches_closed_before_0036' (974) panicked at crates/persistence/src/budget_sheets_database_tests.rs:760:5:
+assertion `left == right` failed: o lote encerrado pelo prazo perde o nome agora
+  left: ("planilha-de-fulano.csv", false, Some("Aba de Fulano"), false)
+ right: ("arquivo.csv", true, None, true)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 100 filtered out; finished in 1.10s

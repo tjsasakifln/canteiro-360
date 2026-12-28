@@ -141,7 +141,8 @@ async fn functional_cases(h: &Harness, browser: &Browser) -> TestResult {
             "return document.activeElement?.id==='conteudo';",
             Duration::from_secs(5),
         )
-        .await?;
+        .await
+        .map_err(|error| format!("com WebAssembly, o link de pular não levou o foco: {error}"))?;
     browser.tab_within(TOGGLE, 3).await?;
     let focus = browser.execute(
         "const e=document.activeElement;const r=e.getBoundingClientRect();const s=getComputedStyle(e);return {id:e.id,outline:s.outlineWidth,width:r.width,height:r.height,top:r.top,bottom:r.bottom,viewport:innerHeight};",
@@ -215,6 +216,24 @@ async fn functional_cases(h: &Harness, browser: &Browser) -> TestResult {
         "Cada etapa da obra, com clareza."
     );
     assert!(!browser.enabled(TOGGLE).await?);
+    // Revisão 020-fix, M2: sem WebAssembly, o link de pular segue o próprio `#conteudo`
+    // do navegador; o `main` precisa do `id` e do `tabindex="-1"` para receber o foco.
+    browser.key(TAB).await?;
+    assert_eq!(
+        browser
+            .execute("return document.activeElement?.className;")
+            .await?,
+        "skip-link",
+        "sem WebAssembly, o primeiro Tab é o link de pular"
+    );
+    browser.key(ENTER).await?;
+    browser
+        .wait(
+            "return document.activeElement?.id==='conteudo';",
+            Duration::from_secs(5),
+        )
+        .await
+        .map_err(|error| format!("sem WebAssembly, o link de pular não levou o foco: {error}"))?;
     tokio::time::sleep(Duration::from_millis(10_300)).await;
     assert_eq!(
         browser
@@ -549,10 +568,14 @@ impl Harness {
             .env("CANTEIRO_BIND_ADDR", format!("127.0.0.1:{app_port}"));
         let api = ChildGuard::start(api_command, &evidence.join(format!("{name}-server.log")))?;
         let mut driver_command = Command::new(&driver_bin);
-        driver_command.args([
-            format!("--port={driver_port}"),
-            "--allowed-ips=127.0.0.1".into(),
-        ]);
+        driver_command
+            .args([
+                format!("--port={driver_port}"),
+                "--allowed-ips=127.0.0.1".into(),
+            ])
+            // O driver e o navegador que ele inicia também não recebem a conexão de
+            // superusuário (revisão 020-fix, M4).
+            .env_remove("CANTEIRO_E2E_ADMIN_DATABASE_URL");
         let driver =
             ChildGuard::start(driver_command, &evidence.join(format!("{name}-driver.log")))?;
         let http = Client::builder()
@@ -563,6 +586,7 @@ impl Harness {
         let driver_url = format!("http://127.0.0.1:{driver_port}");
         wait_http(&http, &format!("{app_url}/healthz")).await?;
         wait_http(&http, &format!("{driver_url}/status")).await?;
+        assert_without_admin_url(&[api.0.id(), driver.0.id()])?;
         let environment = json!({
             "startedAtUnixMs":started_at_unix_ms,
             "os":std::env::consts::OS,"architecture":std::env::consts::ARCH,
@@ -614,6 +638,8 @@ impl Browser {
         let id = value["sessionId"]
             .as_str()
             .ok_or("WebDriver did not create a session")?;
+        // O navegador já foi iniciado pelo driver e herda o ambiente dele.
+        assert_without_admin_url(&[h._api.0.id(), h._driver.0.id()])?;
         let capabilities = &value["capabilities"];
         let browser_version = capabilities["browserVersion"]
             .as_str()
@@ -826,7 +852,10 @@ fn find_executable(variable: &str, default: &str) -> TestResult<PathBuf> {
 }
 
 fn command_version(path: &Path) -> TestResult<String> {
-    let output = Command::new(path).arg("--version").output()?;
+    let output = Command::new(path)
+        .arg("--version")
+        .env_remove("CANTEIRO_E2E_ADMIN_DATABASE_URL")
+        .output()?;
     if !output.status.success() {
         return Err(format!("Cannot query version of {}", path.display()).into());
     }
@@ -901,4 +930,49 @@ impl Drop for ChildGuard {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+/// Confere no Linux que nenhum processo dos grupos do servidor e do driver (o navegador
+/// fica no grupo do driver) recebeu a conexão de superusuário dos ensaios.
+fn assert_without_admin_url(groups: &[u32]) -> TestResult {
+    #[cfg(target_os = "linux")]
+    {
+        const NAME: &[u8] = b"CANTEIRO_E2E_ADMIN_DATABASE_URL=";
+        for entry in fs::read_dir("/proc")? {
+            let entry = entry?;
+            let Some(pid) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.parse::<u32>().ok())
+            else {
+                continue;
+            };
+            let Ok(stat) = fs::read_to_string(entry.path().join("stat")) else {
+                continue;
+            };
+            // O quinto campo (depois do nome entre parênteses) é o grupo de processos.
+            let group = stat
+                .rsplit_once(')')
+                .and_then(|(_, rest)| rest.split_whitespace().nth(2))
+                .and_then(|value| value.parse::<u32>().ok());
+            if !group.is_some_and(|group| groups.contains(&group)) {
+                continue;
+            }
+            let Ok(environ) = fs::read(entry.path().join("environ")) else {
+                continue;
+            };
+            if environ
+                .split(|byte| *byte == 0)
+                .any(|item| item.starts_with(NAME))
+            {
+                return Err(format!(
+                    "O processo {pid} recebeu a conexão de superusuário dos ensaios"
+                )
+                .into());
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = groups;
+    Ok(())
 }

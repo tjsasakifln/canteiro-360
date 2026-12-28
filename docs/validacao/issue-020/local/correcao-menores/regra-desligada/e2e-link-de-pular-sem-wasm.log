@@ -1,0 +1,18 @@
+# Prova M2: link de pular aponta para outro alvo; com WebAssembly a casca ainda leva o foco, sem ele o link nativo não leva. Trecho de crates/web/src/lib.rs:
+-            <a class="skip-link" href="#conteudo" on:click=skip_to_content>"Pular para o conteúdo"</a>
++            <a class="skip-link" href="#outro" on:click=skip_to_content>"Pular para o conteúdo"</a>
+# SHA-256 do teste: 8d7b493e997ae460e906dbdf1e25bb2bcf9dc2ad5109afd442cd1f7b0a9670fb  tools/e2e/tests/browser.rs
+
+running 1 test
+teclado: 17 elementos alcançáveis por Tab antes do botão
+Error: "sem WebAssembly, o link de pular não levou o foco: Browser condition timed out after 5s: return document.activeElement?.id==='conteudo';"
+test rendered_page_hydrates_and_recovers_with_keyboard ... FAILED
+
+failures:
+
+failures:
+    rendered_page_hydrates_and_recovers_with_keyboard
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 6.92s
+
+error: test failed, to rerun pass `-p canteiro-e2e --test browser`
