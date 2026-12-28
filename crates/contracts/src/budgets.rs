@@ -247,6 +247,13 @@ pub enum BudgetCommand {
         reason: String,
         preview_hash: String,
     },
+    /// Conferência e aprovação da revisão (issue 21).
+    Review {
+        context: BudgetsContext,
+        revision_id: String,
+        expected_version: i64,
+        step: ReviewStep,
+    },
     /// Importação de planilha em CSV ou XLSX (issue 19).
     Import {
         context: BudgetsContext,
@@ -327,6 +334,7 @@ impl BudgetCommand {
             | Self::ReleaseEdit { context, .. }
             | Self::Sheet { context, .. }
             | Self::CreateRevision { context, .. }
+            | Self::Review { context, .. }
             | Self::Import { context, .. } => context,
         }
     }
@@ -525,6 +533,8 @@ pub struct RevisionDetail {
     pub price_updates: Vec<PriceUpdateView>,
     /// Criar nova revisão a partir desta: só para gestor com vínculo de edição.
     pub new_revision: Option<Box<NewRevisionView>>,
+    /// Conferência, finalização e aprovação (issue 21).
+    pub review: Option<Box<ReviewView>>,
 }
 
 /// Origem da revisão: revisão de origem, como foi criada, por quê, por quem e quando.
@@ -733,4 +743,127 @@ pub struct BudgetsResponse {
     pub subject: Option<String>,
     /// Prévia de nova revisão ou de atualização de preços; nada foi gravado.
     pub preview: Option<Box<ChangePreview>>,
+}
+
+/// Ato de conferência e aprovação da revisão (issue 21). Finalizar e aprovar levam o
+/// resumo da conferência vista (geral e por seção); se algo mudou, nada é gravado e a
+/// resposta diz o que mudou.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReviewStep {
+    Finalize {
+        review_hash: String,
+        sections: Vec<String>,
+    },
+    Return {
+        reason: String,
+    },
+    Approve {
+        review_hash: String,
+        sections: Vec<String>,
+    },
+    Unapprove {
+        reason: String,
+    },
+}
+
+impl ReviewStep {
+    pub const fn act(&self) -> &'static str {
+        match self {
+            Self::Finalize { .. } => "budget.review_finalize",
+            Self::Return { .. } => "budget.review_return",
+            Self::Approve { .. } => "budget.review_approve",
+            Self::Unapprove { .. } => "budget.review_unapprove",
+        }
+    }
+}
+
+/// Resumo SHA-256 de uma seção da conferência.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ReviewSectionView {
+    pub key: String,
+    pub label: String,
+    pub hash: String,
+}
+
+/// Item da conferência (ORC20): peso, texto e onde se corrige.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct FindingView {
+    pub code: String,
+    /// `finalize`, `approve` ou `notice`.
+    pub level: String,
+    pub level_label: String,
+    pub message: String,
+    /// `header`, `managers`, `sheet`, `item`, `group`, `schedule`, `technical` ou `revision`.
+    pub target_kind: String,
+    pub target_id: String,
+    pub action_label: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct SummaryLine {
+    pub label: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ComparisonLine {
+    pub code: String,
+    pub unit: String,
+    pub change: String,
+}
+
+/// Diferença para a última revisão aprovada da variação ou para a revisão de origem.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ComparisonView {
+    pub against: String,
+    pub total_before: String,
+    pub total_after: String,
+    pub difference: String,
+    pub added: u32,
+    pub removed: u32,
+    pub changed: u32,
+    pub omitted: u32,
+    pub lines: Vec<ComparisonLine>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ReviewActView {
+    pub label: String,
+    pub version: i64,
+    pub author: String,
+    pub at: String,
+    pub reason: String,
+    pub hash: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ApprovedView {
+    pub act_id: String,
+    pub sha256: String,
+    pub at: String,
+    pub author: String,
+    pub total: String,
+    pub download: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ReviewView {
+    pub hash: String,
+    pub sections: Vec<ReviewSectionView>,
+    pub findings: Vec<FindingView>,
+    pub finalize_blockers: u32,
+    pub approve_blockers: u32,
+    pub notices: u32,
+    pub summary: Vec<SummaryLine>,
+    pub comparison: Option<ComparisonView>,
+    pub can_finalize: bool,
+    pub can_return: bool,
+    pub can_approve: bool,
+    pub can_unapprove: bool,
+    /// Por que a pessoa não pode agir agora, e como resolver.
+    pub notes: Vec<String>,
+    pub signatures: String,
+    pub acts: Vec<ReviewActView>,
+    pub approved: Option<ApprovedView>,
 }

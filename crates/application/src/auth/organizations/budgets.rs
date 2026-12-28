@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
+mod review;
 mod revisions;
 mod sheet_files;
 #[cfg(test)]
@@ -276,7 +277,12 @@ async fn reach(
         tx,
         tenant,
         actor.id,
-        &[AccessAction::View, AccessAction::EditBudget],
+        &[
+            AccessAction::View,
+            AccessAction::EditBudget,
+            AccessAction::ReviewBudget,
+            AccessAction::ApproveBudget,
+        ],
         now,
     )
     .await?;
@@ -1072,6 +1078,10 @@ async fn revision_detail(
     let export = sheet_files::export_view(&sheet)?;
     let (lineage, price_updates, new_revision) =
         Box::pin(revisions::revision_extras(tx, actor, reach, b, r, edit)).await?;
+    let review = Box::pin(review::view(
+        tx, actor, reach, b, r, variation, &sheet, &plan, edit,
+    ))
+    .await?;
     Ok(RevisionDetail {
         id: r.id.to_string(),
         sequence: r.sequence,
@@ -1081,6 +1091,8 @@ async fn revision_detail(
         editable,
         locked_reason: if editable {
             String::new()
+        } else if r.state == "finalized" && !r.contract_linked {
+            "A conferência desta revisão foi finalizada; a planilha fica só para consulta. Para ajustar, quem confere ou aprova devolve a revisão com motivo.".into()
         } else {
             "Esta revisão não está em conferência ou já está vinculada a contrato; fica só para consulta. Para mudar preço ou escopo, crie uma nova revisão desta variação, duplicando ou com preços atualizados.".into()
         },
@@ -1103,6 +1115,7 @@ async fn revision_detail(
         lineage: lineage.map(Box::new),
         price_updates,
         new_revision: new_revision.map(Box::new),
+        review: Some(Box::new(review)),
     })
 }
 
@@ -1134,6 +1147,7 @@ fn act(command: &BudgetCommand) -> &'static str {
         BudgetCommand::Sheet { change, .. } => change.act(),
         BudgetCommand::Import { step, .. } => step.act(),
         BudgetCommand::CreateRevision { .. } => "budget.revision_create",
+        BudgetCommand::Review { step, .. } => step.act(),
     }
 }
 
@@ -1222,7 +1236,7 @@ impl AuthService {
         self.limit("budgets-context", token, 120, 60).await?;
         check_query(query)?;
         let (mut tx, actor) = self.organization_transaction(token).await?;
-        let state = budgets_state(&mut tx, &actor, query).await?;
+        let state = Box::pin(budgets_state(&mut tx, &actor, query)).await?;
         tx.commit().await?;
         Ok(BudgetsResponse {
             state,
@@ -1282,7 +1296,7 @@ impl AuthService {
             {
                 return Err(protection::edit_lost());
             }
-            let state = budgets_state(&mut tx, &actor, query).await?;
+            let state = Box::pin(budgets_state(&mut tx, &actor, query)).await?;
             tx.commit().await?;
             return Ok(BudgetsResponse {
                 state,
@@ -1293,12 +1307,12 @@ impl AuthService {
         // Prévia de nova revisão ou de atualização de preços: mesmas conferências, nada é
         // gravado e não há chave de operação.
         if revisions::is_preview(&command) {
-            let checked = authorize(&mut tx, &actor, &reach, &command).await?;
+            let checked = Box::pin(authorize(&mut tx, &actor, &reach, &command)).await?;
             let preview = Box::pin(revisions::preview(
                 &mut tx, &actor, &reach, &command, checked,
             ))
             .await?;
-            let state = budgets_state(&mut tx, &actor, query).await?;
+            let state = Box::pin(budgets_state(&mut tx, &actor, query)).await?;
             tx.commit().await?;
             return Ok(BudgetsResponse {
                 state,
@@ -1308,14 +1322,14 @@ impl AuthService {
             });
         }
         let operation_key = operation_key.ok_or_else(key_required)?;
-        let checked = authorize(&mut tx, &actor, &reach, &command).await?;
+        let checked = Box::pin(authorize(&mut tx, &actor, &reach, &command)).await?;
         let act = act(&command);
         let hash = protection::request_hash(act, tenant, actor.id, &command)?;
         let operation =
             protection::begin_operation(&mut tx, tenant, act, Some(operation_key), actor.id, &hash)
                 .await?;
         if let protection::Operation::Replay(result) = &operation {
-            let state = budgets_state(&mut tx, &actor, query).await?;
+            let state = Box::pin(budgets_state(&mut tx, &actor, query)).await?;
             tx.commit().await?;
             return Ok(BudgetsResponse {
                 state,
@@ -1326,7 +1340,8 @@ impl AuthService {
                 preview: None,
             });
         }
-        let (message, subject, scope) = apply(&mut tx, &actor, &reach, &command, checked).await?;
+        let (message, subject, scope) =
+            Box::pin(apply(&mut tx, &actor, &reach, &command, checked)).await?;
         let result = protection::OperationResult {
             message: message.clone(),
             subject: subject.map(|s| s.to_string()),
@@ -1343,7 +1358,7 @@ impl AuthService {
             subject,
         )
         .await?;
-        let state = budgets_state(&mut tx, &actor, query).await?;
+        let state = Box::pin(budgets_state(&mut tx, &actor, query)).await?;
         tx.commit().await?;
         Ok(BudgetsResponse {
             state,
@@ -1418,6 +1433,17 @@ async fn authorize(
                 && !editor(tx, actor, reach, b.id).await?
             {
                 return Err(edit_denied());
+            }
+            found
+        }
+        // Conferência e aprovação (issue 21): o direito de cada ato, antes da chave; a
+        // revisão fica travada até o fim da transação.
+        C::Review {
+            revision_id, step, ..
+        } => {
+            let found = target(tx, reach, None, Some(uuid(revision_id)?), true).await?;
+            if let Some(b) = &found.0 {
+                review::authorize_step(tx, actor, reach, b.id, step).await?;
             }
             found
         }
@@ -1897,6 +1923,24 @@ async fn apply(
             let r = checked.revision.ok_or_else(unavailable_budget)?;
             Box::pin(revisions::create_revision(
                 tx, actor, reach, &b, &r, command,
+            ))
+            .await
+        }
+        C::Review {
+            expected_version,
+            step,
+            ..
+        } => {
+            let b = checked.budget.ok_or_else(unavailable_budget)?;
+            let r = checked.revision.ok_or_else(unavailable_budget)?;
+            Box::pin(review::act(
+                tx,
+                actor,
+                reach,
+                &b,
+                &r,
+                *expected_version,
+                step,
             ))
             .await
         }

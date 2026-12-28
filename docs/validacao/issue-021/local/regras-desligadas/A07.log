@@ -1,0 +1,12 @@
+A07: vinculada não se desaprova (domínio)
+arquivo: crates/domain/src/budget_review.rs
+desligado: '        (ReviewAction::Unapprove, S::Approved) if contract_linked => {'
+virou: '        (ReviewAction::Unapprove, S::Approved) if false && contract_linked => {'
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 budget_reviews_tests
+rc=101
+
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::return_key_replay_technical_pending_race_and_linked_revision_follow_the_rules --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::return_key_replay_technical_pending_race_and_linked_revision_follow_the_rules' (22531) panicked at crates/application/src/auth/organizations/budget_reviews_tests.rs:770:5:
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::return_key_replay_technical_pending_race_and_linked_revision_follow_the_rules
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 192 filtered out; finished in 17.60s
+error: test failed, to rerun pass `-p canteiro-application --lib`

@@ -1,0 +1,12 @@
+D01: situação muda sem o ato registrado
+arquivo: crates/persistence/migrations/0038_budget_approval.sql
+desligado: '           OR NOT EXISTS (SELECT 1 FROM canteiro.budget_review_acts a WHERE a.tenant_id = NEW.tenant_id\n               AND a.revision_id = NEW.id AND a.action = act'
+virou: '           OR FALSE AND NOT EXISTS (SELECT 1 FROM canteiro.budget_review_acts a WHERE a.tenant_id = NEW.tenant_id\n               AND a.revision_id = NEW.id AND a.action = act'
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored reviews
+rc=101
+
+database_tests::technical::catalogs::compositions::budgets::reviews::review_acts_hold_authorship_state_segregation_and_quorum_against_direct_sql --- FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::review_acts_hold_authorship_state_segregation_and_quorum_against_direct_sql' (8982) panicked at crates/persistence/src/budget_reviews_database_tests.rs:220:5:
+    database_tests::technical::catalogs::compositions::budgets::reviews::review_acts_hold_authorship_state_segregation_and_quorum_against_direct_sql
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 101 filtered out; finished in 3.57s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

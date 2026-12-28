@@ -1,0 +1,12 @@
+D09: desaprovar vinculada
+arquivo: crates/persistence/migrations/0038_budget_approval.sql
+desligado: "        IF r.contract_linked THEN\n            RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'A revisão vinculada a contrato não é desaprovada.';"
+virou: "        IF FALSE THEN\n            RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'A revisão vinculada a contrato não é desaprovada.';"
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored reviews
+rc=101
+
+database_tests::technical::catalogs::compositions::budgets::reviews::review_acts_hold_authorship_state_segregation_and_quorum_against_direct_sql --- FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::review_acts_hold_authorship_state_segregation_and_quorum_against_direct_sql' (12831) panicked at crates/persistence/src/budget_reviews_database_tests.rs:663:5:
+    database_tests::technical::catalogs::compositions::budgets::reviews::review_acts_hold_authorship_state_segregation_and_quorum_against_direct_sql
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 101 filtered out; finished in 2.98s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

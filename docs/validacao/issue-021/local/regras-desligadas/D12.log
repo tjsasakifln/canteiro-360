@@ -1,0 +1,12 @@
+D12: assinar sem regra de aprovação
+arquivo: crates/persistence/migrations/0038_budget_approval.sql
+desligado: '    IF NOT FOUND OR p.version IS DISTINCT FROM NEW.policy_version THEN'
+virou: '    IF p.version IS DISTINCT FROM NEW.policy_version AND FOUND THEN'
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored reviews
+rc=101
+
+database_tests::technical::catalogs::compositions::budgets::reviews::approval_without_policy_is_refused --- FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::approval_without_policy_is_refused' (14264) panicked at crates/persistence/src/budget_reviews_database_tests.rs:876:5:
+    database_tests::technical::catalogs::compositions::budgets::reviews::approval_without_policy_is_refused
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 101 filtered out; finished in 2.84s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

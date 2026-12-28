@@ -305,6 +305,80 @@ async fn budgets_http_reads_need_a_session_and_commands_need_csrf_key_and_lease(
     .await;
     assert_eq!(cross.status, StatusCode::NOT_FOUND, "{}", cross.text);
     assert_eq!(cross.json()["code"], "budget_unavailable");
+    // Issue 21: conferência e aprovação pelo mesmo comando. Sem CSRF ou sem chave: recusado
+    // antes de tudo; campo desconhecido no passo: recusado; sem Conferir orçamento: proibido;
+    // outra empresa: a mesma resposta de inexistente. Nada muda na revisão.
+    let now = budgets(&f, &a, &path).await.json();
+    let ctx = json!({"organization_id": now["state"]["organization"]["id"], "context_version": now["state"]["context_version"]});
+    let review = &now["state"]["budget"]["revision"]["review"];
+    let sections: Vec<Value> = review["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["hash"].clone())
+        .collect();
+    let finalize = json!({"command":"review","context":ctx,"revision_id":revision,"expected_version":1,
+        "step":{"step":"finalize","review_hash":review["hash"],"sections":sections}});
+    let no_csrf = bsend(&f, &a, None, Some(&Uuid::new_v4().to_string()), &finalize).await;
+    assert_eq!(no_csrf.status, StatusCode::FORBIDDEN, "{}", no_csrf.text);
+    let no_key = bsend(&f, &a, Some(&csrf), None, &finalize).await;
+    assert_eq!(no_key.status, StatusCode::BAD_REQUEST, "{}", no_key.text);
+    let mut extra = finalize.clone();
+    extra["step"]["approved_by"] = json!("forjado");
+    let unknown = bsend(
+        &f,
+        &a,
+        Some(&csrf),
+        Some(&Uuid::new_v4().to_string()),
+        &extra,
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST, "{}", unknown.text);
+    let denied = bsend(
+        &f,
+        &a,
+        Some(&csrf),
+        Some(&Uuid::new_v4().to_string()),
+        &finalize,
+    )
+    .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.text);
+    assert_eq!(denied.json()["code"], "review_denied");
+    let mut cross = finalize.clone();
+    cross["context"] = bctx.clone();
+    let cross = bsend(
+        &f,
+        &b,
+        Some(&bcsrf),
+        Some(&Uuid::new_v4().to_string()),
+        &cross,
+    )
+    .await;
+    assert_eq!(cross.status, StatusCode::NOT_FOUND, "{}", cross.text);
+    assert_eq!(
+        budgets(&f, &a, &path).await.json()["state"]["budget"]["revision"]["version"],
+        1
+    );
+    // Resumo aprovado: sem sessão, não aprovada e outra empresa.
+    let approved = format!("/api/orcamentos/aprovacao?orcamento={scope}&revisao={revision}");
+    let anonymous = send(&f, None, "GET", &approved, None, None, None).await;
+    assert_eq!(
+        anonymous.status,
+        StatusCode::UNAUTHORIZED,
+        "{}",
+        anonymous.text
+    );
+    let none_yet = budgets_get(&f, &a, &approved).await;
+    assert_eq!(none_yet.status, StatusCode::CONFLICT, "{}", none_yet.text);
+    assert_eq!(none_yet.json()["code"], "not_approved");
+    let foreign = budgets_get(&f, &b, &approved).await;
+    assert_eq!(foreign.status, StatusCode::NOT_FOUND, "{}", foreign.text);
+    let malformed = budgets_get(&f, &a, "/api/orcamentos/aprovacao?orcamento=x&revisao=y").await;
+    assert!(malformed.status.is_client_error(), "{}", malformed.text);
+}
+
+async fn budgets_get(f: &Fixture, session: &Reply, path: &str) -> Sent {
+    send(f, Some(session), "GET", path, None, None, None).await
 }
 
 /// Pedido sem conversão de texto, para a exportação em XLSX.

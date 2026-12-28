@@ -6,11 +6,13 @@
 mod support;
 
 use base64::Engine;
-use canteiro_application::auth::organizations::BudgetQuery;
+use canteiro_application::auth::organizations::{BudgetQuery, PartiesQuery};
 use canteiro_contracts::access::{AccessAction, AccessCommand, AccessRole, ScopeKind};
 use canteiro_contracts::auth::AuthCommand;
 use canteiro_contracts::budgets::*;
 use canteiro_contracts::organizations::*;
+use canteiro_contracts::parties::{PartiesContext, PartyCommand, ProfessionalInput};
+use canteiro_domain::parties::Council;
 use hmac::{Hmac, Mac};
 use serde_json::{Value, json};
 use sha1::Sha1;
@@ -35,7 +37,13 @@ fn totp(secret: &str) -> TestResult<String> {
     Ok(format!("{:06}", value % 1_000_000))
 }
 
+/// Os testes deste arquivo rodam em paralelo e a fila de mensagens empresta cada mensagem
+/// lida por 60 segundos: um teste que lesse a fila enquanto outro cadastra prenderia a
+/// mensagem do outro. O cadastro e a leitura da própria mensagem ficam um de cada vez.
+static MAIL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn account(h: &Harness, label: &str, mfa: bool) -> TestResult<AccountFixture> {
+    let mail = MAIL.lock().await;
     let mut random = [0u8; 32];
     getrandom::fill(&mut random).map_err(|_| "Unable to generate fixture credentials")?;
     let nonce = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random);
@@ -54,16 +62,24 @@ async fn account(h: &Harness, label: &str, mfa: bool) -> TestResult<AccountFixtu
         )
         .await?;
     let mut code = None;
-    // Os testes deste arquivo rodam em paralelo: cada um só consome as próprias mensagens.
-    for message in h.auth.pending_mail(25).await? {
-        if message.email != email {
-            continue;
+    // Cada teste só consome as próprias mensagens; se uma mensagem estiver emprestada a
+    // outra leitura, espera o empréstimo vencer.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    while code.is_none() && std::time::Instant::now() < deadline {
+        for message in h.auth.pending_mail(25).await? {
+            if message.email != email {
+                continue;
+            }
+            if message.kind == "verify_email" {
+                code = Some(message.token.clone());
+            }
+            h.auth.mark_mail_delivered(&message.id).await?;
         }
-        if message.kind == "verify_email" {
-            code = Some(message.token.clone());
+        if code.is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }
-        h.auth.mark_mail_delivered(&message.id).await?;
     }
+    drop(mail);
     result = h
         .auth
         .execute(
@@ -235,6 +251,17 @@ async fn grant(
     role: AccessRole,
     actions: Vec<AccessAction>,
 ) -> TestResult {
+    grant_up_to(h, a, to, scope_id, role, actions, "0").await
+}
+async fn grant_up_to(
+    h: &Harness,
+    a: &AccountFixture,
+    to: &AccountFixture,
+    scope_id: &str,
+    role: AccessRole,
+    actions: Vec<AccessAction>,
+    max_amount: &str,
+) -> TestResult {
     h.auth
         .access_execute(
             &a.session,
@@ -244,7 +271,7 @@ async fn grant(
                 user_email: to.email.clone(),
                 role,
                 actions,
-                max_amount: "0".parse()?,
+                max_amount: max_amount.parse()?,
                 valid_from: "2000-01-01T00:00:00Z".into(),
                 valid_until: Some("2099-01-01T00:00:00Z".into()),
                 required: false,
@@ -1260,26 +1287,6 @@ async fn budget_sheet_files_work_in_the_browser() -> TestResult {
     Ok(())
 }
 
-/// Estado que a etapa seguinte do fluxo ainda não grava (aprovação da revisão), simulado
-/// com o superusuário local só nesta transação. Exige `CANTEIRO_E2E_ADMIN_DATABASE_URL`.
-async fn approve(revision: &str) -> TestResult {
-    let url = std::env::var("CANTEIRO_E2E_ADMIN_DATABASE_URL").map_err(|_| {
-        "Defina CANTEIRO_E2E_ADMIN_DATABASE_URL com o superusuário da base descartável de desenvolvimento"
-    })?;
-    let id = uuid::Uuid::parse_str(revision)?;
-    let mut connection = <sqlx::PgConnection as sqlx::Connection>::connect(&url).await?;
-    let mut tx = sqlx::Connection::begin(&mut connection).await?;
-    sqlx::query("SET LOCAL session_replication_role = replica")
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("UPDATE canteiro.budget_revisions SET state='approved' WHERE id=$1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok(())
-}
-
 async fn rev_of(h: &Harness, p: &AccountFixture, budget: &str) -> TestResult<RevisionDetail> {
     Ok(h.auth
         .budgets_context(
@@ -1373,9 +1380,40 @@ async fn budget_revisions_and_price_updates_work_in_the_browser() -> TestResult 
         &e,
         &budget_scope,
         AccessRole::Budgeter,
-        vec![AccessAction::View, AccessAction::EditBudget],
+        vec![
+            AccessAction::View,
+            AccessAction::EditBudget,
+            AccessAction::ReviewBudget,
+        ],
     )
     .await?;
+    // Issue 21: aprovador com alçada e regra de aprovação na referência do orçamento.
+    let ap = account(&h, "rev-aprov", true).await?;
+    join(&h, &a, &ap, &company_id).await?;
+    grant_up_to(
+        &h,
+        &a,
+        &ap,
+        &budget_scope,
+        AccessRole::Approver,
+        vec![AccessAction::View, AccessAction::ApproveBudget],
+        "100000",
+    )
+    .await?;
+    h.auth
+        .access_execute(
+            &a.session,
+            AccessCommand::SetPolicy {
+                context: scope(&h, &a).await?,
+                scope_id: budget_scope.clone(),
+                action: AccessAction::ApproveBudget,
+                threshold: "1000000".parse()?,
+                approvals_above_threshold: 2,
+                segregate_proposer: true,
+                expected_version: None,
+            },
+        )
+        .await?;
     grant(
         &h,
         &a,
@@ -1495,6 +1533,85 @@ async fn budget_revisions_and_price_updates_work_in_the_browser() -> TestResult 
         )
         .await?;
     }
+    // Cronograma de 30 dias distribuído e responsável técnico: a revisão fica completa
+    // para a conferência (issue 21).
+    on_sheet(
+        &h,
+        &e,
+        &budget,
+        &lease,
+        SheetChange::SetSchedule {
+            start: "2027-03-01".into(),
+            duration_days: "30".into(),
+            policy: "DIAS_FIXOS_SICOP".into(),
+            civil_reason: String::new(),
+            confirm_reset: false,
+        },
+    )
+    .await?;
+    on_sheet(
+        &h,
+        &e,
+        &budget,
+        &lease,
+        SheetChange::Linearize { group_ids: vec![] },
+    )
+    .await?;
+    let org = scope(&h, &a).await?;
+    let professional = h
+        .auth
+        .parties_execute(
+            &a.session,
+            PartyCommand::CreateProfessional {
+                context: PartiesContext {
+                    organization_id: org.organization_id,
+                    context_version: org.context_version,
+                },
+                professional: ProfessionalInput {
+                    name: "Engenheira Fictícia Prado".into(),
+                    council: Some(Council::Crea),
+                    registration: "SC765432".into(),
+                    registration_uf: "SC".into(),
+                    profession: "Engenharia civil".into(),
+                    ..ProfessionalInput::default()
+                },
+            },
+            Some(uuid::Uuid::new_v4()),
+            &PartiesQuery::default(),
+        )
+        .await?
+        .state
+        .professionals
+        .into_iter()
+        .find(|x| x.name == "Engenheira Fictícia Prado")
+        .ok_or("professional")?
+        .id;
+    let header = h
+        .auth
+        .budgets_context(
+            &e.session,
+            &BudgetQuery {
+                budget: Some(budget.clone()),
+                ..BudgetQuery::default()
+            },
+        )
+        .await?
+        .state
+        .budget
+        .ok_or("budget")?;
+    brun(
+        &h,
+        &e,
+        BudgetCommand::UpdateHeader {
+            context: bcontext(&h, &e).await?,
+            budget_id: budget.clone(),
+            expected_version: header.version,
+            title: header.title.clone(),
+            nature: header.nature.clone(),
+            technical_professional_id: Some(professional),
+        },
+    )
+    .await?;
     let browser = Browser::start(&h).await?;
     let query = format!("?orcamento={budget}");
     eprintln!("revisões: passo 1");
@@ -1610,8 +1727,56 @@ async fn budget_revisions_and_price_updates_work_in_the_browser() -> TestResult 
         "{history}"
     );
     eprintln!("revisões: passo 3");
-    // 3. Revisão aprovada fica travada e oferece nova revisão; duplicar mantém os preços.
-    approve(&r1.id).await?;
+    // 3. Conferência e aprovação pelo caminho real (issue 21): o gestor, com Conferir
+    // orçamento, finaliza; o aprovador vê escopo, preço, cronograma e pendências e aprova
+    // pelo botão que descreve o ato.
+    let _ = &r1;
+    browser
+        .wait(
+            "const b=document.getElementById('ob-finalize');return !!b&&!b.hidden;",
+            WAIT,
+        )
+        .await?;
+    let finalize_label = browser.text("#ob-finalize").await?;
+    assert!(
+        finalize_label.contains("Finalizar conferência da revisão 1"),
+        "{finalize_label}"
+    );
+    let review_report = layout(&browser, &h, "revisoes-conferencia", 360).await?;
+    layout(&browser, &h, "revisoes-conferencia", 1280).await?;
+    press(&browser, "#ob-finalize").await?;
+    let finalized = feedback(&browser).await?;
+    assert!(finalized.contains("finalizada"), "{finalized}");
+    open(&h, &browser, &ap, &query).await?;
+    browser
+        .wait(
+            "const b=document.getElementById('ob-approve');return !!b&&!b.hidden;",
+            WAIT,
+        )
+        .await?;
+    let approve_label = browser.text("#ob-approve").await?;
+    assert!(
+        approve_label.contains("Aprovar revisão 1 de R$ 352,00"),
+        "{approve_label}"
+    );
+    let summary = browser.text("#ob-review-summary").await?;
+    assert!(
+        summary.contains("R$ 352,00") && summary.contains("Engenheira Fictícia Prado"),
+        "{summary}"
+    );
+    layout(&browser, &h, "revisoes-aprovacao", 360).await?;
+    layout(&browser, &h, "revisoes-aprovacao", 1280).await?;
+    press(&browser, "#ob-approve").await?;
+    let approved = feedback(&browser).await?;
+    assert!(approved.contains("aprovada"), "{approved}");
+    browser
+        .wait("return !!document.getElementById('ob-approved-sha');", WAIT)
+        .await?;
+    let sha = browser.text("#ob-approved-sha").await?;
+    assert_eq!(sha.trim().len(), 64, "{sha}");
+    layout(&browser, &h, "revisoes-aprovada", 360).await?;
+    layout(&browser, &h, "revisoes-aprovada", 1280).await?;
+    // Revisão aprovada fica travada e oferece nova revisão; duplicar mantém os preços.
     open(&h, &browser, &e, &query).await?;
     let locked = browser.text(".ob-summary").await?;
     assert!(locked.contains("crie uma nova revisão"), "{locked}");
@@ -1647,6 +1812,58 @@ async fn budget_revisions_and_price_updates_work_in_the_browser() -> TestResult 
     );
     layout(&browser, &h, "revisoes-nova", 360).await?;
     layout(&browser, &h, "revisoes-nova", 1280).await?;
+    // ORC20 no navegador: serviço com quantidade zero vira pendência que impede finalizar,
+    // e o atalho leva o foco à linha exata; corrigida a linha, a pendência some.
+    let editing = browser
+        .execute("return document.getElementById('ob-allocation')?.dataset.editing==='true';")
+        .await?;
+    if editing != true {
+        press(&browser, "#ob-edit").await?;
+    }
+    tool(&browser, "Incluir serviço digitado").await?;
+    pick_text(&browser, "#ob-it-node", "Etapa única").await?;
+    browser.fill("#ob-it-code", "P-ZERO").await?;
+    browser
+        .fill("#ob-it-description", "Serviço fictício sem quantidade")
+        .await?;
+    pick(&browser, "#ob-it-unit", "m²").await?;
+    browser.fill("#ob-it-quantity", "0").await?;
+    browser.fill("#ob-it-price", "10,00").await?;
+    press(&browser, "#ob-it-submit").await?;
+    feedback(&browser).await?;
+    browser
+        .wait(
+            "return !!document.querySelector('ul[data-level=\"finalize\"] li[data-code=\"item_quantity_zero\"] button');",
+            WAIT,
+        )
+        .await?;
+    let pending = browser.text("ul[data-level=\"finalize\"]").await?;
+    assert!(pending.contains("P-ZERO"), "{pending}");
+    assert_eq!(
+        browser
+            .execute("const b=document.getElementById('ob-finalize');return !b||b.hidden;")
+            .await?,
+        true,
+        "com pendência não se finaliza"
+    );
+    layout(&browser, &h, "revisoes-pendencia", 360).await?;
+    layout(&browser, &h, "revisoes-pendencia", 1280).await?;
+    browser
+        .execute("document.querySelector('ul[data-level=\"finalize\"] li[data-code=\"item_quantity_zero\"] button').click();return true;")
+        .await?;
+    browser
+        .wait(
+            "const t=document.querySelector('ul[data-level=\"finalize\"] li[data-code=\"item_quantity_zero\"]')?.dataset.target;return !!t&&document.activeElement?.id==='ob-row-'+t;",
+            WAIT,
+        )
+        .await?;
+    let focused = browser
+        .execute("return document.activeElement?.innerText||'';")
+        .await?;
+    assert!(
+        focused.as_str().unwrap_or_default().contains("P-ZERO"),
+        "{focused}"
+    );
     eprintln!("revisões: passo 4");
     // 4. Quem só consulta vê a origem sem o e-mail de quem criou.
     let r2 = h
@@ -1705,7 +1922,7 @@ async fn budget_revisions_and_price_updates_work_in_the_browser() -> TestResult 
     browser.close().await?;
     write_json(
         &h.evidence.join("budget-revisions-interface.json"),
-        &json!({"messages":{"updated":updated,"refused":refused,"created":created,"preview_redone":redone_feedback},"selection":selection,"all":all,
+        &json!({"messages":{"updated":updated,"refused":refused,"created":created,"preview_redone":redone_feedback,"finalized":finalized,"approved":approved},"approve_label":approve_label,"review_summary":summary,"review":review_report,"selection":selection,"all":all,
             "copy":copy,"history":history,"lineage":lineage,"viewer_lineage":seen,"preview":preview_report,"copy_layout":copy_report,"logs":logs}),
     )?;
     Ok(())

@@ -418,7 +418,7 @@ async fn sheet_changes_need_manager_grant_live_lease_and_a_new_version() {
     assert_eq!(
         attempt(&mut tx, &format!("UPDATE canteiro.budget_revisions SET state='approved',version=version+1,updated_by='{}' WHERE tenant_id='{t}' AND id='{revision}'", p.editor)).await.as_deref(),
         Some("42501"),
-        "situação não tem permissão de alteração de coluna nesta etapa"
+        "situação só muda com o ato registrado"
     );
     run(&mut tx, &advance_sql(&p, revision, p.editor)).await;
     assert_eq!(
@@ -900,9 +900,15 @@ async fn each_reachable_budget_rule_refuses_with_its_own_message() {
         ),
         (
             format!(
+                "UPDATE canteiro.budget_revisions SET contract_linked=true WHERE tenant_id='{t}' AND id='{revision}'"
+            ),
+            "23514: Sequência, origem, autoria e vínculo de contrato da revisão não mudam.",
+        ),
+        (
+            format!(
                 "UPDATE canteiro.budget_revisions SET state='approved' WHERE tenant_id='{t}' AND id='{revision}'"
             ),
-            "23514: Situação, sequência, origem e vínculo de contrato da revisão não mudam nesta etapa.",
+            "42501: A situação da revisão muda só com o ato registrado de quem age, na versão atual, sem mudar a planilha junto.",
         ),
     ] {
         assert_eq!(
@@ -1247,3 +1253,6 @@ mod sheets;
 
 #[path = "budget_revisions_database_tests.rs"]
 mod revisions;
+
+#[path = "budget_reviews_database_tests.rs"]
+mod reviews;

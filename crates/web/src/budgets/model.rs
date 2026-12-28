@@ -287,6 +287,13 @@ impl Budgets {
                 | "undo_unavailable"
                 | "preview_changed"
                 | "revision_in_preparation"
+                | "review_changed"
+                | "review_blocked"
+                | "review_state"
+                | "approval_signed"
+                | "approval_conflict"
+                | "approval_limit"
+                | "policy_required"
         );
         self.message.set(String::new());
         self.error.set(Some(error));
@@ -942,6 +949,87 @@ impl Budgets {
             None,
             Some(|_| later(|| super::focus("ob-sheet-title"))),
         );
+    }
+
+    // Conferência e aprovação (issue 21).
+
+    fn review(self, step: ReviewStep, clear: Option<&'static str>) {
+        let (Some(context), Some(r)) = (self.context(), self.revision()) else {
+            return;
+        };
+        self.send(
+            BudgetCommand::Review {
+                context,
+                revision_id: r.id,
+                expected_version: r.version,
+                step,
+            },
+            clear,
+            Some(|_| later(|| super::focus("ob-review-title"))),
+        );
+    }
+    fn seen(self) -> Option<(String, Vec<String>)> {
+        let v = self.revision()?.review?;
+        Some((v.hash, v.sections.into_iter().map(|s| s.hash).collect()))
+    }
+    pub fn finalize(self) {
+        let Some((review_hash, sections)) = self.seen() else {
+            return;
+        };
+        self.review(
+            ReviewStep::Finalize {
+                review_hash,
+                sections,
+            },
+            None,
+        );
+    }
+    pub fn approve(self) {
+        let Some((review_hash, sections)) = self.seen() else {
+            return;
+        };
+        self.review(
+            ReviewStep::Approve {
+                review_hash,
+                sections,
+            },
+            None,
+        );
+    }
+    pub fn return_revision(self) {
+        let reason = self.take("ob-rv-return-reason");
+        if reason.trim().chars().count() < 10 {
+            self.local_error(
+                "Escreva o motivo da devolução, com 10 a 500 caracteres, dizendo o que ajustar.",
+                "ob-rv-return-reason",
+            );
+            return;
+        }
+        self.review(ReviewStep::Return { reason }, Some("ob-rv-return-"));
+    }
+    pub fn unapprove(self) {
+        let reason = self.take("ob-rv-unapprove-reason");
+        if reason.trim().chars().count() < 10 {
+            self.local_error(
+                "Escreva o motivo da desaprovação, com 10 a 500 caracteres.",
+                "ob-rv-unapprove-reason",
+            );
+            return;
+        }
+        self.review(ReviewStep::Unapprove { reason }, Some("ob-rv-unapprove-"));
+    }
+    /// Leva o foco ao lugar onde se corrige o que a conferência apontou (ORC20).
+    pub fn go_to(self, kind: &str, id: &str) {
+        let target = match kind {
+            "item" => format!("ob-row-{id}"),
+            "group" => format!("ob-sg-{id}"),
+            "header" => "ob-detail-title".to_owned(),
+            "managers" => "ob-managers-title".to_owned(),
+            "schedule" => "ob-schedule-title".to_owned(),
+            "revision" => "ob-variations-title".to_owned(),
+            _ => "ob-sheet-title".to_owned(),
+        };
+        super::focus(&target);
     }
 
     // Reserva de edição.

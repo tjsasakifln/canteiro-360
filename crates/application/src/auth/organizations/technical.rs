@@ -2345,3 +2345,87 @@ impl AuthService {
         }
     }
 }
+
+/// Exigência técnica de um evento do orçamento, para a conferência e a aprovação
+/// (issue 21; ORC25; decisão 0011, T7: o evento grava o resultado junto do ato).
+pub(super) struct GateItem {
+    pub obligation: Uuid,
+    pub version: i64,
+    pub label: String,
+    /// Exigida neste evento; as do evento seguinte vêm como aviso.
+    pub blocking: bool,
+    pub state: &'static str,
+    pub missing: Vec<String>,
+    pub satisfied_by: String,
+    /// Registro ou exceção que atende, com a versão e a versão do documento.
+    pub evidence: Option<(Uuid, i64, Option<Uuid>)>,
+}
+
+/// Avaliação na referência exata (sem herança da obra ou do contrato), no dia de hoje
+/// em São Paulo.
+pub(super) async fn budget_gate(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    scope: Uuid,
+    gate: Gate,
+) -> Result<Vec<GateItem>, AuthError> {
+    let today = stored_date(&tx.technical_today().await?).ok_or_else(AuthError::unavailable)?;
+    let data = Loaded::load(tx, tenant, scope).await?;
+    let facts = data.facts();
+    let mut out: Vec<GateItem> = rules::evaluate(&facts, gate, today)
+        .into_iter()
+        .filter_map(|e| {
+            let o = data.obligations.iter().find(|o| o.id == e.obligation)?;
+            let activity = Activity::parse(&o.activity)?;
+            let (state, missing, satisfied_by, evidence) = match &e.outcome {
+                Outcome::Satisfied {
+                    record,
+                    designation,
+                    ..
+                } => {
+                    let found = record.and_then(|r| data.records.iter().find(|x| x.id == r));
+                    let by = found.map(record_label).or_else(|| {
+                        designation
+                            .and_then(|d| data.designations.iter().find(|x| x.id == d))
+                            .map(|d| format!("Atuação de {}", d.professional_name))
+                    });
+                    let evidence = found
+                        .map(|r| (r.id, r.version, r.document_version_id))
+                        .or_else(|| {
+                            designation
+                                .and_then(|d| data.designations.iter().find(|x| x.id == d))
+                                .map(|d| (d.id, d.version, None))
+                        });
+                    ("satisfied", vec![], by.unwrap_or_default(), evidence)
+                }
+                Outcome::Excepted(id) => (
+                    "excepted",
+                    vec![],
+                    "Exceção aprovada".to_owned(),
+                    data.exceptions
+                        .iter()
+                        .find(|x| x.id == *id)
+                        .map(|x| (x.id, x.version, None)),
+                ),
+                Outcome::Pending(gaps) => (
+                    "pending",
+                    gaps.iter().map(|g| g.text(activity)).collect(),
+                    String::new(),
+                    None,
+                ),
+            };
+            Some(GateItem {
+                obligation: o.id,
+                version: o.version,
+                label: obligation_label(o),
+                blocking: e.blocking,
+                state,
+                missing,
+                satisfied_by,
+                evidence,
+            })
+        })
+        .collect();
+    out.sort_by_key(|g| g.obligation);
+    Ok(out)
+}

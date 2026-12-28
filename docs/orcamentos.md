@@ -4,7 +4,7 @@ A página `/orcamentos` (issue 18) monta o orçamento de um contrato da empresa 
 
 Origem das regras: contexto de trabalho (ORC02), variação por obra (ORC06), consulta antes da edição (ORC11), grupo, etapa e subetapa (ORC12), inclusão por código e cópia (ORC13), operações sobre a planilha alocada (ORC15) e cronograma com períodos de 30 dias (ORC19) vêm dos guias do SICOP (SIC-001, SIC-012 e SIC-027), conforme a matriz. Papéis, prazos, limites e desempates são decisões do produto. Nada aqui impõe obrigação de contratação pública a contrato privado.
 
-Esta etapa não aprova orçamento nem cria contrato a partir dele. Nova revisão, aprovação com bloqueio por cronograma que não fecha 100%, vínculo com contrato e medição chegam nas issues seguintes.
+A conferência e a aprovação chegaram na issue 21 (seção abaixo). Vínculo com contrato e medição chegam nas issues seguintes.
 
 ## Quem faz o quê
 
@@ -12,6 +12,8 @@ Esta etapa não aprova orçamento nem cria contrato a partir dele. Nova revisão
 |---|---|
 | Administrador com verificação em duas etapas | Cadastrar grupos de serviço, criar o orçamento sobre uma referência de orçamento, indicar e inativar gestores |
 | Gestor com vínculo Editar orçamento na referência do orçamento | Editar o cabeçalho, criar variações, abrir a edição e alterar planilha e cronograma da revisão em conferência |
+| Vínculo Conferir orçamento na referência do orçamento | Ver a conferência, finalizar a revisão em conferência e devolver a finalizada com motivo |
+| Vínculo Aprovar orçamento, com alçada e verificação em duas etapas | Aprovar a revisão finalizada, devolver com motivo e desaprovar a aprovada sem contrato |
 | Vínculo Consultar ou Editar orçamento na referência do orçamento | Ver orçamento, variações, revisões, planilha, cronograma, gestores e quem está editando |
 | Vínculo só na obra ou no contrato | Não vê o orçamento |
 
@@ -49,6 +51,18 @@ Decisões pendentes de confirmação em [0018](decisoes/0018-revisoes-precos.md)
 - **Prévia:** antes de gravar, a tela mostra cada linha antes e depois, o total antes e depois e a diferença. Nada é gravado até confirmar; se algo mudou depois da prévia, a confirmação é recusada, a tela refaz a prévia com a versão atual e pede as confirmações de novo. A revisão de origem não muda, e a nova nasce em conferência, sem aprovação. Quem consulta vê de qual revisão ela partiu e o modo; o motivo só aparece para quem edita o orçamento e para o administrador, e o e-mail de quem criou só para a própria pessoa e para o administrador (R12 e R13).
 - **Atualizar preços por fator ou índice:** com a edição aberta, informe o fator (até 10) ou o índice (nome, base, mês-base, valor e mês da competência), a competência dos preços novos e o motivo, e escolha os serviços marcados ou todos os serviços da revisão. Todos exige marcar a confirmação na prévia; aplicar de novo a serviço já atualizado acumula os reajustes e exige outra confirmação. A atualização pode ser desfeita pelo Desfazer enquanto nada mudou depois. O histórico de atualizações fica abaixo da planilha.
 - **Revisão aprovada ou vinculada a contrato:** fica só para consulta; para mudar preço ou escopo, crie uma nova revisão.
+
+## Conferência e aprovação (issue 21)
+
+Decisões pendentes de confirmação em [0019](decisoes/0019-conferencia-aprovacao-orcamentos.md). ORC08, ORC09 e ORC20 vêm do guia de orçamento do SICOP (SIC-001, pp. 18 e 19, 53 a 55) e ORC25 do pacote de 2016 (SIC-048, p. 4); papéis, segregação, quantidade de aprovações, textos e o resumo aprovado são decisões do produto.
+
+- **Conferência:** abaixo da planilha, a seção "Conferência e aprovação" mostra o resumo (revisão, situação, total, responsável técnico, prazo, serviços), a comparação com a última revisão aprovada da variação ou com a revisão de origem, e a lista de pendências em três pesos: impede finalizar, impede aprovar e aviso. Cada pendência diz o motivo e tem o atalho que leva à linha do serviço, ao grupo no cronograma, ao cabeçalho, aos gestores ou às obrigações técnicas. Corrigida a causa, a lista se atualiza.
+- **Finalizar:** quem tem Conferir orçamento pressiona "Finalizar conferência da revisão N". Sem pendência que impeça finalizar, a revisão fica Finalizada e só para consulta; a reserva de edição de quem finaliza é encerrada. Se outra pessoa está editando, finalize depois. A ART ou RRT exigida para aprovar não impede finalizar: o aviso diz que a aprovação fica bloqueada até haver o registro válido.
+- **Devolver:** com a revisão finalizada, quem confere ou aprova escreve o motivo (10 a 500 caracteres) e devolve; a revisão volta para conferência e os gestores podem editar de novo.
+- **Aprovar:** o botão diz o ato, por exemplo "Aprovar revisão 1 de R$ 352,00". Exige vínculo Aprovar orçamento com alçada que cubra o total, verificação em duas etapas e a regra de aprovação da referência do orçamento (Permissões). Pela regra, quem alterou ou finalizou a revisão e quem está ligado a essas pessoas por delegação não aprovam. Acima do valor da regra são exigidas duas aprovações independentes; a primeira fica registrada e a tela mostra quantas faltam. Se algo mudou entre a conferência que você viu e o clique, nada é gravado e a mensagem diz o que mudou; confira de novo. Se algo mudou depois da finalização, devolva e finalize de novo.
+- **Resumo aprovado:** a aprovação grava o resumo do que foi conferido (serviços, totais, cronograma, responsável técnico e obrigações técnicas) e mostra o código SHA-256. "Baixar resumo aprovado" entrega o mesmo texto; o código confere com o mostrado.
+- **Desaprovar:** revisão aprovada e sem contrato volta para conferência com motivo, por quem tem Aprovar orçamento e verificação em duas etapas. A aprovação anterior continua no histórico. Revisão vinculada a contrato não é desaprovada.
+- **Quem vê o quê:** o e-mail de quem conferiu ou aprovou aparece só para o administrador com verificação em duas etapas e para a própria pessoa; os demais leem o papel. Os motivos aparecem para quem edita, confere ou aprova e para o administrador.
 
 ## Erros e trabalho preservado
 

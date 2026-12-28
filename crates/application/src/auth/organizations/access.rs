@@ -1663,6 +1663,137 @@ async fn access_state(tx: &mut AuthTransaction, actor: &Actor) -> Result<AccessS
     Ok(state)
 }
 
+/// Alçada de quem age na aprovação de uma revisão de orçamento (issue 21; decisão 0019).
+pub(super) enum Authority {
+    /// Vínculo usado, sua versão e o titular da alçada.
+    Granted((Uuid, i64)),
+    /// Impedido pela segregação ou por conflito declarado.
+    Conflict,
+    /// Tem o ato, mas a alçada não cobre o total.
+    Limit,
+    Denied,
+}
+
+/// Situação da aprovação: o que vale da pessoa e quantas aprovações independentes valem
+/// agora, sem e com a dela.
+pub(super) struct BudgetApproval {
+    pub mine: Authority,
+    pub required: u8,
+    pub valid: u8,
+    pub valid_with_mine: u8,
+}
+
+/// Mesma regra da aprovação de pedidos (permissões e alçadas): vínculo vigente no
+/// orçamento com Aprovar orçamento, alçada para o total, impedimento de quem alterou ou
+/// finalizou a revisão e de quem está ligado a essas pessoas por delegação quando a regra
+/// exige segregação, e aprovações de titulares independentes. Assinaturas anteriores
+/// contam só se o vínculo ainda vale.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn budget_approval(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    actor: Uuid,
+    scope: Uuid,
+    subject: (Uuid, i64),
+    proposer: Uuid,
+    involved: Vec<Uuid>,
+    amount: Money,
+    rule: rules::ApprovalRule,
+    signatures: &[(Uuid, Uuid)],
+    now: DateTime<Utc>,
+) -> Result<BudgetApproval, AuthError> {
+    let data = Snapshot::load(tx, tenant).await?;
+    let Ok(target) = data.scope(scope) else {
+        return Ok(BudgetApproval {
+            mine: Authority::Denied,
+            required: 1,
+            valid: 0,
+            valid_with_mine: 0,
+        });
+    };
+    let conflicted = if rule.segregate_proposer {
+        data.delegation_peers(
+            scope,
+            involved,
+            &[
+                AccessAction::EditBudget,
+                AccessAction::ReviewBudget,
+                AccessAction::ApproveBudget,
+            ],
+        )
+    } else {
+        vec![]
+    };
+    let context = rules::ApprovalContext {
+        proposal_id: subject.0,
+        scope: target,
+        action: AccessAction::ApproveBudget,
+        version: subject.1,
+        proposer_id: proposer,
+        impact: rules::MonetaryImpact::new(amount, zero()).map_err(rule_error)?,
+        rule,
+        conflicted_users: conflicted,
+    };
+    let mut mine = Authority::Denied;
+    for right in data
+        .rights
+        .iter()
+        .filter(|g| g.user_id == actor && g.scope == target)
+    {
+        match rules::authorize_approval(&context, right, data.source(right), actor, now) {
+            Ok(done) => {
+                let version = data
+                    .grants
+                    .iter()
+                    .find(|g| g.id == done.grant_id)
+                    .map(|g| g.version)
+                    .ok_or_else(AuthError::unavailable)?;
+                mine = Authority::Granted((done.grant_id, version));
+                break;
+            }
+            Err(rules::AccessError::ConflictOfInterest) => mine = Authority::Conflict,
+            Err(rules::AccessError::ValueLimit) if !matches!(mine, Authority::Conflict) => {
+                mine = Authority::Limit
+            }
+            Err(_) => {}
+        }
+    }
+    let recorded = |extra: Option<(Uuid, Uuid)>| -> Vec<rules::RecordedApproval> {
+        signatures
+            .iter()
+            .copied()
+            .chain(extra)
+            .map(|(actor_id, grant_id)| rules::RecordedApproval {
+                proposal_id: subject.0,
+                actor_id,
+                grant_id,
+                version: subject.1,
+            })
+            .collect()
+    };
+    let before =
+        rules::approval_quorum(&context, &recorded(None), &data.rights, now).map_err(rule_error)?;
+    let with = match &mine {
+        Authority::Granted((grant, _)) => {
+            rules::approval_quorum(
+                &context,
+                &recorded(Some((actor, *grant))),
+                &data.rights,
+                now,
+            )
+            .map_err(rule_error)?
+            .valid
+        }
+        _ => before.valid,
+    };
+    Ok(BudgetApproval {
+        mine,
+        required: before.required,
+        valid: before.valid,
+        valid_with_mine: with,
+    })
+}
+
 #[cfg(test)]
 mod expiry_tests {
     use super::*;

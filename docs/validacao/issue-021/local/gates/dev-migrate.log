@@ -1,0 +1,4 @@
+Segunda execução, para registro: a 0038 foi aplicada uma vez às 18:14:01 UTC (ver _sqlx_migrations); o registro da primeira execução (rc=0) foi apagado por engano ao limpar a pasta.
+Migrações verificadas e usuário de execução conferido.
+rc=0
+38|2026-12-28 18:14:01.273318+00|t|d35b07dadca41d84e2c637f6ea6145bc7ae37e126de30e6d919b5a6b51cd89b733e19581ec56d2f1ca43c8c335e26d03

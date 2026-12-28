@@ -41,7 +41,7 @@ fn in_preparation(sequence: i32) -> AuthError {
     conflict(
         "revision_in_preparation",
         format!(
-            "Esta variação já tem a revisão {sequence} em preparação. Continue nela; uma nova revisão só é criada quando nenhuma revisão da variação está em conferência. Nada foi gravado."
+            "Esta variação já tem a revisão {sequence} em preparação. Continue nela; uma nova revisão só é criada quando nenhuma revisão da variação está em conferência nem finalizada à espera de aprovação. Nada foi gravado."
         ),
     )
 }
@@ -156,9 +156,11 @@ async fn copy_plan(
         .collect();
     // Revisão 020, M6: a revisão em conferência já vinculada a contrato não está em
     // preparação (fica só para consulta) e não impede nova revisão.
+    // Issue 21 (decisão 0019): a revisão finalizada, à espera de aprovação, também está
+    // em preparação.
     if let Some(open) = siblings
         .iter()
-        .find(|x| x.state == "in_review" && !x.contract_linked)
+        .find(|x| matches!(x.state.as_str(), "in_review" | "finalized") && !x.contract_linked)
     {
         return Err(in_preparation(open.sequence));
     }
@@ -1000,7 +1002,7 @@ pub(super) async fn revision_extras(
             .collect();
         let open = siblings
             .iter()
-            .find(|x| x.state == "in_review" && !x.contract_linked);
+            .find(|x| matches!(x.state.as_str(), "in_review" | "finalized") && !x.contract_linked);
         let next = siblings
             .iter()
             .map(|x| x.sequence)
@@ -1022,12 +1024,16 @@ pub(super) async fn revision_extras(
         Some(NewRevisionView {
             allowed: open.is_none(),
             blocked_reason: match open {
+                Some(o) if o.id == r.id && o.state == "finalized" => format!(
+                    "Esta revisão {} está finalizada, à espera de aprovação. Aprove-a ou devolva-a para ajuste; nova revisão só é criada quando nenhuma revisão da variação está em conferência nem finalizada.",
+                    o.sequence
+                ),
                 Some(o) if o.id == r.id => format!(
                     "Esta revisão {} está em preparação. Altere-a diretamente; nova revisão só é criada quando nenhuma revisão da variação está em conferência.",
                     o.sequence
                 ),
                 Some(o) => format!(
-                    "A revisão {} desta variação está em preparação. Continue nela; nova revisão só é criada quando nenhuma revisão da variação está em conferência.",
+                    "A revisão {} desta variação está em preparação. Continue nela; nova revisão só é criada quando nenhuma revisão da variação está em conferência nem finalizada.",
                     o.sequence
                 ),
                 None => String::new(),

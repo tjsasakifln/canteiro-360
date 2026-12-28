@@ -246,6 +246,11 @@ pub(crate) fn action_label(action: &str) -> &'static str {
         "budget_sheet_changed" => "Planilha do orçamento alterada",
         "budget_items_deleted" => "Serviços excluídos da planilha",
         "budget_revision_created" => "Nova revisão do orçamento criada",
+        "budget_revision_finalized" => "Conferência da revisão do orçamento finalizada",
+        "budget_revision_returned" => "Revisão do orçamento devolvida para ajuste",
+        "budget_revision_approval_signed" => "Aprovação da revisão do orçamento registrada",
+        "budget_revision_approved" => "Revisão do orçamento aprovada",
+        "budget_revision_unapproved" => "Revisão do orçamento desaprovada",
         "budget_sheet_prices_updated" => "Preços da planilha atualizados por fator ou índice",
         "budget_undone" => "Alteração da planilha desfeita",
         "budget_schedule_set" => "Cronograma orçamentário definido",
@@ -506,6 +511,13 @@ fn field_label(key: &str) -> String {
         "versao_origem" => "Versão da revisão de origem".into(),
         "modo_revisao" => "Como a revisão foi criada".into(),
         "motivo_revisao" => "Motivo da nova revisão".into(),
+        "motivo_devolucao" => "Motivo da devolução".into(),
+        "motivo_desaprovacao" => "Motivo da desaprovação".into(),
+        "resumo_conferencia" => "Resumo SHA-256 da conferência".into(),
+        "resumo_aprovado" => "SHA-256 do resumo aprovado".into(),
+        "aprovacoes_exigidas" => "Aprovações exigidas".into(),
+        "versao_regra" => "Versão da regra de aprovação".into(),
+        "avisos" => "Avisos da conferência".into(),
         "niveis_copiados" => "Níveis copiados".into(),
         "servicos_copiados" => "Serviços copiados".into(),
         "percentuais_cronograma" => "Percentuais do cronograma copiados".into(),
@@ -677,6 +689,15 @@ impl Reader {
                 MANAGER_MASK.into()
             };
         }
+        // Issue 21 (decisão 0019): a mesma regra para quem confere, devolve, aprova ou
+        // desaprova a revisão; vê a função.
+        if let Some(role) = review_role(&event.action)
+            && !self.full
+            && event.actor_email.is_some()
+            && event.actor_id != Some(self.actor)
+        {
+            return role.into();
+        }
         author(event)
     }
 
@@ -784,6 +805,17 @@ fn manager_act(action: &str) -> bool {
             "budget_items_deleted" | "budget_undone" | "budget_revision_created"
         )
 }
+/// Função de quem age na conferência e na aprovação da revisão (issue 21).
+fn review_role(action: &str) -> Option<&'static str> {
+    match action {
+        "budget_revision_finalized" => Some("Conferente do orçamento"),
+        "budget_revision_returned" => Some("Conferente ou aprovador do orçamento"),
+        "budget_revision_approval_signed"
+        | "budget_revision_approved"
+        | "budget_revision_unapproved" => Some("Aprovador do orçamento"),
+        _ => None,
+    }
+}
 const REASON_MASK: &str = "Registrado; visível ao administrador";
 const FREE_TEXT_MASK: &str = "Registrado; visível ao administrador e a quem registrou";
 
@@ -822,12 +854,21 @@ fn changes(event: &StoredAuditEvent, reader: &Reader) -> Vec<ChangeView> {
     // para quem registrou.
     if matches!(
         event.action.as_str(),
-        "budget_revision_created" | "budget_sheet_prices_updated"
+        "budget_revision_created"
+            | "budget_sheet_prices_updated"
+            | "budget_revision_returned"
+            | "budget_revision_unapproved"
     ) && !reader.full
         && event.actor_id != Some(reader.actor)
     {
         for side in [&mut before, &mut after] {
-            for key in ["motivo_revisao", "motivo_atualizacao", "indice"] {
+            for key in [
+                "motivo_revisao",
+                "motivo_atualizacao",
+                "indice",
+                "motivo_devolucao",
+                "motivo_desaprovacao",
+            ] {
                 if side.contains_key(key) {
                     side.insert(key.into(), Value::String(FREE_TEXT_MASK.into()));
                 }
@@ -1636,6 +1677,77 @@ mod unit {
                 text.contains("Reajuste pedido por Fulano"),
                 "{action}: {text}"
             );
+            let admin = event_view(
+                &event(action),
+                &Reader {
+                    full: true,
+                    ..Reader::default()
+                },
+            );
+            let text = serde_json::to_string(&admin.changes).unwrap();
+            assert!(text.contains("Pedido de Fulano"), "{action}: {text}");
+        }
+    }
+
+    /// Issue 21 (decisão 0019): motivo de devolução e de desaprovação e o e-mail de quem
+    /// confere, devolve, aprova ou desaprova seguem as regras R12 e R13 da decisão 0018.
+    #[test]
+    fn review_reasons_and_authors_are_masked() {
+        let author = Uuid::from_u128(9);
+        let event = |action: &str| {
+            StoredAuditEvent {
+            sequence: 7,
+            id: Uuid::nil(),
+            recorded_at: Utc::now(),
+            occurred_at: Utc::now(),
+            actor_id: Some(author),
+            actor_email: Some("aprovador@example.test".into()),
+            origin: "web".into(),
+            scope_id: None,
+            entity_type: "budget_revision".into(),
+            entity_id: None,
+            entity_version: Some(4),
+            previous_version: Some(3),
+            action: action.into(),
+            reason: String::new(),
+            before: None,
+            after: Some(r#"{"motivo_devolucao":"Pedido de Fulano para rever","motivo_desaprovacao":"Erro apontado por Fulano"}"#.into()),
+            hash: vec![0xcd; 32],
+        }
+        };
+        for (action, role) in [
+            ("budget_revision_finalized", "Conferente do orçamento"),
+            (
+                "budget_revision_returned",
+                "Conferente ou aprovador do orçamento",
+            ),
+            ("budget_revision_approval_signed", "Aprovador do orçamento"),
+            ("budget_revision_approved", "Aprovador do orçamento"),
+            ("budget_revision_unapproved", "Aprovador do orçamento"),
+        ] {
+            let other = event_view(&event(action), &Reader::default());
+            let text = serde_json::to_string(&other).unwrap();
+            assert!(!text.contains("aprovador@example.test"), "{action}: {text}");
+            assert!(text.contains(role), "{action}: {text}");
+            let own = event_view(
+                &event(action),
+                &Reader {
+                    actor: author,
+                    ..Reader::default()
+                },
+            );
+            assert!(
+                serde_json::to_string(&own)
+                    .unwrap()
+                    .contains("aprovador@example.test"),
+                "{action}"
+            );
+        }
+        for action in ["budget_revision_returned", "budget_revision_unapproved"] {
+            let other = event_view(&event(action), &Reader::default());
+            let text = serde_json::to_string(&other.changes).unwrap();
+            assert!(!text.contains("Fulano"), "{action}: {text}");
+            assert!(text.contains(FREE_TEXT_MASK), "{action}: {text}");
             let admin = event_view(
                 &event(action),
                 &Reader {

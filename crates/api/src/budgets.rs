@@ -37,6 +37,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         )
         .route("/api/orcamentos/planilha/exportar", get(export))
         .route("/api/orcamentos/planilha/previa", get(report))
+        .route("/api/orcamentos/aprovacao", get(approved))
 }
 
 #[derive(Deserialize, Default)]
@@ -195,6 +196,43 @@ struct ExportParams {
     formato: String,
     #[serde(default)]
     convencao: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApprovedParams {
+    orcamento: String,
+    revisao: String,
+}
+
+/// Resumo aprovado vigente da revisão (issue 21), como anexo, sem cache.
+async fn approved(
+    auth: Option<Extension<AuthHttp>>,
+    headers: HeaderMap,
+    query: Result<Query<ApprovedParams>, QueryRejection>,
+) -> Response {
+    let Some(Extension(auth)) = auth else {
+        return unavailable();
+    };
+    let token = match authorize_http(&auth, &headers, false) {
+        Ok(v) => v,
+        Err(r) => return r.into_response(),
+    };
+    let Ok(Query(q)) = query else {
+        return failure(
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+            "Confira o orçamento e a revisão.",
+        );
+    };
+    match auth
+        .service()
+        .budget_approved_summary(&token, &q.orcamento, &q.revisao)
+        .await
+    {
+        Ok(file) => attachment(file),
+        Err(e) => budget_failure(e),
+    }
 }
 
 #[derive(Deserialize)]

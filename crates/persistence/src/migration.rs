@@ -135,6 +135,10 @@ pub async fn migrate(
         GRANT EXECUTE ON FUNCTION canteiro.composition_cost(uuid, uuid, integer, numeric, integer), canteiro.pricing_round_ratio(numeric, numeric, integer) TO {role}; \
         GRANT SELECT, INSERT ON canteiro.budget_price_updates, canteiro.budget_price_update_lines TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.budget_revision_creating(uuid) TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.budget_review_acts TO {role}; \
+        GRANT SELECT ON canteiro.budget_revision_editors TO {role}; \
+        GRANT UPDATE (state) ON canteiro.budget_revisions TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.budget_review_scope_lock(uuid, uuid), canteiro.budget_node_group(uuid, uuid), canteiro.budget_review_impeded(uuid, uuid, uuid, bigint), canteiro.budget_revision_complete(uuid, uuid, uuid) TO {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \

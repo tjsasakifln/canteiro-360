@@ -340,6 +340,18 @@ fn revision_editions(t: Budgets) -> Vec<(String, String)> {
         "Escolha a edição",
     )
 }
+const RETURN: &[Spec] = &[Spec(
+    "ob-rv-return-reason",
+    "Motivo da devolução",
+    "De 10 a 500 caracteres: o que ajustar. Quem edita, confere ou aprova este orçamento lê; não escreva dados pessoais.",
+    Kind::Area,
+)];
+const UNAPPROVE: &[Spec] = &[Spec(
+    "ob-rv-unapprove-reason",
+    "Motivo da desaprovação",
+    "De 10 a 500 caracteres. Quem edita, confere ou aprova este orçamento lê; não escreva dados pessoais.",
+    Kind::Area,
+)];
 const NEW_REVISION: &[Spec] = &[
     Spec(
         "ob-nr-reason",
@@ -558,7 +570,7 @@ fn managers_view(d: &BudgetDetail) -> AnyView {
     let t = ob();
     let admin = d.can.administer;
     view! {
-        <h3>"Gestores"</h3>
+        <h3 id="ob-managers-title" tabindex="-1">"Gestores"</h3>
         <p class="field-hint">"Só gestores ativos com vínculo de edição neste orçamento reservam e alteram a planilha."</p>
         <p hidden=!d.managers.is_empty()>"Nenhum gestor incluído."</p>
         <ul id="ob-managers" class="cp-lines">
@@ -596,7 +608,7 @@ fn variations_view(d: &BudgetDetail) -> AnyView {
         .map(|r| r.id.clone())
         .unwrap_or_default();
     view! {
-        <h3>"Variações e revisões"</h3>
+        <h3 id="ob-variations-title" tabindex="-1">"Variações e revisões"</h3>
         <ul id="ob-variations" class="documents-list">
             {d.variations.iter().map(|v| view! {
                 <li data-variation=v.name.clone()>
@@ -666,6 +678,7 @@ fn revision_panel() -> AnyView {
                 {edit_item_view()}
                 {if editing { tools_view(&r) } else { ().into_any() }}
             </section>
+            {review_view(&r)}
             {new_revision_view(&r)}
             {files_view(&r, editing)}
             {schedule_view(&r, editing)}
@@ -1101,7 +1114,7 @@ fn sheet_table(r: &RevisionDetail, editing: bool) -> AnyView {
                     };
                     let title = if item || row.service_group.is_empty() { row.title.clone() } else { format!("{} ({})", row.title, row.service_group) };
                     view! {
-                        <tr data-kind=row.kind.clone() data-code=row.code.clone() class=if item { "ob-item" } else { "ob-node" } style=format!("--ob-depth:{}", row.depth)>
+                        <tr id=format!("ob-row-{}", row.id) tabindex="-1" data-kind=row.kind.clone() data-code=row.code.clone() class=if item { "ob-item" } else { "ob-node" } style=format!("--ob-depth:{}", row.depth)>
                             {editing.then(|| view! { <td>{item.then(|| view! {
                                 <input type="checkbox" aria-label=check_label.clone() prop:checked=marked.clone() on:change={ let id = id.clone(); move |_| t.toggle(id.clone()) }/>
                             })}</td> })}
@@ -1249,7 +1262,7 @@ fn schedule_table(s: ScheduleView, editing: bool) -> AnyView {
                 <tbody>{s.groups.iter().map(|g| {
                     let gid = g.group_id.clone();
                     view! {
-                        <tr data-group=g.title.clone()>
+                        <tr id=format!("ob-sg-{}", g.group_id) tabindex="-1" data-group=g.title.clone()>
                             <th scope="row">{format!("{} {} ({})", g.number, g.title, g.total)}</th>
                             {periods.iter().enumerate().map(|(k, p)| {
                                 let saved = g.percents.get(k).cloned().unwrap_or_default();
@@ -1280,6 +1293,121 @@ fn schedule_table(s: ScheduleView, editing: bool) -> AnyView {
                 <button type="button" class="secondary-button" disabled=move || t.busy.get() on:click=move |_| t.zero(vec![])>"Zerar todos os grupos"</button>
             </div>
         })}
+    }
+    .into_any()
+}
+
+/// Conferência e aprovação da revisão (issue 21): o que se aprova (escopo, preço, prazo,
+/// revisão, responsável e regra), a comparação, as pendências com o atalho para corrigir
+/// e os atos com motivo.
+fn review_view(r: &RevisionDetail) -> AnyView {
+    let t = ob();
+    let Some(v) = r.review.clone().map(|v| *v) else {
+        return ().into_any();
+    };
+    let level = |code: &'static str| {
+        v.findings
+            .iter()
+            .filter(|f| f.level == code)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let groups = [
+        ("finalize", "Impede finalizar", level("finalize")),
+        ("approve", "Impede aprovar", level("approve")),
+        ("notice", "Avisos", level("notice")),
+    ];
+    let headline = if v.finalize_blockers > 0 {
+        format!(
+            "{} pendência(s) impedem finalizar e {} impedem aprovar. {} aviso(s).",
+            v.finalize_blockers, v.approve_blockers, v.notices
+        )
+    } else if v.approve_blockers > 0 {
+        format!(
+            "Pode ser finalizada. {} pendência(s) impedem aprovar. {} aviso(s).",
+            v.approve_blockers, v.notices
+        )
+    } else {
+        format!("Conferência sem impedimentos. {} aviso(s).", v.notices)
+    };
+    let approved = v.approved.clone();
+    let comparison = v.comparison.clone();
+    view! {
+        <section class="documents-card" aria-labelledby="ob-review-title">
+            <h2 id="ob-review-title" tabindex="-1">{format!("Conferência e aprovação: revisão {}", r.sequence)}</h2>
+            <p id="ob-review-state" class="history-meta">{format!("Situação: {}.", r.state)}</p>
+            <dl id="ob-review-summary" class="ob-review-summary">
+                {v.summary.iter().map(|l| view! { <div><dt>{l.label.clone()}</dt><dd>{l.value.clone()}</dd></div> }).collect_view()}
+            </dl>
+            {comparison.map(|c| view! {
+                <details id="ob-review-comparison" class="ct-details">
+                    <summary>{format!("Comparação com a {}: {} para {} (diferença {})", c.against, c.total_before, c.total_after, c.difference)}</summary>
+                    <p class="history-meta">{format!("{} serviço(s) incluído(s), {} retirado(s) e {} alterado(s).{}", c.added, c.removed, c.changed,
+                        if c.omitted > 0 { format!(" Mais {} diferença(s) não listadas.", c.omitted) } else { String::new() })}</p>
+                    <ul class="cp-lines">{c.lines.iter().map(|l| view! { <li>{format!("{} ({}): {}", l.code, l.unit, l.change)}</li> }).collect_view()}</ul>
+                </details>
+            })}
+            <p id="ob-review-headline" class="ob-review-headline">{headline}</p>
+            {groups.into_iter().filter(|(_, _, list)| !list.is_empty()).map(|(code, title, list)| view! {
+                <h3 id=format!("ob-review-{code}")>{title}</h3>
+                <ul class="ob-findings" data-level=code>
+                    {list.into_iter().map(|f| {
+                        let (kind, id) = (f.target_kind.clone(), f.target_id.clone());
+                        let label = format!("{}: {}", f.action_label, f.message);
+                        let action = if kind == "technical" {
+                            view! { <a class="secondary-button" href="/obrigacoes-tecnicas" aria-label=label>{f.action_label.clone()}</a> }.into_any()
+                        } else {
+                            view! { <button type="button" class="secondary-button" aria-label=label
+                                on:click=move |_| t.go_to(&kind, &id)>{f.action_label.clone()}</button> }.into_any()
+                        };
+                        view! {
+                            <li data-code=f.code.clone() data-target=f.target_id.clone()>
+                                <span>{f.message.clone()}</span>
+                                " "
+                                {action}
+                            </li>
+                        }
+                    }).collect_view()}
+                </ul>
+            }).collect_view()}
+            <ul id="ob-review-notes" class="cp-lines" hidden=v.notes.is_empty()>
+                {v.notes.iter().map(|n| view! { <li>{n.clone()}</li> }).collect_view()}
+            </ul>
+            <p id="ob-review-signatures" class="history-meta" hidden=v.signatures.is_empty()>{v.signatures.clone()}</p>
+            <div class="form-actions">
+                <button id="ob-finalize" type="button" class="primary-button" hidden=!v.can_finalize disabled=move || t.busy.get()
+                    on:click=move |_| t.finalize()>{format!("Finalizar conferência da revisão {}", r.sequence)}</button>
+                <button id="ob-approve" type="button" class="primary-button" hidden=!v.can_approve disabled=move || t.busy.get()
+                    on:click=move |_| t.approve()>{format!("Aprovar revisão {} de {}", r.sequence, r.total)}</button>
+            </div>
+            <p class="field-hint" hidden=!v.can_approve>"Ao aprovar, você confirma o escopo, o preço, o prazo, a revisão e o responsável mostrados acima. Se algo mudar antes do clique, nada é gravado e a conferência é refeita."</p>
+            <details class="ct-details" hidden=!v.can_return>
+                <summary>"Devolver para ajuste"</summary>
+                {form("ob-rv-return-submit", "Devolver com este motivo", RETURN, move || t.return_revision())}
+            </details>
+            <details class="ct-details" hidden=!v.can_unapprove>
+                <summary>"Desaprovar"</summary>
+                <p class="field-hint">"A revisão volta para conferência. A aprovação continua no histórico. Revisão vinculada a contrato não é desaprovada."</p>
+                {form("ob-rv-unapprove-submit", "Desaprovar com este motivo", UNAPPROVE, move || t.unapprove())}
+            </details>
+            {approved.map(|a| view! {
+                <div id="ob-approved" class="ob-pending">
+                    <h3>"Resumo aprovado"</h3>
+                    <p class="history-meta">{format!("Aprovada por {} em {}. Total {}.", a.author, a.at, a.total)}</p>
+                    <p class="history-meta">"Código SHA-256 do resumo: "<code id="ob-approved-sha" class="ob-hash">{a.sha256.clone()}</code></p>
+                    <a id="ob-approved-download" class="secondary-button" href=a.download.clone() download="">"Baixar resumo aprovado"</a>
+                </div>
+            })}
+            <details id="ob-review-acts" class="ct-details" hidden=v.acts.is_empty()>
+                <summary>{format!("Atos da conferência ({})", v.acts.len())}</summary>
+                <ul class="cp-lines">
+                    {v.acts.iter().map(|a| view! {
+                        <li>{format!("{}, versão {}, por {} em {}.{}", a.label, a.version, a.author, a.at,
+                            if a.reason.is_empty() { String::new() } else { format!(" Motivo: {}", a.reason) })}</li>
+                    }).collect_view()}
+                </ul>
+            </details>
+        </section>
     }
     .into_any()
 }

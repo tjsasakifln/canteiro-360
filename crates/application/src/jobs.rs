@@ -145,6 +145,7 @@ pub fn topic_title(topic: &str) -> &'static str {
         "document_inspection_resumed" => "A inspeção do seu documento recomeçou",
         "bank_account_changed" => "Conta bancária de cadastro alterada",
         "technical_exception_decided" => "Seu pedido de exceção técnica foi decidido",
+        "budget_review_decided" => "Uma revisão de orçamento que você alterou foi decidida",
         _ => "Aviso da empresa",
     }
 }
@@ -186,6 +187,9 @@ fn body(topic: &str, organization: &str) -> Option<String> {
         ),
         "technical_exception_decided" => format!(
             "Em {organization}, um pedido de exceção técnica que você fez foi aprovado ou recusado. Confira a decisão e o motivo em Obrigações técnicas."
+        ),
+        "budget_review_decided" => format!(
+            "Em {organization}, uma revisão de orçamento que você alterou foi aprovada, devolvida para ajuste ou desaprovada. Confira a situação e o motivo em Orçamentos."
         ),
         _ => return None,
     };

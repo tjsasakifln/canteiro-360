@@ -1828,3 +1828,6 @@ mod budget_sheets_tests;
 
 #[path = "budget_revisions_tests.rs"]
 mod budget_revisions_tests;
+
+#[path = "budget_reviews_tests.rs"]
+mod budget_reviews_tests;

@@ -1,0 +1,12 @@
+A03: segregação na aplicação
+arquivo: crates/application/src/auth/organizations/budgets/review.rs
+desligado: '            proposer,\n            people,\n            Money::new(review.total)'
+virou: '            Uuid::new_v4(),\n            vec![],\n            Money::new(review.total)'
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 budget_reviews_tests
+rc=101
+
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::review_blocks_finalize_segregates_approval_and_detects_changes_after_preview --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::review_blocks_finalize_segregates_approval_and_detects_changes_after_preview' (16314) panicked at crates/application/src/auth/organizations/budget_reviews_tests.rs:339:9:
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::review_blocks_finalize_segregates_approval_and_detects_changes_after_preview
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 192 filtered out; finished in 15.18s
+error: test failed, to rerun pass `-p canteiro-application --lib`

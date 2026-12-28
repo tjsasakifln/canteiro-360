@@ -88,6 +88,8 @@ Documento consolidado tem revisão imutável e hash. Registro de negócio guarda
 | Aprovado | Desaprovar | Em conferência | Nenhum contrato vinculado; motivo e auditoria |
 | Aprovado vinculado | Alterar escopo ou preço | Nova revisão | Original permanece íntegro |
 
+Implementação da issue 21 (migração `0038_budget_approval.sql`, [decisão 0019](decisoes/0019-conferencia-aprovacao-orcamentos.md)): a situação fica em `budget_revisions.state` (`in_review`, `finalized`, `approved`) e muda só junto com um ato em `budget_review_acts` (finalizar, devolver, assinar, aprovar, desaprovar), registrado pela própria pessoa na versão exata. A aprovação guarda a fotografia em JSON canônico e o SHA-256. Quem alterou a revisão fica em `budget_revision_editors`, mantida pelo banco, e é a base da segregação. Revisão finalizada também conta como em preparação da variação.
+
 ### Contrato
 
 Situação de execução (`A iniciar`, `Em andamento`, `Paralisado`, `Concluído`, `Pendência administrativa`, `Encerrado`) é distinta do estado do instrumento (`Rascunho`, `Formalizado`, `Substituído`) e do saldo financeiro. Paralisação e encerramento decorrem de registros próprios. Pendência administrativa mantém motivo, autor e histórico de eventos repetidos; não altera quantidades, libera medição ou quita títulos por si só. Conclusão manual permitida pela referência tem caminho autorizado com justificativa, evidência e reconhecimento dos saldos; não contorna recebimento ou libera pagamento final. Medição final calculada pode concluir execução sem concluir a liberação financeira.

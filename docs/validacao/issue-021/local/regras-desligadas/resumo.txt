@@ -1,0 +1,22 @@
+Regras desligadas uma de cada vez (issue 21), 2026-12-28T18:41:47.288951Z
+sha256 bee01dd3422047f68d13b4f3dc867d7123a30ba17968563e65b063326a5c4790  crates/persistence/src/budget_reviews_database_tests.rs
+sha256 dbae393c1d6ef6094a5e64a49f9f2d26c2348c83bf21eeef2f01f2dd85d8208b  crates/application/src/auth/organizations/budget_reviews_tests.rs
+D01 FALHOU (esperado) rc=101 situação muda sem o ato registrado
+D02 FALHOU (esperado) rc=101 ato sem autor ou em nome de outra pessoa
+D03 FALHOU (esperado) rc=101 transição muda o horário da planilha junto
+D04 FALHOU (esperado) rc=101 finalizar sem Conferir orçamento
+D05 FALHOU (esperado) rc=101 finalizar com pendência
+D06 FALHOU (esperado) rc=101 pessoa impedida assina
+D07 FALHOU (esperado) rc=101 aprovar sem a quantidade de aprovações
+D08 FALHOU (esperado) rc=101 resumo SHA-256 diferente da fotografia
+D09 FALHOU (esperado) rc=101 desaprovar vinculada
+D10 FALHOU (esperado) rc=101 atos alterados ou apagados
+D11 FALHOU (esperado) rc=101 trava da referência durante a aprovação
+D12 FALHOU (esperado) rc=101 assinar sem regra de aprovação
+A01 FALHOU (esperado) rc=101 prévia diferente do clique
+A02 FALHOU (esperado) rc=101 verificação em duas etapas para aprovar
+A03 FALHOU (esperado) rc=101 segregação na aplicação
+A04 FALHOU (esperado) rc=101 quantidade zero impede finalizar
+A05 FALHOU (esperado) rc=101 ART pendente impede aprovar
+A06 FALHOU (esperado) rc=101 mudança depois da finalização impede aprovar
+A07 FALHOU (esperado) rc=101 vinculada não se desaprova (domínio)
