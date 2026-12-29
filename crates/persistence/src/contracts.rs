@@ -507,6 +507,22 @@ impl AuthTransaction {
 
     /// A base (revisão aprovada ou escolha aprovada) sustenta contrato formalizado
     /// (revisão 023, I3); responde a quem aprova o orçamento ou conduz a cotação.
+    /// A revisão de origem da cotação não voltou para conferência nem foi desaprovada
+    /// depois da cotação (revisão 024-fix e 025, I-1; 0048).
+    pub async fn contract_choice_origin_intact(
+        &mut self,
+        tenant: Uuid,
+        decision: Uuid,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT canteiro.contract_choice_origin_intact($1,$2)")
+                .bind(tenant)
+                .bind(decision)
+                .fetch_one(&mut *self.tx)
+                .await?,
+        )
+    }
+
     pub async fn contract_base_locked(
         &mut self,
         tenant: Uuid,

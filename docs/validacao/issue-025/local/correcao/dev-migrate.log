@@ -1,0 +1,7 @@
+2026-12-29T16:09:18Z
+Migrações verificadas e usuário de execução conferido.
+rc=0
+48|23f408f2dad46c8ce8fe243ae58ebd9b5eb6aca252d027aacad74394e18e33bbdae55c11c57b180d20d2e7971802d820
+canteiro_development_migrator|f|f
+23f408f2dad46c8ce8fe243ae58ebd9b5eb6aca252d027aacad74394e18e33bbdae55c11c57b180d20d2e7971802d820  crates/persistence/migrations/0048_contract_choice_origin.sql
+2026-12-29T16:09:20Z

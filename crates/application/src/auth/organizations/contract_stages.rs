@@ -129,6 +129,16 @@ impl Stages {
         if !regime_global(regime) || services.items.is_empty() {
             return vec![];
         }
+        // Revisão 025, m1: obra incluída antes da 0047 não tem estrutura fotografada; a saída
+        // é incluir de novo, não mudar o orçamento.
+        let staged_works: BTreeSet<Uuid> = self.rows.iter().map(|r| r.contract_work_id).collect();
+        if services.items.iter().any(|x| {
+            x.kind == "priced"
+                && x.contract_work_id
+                    .is_some_and(|w| !staged_works.contains(&w))
+        }) {
+            return vec!["Uma obra foi incluída antes da estrutura por etapas e não tem grupos nem etapas. No rascunho, retire a obra e inclua de novo para trazer grupos e etapas da base; enviado, devolva ao rascunho antes.".into()];
+        }
         let s = self.structure(services);
         let mut out: Vec<String> = s.issues().iter().map(ToString::to_string).collect();
         if out.is_empty() {
@@ -151,6 +161,7 @@ impl Stages {
         services: &Services,
         works: &[StoredContractWork],
         editable: bool,
+        see: &dyn Fn(Option<Uuid>) -> bool,
     ) -> StagesView {
         let global = regime_global(regime);
         let regime_note = if global {
@@ -213,7 +224,13 @@ impl Stages {
                                 .map(|p| pct_label(&p.value.fixed_text(2).unwrap_or_default()))
                                 .unwrap_or_default(),
                             weight_residual: w.is_some_and(|p| p.received_residual),
-                            criterion: r.criterion.clone().unwrap_or_default(),
+                            // Revisão 025, m4: a mesma regra do histórico e da
+                            // justificativa de origem (S15; decisão 0023, E9).
+                            criterion: match &r.criterion {
+                                Some(text) if see(r.criterion_by) => text.clone(),
+                                Some(_) => super::REASON_HIDDEN.to_owned(),
+                                None => String::new(),
+                            },
                             items: st
                                 .items
                                 .iter()

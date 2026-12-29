@@ -1,0 +1,4 @@
+$ cargo fmt --all -- --check
+# início 2026-12-29T16:31:40Z
+rc=0
+# fim 2026-12-29T16:31:43Z

@@ -806,8 +806,9 @@ impl AuthService {
                     ));
                 }
                 // Revisão 023-fix, I-B: como administradora, leria os preços internos do
-                // orçamento que a cotação esconde dos fornecedores; a restrição vale até a
-                // cotação ser cancelada ou substituída (decisão 0020, C20).
+                // orçamento que a cotação esconde dos fornecedores. A mensagem só oferece
+                // saídas que funcionam; com escolha pendente ou aprovada, a restrição não
+                // tem prazo (revisão 024-fix, I-2; decisão 0020, C21, pendente).
                 if new_role == OrganizationRole::Administrator
                     && target.role != "administrator"
                     && tx
@@ -815,7 +816,7 @@ impl AuthService {
                         .await?
                 {
                     return Err(invalid(
-                        "Esta pessoa respondeu por um fornecedor numa cotação que ainda vale e não vira administradora: como administradora, leria os preços internos do orçamento que a cotação esconde dos fornecedores. A restrição termina quando a cotação é cancelada ou substituída por nova rodada, ou quando o convite dela é retirado antes do encerramento. Nada foi gravado.",
+                        "Esta pessoa respondeu por um fornecedor numa cotação que ainda vale e não vira administradora: como administradora, leria os preços internos do orçamento que a cotação esconde dos fornecedores. Com a cotação em preparação ou aberta, retire o convite dela (convite declinado não é retirado) ou cancele a cotação; encerrada sem escolha de fornecedor pendente ou aprovada, cancele a cotação. Com escolha pendente ou aprovada, a cotação não é cancelada: a restrição só termina se uma nova rodada a substituir (com escolha aprovada, só por escopo revisto e sem contrato formalizado) e o convite dela for retirado da nova rodada, e pode não ter prazo. Ela pode continuar como membro, com permissões por referência. Nada foi gravado.",
                     ));
                 }
                 let expiry = deadline(valid_until.as_deref(), new_role, tx.now().await?)?;

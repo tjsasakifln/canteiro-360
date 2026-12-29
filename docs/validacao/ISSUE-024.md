@@ -182,7 +182,7 @@ Registros em [correcao/gates](issue-024/local/correcao/gates/), numa só execuç
 | Verificador de cálculo regenerado em `target/site` depois do orçamento | rc=0 |
 | Navegador, comando e variáveis da CI, os 18 arquivos de `tools/e2e/tests` numa rodada, sem filtro | rc=0; 26 passaram, 0 falharam |
 
-Limpeza do limite de tentativas antes do HTTP e do navegador: 831 e 0 linhas. Capturas da rodada em [correcao/capturas](issue-024/local/correcao/capturas/), abertas e conferidas: a ficha não mostra mais a versão interna das regras e diz que o valor calculado é a soma dos serviços contratados; a consulta não mostra formulários. Os conectores de rede do navegador tentaram serviços externos do próprio Chrome, recusados pelo ambiente, sem efeito nos testes.
+Limpeza do limite de tentativas antes do HTTP e do navegador: 831 e 330 linhas (corrigido depois da revisão 024-fix, m3: o texto dizia 0, e `gates/rate-limits-e2e.log` registra `DELETE 330`; o registro da migração de desenvolvimento começa às 12:35:51Z, antes do início declarado dos gates, sem efeito no resultado). Capturas da rodada em [correcao/capturas](issue-024/local/correcao/capturas/), abertas e conferidas: a ficha não mostra mais a versão interna das regras e diz que o valor calculado é a soma dos serviços contratados; a consulta não mostra formulários. Os conectores de rede do navegador tentaram serviços externos do próprio Chrome, recusados pelo ambiente, sem efeito nos testes.
 
 ### Limites da correção
 
@@ -191,6 +191,6 @@ Limpeza do limite de tentativas antes do HTTP e do navegador: 831 e 0 linhas. Ca
 - Sem teste de orçamento com código repetido na nova rodada (m2 da 023-fix), sem teste de duas transações em `budget_managers` (m4), sem teste dos limites de títulos e exclusões da lista (m1 da 024) e sem marca de resíduo exigida no navegador (m5 da 024).
 - m8 da 023-fix (guarda da formalização usa funções que conferem quem chama) fica como limite: hoje inalcançável.
 - A justificativa de origem e os motivos da capa continuam legíveis por leitura direta pelo papel de execução a quem tem Consultar no contrato.
-- Sem testes de corrida entre formalização e desaprovação da revisão de origem; a ordem vem das travas.
+- Sem testes de corrida entre formalização e desaprovação da revisão de origem; a ordem vem das travas. Correção depois da revisão 024-fix (m2): a afirmação de que a ordem das travas não tem ciclo não valia para a formalização, que travava a revisão base em modo compartilhado e depois a marcava como vinculada (subida de trava). O impasse entre duas formalizações com a mesma revisão base não ocorre no fluxo, porque o orçamento pertence a um só contrato, mas a migração 0048 passou a travar de uma vez, para atualização sem chave e em ordem de identificador, as revisões de base e de origem; ver `ISSUE-025.md`, seção da correção.
 - PostgreSQL local 16.15; a integração contínua usa 17.7.
 - Nada disso afirma aprovação comercial.

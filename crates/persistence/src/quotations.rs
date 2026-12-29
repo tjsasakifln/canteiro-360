@@ -318,7 +318,8 @@ impl AuthTransaction {
         tenant: Uuid,
         request: Uuid,
         revision: Option<Uuid>,
-    ) -> Result<String, AuthStoreError> {
+    ) -> Result<Option<String>, AuthStoreError> {
+        // Nulo quando a revisão não tem serviço que suceda os cotados (0048).
         Ok(
             sqlx::query_scalar("SELECT canteiro.quotation_scope_signature($1,$2,$3)")
                 .bind(tenant)

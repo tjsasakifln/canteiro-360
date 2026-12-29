@@ -94,3 +94,77 @@ Achados durante a implementação, corrigidos antes do commit:
 - Contratos globais em rascunho ou enviados antes da migração 0047 não têm etapas: o envio e a formalização são recusados até retirar e incluir a obra de novo (no enviado, devolver ao rascunho antes). Não há contrato real nesta situação; o banco de desenvolvimento só tem dados fictícios.
 - PostgreSQL local 16; a integração contínua usa 17.7 e não foi executada nesta máquina.
 - Nada disso afirma aprovação comercial; a aceitação é do responsável pelo produto.
+
+## Correção das revisões 024-fix e 025
+
+Objeto: commit de correção sobre `19a6fa2` (base registrada em [correcao/gates/base-commit.txt](issue-025/local/correcao/gates/base-commit.txt)), com a migração nova `0048_contract_choice_origin.sql`; nenhuma migração anterior foi alterada. As evidências acima, da implementação da issue 25, ficam como estavam; as desta seção estão em [correcao](issue-025/local/correcao/). Achados tratados: I-1, I-2 e m1 a m5 da revisão da correção da issue 24 (024-fix) e I-1 e m1 a m6 da revisão da issue 25.
+
+### Achados e correções
+
+| Achado | Situação | Verificação |
+|---|---|---|
+| 024-fix I-1 e 025 I-1 (mesma raiz): a revisão de origem da cotação, finalizada, podia ser devolvida para conferência, editada e finalizada de novo; etapas e rastreio do contrato seguiam a revisão viva | **Corrigido.** Banco (0048): a guarda dos atos de revisão recusa também a devolução da revisão que sustenta contrato formalizado como origem da escolha, depois de esperar a formalização em curso. Aplicação: a devolução é recusada antes, com a saída (aditivo; nova revisão do orçamento), o botão some e a tela explica. Rascunho e enviado: a escolha só vale com a revisão de origem intacta desde a criação da cotação (nenhum ato de devolução ou de desaprovação depois dela); a obra já incluída deixa de valer (pendência na ficha, envio e formalização recusados no banco) e a escolha não é incluída de novo, na aplicação e no banco. A estrutura da escolha lida na inclusão é, assim, a cotada. Opção mais restritiva, registrada em K21 (decisão 0021): uma devolução sem mudança também derruba a escolha | `contract_supplier_choice_base_segregation_and_concurrency` deixou de percorrer a devolução e passou a exigir a recusa (aplicação, botão, nota e instrução direta). Novo `global_stages_from_supplier_choice_follow_the_quoted_structure`: duas etapas, uma subetapa e um grupo sem item cotado (fora da estrutura), valores da proposta e pesos; depois a devolução com o item movido de etapa e a nova finalização: cotação não obsoleta, obra sem valer, envio recusado na aplicação e no banco, nova inclusão recusada na aplicação e por instrução direta. Provas Q1 a Q5 |
+| 024-fix I-2: a restrição de promoção é permanente na prática e a mensagem oferecia saída que o sistema recusa | **Corrigido na mensagem e na documentação; regra mantida** (opção mais restritiva). A mensagem só oferece saídas que funcionam (retirar o convite ou cancelar a cotação em preparação ou aberta; cancelar a encerrada sem escolha pendente ou aprovada) e diz que, com escolha, a restrição pode não ter prazo. C21, `permissoes-alcadas.md` e a nova pergunta pendente C22 (decisão 0020) descrevem o caso real, inclusive o convite declinado, que **não** encerra a restrição | `quotation_review_fixes_close_promotion_registrar_and_scope`: texto da mensagem depois do encerramento; depois da escolha aprovada, cancelamento recusado e promoção recusada na aplicação (mensagem) e no banco. Prova Q9 |
+| 024-fix m2: impasse de duas formalizações com a mesma revisão base | **Falso positivo no fluxo, endurecido mesmo assim.** O orçamento é filho de um só contrato (a origem do escopo não muda, 0005) e a obra só usa orçamento do próprio contrato (0043), então dois contratos não compartilham revisão base nem revisão de origem; duas formalizações do mesmo contrato se enfileiram na linha do contrato. Ainda assim, a formalização subia a trava (compartilhada, depois a marca de vínculo): a 0048 trava de uma vez as revisões de base e de origem, para atualização sem chave, em ordem de identificador, antes das demais guardas. A afirmação de `ISSUE-024.md` ("a ordem vem das travas") ganhou nota de correção | Sem teste de corrida: o cenário da revisão não é montável sem violar as regras acima. O teste existente de duas formalizações simultâneas do mesmo contrato continua passando |
+| 024-fix m1: B1 sem teste da cadeia de cópias e do reajuste | **Registrado, sem teste novo.** S14 (decisão 0022) passou a dizer que a cadeia lê o preço atual de cada elo (cópia de linha de revisão editável passa a "digitado ou alterado" se a origem mudar depois) e que a cadeia, a revisão duplicada e o reajuste por fator pelo fluxo da planilha não têm teste próprio | Limite declarado |
+| 024-fix m3: contagens da validação | **Corrigido** em `ISSUE-024.md` com nota (831 e 330 linhas; início do registro da migração às 12:35:51Z) | Conferido contra `rate-limits-e2e.log` da issue 24 |
+| 024-fix m4: resumo vazio para revisão que não sucede a cotada | **Corrigido.** Banco: o resumo de escopo de revisão sem serviço que suceda os cotados é nulo, e nulo não conta como escopo diferente na anulação da escolha aprovada. Aplicação: a nova rodada a partir dessa revisão é recusada com mensagem própria | No teste de revisão das cotações: resumo nulo para identificador sem itens, não nulo para a revisão sucessora, e anulação direta recusada com a rodada gravada apontando para ela. A revisão "irmã" do achado é representada por esse identificador sem itens (mesma condição: nenhum sucessor), não por uma irmã criada pelo fluxo. Prova Q6 |
+| 024-fix m5: K08 e K09 desligavam banco e aplicação juntos | **Corrigido**: provas K08b e K09b desligam só a chamada no gatilho; a aplicação continua avisando e o teste falha na recusa direta do banco | Provas K08b e K09b |
+| 025 m1: contratos globais antigos sem etapas | **Corrigido na tela e registrado.** Obra sem estrutura fotografada gera uma pendência única com a saída real (retirar e incluir de novo; enviado, devolver antes), no lugar das mensagens que pediam mudar o orçamento. Contrato global formalizado antes da 0047 fica sem etapas (limite). No banco de desenvolvimento: 0 formalizados e 0 rascunhos ou enviados nessa situação (consulta de 2026-12-29) | `global_stages_regime_switch_guards_and_reinclusion` (estrutura apagada direto no teste). Prova Q8 |
+| 025 m2: troca para preço global com incidência; regime lido sem trava | **Corrigido.** A guarda do banco lê o regime com o contrato travado; o caminho da troca com incidência gravada é testado (pendência, envio recusado na aplicação e no banco, retirada, envio pronto) | Mesmo teste. A corrida não tem teste de duas transações |
+| 025 m3: guardas alcançadas só pelo privilégio; nova inclusão sem teste | **Corrigido.** Com o privilégio concedido só ao papel de execução do banco isolado do teste (e retirado depois), cada ramo das duas guardas recusa com o próprio texto: valor-base, inclusão de grupo, exclusão de etapa, inclusão, troca e exclusão de vínculo de item. Retirada e incluída de novo, a obra traz outra fotografia da mesma base, com critérios em branco | Mesmo teste |
+| 025 m4: critério mascarado no histórico e visível na ficha | **Corrigido pela regra mais restritiva**: a ficha usa a regra do histórico e da justificativa de origem (S15); quem só consulta lê "Registrado; visível a quem gere ou formaliza o contrato e ao administrador". E9 (decisão 0023) registra a pergunta pendente | `global_stages_structure_criterion_and_formalization_follow_the_rules` e o navegador da consulta. Prova Q7 |
+| 025 m5: botão de suplemento no rascunho; afirmação sobre `change_regime` | **Corrigido.** O bloco do suplemento só aparece no contrato formalizado; E7 diz que `change_regime` ainda não está ligado e que o critério 4 vem da trava da capa | Navegador: o rascunho não mostra o botão |
+| 025 m6: teste nativo travado classificado sem investigação | **Investigado: intermitente real, causa não identificada.** Reproduzido com o binário deste branch: isolado, 60 de 60 passaram; a suíte `forms` com os 5 testes em paralelo travou 1 vez em 40, 1 em 1 e 1 em 14 (outra série: 60 de 60); com `--test-threads=1`, 60 de 60. A pilha mostra o runtime do teste parado em `epoll_wait` sem prazo e sem tarefa pronta: um despertar perdido na renderização assíncrona do servidor quando há outros testes no mesmo processo. Não envolve contratos nem esta issue; a correção fica para acompanhamento próprio | [correcao/teste-travado.log](issue-025/local/correcao/teste-travado.log) |
+
+### Regras desligadas
+
+[correcao/regras-desligadas.log](issue-025/local/correcao/regras-desligadas.log) traz, para cada prova, o trecho original e o desligado, o SHA-256 do arquivo original, do desligado e do restaurado (restauração por cópia), o teste e a linha da falha. Rodaram de 16:24Z a 16:28Z, depois da última mudança de conteúdo do código e antes dos gates, com os arquivos de teste finais (SHA-256 no início do registro).
+
+| Prova | Regra desligada | Falha |
+|---|---|---|
+| Q1 | Recusa da devolução da origem no banco | recusa direta sem o texto da regra (`contracts_tests.rs:1318`) |
+| Q2 | Recusa da devolução da origem na aplicação | código `budget_refused` no lugar de `revision_in_contract` (`:1294`) |
+| Q3 | Escolha com origem devolvida na inclusão (banco) | inclusão direta aceita (`contract_stages_tests.rs:829`) |
+| Q4 | Obra com origem devolvida deixa de valer (banco e ficha) | pendência ausente (`:784`) |
+| Q5 | Escolha com origem devolvida na inclusão (aplicação) | `contract_base_refused` no lugar de `contract_choice_origin_changed` (`:815`) |
+| Q6 | Resumo nulo sem sucessor | resumo não nulo (`contracts_review_tests.rs:1060`) |
+| Q7 | Critério na ficha com a regra do histórico | texto à vista de quem só consulta (`contract_stages_tests.rs:300`) |
+| Q8 | Pendência da obra sem estrutura | três mensagens no lugar de uma (`:1029`) |
+| Q9 | Mensagem só com saídas que funcionam | texto antigo (`contracts_review_tests.rs:784`) |
+| K08b | Só o gatilho da base sustentada (desaprovação) | recusa direta ausente (`contracts_tests.rs:1349`) |
+| K09b | Só o gatilho da promoção de quem respondeu | recusa direta ausente (`contracts_review_tests.rs:791`) |
+
+Sem prova: a trava em ordem da formalização e a trava do contrato na recusa de incidência (sem teste de corrida) e o botão de suplemento (verificado só no navegador).
+
+### Gates da correção
+
+Registros em [correcao/gates](issue-025/local/correcao/gates/), numa só execução do roteiro, de 16:31:40Z a 17:27:15Z de 2026-12-29, depois da última mudança de código (16:27:12Z, restauração da última prova); SHA-256 do código e dos registros em [arquivos-sha256.txt](issue-025/local/correcao/gates/arquivos-sha256.txt). Chaves lidas de arquivo fora do repositório e mascaradas nos registros.
+
+| Gate | Início e fim (UTC) | Resultado |
+|---|---|---|
+| `cargo fmt --all --check` | 16:31:40 a 16:31:43 | rc=0 |
+| `cargo xtask check` | 16:31:43 a 16:31:45 | rc=0 |
+| Clippy SSR e WASM (`-D warnings`) | 16:31:45 | rc=0 nos dois (compilação já em cache de uma execução minutos antes, com o mesmo código) |
+| Nativos `cargo test --locked --workspace` | 16:31:45 a 16:35:41 | 451 passaram, 0 falharam, 302 ignorados (os que pedem banco ou navegador); sem travamento nesta rodada |
+| Persistência com PostgreSQL | 16:35:41 a 16:36:51 | 106 passaram, 0 falharam |
+| Aplicação com PostgreSQL (`--test-threads=1`, completa) | 16:36:51 a 16:57:00 | 145 passaram, 0 falharam (2 novos nesta correção) |
+| Limite de tentativas antes do HTTP | 16:57:00 | `DELETE 1760` |
+| HTTP (`canteiro-api --test auth`) | 16:57:00 a 17:03:00 | 23 passaram, 0 falharam |
+| `cargo xtask build` | 17:03:00 a 17:10:41 | rc=0 (o build apaga `target/site/pkg`, verificador incluído) |
+| `cargo xtask budget` | 17:10:41 | rc=0; WASM 1.005.940 de 1.048.576 B (Brotli), JS 9.270 B, CSS 16.736 B; limite não alterado (antes 1.006.482 B) |
+| Verificador de cálculo regenerado em `target/site` | 17:10:41 | rc=0 |
+| Limite de tentativas antes do navegador | 17:10:41 | `DELETE 330` |
+| Navegador, os 18 arquivos numa rodada, sem filtro | 17:10:41 a 17:27:15 | 27 passaram, 0 falharam |
+| Banco de desenvolvimento | 16:09:18 a 16:09:20 | Migrado pelo papel de migração (sem superusuário nem dispensa de RLS) até a 0048; SHA-384 `23f408f2dad46c8ce8fe243ae58ebd9b5eb6aca252d027aacad74394e18e33bbdae55c11c57b180d20d2e7971802d820` ([dev-migrate.log](issue-025/local/correcao/dev-migrate.log)) |
+
+Capturas da rodada em [correcao/capturas](issue-025/local/correcao/capturas/), abertas e conferidas: na consulta, o critério de entrega aparece como registrado e visível a quem gere ou formaliza; no rascunho do gestor, sem o bloco de suplemento. Os conectores do próprio Chrome tentaram serviços externos, recusados pelo ambiente, sem efeito nos testes.
+
+### Limites que ficam (correção)
+
+- Uma devolução da revisão de origem sem nenhuma mudança também derruba a escolha no rascunho e no envio (opção mais restritiva, K21).
+- Restrição de promoção depois da escolha: pergunta pendente C22.
+- Critério de entrega oculto a quem só consulta: pendente em E9.
+- Sem testes de corrida para a trava da formalização e para a do regime na incidência; a cadeia de cópias de B1 sem teste pelo fluxo.
+- Teste `worksheet_html_contains_only_its_page_before_hydration`: travamento intermitente com causa não identificada.
+- PostgreSQL local 16; a integração contínua usa 17.7. Nada disto afirma aprovação comercial.

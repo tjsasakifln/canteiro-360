@@ -1,0 +1,46 @@
+Investigação do teste nativo travado (revisão 025, m6), em 2026-12-29, binário target/debug/deps/forms-4c0cb7f435972366 (canteiro-api --test forms) deste branch.
+Só o teste worksheet_html_contains_only_its_page_before_hydration, 60 execuções isoladas: 60 passaram.
+Suíte forms (5 testes em paralelo no mesmo processo): 40 execuções, 39 passaram, 1 travou; depois 1 de 1 travou; depois travou na rodada 14 de 200 (script com gdb); depois 60 de 60 passaram.
+Suíte forms com --test-threads=1: 60 de 60 passaram.
+Pilha no travamento (gdb, thread apply all bt): a thread do teste está no runtime tokio de uma thread só, parada em epoll_wait sem prazo (timeout=-1), sem tarefa pronta; a thread principal espera o resultado do teste. Nenhuma CPU gasta (estado Sl).
+
+Thread 2 (Thread 0x7f7fb3ffb6c0 (LWP 10633) "worksheet_html_"):
+#0  0x00007f7fb452a292 in epoll_wait (epfd=13, events=0x7f7fa003db20, maxevents=1024, timeout=-1) at ../sysdeps/unix/sysv/linux/epoll_wait.c:30
+#1  0x00005569e0690b0c in <mio::sys::unix::selector::Selector>::select ()
+#2  0x00005569e068fd2e in <mio::poll::Poll>::poll ()
+#3  0x00005569e0638694 in <tokio::runtime::io::driver::Driver>::turn ()
+#4  0x00005569e06384d5 in <tokio::runtime::io::driver::Driver>::park ()
+#5  0x00005569e065ce9a in <tokio::runtime::signal::Driver>::park ()
+#6  0x00005569e062ff04 in <tokio::runtime::driver::IoStack>::park ()
+#7  0x00005569e062eaee in <tokio::runtime::time::Driver>::park_internal ()
+#8  0x00005569e062eefb in <tokio::runtime::time::Driver>::park ()
+#9  0x00005569e06300bf in <tokio::runtime::driver::TimeDriver>::park ()
+#10 0x00005569e062f33e in <tokio::runtime::driver::Driver>::park ()
+#11 0x00005569e0670f2a in <tokio::runtime::scheduler::current_thread::Context>::park_internal::{closure#0} ()
+#12 0x00005569e066f630 in <tokio::runtime::scheduler::current_thread::Context>::enter::<(), <tokio::runtime::scheduler::current_thread::Context>::park_internal::{closure#0}> ()
+#13 0x00005569e0674122 in <tokio::runtime::scheduler::current_thread::Context>::park_internal ()
+#14 0x00005569e0674558 in <tokio::runtime::scheduler::current_thread::Context>::park ()
+#15 0x00005569dd535f69 in <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on::<core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>::{closure#0} ()
+#16 0x00005569dd535734 in <tokio::runtime::scheduler::current_thread::CoreGuard>::enter::<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>::{closure#0}, core::option::Option<()>>::{closure#0} ()
+#17 0x00005569dd533ce1 in <tokio::runtime::context::scoped::Scoped<tokio::runtime::scheduler::Context>>::set::<<tokio::runtime::scheduler::current_thread::CoreGuard>::enter<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut dyn core::future::future::Future<Output = 
+#18 0x00005569dd5437b4 in tokio::runtime::context::set_scheduler::<(alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<()>), <tokio::runtime::scheduler::current_thread::CoreGuard>::enter<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin:
+#19 0x00005569dd5340c7 in <std::thread::local::LocalKey<tokio::runtime::context::Context>>::try_with::<tokio::runtime::context::set_scheduler<(alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<()>), <tokio::runtime::scheduler::current_thread::CoreGuard>::enter<
+#20 0x00005569dd533f09 in <std::thread::local::LocalKey<tokio::runtime::context::Context>>::with::<tokio::runtime::context::set_scheduler<(alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<()>), <tokio::runtime::scheduler::current_thread::CoreGuard>::enter<<tok
+#21 0x00005569dd54371b in tokio::runtime::context::set_scheduler::<(alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<()>), <tokio::runtime::scheduler::current_thread::CoreGuard>::enter<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin:
+#22 0x00005569dd535154 in <tokio::runtime::scheduler::current_thread::CoreGuard>::enter::<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>::{closure#0}, core::option::Option<()>> ()
+#23 0x00005569dd5353b2 in <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on::<core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>> ()
+#24 0x00005569dd535600 in <tokio::runtime::scheduler::current_thread::CurrentThread>::block_on::<core::pin::Pin<&mut dyn core::future::future::Future<Output = ()>>>::{closure#0} ()
+Thread 1 (Thread 0x7f7fb43fee80 (LWP 10619) "forms-4c0cb7f43"):
+#0  syscall () at ../sysdeps/unix/sysv/linux/x86_64/syscall.S:38
+#1  0x00005569e06b76c6 in <std::thread::thread::Thread>::park_timeout ()
+#2  0x00005569dd55241d in <std::sync::mpmc::list::Channel<test::event::CompletedTest>>::recv::{closure#1} ()
+#3  0x00005569dd55d905 in <std::sync::mpmc::list::Channel<test::event::CompletedTest>>::recv ()
+#4  0x00005569dd56a770 in test::console::run_tests_console ()
+#5  0x00005569dd55632d in test::test_main_static ()
+#6  0x00005569dd543813 in forms::main ()
+#7  0x00005569dd54099b in <fn() as core::ops::function::FnOnce<()>>::call_once ()
+#8  0x00005569dd543636 in std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()> ()
+#9  0x00005569dd536389 in std::rt::lang_start::<()>::{closure#0} ()
+#10 0x00005569e06c5ff9 in std::rt::lang_start_internal ()
+#11 0x00005569dd536371 in std::rt::lang_start::<()> ()
+#12 0x00005569dd544005 in main ()

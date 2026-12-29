@@ -1,0 +1,5 @@
+$ cargo clippy --locked -p canteiro-web --no-default-features --features hydrate --target wasm32-unknown-unknown -- -D warnings
+# início 2026-12-29T16:31:45Z
+    Finished `dev` profile [unoptimized] target(s) in 0.19s
+rc=0
+# fim 2026-12-29T16:31:45Z

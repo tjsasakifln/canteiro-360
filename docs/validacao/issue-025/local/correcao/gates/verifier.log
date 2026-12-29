@@ -1,0 +1,5 @@
+$ cargo build --locked -p canteiro-calculation-verification --lib --features wasm --target wasm32-unknown-unknown --profile wasm-release && wasm-bindgen --target web --no-typescript --out-name calculation-verification --out-dir target/site/pkg/verification target/wasm32-unknown-unknown/wasm-release/canteiro_calculation_verification.wasm
+# início 2026-12-29T17:10:41Z
+    Finished `wasm-release` profile [optimized] target(s) in 0.10s
+rc=0
+# fim 2026-12-29T17:10:41Z

@@ -502,7 +502,7 @@ impl Loaded {
     fn missing(&self) -> Vec<String> {
         let mut out = self.readiness().missing();
         if !self.bases_current && !self.works.is_empty() {
-            out.push("Uma base do valor deixou de valer (revisão desaprovada ou aprovada de novo depois da inclusão, escolha anulada ou escopo revisto). Os serviços contratados são a fotografia da aprovação anterior. Retire a obra e inclua de novo com a base atual.".into());
+            out.push("Uma base do valor deixou de valer (revisão desaprovada ou aprovada de novo depois da inclusão, escolha anulada, escopo revisto ou revisão cotada devolvida para conferência ou desaprovada depois da cotação). Os serviços contratados são a fotografia anterior. Retire a obra e inclua de novo com a base atual; se a base era a escolha de fornecedor, use a revisão aprovada ou faça nova cotação.".into());
         }
         if !self.choices_fit() {
             out.push("Base em escolha de fornecedor exige contrato de despesa com o fornecedor escolhido como outra parte.".into());
@@ -1099,6 +1099,7 @@ async fn contract_state(
             &l.services,
             &l.works,
             me.manager && instrument == InstrumentState::Draft,
+            &|author| see_reasons || author == Some(actor.id),
         )),
     });
     Ok(state)
@@ -1851,6 +1852,15 @@ impl AuthService {
                             return Err(conflict(
                                 "contract_choice_incomplete",
                                 "A proposta escolhida tem item não cotado (omitido, excluído ou equalizado) e não vira serviços contratados, porque cada item precisa do preço do fornecedor. Use a revisão aprovada do orçamento como base desta obra. Nada foi gravado.",
+                            ));
+                        }
+                        // Revisões 024-fix e 025, I-1: a revisão cotada voltou para
+                        // conferência ou foi desaprovada depois da cotação; a estrutura e o
+                        // rastreio do item podem ter mudado.
+                        if !tx.contract_choice_origin_intact(tenant, base).await? {
+                            return Err(conflict(
+                                "contract_choice_origin_changed",
+                                "A revisão do orçamento cotada voltou para conferência ou foi desaprovada depois da cotação, e o que foi cotado pode ter mudado de etapa ou de texto. A escolha não vira serviços contratados. Use a revisão aprovada do orçamento como base desta obra ou faça nova cotação. Nada foi gravado.",
                             ));
                         }
                     }

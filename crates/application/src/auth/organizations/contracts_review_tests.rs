@@ -780,8 +780,11 @@ async fn quotation_review_fixes_close_promotion_registrar_and_scope_body() {
     else {
         panic!("a promoção devia continuar recusada depois do encerramento");
     };
+    // Revisão 024-fix, I-2: a mensagem só oferece saídas que funcionam.
     assert!(
-        e.message().contains("cancelada ou substituída"),
+        e.message().contains(
+            "encerrada sem escolha de fornecedor pendente ou aprovada, cancele a cotação"
+        ),
         "{}",
         e.message()
     );
@@ -881,6 +884,54 @@ async fn quotation_review_fixes_close_promotion_registrar_and_scope_body() {
     )
     .await
     .unwrap();
+    // Revisão 024-fix, I-2: com a escolha aprovada, a cotação não é cancelada e a promoção
+    // continua recusada, na aplicação e no banco; a mensagem diz que a restrição pode não
+    // ter prazo e não oferece o cancelamento como saída.
+    let det = f.qdetail(&b.buyer, &id).await;
+    assert!(
+        f.qx(
+            &b.buyer,
+            QuotationCommand::Cancel {
+                context: f.qctx(&b.buyer).await,
+                request_id: id.clone(),
+                expected_version: det.version,
+                reason: "Cancelamento fictício depois da escolha".into(),
+            },
+        )
+        .await
+        .is_err()
+    );
+    let Err(e) = f
+        .execute(
+            &s.admin,
+            promote(
+                member_of(&f, &s.admin, &b.r1).await,
+                f.current_scope(&s.admin).await,
+            ),
+        )
+        .await
+    else {
+        panic!("a promoção devia continuar recusada depois da escolha aprovada");
+    };
+    assert!(
+        e.message()
+            .contains("Com escolha pendente ou aprovada, a cotação não é cancelada")
+            && e.message().contains("pode não ter prazo"),
+        "{}",
+        e.message()
+    );
+    refused_with(
+        f.ct_statement(
+            &t,
+            &s.admin,
+            &format!(
+                "UPDATE canteiro.organization_members SET role='administrator' WHERE tenant_id='{t}' AND user_id='{}'",
+                b.r1.id
+            ),
+        )
+        .await,
+        "não vira administradora",
+    );
     // Revisão nova copiada da aprovada, sem mudar serviço nem quantidade: o escopo é o
     // mesmo, embora a cotação passe a apontar revisão mais nova.
     f.budget_policy(s, "100000", 1, true).await;
@@ -992,6 +1043,28 @@ async fn quotation_review_fixes_close_promotion_registrar_and_scope_body() {
     f.sql(&format!(
         "INSERT INTO canteiro.quotation_requests SELECT (jsonb_populate_record(NULL::canteiro.quotation_requests, to_jsonb(x) || jsonb_build_object('id','{round}','previous_id','{id}','revision_id','{0}','revision_sequence',x.revision_sequence+1,'scope_hash',canteiro.quotation_scope_hash(x.tenant_id,'{0}'::uuid),'round',2,'round_reason','Rodada gravada direto no teste','state','draft','deadline_at',NULL,'opened_at',NULL,'closed_at',NULL,'comparison_hash',NULL,'comparison_by',NULL,'comparison_at',NULL,'version',1))).* FROM canteiro.quotation_requests x WHERE x.id='{id}'",
         same.id
+    ))
+    .await;
+    refused_with(
+        f.ct_statement(&t, &b.buyer, &format!("UPDATE canteiro.quotation_decisions SET state='invalidated', decision_reason='Anulação direta de teste', decision_grant_id=NULL, decision_grant_version=NULL, decided_by='{}', version=version+1 WHERE id='{}'", b.buyer.id, dec.id)).await,
+        "escopo diferente do aprovado",
+    );
+    // Revisão 024-fix, m4: rodada gravada a partir de revisão sem serviço que suceda os
+    // cotados (aqui, um identificador sem itens, gravado direto no teste): o resumo é nulo
+    // e não conta como escopo diferente; antes, o resumo do conjunto vazio anulava a
+    // escolha aprovada.
+    let orphan = Uuid::new_v4();
+    let nulls = format!(
+        "SELECT count(*) WHERE canteiro.quotation_scope_signature('{t}','{id}','{orphan}') IS NULL"
+    );
+    assert_eq!(f.ct_seen(&t, &b.buyer, &nulls).await, 1);
+    let same_null = format!(
+        "SELECT count(*) WHERE canteiro.quotation_scope_signature('{t}','{id}','{}') IS NULL",
+        same.id
+    );
+    assert_eq!(f.ct_seen(&t, &b.buyer, &same_null).await, 0);
+    f.sql(&format!(
+        "UPDATE canteiro.quotation_requests SET revision_id='{orphan}' WHERE id='{round}'"
     ))
     .await;
     refused_with(

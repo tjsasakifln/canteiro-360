@@ -917,6 +917,16 @@ pub(super) async fn view(
             }
         }
     }
+    // Revisões 024-fix e 025, I-1: origem da escolha ligada a contrato formalizado.
+    let returns_locked = state == RevisionState::Finalized
+        && !r.contract_linked
+        && (can.review || can.approve)
+        && tx.contract_base_locked(reach.tenant, b.id, r.id).await?;
+    if returns_locked {
+        notes.push(
+            "Esta revisão é a origem da cotação da escolha que sustenta um contrato formalizado e não volta para conferência. A mudança do contrato segue por aditivo; para mudar o orçamento, crie uma nova revisão.".into(),
+        );
+    }
     let approved = if state == RevisionState::Approved {
         tx.budget_approval_current(tenant, r.id).await?
     } else {
@@ -974,7 +984,8 @@ pub(super) async fn view(
         can_finalize,
         can_return: state == RevisionState::Finalized
             && !r.contract_linked
-            && (can.review || can.approve),
+            && (can.review || can.approve)
+            && !returns_locked,
         can_approve,
         can_unapprove,
         notes,
@@ -1223,6 +1234,15 @@ pub(super) async fn act(
         return Err(conflict(
             "revision_in_contract",
             "Esta revisão sustenta um contrato formalizado (como base de valor ou como origem da cotação da escolha ligada) e não é desaprovada. A mudança do contrato segue por aditivo, em etapa própria. Nada foi gravado.",
+        ));
+    }
+    // Revisões 024-fix e 025, I-1: a origem da cotação da escolha ligada a contrato
+    // formalizado também não volta para conferência; editada, o rastreio e as etapas do
+    // contrato apontariam para outro conteúdo. O banco repete.
+    if action == ReviewAction::Return && tx.contract_base_locked(tenant, b.id, r.id).await? {
+        return Err(conflict(
+            "revision_in_contract",
+            "Esta revisão é a origem da cotação da escolha que sustenta um contrato formalizado e não volta para conferência: os serviços e as etapas do contrato apontam para ela como foi cotada. A mudança do contrato segue por aditivo, em etapa própria; para mudar o orçamento, crie uma nova revisão. Nada foi gravado.",
         ));
     }
     let to = review_rules::transition(state, r.contract_linked, action).map_err(review_error)?;

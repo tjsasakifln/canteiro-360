@@ -1,0 +1,5 @@
+$ psql -h 127.0.0.1 -U canteiro_test_admin -d canteiro_development -c 'DELETE FROM canteiro_auth.rate_limits;'
+# início 2026-12-29T16:57:00Z
+DELETE 1760
+rc=0
+# fim 2026-12-29T16:57:00Z

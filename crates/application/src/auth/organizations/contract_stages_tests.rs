@@ -293,6 +293,23 @@ async fn global_stages_structure_criterion_and_formalization_follow_the_rules_bo
             && !seen.contains("vistoriado pela fiscalização"),
         "{seen}"
     );
+    // Revisão 025, m4: na ficha vale a mesma regra do histórico (S15).
+    let theirs = f.ct_detail(&d.reader, &c).await;
+    let mine = only_stage(&det).criterion;
+    assert!(mine.contains("versão concorrente fictícia"), "{mine}");
+    assert!(
+        only_stage(&theirs)
+            .criterion
+            .contains("visível a quem gere"),
+        "{}",
+        only_stage(&theirs).criterion
+    );
+    assert!(
+        !serde_json::to_string(&theirs)
+            .unwrap()
+            .contains("versão concorrente fictícia"),
+        "critério para quem só consulta"
+    );
 
     // Incidência percentual não entra em contrato global (aplicação e banco).
     let work = det.services.works[0].work_id.clone();
@@ -546,4 +563,476 @@ async fn global_stages_inconsistent_structure_and_direct_changes_are_refused_bod
     );
     let det = f.ct_detail(&d.mgr, &c).await;
     assert!(det.stages.groups.is_empty());
+}
+
+/// Escolha aprovada pelo fluxo real das cotações (SRV-1 a 90,00 e SRV-2 a 8,00, do
+/// segundo fornecedor); devolve a cotação.
+async fn gs_choice(f: &Fixture, d: &Desk2) -> String {
+    let full = |a: &str, b2: &str| {
+        proposal(
+            vec![
+                ("SRV-1", LineStatus::Quoted, a),
+                ("SRV-2", LineStatus::Quoted, b2),
+            ],
+            30,
+        )
+    };
+    let id = Box::pin(f.opened(&d.b, false)).await;
+    f.qsubmit(&d.b.r1, 0, full("100", "9")).await.unwrap();
+    f.qsubmit(&d.b.r2, 0, full("90", "8")).await.unwrap();
+    f.close_request(&d.b, &id).await;
+    let det = f.qdetail(&d.b.buyer, &id).await;
+    let cmp = det.comparison.clone().unwrap();
+    f.qx(
+        &d.b.buyer,
+        QuotationCommand::Confirm {
+            context: f.qctx(&d.b.buyer).await,
+            request_id: id.clone(),
+            expected_version: det.version,
+            comparison_hash: cmp.hash.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let det = f.qdetail(&d.b.buyer, &id).await;
+    let cmp = det.comparison.clone().unwrap();
+    let low = cmp.columns.iter().find(|x| x.lowest).unwrap().clone();
+    f.qx(
+        &d.b.buyer,
+        QuotationCommand::Propose {
+            context: f.qctx(&d.b.buyer).await,
+            request_id: id.clone(),
+            expected_version: det.version,
+            comparison_hash: cmp.hash.clone(),
+            proposal_id: low.proposal_id.clone(),
+            criteria: vec![Criterion::Price],
+            reasons: "Menor preço comparável".into(),
+            not_lowest_reason: String::new(),
+            single_reason: String::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let det = f.qdetail(&d.b.buyer, &id).await;
+    let dec = det.decisions[0].clone();
+    f.qx(
+        &d.b.chooser,
+        QuotationCommand::Decide {
+            context: f.qctx(&d.b.chooser).await,
+            request_id: id.clone(),
+            decision_id: dec.id.clone(),
+            expected_version: dec.version,
+            approve: true,
+            reason: String::new(),
+            comparison_hash: cmp.hash.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    id
+}
+
+async fn gs_add_choice(f: &Fixture, d: &Desk2, c: &str) -> Result<ContractResponse, AuthError> {
+    let det = f.ct_detail(&d.mgr, c).await;
+    let o = det
+        .base_options
+        .iter()
+        .find(|o| o.base_kind == "supplier_choice")
+        .unwrap()
+        .clone();
+    f.ct_x(
+        &d.mgr,
+        ContractCommand::AddWork {
+            context: f.ct_ctx(&d.mgr).await,
+            contract_id: c.into(),
+            expected_version: det.version,
+            work_id: o.work_id,
+            budget_id: o.budget_id,
+            base_kind: o.base_kind,
+            base_id: o.base_id,
+        },
+    )
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn global_stages_from_supplier_choice_follow_the_quoted_structure() {
+    Box::pin(global_stages_from_supplier_choice_follow_the_quoted_structure_body()).await;
+}
+
+/// Revisões 024-fix e 025, I-1: base em escolha de fornecedor com duas etapas, uma
+/// subetapa e um grupo sem item cotado; a revisão cotada devolvida, editada e finalizada de
+/// novo depois da inclusão faz a obra deixar de valer, e a escolha não entra de novo.
+#[allow(clippy::too_many_lines)]
+async fn global_stages_from_supplier_choice_follow_the_quoted_structure_body() {
+    let f = Fixture::new(10).await;
+    let d = Box::pin(f.contract_desk("gs3")).await;
+    let s = &d.b.d.s;
+    let t = s.company.clone();
+    let rev = d.b.revision.clone();
+    // Antes da cotação: segunda etapa com uma subetapa (SRV-2 vai para ela) e um grupo sem
+    // item, fora do que é cotado.
+    let (group, service_group, canteiro): (Uuid, Uuid, Uuid) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT g.id, g.service_group_id, st.id FROM canteiro.budget_nodes g JOIN canteiro.budget_nodes st ON st.parent_id = g.id WHERE g.revision_id='{rev}' AND g.kind='group' AND st.kind='stage'"
+    )))
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    let (stage2, sub) = (Uuid::new_v4(), Uuid::new_v4());
+    let a = s.admin.id;
+    f.sql(&format!("
+        INSERT INTO canteiro.budget_nodes(tenant_id,id,revision_id,kind,parent_id,position,title,created_by) VALUES('{t}','{stage2}','{rev}','stage','{group}',80,'Estrutura fictícia','{a}');
+        INSERT INTO canteiro.budget_nodes(tenant_id,id,revision_id,kind,parent_id,position,title,created_by) VALUES('{t}','{sub}','{rev}','substage','{stage2}',1,'Subetapa fictícia','{a}');
+        INSERT INTO canteiro.budget_nodes(tenant_id,id,revision_id,kind,position,service_group_id,title,created_by) VALUES('{t}',gen_random_uuid(),'{rev}','group',92,'{service_group}','Grupo não cotado fictício','{a}');
+        UPDATE canteiro.budget_items SET node_id='{sub}' WHERE revision_id='{rev}' AND code='SRV-2';"))
+        .await;
+    let id = Box::pin(gs_choice(&f, &d)).await;
+    f.grant_on(
+        s,
+        &s.scope,
+        &d.mgr,
+        Role::Budgeter,
+        vec![Action::ManageQuotation],
+        "0",
+    )
+    .await;
+    let c = s.contract.clone();
+    f.ct_x(
+        &d.mgr,
+        ContractCommand::Create {
+            context: f.ct_ctx(&d.mgr).await,
+            contract_id: c.clone(),
+            perspective: "expense".into(),
+            kind: "construction".into(),
+            regime: "global_price".into(),
+            object: "Construção fictícia por etapas cotadas".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let mut cover = f.ready_cover(&d, "").await;
+    cover.perspective = "expense".into();
+    cover.regime = "global_price".into();
+    cover.counterparty_id = d.b.p2.clone();
+    f.ct_save(&d.mgr, &c, cover.clone()).await.unwrap();
+    Box::pin(gs_add_choice(&f, &d, &c)).await.unwrap();
+    cover.declared_value = "384.00".into();
+    f.ct_save(&d.mgr, &c, cover).await.unwrap();
+
+    // Estrutura da escolha: só o grupo com item cotado, com as duas etapas; o item da
+    // subetapa conta para a etapa de cima; preços da proposta.
+    let det = f.ct_detail(&d.mgr, &c).await;
+    let st = det.stages.clone();
+    assert_eq!(st.groups.len(), 1, "{:?}", st.groups);
+    assert!(st.groups[0].loose_items.is_empty());
+    let found: Vec<(&str, &str, &str)> = st.groups[0]
+        .stages
+        .iter()
+        .map(|x| (x.title.as_str(), x.base.as_str(), x.weight.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("Canteiro", "R$ 360,00", "93,75%"),
+            ("Estrutura fictícia", "R$ 24,00", "6,25%")
+        ]
+    );
+    assert_eq!(st.total, "R$ 384,00");
+    assert_eq!(
+        f.cs_count(&format!(
+            "SELECT count(*) FROM canteiro.contract_stages WHERE contract_id='{c}' AND title='Grupo não cotado fictício'"
+        ))
+        .await,
+        0
+    );
+    assert_eq!(
+        f.cs_count(&format!(
+            "SELECT count(*) FROM canteiro.contract_stage_items x JOIN canteiro.contract_stages st ON st.id = x.stage_id WHERE x.contract_id='{c}' AND st.source_node_id IN ('{canteiro}','{stage2}')"
+        ))
+        .await,
+        2
+    );
+    for x in st.groups[0].stages.clone() {
+        f.gs_criterion(&d.mgr, &c, &x, "Etapa conferida e aceita pela fiscalização")
+            .await
+            .unwrap();
+    }
+    let det = f.ct_detail(&d.mgr, &c).await;
+    assert!(det.missing.is_empty(), "{:?}", det.missing);
+
+    // A revisão cotada volta para conferência (o contrato ainda é rascunho), o item muda de
+    // etapa e a revisão é finalizada de novo: a cotação não fica obsoleta (o escopo é o
+    // mesmo), mas a obra do contrato deixa de valer e o envio é recusado.
+    f.rx(
+        &d.b.d.first,
+        &d.b.d.budget,
+        ReviewStep::Return {
+            reason: "Revisão fictícia devolvida para mudar a etapa".into(),
+        },
+    )
+    .await
+    .unwrap();
+    f.sql(&format!(
+        "UPDATE canteiro.budget_items SET node_id='{canteiro}' WHERE revision_id='{rev}' AND code='SRV-2';"
+    ))
+    .await;
+    let (_, step) = f.seen(&d.b.d.s.second, &d.b.d.budget, false).await;
+    f.rx(&d.b.d.s.second, &d.b.d.budget, step).await.unwrap();
+    assert!(!f.qdetail(&d.b.buyer, &id).await.stale);
+    let det = f.ct_detail(&d.mgr, &c).await;
+    assert!(
+        det.missing
+            .iter()
+            .any(|m| m.contains("revisão cotada devolvida")),
+        "{:?}",
+        det.missing
+    );
+    error(f.ct_simple(&d.mgr, &c, submit).await, "contract_not_ready");
+    let send = format!(
+        "UPDATE canteiro.contracts SET state='submitted', submitted_by='{0}', version=version+1, updated_by='{0}' WHERE id='{c}'",
+        d.mgr.id
+    );
+    refused_with(f.ct_statement(&t, &d.mgr, &send).await, "não está pronto");
+    // A obra fotografada antes continua com a estrutura cotada.
+    assert_eq!(
+        f.ct_detail(&d.mgr, &c).await.stages.groups[0].stages.len(),
+        2
+    );
+
+    // Retirada, a escolha não entra de novo: na aplicação e direto no banco.
+    f.ct_x(
+        &d.mgr,
+        ContractCommand::RemoveWork {
+            context: f.ct_ctx(&d.mgr).await,
+            contract_id: c.clone(),
+            expected_version: det.version,
+            link_id: det.works[0].id.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    error(
+        Box::pin(gs_add_choice(&f, &d, &c)).await,
+        "contract_choice_origin_changed",
+    );
+    let decision: Uuid = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT id FROM canteiro.quotation_decisions WHERE request_id='{id}' AND state='approved'"
+    )))
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    let insert = format!(
+        "INSERT INTO canteiro.contract_works(tenant_id,id,contract_id,work_id,budget_id,base_kind,base_id,base_amount,created_by) VALUES('{t}',gen_random_uuid(),'{c}','{}','{}','supplier_choice','{decision}',384.00,'{}')",
+        s.work, d.b.d.budget, d.mgr.id
+    );
+    refused_with(
+        f.ct_statement(&t, &d.mgr, &insert).await,
+        "voltou para conferência ou foi desaprovada depois da cotação",
+    );
+    f.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn global_stages_regime_switch_guards_and_reinclusion() {
+    Box::pin(global_stages_regime_switch_guards_and_reinclusion_body()).await;
+}
+
+/// Revisão 025: troca para preço global com incidência já gravada (m2), ramos das guardas
+/// do banco com o privilégio concedido no teste (m3) e nova inclusão da obra (m3).
+#[allow(clippy::too_many_lines)]
+async fn global_stages_regime_switch_guards_and_reinclusion_body() {
+    let f = Fixture::new(10).await;
+    let d = Box::pin(f.contract_desk("gs4")).await;
+    let s = &d.b.d.s;
+    let t = s.company.clone();
+    let c = Box::pin(draft(&f, &d)).await;
+    f.ct_justify(&d.mgr, &c).await;
+
+    // m2: incidência gravada em preço unitário; a troca para preço global no rascunho
+    // deixa a pendência da incidência, e o envio é recusado até retirá-la.
+    let det = f.ct_detail(&d.mgr, &c).await;
+    let work = det.services.works[0].work_id.clone();
+    let title = det.services.titles[0].value.clone();
+    let mut inc = incidence(&title, "ADM-1", "10", &work, "100");
+    inc.titles = vec![title.clone()];
+    f.cs_save(&d.mgr, &c, "", inc).await.unwrap();
+    f.gs_cover(&d, &c, "global_price", "585.20").await;
+    let det = f.ct_detail(&d.mgr, &c).await;
+    for x in det.stages.groups[0].stages.clone() {
+        f.gs_criterion(&d.mgr, &c, &x, "Etapa conferida e aceita pela fiscalização")
+            .await
+            .unwrap();
+    }
+    let det = f.ct_detail(&d.mgr, &c).await;
+    assert!(
+        det.stages
+            .issues
+            .iter()
+            .any(|m| m.contains("incidência(s) percentual(is)")),
+        "{:?}",
+        det.stages.issues
+    );
+    error(f.ct_simple(&d.mgr, &c, submit).await, "contract_not_ready");
+    let send = format!(
+        "UPDATE canteiro.contracts SET state='submitted', submitted_by='{0}', version=version+1, updated_by='{0}' WHERE id='{c}'",
+        d.mgr.id
+    );
+    refused_with(f.ct_statement(&t, &d.mgr, &send).await, "não está pronto");
+    let one = det.services.incidences[0].id.clone();
+    f.ct_x(
+        &d.mgr,
+        ContractCommand::RemoveIncidence {
+            context: f.ct_ctx(&d.mgr).await,
+            contract_id: c.clone(),
+            expected_version: det.version,
+            incidence_id: one,
+        },
+    )
+    .await
+    .unwrap();
+    f.gs_cover(&d, &c, "global_price", "532.00").await;
+    let det = f.ct_detail(&d.mgr, &c).await;
+    assert!(det.missing.is_empty(), "{:?}", det.missing);
+
+    // m3: com o privilégio concedido só neste banco de teste, cada ramo da guarda recusa
+    // com o próprio texto (sem o privilégio, a recusa viria antes, do privilégio).
+    let m = d.mgr.id;
+    f.sql(&format!(
+        "GRANT INSERT, UPDATE, DELETE ON canteiro.contract_stages, canteiro.contract_stage_items TO {}",
+        f.runtime
+    ))
+    .await;
+    let attempts = [
+        (
+            format!(
+                "UPDATE canteiro.contract_stages SET base_amount=1, version=version+1, updated_by='{m}' WHERE contract_id='{c}' AND kind='stage'"
+            ),
+            "não mudam; só o critério de entrega muda",
+        ),
+        (
+            format!(
+                "INSERT INTO canteiro.contract_stages(tenant_id,id,contract_id,contract_work_id,work_id,kind,position,group_code,title,source_revision_id,source_node_id,base_amount,created_by,updated_by) SELECT tenant_id,gen_random_uuid(),contract_id,contract_work_id,work_id,'group',99,group_code,'Grupo digitado',source_revision_id,source_node_id,0,'{m}','{m}' FROM canteiro.contract_stages WHERE contract_id='{c}' LIMIT 1"
+            ),
+            "vêm só da base incluída no rascunho",
+        ),
+        (
+            format!(
+                "DELETE FROM canteiro.contract_stages WHERE contract_id='{c}' AND kind='stage'"
+            ),
+            "sai do rascunho só junto com a obra",
+        ),
+        (
+            format!(
+                "INSERT INTO canteiro.contract_stage_items(tenant_id,service_id,stage_id,contract_id) SELECT tenant_id,service_id,stage_id,contract_id FROM canteiro.contract_stage_items WHERE contract_id='{c}' LIMIT 1"
+            ),
+            "entra na etapa só pela fotografia",
+        ),
+        (
+            format!(
+                "UPDATE canteiro.contract_stage_items SET stage_id=stage_id WHERE contract_id='{c}'"
+            ),
+            "não muda de etapa",
+        ),
+        (
+            format!("DELETE FROM canteiro.contract_stage_items WHERE contract_id='{c}'"),
+            "sai da etapa só junto com a obra",
+        ),
+    ];
+    for (sql, part) in &attempts {
+        refused_with(f.ct_statement(&t, &d.mgr, sql).await, part);
+    }
+    f.sql(&format!(
+        "REVOKE INSERT, UPDATE, DELETE ON canteiro.contract_stages, canteiro.contract_stage_items FROM {}",
+        f.runtime
+    ))
+    .await;
+
+    // m3: retirada e incluída de novo, a obra traz outra fotografia da mesma base, com os
+    // critérios em branco.
+    let before = f
+        .cs_count(&format!(
+            "SELECT count(*) FROM canteiro.contract_stages WHERE contract_id='{c}'"
+        ))
+        .await;
+    let old_link = det.works[0].id.clone();
+    f.ct_x(
+        &d.mgr,
+        ContractCommand::RemoveWork {
+            context: f.ct_ctx(&d.mgr).await,
+            contract_id: c.clone(),
+            expected_version: det.version,
+            link_id: old_link.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let det = f.ct_detail(&d.mgr, &c).await;
+    let o = det
+        .base_options
+        .iter()
+        .find(|o| o.base_kind == "budget_revision")
+        .unwrap()
+        .clone();
+    f.ct_x(
+        &d.mgr,
+        ContractCommand::AddWork {
+            context: f.ct_ctx(&d.mgr).await,
+            contract_id: c.clone(),
+            expected_version: det.version,
+            work_id: o.work_id,
+            budget_id: o.budget_id,
+            base_kind: o.base_kind,
+            base_id: o.base_id,
+        },
+    )
+    .await
+    .unwrap();
+    let det = f.ct_detail(&d.mgr, &c).await;
+    assert_ne!(det.works[0].id, old_link);
+    assert_eq!(
+        f.cs_count(&format!(
+            "SELECT count(*) FROM canteiro.contract_stages WHERE contract_id='{c}'"
+        ))
+        .await,
+        before
+    );
+    assert_eq!(
+        f.cs_count(&format!(
+            "SELECT count(*) FROM canteiro.contract_stages WHERE contract_id='{c}' AND criterion IS NOT NULL"
+        ))
+        .await,
+        0
+    );
+    assert_eq!(
+        f.cs_count(&format!(
+            "SELECT count(*) FROM canteiro.contract_stage_items WHERE contract_id='{c}'"
+        ))
+        .await,
+        2
+    );
+    assert!(
+        det.stages.groups[0].stages[0]
+            .issues
+            .iter()
+            .any(|m| m == "sem critério de entrega")
+    );
+    // Revisão 025, m1: obra sem estrutura fotografada (como as incluídas antes da 0047,
+    // simuladas aqui apagando a estrutura direto no teste) pede nova inclusão, não mudança
+    // no orçamento.
+    f.sql(&format!(
+        "DELETE FROM canteiro.contract_stage_items WHERE contract_id='{c}'; DELETE FROM canteiro.contract_stages WHERE contract_id='{c}' AND kind='stage'; DELETE FROM canteiro.contract_stages WHERE contract_id='{c}';"
+    ))
+    .await;
+    let det = f.ct_detail(&d.mgr, &c).await;
+    assert_eq!(det.stages.issues.len(), 1, "{:?}", det.stages.issues);
+    assert!(
+        det.stages.issues[0].contains("foi incluída antes da estrutura por etapas")
+            && det.stages.issues[0].contains("retire a obra e inclua de novo"),
+        "{:?}",
+        det.stages.issues
+    );
+    error(f.ct_simple(&d.mgr, &c, submit).await, "contract_not_ready");
+    f.close().await;
 }

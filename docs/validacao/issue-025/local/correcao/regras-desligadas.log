@@ -1,0 +1,200 @@
+Provas de regra desligada da correção das revisões 024-fix e 025. Para cada regra: trecho original e desligado, SHA-256 do arquivo original, do desligado e do restaurado (restauração por cópia do original), teste rodado e falha na asserção da própria regra. Todas rodaram com os arquivos de teste finais:
+0dd165acd56caadf82f0f3a370e153e9aba3b7618f0da94c8c855e6d128acff3  crates/application/src/auth/organizations/contract_stages_tests.rs
+ab776ff91181da6ac1721d7e9be65019a74d377e86402847d969ba0aaa5ed36b  crates/application/src/auth/organizations/contracts_tests.rs
+0c56dbca76d0b7f693c73c85f369d13203deca1384395e12c2af67bccc2d7163  crates/application/src/auth/organizations/contracts_review_tests.rs
+
+## Q1 Devolução da origem da escolha ligada a contrato formalizado (banco)
+arquivo: crates/persistence/migrations/0048_contract_choice_origin.sql
+inicio: 2026-12-29T16:24:04Z  fim: 2026-12-29T16:24:26Z
+trecho original:
+        IF NEW.action = 'return' AND canteiro.contract_base_held(NEW.tenant_id, base) THEN
+trecho desligado:
+        IF false THEN
+SHA-256 original: 12f41a91be60050f96ac1713ceeed951730819c3cace3333d75ac1e774008012
+SHA-256 desligado: 606932e3af3c82f49285ded6ec8629a27c72b787e9c2ff3ca0e8c132925089f1
+SHA-256 restaurado: 12f41a91be60050f96ac1713ceeed951730819c3cace3333d75ac1e774008012
+teste: contract_supplier_choice_base
+saida: 101
+contracts_tests::contract_supplier_choice_base_segregation_and_concurrency --- FAILED
+thread 'contracts_tests::contract_supplier_choice_base_segregation_and_concurrency' (13124) panicked at crates/application/src/auth/organizations/contracts_tests.rs:1318:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 219 filtered out; finished in 13.41s
+
+## Q2 Devolução da origem da escolha ligada a contrato formalizado (aplicação)
+arquivo: crates/application/src/auth/organizations/budgets/review.rs
+inicio: 2026-12-29T16:24:26Z  fim: 2026-12-29T16:24:46Z
+trecho original:
+    if action == ReviewAction::Return && tx.contract_base_locked(tenant, b.id, r.id).await? {
+trecho desligado:
+    if action == ReviewAction::Return && false {
+SHA-256 original: d414d258912a23c9916b90747cc3204a51d238d1e071721466fd05d95946fe6a
+SHA-256 desligado: 309c703b112bc211131db1810aca697aafa800a173dad4959f40420d5a7e0c64
+SHA-256 restaurado: d414d258912a23c9916b90747cc3204a51d238d1e071721466fd05d95946fe6a
+teste: contract_supplier_choice_base
+saida: 101
+contracts_tests::contract_supplier_choice_base_segregation_and_concurrency --- FAILED
+thread 'contracts_tests::contract_supplier_choice_base_segregation_and_concurrency' (13913) panicked at crates/application/src/auth/organizations/contracts_tests.rs:1294:5:
+assertion `left == right` failed
+  left: "budget_refused"
+ right: "revision_in_contract"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 219 filtered out; finished in 11.72s
+
+## Q3 Escolha com origem devolvida não entra no contrato (banco)
+arquivo: crates/persistence/migrations/0048_contract_choice_origin.sql
+inicio: 2026-12-29T16:24:46Z  fim: 2026-12-29T16:25:06Z
+trecho original:
+    IF NEW.base_kind = 'supplier_choice' AND NOT canteiro.quotation_origin_intact(NEW.tenant_id, NEW.base_id) THEN
+trecho desligado:
+    IF false THEN
+SHA-256 original: 12f41a91be60050f96ac1713ceeed951730819c3cace3333d75ac1e774008012
+SHA-256 desligado: 4d9a9bc3037c24dc6a21cd754d764ec2840fe2022d6b59fa0566d0c88ba039e9
+SHA-256 restaurado: 12f41a91be60050f96ac1713ceeed951730819c3cace3333d75ac1e774008012
+teste: global_stages_from_supplier_choice
+saida: 101
+contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::global_stages_from_supplier_choice_follow_the_quoted_structure --- FAILED
+thread 'contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::global_stages_from_supplier_choice_follow_the_quoted_structure' (14715) panicked at crates/application/src/auth/organizations/contract_stages_tests.rs:829:5:
+o banco devia recusar
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 219 filtered out; finished in 11.97s
+
+## Q4 Obra com escolha de origem devolvida deixa de valer (banco e ficha)
+arquivo: crates/persistence/migrations/0048_contract_choice_origin.sql
+inicio: 2026-12-29T16:25:06Z  fim: 2026-12-29T16:25:24Z
+trecho original:
+                  OR (w.base_kind = 'supplier_choice' AND NOT canteiro.quotation_origin_intact(w.tenant_id, w.base_id))
+
+trecho desligado:
+(linha removida)
+SHA-256 original: 12f41a91be60050f96ac1713ceeed951730819c3cace3333d75ac1e774008012
+SHA-256 desligado: 304a264d24cbc06e40c3c0ff123d1409e65d986c67f8e0db3ae1cbe12fd194f9
+SHA-256 restaurado: 12f41a91be60050f96ac1713ceeed951730819c3cace3333d75ac1e774008012
+teste: global_stages_from_supplier_choice
+saida: 101
+contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::global_stages_from_supplier_choice_follow_the_quoted_structure --- FAILED
+thread 'contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::global_stages_from_supplier_choice_follow_the_quoted_structure' (15512) panicked at crates/application/src/auth/organizations/contract_stages_tests.rs:784:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 219 filtered out; finished in 11.65s
+
+## Q5 Escolha com origem devolvida não entra no contrato (aplicação)
+arquivo: crates/application/src/auth/organizations/contracts.rs
+inicio: 2026-12-29T16:25:24Z  fim: 2026-12-29T16:25:43Z
+trecho original:
+                        if !tx.contract_choice_origin_intact(tenant, base).await? {
+trecho desligado:
+                        if false && !tx.contract_choice_origin_intact(tenant, base).await? {
+SHA-256 original: 00bfe6b707f57d88a954780c8cc29e248445783dda8bd9ccdc64abaf369e4c7b
+SHA-256 desligado: 2fb36c8428600370bc0ad5f184fa38ceb42f030a0a04a035a91be4372255cdb0
+SHA-256 restaurado: 00bfe6b707f57d88a954780c8cc29e248445783dda8bd9ccdc64abaf369e4c7b
+teste: global_stages_from_supplier_choice
+saida: 101
+contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::global_stages_from_supplier_choice_follow_the_quoted_structure --- FAILED
+thread 'contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::global_stages_from_supplier_choice_follow_the_quoted_structure' (16285) panicked at crates/application/src/auth/organizations/contract_stages_tests.rs:815:5:
+assertion `left == right` failed
+  left: "contract_base_refused"
+ right: "contract_choice_origin_changed"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 219 filtered out; finished in 11.27s
+
+## Q6 Resumo nulo para revisão sem sucessor dos cotados (banco)
+arquivo: crates/persistence/migrations/0048_contract_choice_origin.sql
+inicio: 2026-12-29T16:25:43Z  fim: 2026-12-29T16:26:01Z
+trecho original:
+                 AND NOT EXISTS (SELECT 1 FROM canteiro.quotation_successors(p_tenant, p_request, p_revision)) THEN NULL
+trecho desligado:
+                 AND false THEN NULL
+SHA-256 original: 12f41a91be60050f96ac1713ceeed951730819c3cace3333d75ac1e774008012
+SHA-256 desligado: a7cd7d956796bf1cd69ee062cbe88cfbc21cf38395f2808feb1372da61775cc6
+SHA-256 restaurado: 12f41a91be60050f96ac1713ceeed951730819c3cace3333d75ac1e774008012
+teste: quotation_review_fixes
+saida: 101
+contracts_tests::contracts_review_tests::quotation_review_fixes_close_promotion_registrar_and_scope --- FAILED
+thread 'contracts_tests::contracts_review_tests::quotation_review_fixes_close_promotion_registrar_and_scope' (17050) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:1060:5:
+assertion `left == right` failed
+  left: 0
+ right: 1
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 219 filtered out; finished in 10.16s
+
+## Q7 Critério de entrega na ficha com a regra do histórico (aplicação)
+arquivo: crates/application/src/auth/organizations/contract_stages.rs
+inicio: 2026-12-29T16:26:01Z  fim: 2026-12-29T16:26:19Z
+trecho original:
+                                Some(text) if see(r.criterion_by) => text.clone(),
+trecho desligado:
+                                Some(text) if true || see(r.criterion_by) => text.clone(),
+SHA-256 original: 640a421c5f6d36af9f6987dcd3b0d5343f831418c3a603d2abdc5152fce6bbd7
+SHA-256 desligado: 950532af74890aa3e344cdb9d06154ced9e0a29f70060c5ecd08c8057a31fce5
+SHA-256 restaurado: 640a421c5f6d36af9f6987dcd3b0d5343f831418c3a603d2abdc5152fce6bbd7
+teste: global_stages_structure
+saida: 101
+contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::global_stages_structure_criterion_and_formalization_follow_the_rules --- FAILED
+thread 'contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::global_stages_structure_criterion_and_formalization_follow_the_rules' (17810) panicked at crates/application/src/auth/organizations/contract_stages_tests.rs:300:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 219 filtered out; finished in 10.85s
+
+## Q8 Obra sem estrutura fotografada pede nova inclusão (aplicação)
+arquivo: crates/application/src/auth/organizations/contract_stages.rs
+inicio: 2026-12-29T16:26:19Z  fim: 2026-12-29T16:26:35Z
+trecho original:
+                    .is_some_and(|w| !staged_works.contains(&w))
+trecho desligado:
+                    .is_some_and(|w| false && !staged_works.contains(&w))
+SHA-256 original: 640a421c5f6d36af9f6987dcd3b0d5343f831418c3a603d2abdc5152fce6bbd7
+SHA-256 desligado: 1b4ecd46c44a88d59f6d998797820b8a72e2d01c7757afedb0af4d6a8159a9f1
+SHA-256 restaurado: 640a421c5f6d36af9f6987dcd3b0d5343f831418c3a603d2abdc5152fce6bbd7
+teste: global_stages_regime_switch
+saida: 101
+contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::global_stages_regime_switch_guards_and_reinclusion --- FAILED
+thread 'contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::global_stages_regime_switch_guards_and_reinclusion' (18426) panicked at crates/application/src/auth/organizations/contract_stages_tests.rs:1029:5:
+assertion `left == right` failed: ["O contrato ainda não tem etapas. Inclua a obra com a base do orçamento organizada em grupos e etapas.", "O grupo sem grupo no orçamento não tem etapa. No orçamento, crie a etapa e mova os itens para ela; aprove nova revisão e inclua a obra de novo.", "O grupo sem grupo no orçamento tem 2 item(ns) fora de etapa. No orçamento, mova esses itens para uma etapa; aprove nova revisão e inclua a obra de novo."]
+  left: 3
+ right: 1
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 219 filtered out; finished in 11.34s
+
+## Q9 Mensagem da restrição de promoção só com saídas que funcionam (aplicação)
+arquivo: crates/application/src/auth/organizations.rs
+inicio: 2026-12-29T16:26:35Z  fim: 2026-12-29T16:26:51Z
+trecho original:
+Com a cotação em preparação ou aberta, retire o convite dela (convite declinado não é retirado) ou cancele a cotação; encerrada sem escolha de fornecedor pendente ou aprovada, cancele a cotação. Com escolha pendente ou aprovada, a cotação não é cancelada: a restrição só termina se uma nova rodada a substituir (com escolha aprovada, só por escopo revisto e sem contrato formalizado) e o convite dela for retirado da nova rodada, e pode não ter prazo.
+trecho desligado:
+A restrição termina quando a cotação é cancelada ou substituída por nova rodada, ou quando o convite dela é retirado antes do encerramento.
+SHA-256 original: 7865ab55f9d9e653587928a91483f9e53c1fee6e955e130acf4fe64c6bec4bf1
+SHA-256 desligado: ea0e2ab129c9619303f2ad30f23ca9a9cf583e698d637b2f2713bc67013433d9
+SHA-256 restaurado: 7865ab55f9d9e653587928a91483f9e53c1fee6e955e130acf4fe64c6bec4bf1
+teste: quotation_review_fixes
+saida: 101
+contracts_tests::contracts_review_tests::quotation_review_fixes_close_promotion_registrar_and_scope --- FAILED
+thread 'contracts_tests::contracts_review_tests::quotation_review_fixes_close_promotion_registrar_and_scope' (19056) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:784:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 219 filtered out; finished in 8.65s
+
+## K08b Desaprovação e anulação da base: só o gatilho do banco desligado (aplicação continua avisando)
+arquivo: crates/persistence/migrations/0048_contract_choice_origin.sql
+inicio: 2026-12-29T16:26:51Z  fim: 2026-12-29T16:27:12Z
+trecho original:
+    IF canteiro.contract_base_held(NEW.tenant_id, base) THEN
+        RAISE EXCEPTION USING ERRCODE = '23514', CONSTRAINT = 'contract_base_locked',
+            MESSAGE = 'Esta base sustenta
+trecho desligado:
+    IF false THEN
+        RAISE EXCEPTION USING ERRCODE = '23514', CONSTRAINT = 'contract_base_locked',
+            MESSAGE = 'Esta base sustenta
+SHA-256 original: 12f41a91be60050f96ac1713ceeed951730819c3cace3333d75ac1e774008012
+SHA-256 desligado: 157638effb19837b4045db5a618a6dc4ac8089062950d0f763232fd706edb611
+SHA-256 restaurado: 12f41a91be60050f96ac1713ceeed951730819c3cace3333d75ac1e774008012
+teste: contract_supplier_choice_base
+saida: 101
+contracts_tests::contract_supplier_choice_base_segregation_and_concurrency --- FAILED
+thread 'contracts_tests::contract_supplier_choice_base_segregation_and_concurrency' (19813) panicked at crates/application/src/auth/organizations/contracts_tests.rs:1349:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 219 filtered out; finished in 13.05s
+
+## K09b Promoção de quem respondeu: só o gatilho do banco desligado (aplicação continua avisando)
+arquivo: crates/persistence/migrations/0046_contract_services_review.sql
+inicio: 2026-12-29T16:27:12Z  fim: 2026-12-29T16:27:27Z
+trecho original:
+           AND canteiro.quotation_responder_kept(NEW.tenant_id, NEW.user_id) THEN
+trecho desligado:
+           AND false THEN
+SHA-256 original: c68803ebe94e2c9c57b5eeb33df8d1855b132969fc00bf28fe828c9839f40fec
+SHA-256 desligado: 2db533ea3fb0749ebd5c502827c243462bf2582e9b8aceef27d7d81eb3a54e41
+SHA-256 restaurado: c68803ebe94e2c9c57b5eeb33df8d1855b132969fc00bf28fe828c9839f40fec
+teste: quotation_review_fixes
+saida: 101
+contracts_tests::contracts_review_tests::quotation_review_fixes_close_promotion_registrar_and_scope --- FAILED
+thread 'contracts_tests::contracts_review_tests::quotation_review_fixes_close_promotion_registrar_and_scope' (20585) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:791:5:
+o banco devia recusar
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 219 filtered out; finished in 8.34s
+

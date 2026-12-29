@@ -166,6 +166,7 @@ pub async fn migrate(
         GRANT UPDATE (criterion, criterion_by, version, updated_by) ON canteiro.contract_stages TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.contract_stage_checks(uuid, uuid) TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.contract_choice_complete(uuid, uuid), canteiro.quotation_responder_admin_block(uuid, uuid), canteiro.quotation_successors(uuid, uuid, uuid) TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.contract_choice_origin_intact(uuid, uuid) TO {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \

@@ -1,0 +1,8 @@
+$ cargo xtask check
+# início 2026-12-29T16:31:43Z
+    Finished `dev` profile [unoptimized] target(s) in 0.09s
+     Running `target/debug/xtask check`
+Plano aprovado: 72 issues, 192 regras, dependências, fontes e documentos coerentes.
+Política aprovada: 2500 arquivos, sem lógica JS/TS própria ou credenciais embutidas detectadas.
+rc=0
+# fim 2026-12-29T16:31:45Z

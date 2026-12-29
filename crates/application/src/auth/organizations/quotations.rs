@@ -2429,13 +2429,21 @@ impl AuthService {
                 let hash = tx.quotation_scope_hash(tenant, revision.id).await?;
                 // Revisão 022-fix, I-4: duplicar a revisão sem mudança não conta como escopo
                 // revisto, nem com papel duplo de gestor do orçamento.
-                if approved.is_some()
-                    && tx
+                // Revisão 024-fix, m4: revisão que não sucede nenhum serviço cotado (por
+                // exemplo, irmã da cotada) tem resumo nulo e não conta como escopo revisto.
+                if approved.is_some() {
+                    let now = tx
                         .quotation_scope_signature(tenant, request, Some(revision.id))
-                        .await?
-                        == tx.quotation_scope_signature(tenant, request, None).await?
-                {
-                    return Err(same_scope());
+                        .await?;
+                    if now.is_none() {
+                        return Err(conflict(
+                            "approved_selection",
+                            "Há escolha aprovada e a revisão escolhida não parte da revisão cotada, então não tem os serviços desta cotação. Escolha a revisão cotada ou uma criada a partir dela. Nada foi gravado.",
+                        ));
+                    }
+                    if now == tx.quotation_scope_signature(tenant, request, None).await? {
+                        return Err(same_scope());
+                    }
                 }
                 done(
                     tx.quotation_insert(

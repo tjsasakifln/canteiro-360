@@ -87,6 +87,7 @@ fn button_owned(id: String, label: &'static str, act: impl Fn() + 'static) -> An
 }
 
 pub(super) fn stages(d: &ContractDetail) -> AnyView {
+    let formalized = d.state == "formalized";
     let st = d.stages.clone();
     if d.services.works.is_empty() && !st.global {
         return ().into_any();
@@ -122,8 +123,11 @@ pub(super) fn stages(d: &ContractDetail) -> AnyView {
                     <ul>{st.issues.iter().map(|m| view! { <li>{m.clone()}</li> }).collect_view()}</ul></div>
                 {groups}
                 <p>{st.freeze_note.clone()}</p>
-                <div class="form-actions"><button type="button" class="secondary-button" disabled=true aria-describedby="ct-st-supplement">"Propor suplemento formal"</button></div>
-                <p id="ct-st-supplement">"O suplemento formal de etapa chega com os aditivos. Até lá, nenhuma etapa medida muda de valor."</p>
+                // Revisão 025, m5: o suplemento só existe para contrato formalizado.
+                <div hidden=!formalized>
+                    <div class="form-actions"><button type="button" class="secondary-button" disabled=true aria-describedby="ct-st-supplement">"Propor suplemento formal"</button></div>
+                    <p id="ct-st-supplement">"O suplemento formal de etapa chega com os aditivos. Até lá, nenhuma etapa medida muda de valor."</p>
+                </div>
             </div>
         </section>
     }

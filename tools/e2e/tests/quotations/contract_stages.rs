@@ -402,10 +402,11 @@ async fn contract_global_stages_work_in_the_browser() -> TestResult {
         "Participação na etapa (informativa)",
         "O que impede medir por etapa",
         "está sem critério de entrega",
-        "Propor suplemento formal",
     ] {
         assert!(page.contains(part), "{part}: {page}");
     }
+    // Revisão 025, m5: no rascunho não há suplemento a propor.
+    assert!(!page.contains("Propor suplemento formal"), "{page}");
     // O regime aparece antes da tabela de etapas.
     assert_eq!(
         browser
@@ -480,14 +481,16 @@ async fn contract_global_stages_work_in_the_browser() -> TestResult {
         clayout(&browser, &h, "etapas", width).await?;
     }
 
-    // Quem só consulta vê etapas, peso e critério, sem formulários.
+    // Quem só consulta vê etapas e peso, sem formulários; o texto do critério fica
+    // registrado e visível a quem gere ou formaliza (revisão 025, m4; S15).
     copen(&h, &browser, &r, &format!("/contratos?contrato={contract}")).await?;
     browser
         .wait("return !!document.getElementById('ct-st-heading');", WAIT)
         .await?;
     let page = browser.text(".contracts-page").await?;
     assert!(
-        page.contains("Critério de entrega: Fundação concretada e vistoriada")
+        page.contains("Registrado; visível a quem gere ou formaliza o contrato")
+            && !page.contains("Fundação concretada e vistoriada")
             && page.contains("Peso no preço global: 100,00%"),
         "{page}"
     );

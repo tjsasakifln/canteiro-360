@@ -1276,25 +1276,51 @@ async fn contract_supplier_choice_base_segregation_and_concurrency_body() {
         "{x:?} {y:?}"
     );
     assert_eq!(f.ct_detail(&d.formal, &c).await.state, "formalized");
-    // Revisão 023-fix, I-A: a cotação da escolha ligada fica obsoleta (aqui, a revisão de
-    // origem é devolvida para conferência), e a base do contrato formalizado continua
-    // valendo: os valores estão fotografados.
-    f.rx(
-        &d.b.d.first,
-        &d.b.d.budget,
-        ReviewStep::Return {
-            reason: "Revisão fictícia devolvida depois do contrato".into(),
-        },
-    )
-    .await
-    .unwrap();
-    assert!(f.qdetail(&d.b.buyer, &id).await.stale);
+    // Revisões 024-fix e 025, I-1: a revisão de origem da escolha ligada ao contrato
+    // formalizado não volta para conferência, na aplicação e direto no banco; a cotação
+    // não fica obsoleta e a base continua valendo. Antes da correção, este teste devolvia a
+    // revisão, a conferia e a aprovava de novo, com o rastreio do contrato apontando para
+    // conteúdo que podia ter mudado.
+    let rev = f.revision(&d.b.d.first, &d.b.d.budget).await;
+    assert!(!review_of(&rev).can_return);
+    assert!(
+        review_of(&rev)
+            .notes
+            .iter()
+            .any(|n| n.contains("não volta para conferência")),
+        "{:?}",
+        review_of(&rev).notes
+    );
+    error(
+        f.rx(
+            &d.b.d.first,
+            &d.b.d.budget,
+            ReviewStep::Return {
+                reason: "Revisão fictícia devolvida depois do contrato".into(),
+            },
+        )
+        .await,
+        "revision_in_contract",
+    );
+    let back = format!(
+        "INSERT INTO canteiro.budget_review_acts(tenant_id,id,budget_id,revision_id,action,revision_version,reason,actor_id) VALUES('{0}','{1}','{2}','{3}','return',{5},'Tentativa direta de devolver','{4}')",
+        s.company,
+        Uuid::new_v4(),
+        d.b.d.budget,
+        d.b.revision,
+        d.b.d.first.id,
+        rev.version
+    );
+    let r = f
+        .ct_statement(&s.company, &d.b.d.first, &back)
+        .await
+        .expect("o banco devia recusar");
+    assert!(r.contains("não volta para conferência"), "{r}");
+    assert!(!f.qdetail(&d.b.buyer, &id).await.stale);
     let det = f.ct_detail(&d.mgr, &c).await;
     assert!(det.base_warning.is_empty(), "{}", det.base_warning);
-    // Conferida e aprovada de novo, a revisão de origem da escolha ligada não é
+    // Aprovada (sem voltar à conferência), a revisão de origem da escolha ligada não é
     // desaprovada: na aplicação e direto no banco.
-    let (_, step) = f.seen(&d.b.d.s.second, &d.b.d.budget, false).await;
-    f.rx(&d.b.d.s.second, &d.b.d.budget, step).await.unwrap();
     f.budget_policy(s, "100000", 1, true).await;
     Box::pin(f.approve_revision(&d.b)).await;
     error(
