@@ -23,6 +23,8 @@ const COMMAND_LIMIT: usize = 65_536;
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/api/contratos/contexto", get(context))
+        // Issue 26: exportação de uma versão do cronograma, como anexo.
+        .route("/api/contratos/cronograma/exportar", get(schedule_export))
         .route(
             "/api/contratos/comando",
             post(command).layer(DefaultBodyLimit::max(COMMAND_LIMIT)),
@@ -34,6 +36,44 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
 struct Params {
     #[serde(default)]
     contrato: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScheduleParams {
+    contrato: String,
+    versao: String,
+}
+
+/// Exportação CSV de uma versão do cronograma (issue 26). Leitura com Consultar no
+/// contrato; versão de outro contrato ou fora do acesso responde 404.
+async fn schedule_export(
+    auth: Option<Extension<AuthHttp>>,
+    headers: HeaderMap,
+    query: Result<Query<ScheduleParams>, QueryRejection>,
+) -> Response {
+    let Some(Extension(auth)) = auth else {
+        return unavailable();
+    };
+    let token = match authorize_http(&auth, &headers, false) {
+        Ok(v) => v,
+        Err(r) => return r.into_response(),
+    };
+    let Ok(Query(q)) = query else {
+        return failure(
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+            "Confira o contrato e a versão do cronograma.",
+        );
+    };
+    match auth
+        .service()
+        .contract_schedule_export(&token, &q.contrato, &q.versao)
+        .await
+    {
+        Ok(file) => crate::budgets::attachment(file),
+        Err(e) => contract_failure(e),
+    }
 }
 
 fn contract_failure(error: AuthError) -> Response {

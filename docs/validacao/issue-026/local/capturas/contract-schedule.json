@@ -1,0 +1,14 @@
+{
+  "contract": "cronograma zero, aprovação, reprogramação e consulta",
+  "keyboard": [
+    "abrir cronograma zero",
+    "gravar grupo",
+    "distribuir pelos dias",
+    "aprovar cronograma",
+    "abrir reprogramação"
+  ],
+  "widths": [
+    360,
+    1280
+  ]
+}

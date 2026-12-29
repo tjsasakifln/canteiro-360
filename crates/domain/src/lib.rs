@@ -13,6 +13,7 @@ pub mod catalog;
 pub mod composition;
 pub mod concurrency;
 pub mod contract;
+pub mod contract_schedule;
 pub mod contract_services;
 pub mod decimal;
 pub mod documents;

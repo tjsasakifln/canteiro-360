@@ -284,3 +284,7 @@ mod contract_services;
 // Issue 25: empreitada global por etapas.
 #[path = "contract_stages.rs"]
 mod contract_stages;
+
+// Issue 26: cronograma contratual e versões de planejamento.
+#[path = "contract_schedule.rs"]
+mod contract_schedule;

@@ -199,6 +199,52 @@ pub enum ContractCommand {
         stage_version: i64,
         criterion: String,
     },
+    /// Issue 26: abre o cronograma zero (campos vazios) ou a reprogramação da versão
+    /// vigente, com término, vigência, motivo e, se o término muda, instrumento e memória.
+    OpenSchedule {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        #[serde(default)]
+        end_date: String,
+        #[serde(default)]
+        effective_from: String,
+        #[serde(default)]
+        reason: String,
+        #[serde(default)]
+        document_id: String,
+        #[serde(default)]
+        memory: String,
+    },
+    /// Issue 26: percentuais de um grupo por período (um por período, em ordem) ou
+    /// distribuição pelos dias (`linear`, sem percentuais).
+    SaveScheduleGroup {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        schedule_id: String,
+        schedule_version: i64,
+        group_id: String,
+        #[serde(default)]
+        percents: Vec<String>,
+        #[serde(default)]
+        linear: bool,
+    },
+    ApproveSchedule {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        schedule_id: String,
+        schedule_version: i64,
+    },
+    DiscardSchedule {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        schedule_id: String,
+        schedule_version: i64,
+        reason: String,
+    },
 }
 
 /// Incidência percentual como digitada (taxa e percentuais com ponto decimal).
@@ -246,7 +292,11 @@ impl ContractCommand {
             | Self::SaveIncidence { context, .. }
             | Self::RemoveIncidence { context, .. }
             | Self::SaveDimension { context, .. }
-            | Self::SaveStageCriterion { context, .. } => context,
+            | Self::SaveStageCriterion { context, .. }
+            | Self::OpenSchedule { context, .. }
+            | Self::SaveScheduleGroup { context, .. }
+            | Self::ApproveSchedule { context, .. }
+            | Self::DiscardSchedule { context, .. } => context,
         }
     }
     pub fn contract_id(&self) -> &str {
@@ -267,7 +317,11 @@ impl ContractCommand {
             | Self::SaveIncidence { contract_id, .. }
             | Self::RemoveIncidence { contract_id, .. }
             | Self::SaveDimension { contract_id, .. }
-            | Self::SaveStageCriterion { contract_id, .. } => contract_id,
+            | Self::SaveStageCriterion { contract_id, .. }
+            | Self::OpenSchedule { contract_id, .. }
+            | Self::SaveScheduleGroup { contract_id, .. }
+            | Self::ApproveSchedule { contract_id, .. }
+            | Self::DiscardSchedule { contract_id, .. } => contract_id,
         }
     }
     pub fn expected_version(&self) -> Option<i64> {
@@ -319,6 +373,18 @@ impl ContractCommand {
                 expected_version, ..
             }
             | Self::SaveStageCriterion {
+                expected_version, ..
+            }
+            | Self::OpenSchedule {
+                expected_version, ..
+            }
+            | Self::SaveScheduleGroup {
+                expected_version, ..
+            }
+            | Self::ApproveSchedule {
+                expected_version, ..
+            }
+            | Self::DiscardSchedule {
                 expected_version, ..
             } => Some(*expected_version),
         }
@@ -487,6 +553,108 @@ pub struct ContractDetail {
     /// copiada em cada passo).
     #[serde(default)]
     pub stages: Box<StagesView>,
+    /// Issue 26: cronograma contratual e versões de planejamento.
+    #[serde(default)]
+    pub schedule: Box<ScheduleView>,
+}
+
+/// Cronograma contratual (issue 26). Valores e datas já formatados; percentuais das células
+/// também em texto com ponto, para o formulário; os ids servem aos comandos.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ScheduleView {
+    /// O contrato está formalizado: o cronograma contratual existe a partir daqui.
+    pub available: bool,
+    pub note: String,
+    /// Política de calendário do contrato, dita antes das datas.
+    pub calendar: String,
+    pub versions: Vec<ScheduleVersionView>,
+    /// Original, vigente e proposta lado a lado, por período.
+    pub comparison: Vec<ComparisonRow>,
+    pub comparison_heads: Vec<String>,
+    pub can_open: bool,
+    /// Abrir agora é o cronograma zero.
+    pub open_zero: bool,
+    pub open_blocker: String,
+    /// Instrumentos assinados da referência que podem sustentar novo término.
+    pub documents: Vec<DocumentChoice>,
+    /// Datas no formato do calendário (AAAA-MM-DD) para o formulário da reprogramação.
+    pub current_end: String,
+    pub valid_to: String,
+    pub today: String,
+    pub ruleset: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ScheduleVersionView {
+    pub id: String,
+    pub version: i64,
+    pub number: i32,
+    pub title: String,
+    /// original_current, original, current, superseded, zero_draft, proposal, discarded.
+    pub role: String,
+    pub role_label: String,
+    pub calendar: String,
+    pub start: String,
+    pub end: String,
+    pub days: String,
+    pub effective_from: String,
+    pub reason: String,
+    pub memory: String,
+    pub instrument: String,
+    /// Contrato e versão em que a versão foi aberta.
+    pub reference: String,
+    pub base_total: String,
+    pub periods: Vec<SchedulePeriodView>,
+    pub groups: Vec<ScheduleGroupView>,
+    pub milestones: Vec<String>,
+    pub issues: Vec<String>,
+    pub opened: String,
+    pub decided: String,
+    pub can_edit: bool,
+    pub can_approve: bool,
+    pub approve_blocker: String,
+    pub can_discard: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct SchedulePeriodView {
+    pub label: String,
+    pub start: String,
+    pub end: String,
+    pub days: i32,
+    pub residual: bool,
+    /// Encerrado até a vigência da reprogramação: fica como na versão anterior.
+    pub frozen: bool,
+    pub total: String,
+    /// Percentual financeiro acumulado, com duas casas.
+    pub cumulative: String,
+    /// O mesmo, em texto com ponto, para o gráfico.
+    pub cumulative_value: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ScheduleGroupView {
+    pub id: String,
+    pub title: String,
+    pub base: String,
+    pub closure: String,
+    pub closed: bool,
+    pub cells: Vec<ScheduleCellView>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ScheduleCellView {
+    /// Percentual com ponto, para o formulário.
+    pub percent: String,
+    pub percent_label: String,
+    pub amount: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ComparisonRow {
+    pub period: String,
+    /// Uma coluna por versão comparada, na ordem de `comparison_heads`.
+    pub values: Vec<String>,
 }
 
 /// Estrutura do preço global (issue 25). Valores já formatados; os ids servem aos comandos.

@@ -1,0 +1,215 @@
+Provas de regra desligada (issue 26). Para cada regra: uma linha desligada no arquivo, teste rodado, falha na asserção da própria regra, restauração por cópia do original (cp do arquivo guardado antes).
+Todas as rodadas usaram o código e o arquivo de testes finais:
+7101dfe535362a84e9825850082fef6f31b1b68fe8859a7fc82cf59c60534757  crates/application/src/auth/organizations/contract_schedules_tests.rs
+a93ee73d9de1a405cea94114544fed1983869ea6921f8f02c7a647c51aa188cd  crates/domain/src/contract_schedule.rs
+Arquivos restaurados (SHA-256 final, iguais ao 'restaurado' de cada prova):
+f4b5aa75495c31dfbf8966c8e1f63db395ea1fccb354c8c93a716e2372f1acf3  crates/persistence/migrations/0049_contract_schedules.sql
+1783ef1194771fa624ad9584607da6240cb13e104057f8fefdf833785557eeee  crates/application/src/auth/organizations/contract_schedules.rs
+53d2baa03c774a67e72c7e3d687922843e5deb7e91b619dfba40e35ed4e6c4b0  crates/application/src/auth/organizations/contracts.rs
+Comando (aplicação): CANTEIRO_TEST_DATABASE_URL=postgres://canteiro_test_admin@127.0.0.1:5432/canteiro_test cargo test --locked -p canteiro-application --lib <filtro> -- --ignored --test-threads=1
+Comando (domínio): cargo test --locked -p canteiro-domain --lib contract_schedule
+Rodadas em 29/12/2026, de 18:57:05 a 19:02:18 UTC, em sequência (P3 a P15, depois P1 e P2).
+
+## P1 Segregação da aprovação no banco (quem distribuiu não aprova)
+arquivo: crates/persistence/migrations/0049_contract_schedules.sql, linha 238
+trecho desligado: PERFORM canteiro.contract_refuse('Aprovar o cronograma exige Aprovar alteração vigente no contrato, por pessoa que não preparou nem distribuiu a versão, não gere o contrato e não tem ligação por delegação com essas pessoas.');
+substituído por: NULL;
+SHA-256 desligado: 9645a9dcac18a778cd18621993af9ecbf66eff1af8a2cc24f021c63d70b85f8c
+SHA-256 restaurado: f4b5aa75495c31dfbf8966c8e1f63db395ea1fccb354c8c93a716e2372f1acf3
+saida: 101
+panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:570:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 221 filtered out; finished in 11.84s
+o banco devia recusar
+
+
+## P2 Quem tem Gerir contrato não aprova (banco)
+arquivo: crates/persistence/migrations/0049_contract_schedules.sql, linha 236
+trecho desligado: OR canteiro.budget_grant(NEW.contract_id, 'manage_contract')
+substituído por: OR false
+SHA-256 desligado: c04f8d96d550a46871429ee7b7c2086f200374338f232ad2b58d8de345b4cae3
+SHA-256 restaurado: f4b5aa75495c31dfbf8966c8e1f63db395ea1fccb354c8c93a716e2372f1acf3
+saida: 101
+panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:583:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 221 filtered out; finished in 11.82s
+o banco devia recusar
+
+
+## P3 Quem gere o contrato não aprova (aplicação)
+arquivo: crates/application/src/auth/organizations/contracts.rs, linha 1581
+trecho desligado: ContractCommand::ApproveSchedule { .. } if me.manage || me.manager => {
+substituído por: ContractCommand::ApproveSchedule { .. } if false => {
+SHA-256 desligado: 2072d12578b8fa7f7553de92e9c6c21900cc70ec3611fb7b6465c042e7ffe4b9
+SHA-256 restaurado: 53d2baa03c774a67e72c7e3d687922843e5deb7e91b619dfba40e35ed4e6c4b0
+saida: 101
+panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:544:5:
+assertion `left == right` failed
+  left: "contract_schedule_refused"
+ right: "contract_schedule_conflict"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 221 filtered out; finished in 11.70s
+assertion `left == right` failed
+  left: "contract_schedule_refused"
+ right: "contract_schedule_conflict"
+
+## P4 Período encerrado fica como estava (aplicação)
+arquivo: crates/application/src/auth/organizations/contract_schedules.rs, linha 878
+trecho desligado: return Err(schedule_rule(cs::ScheduleError::Frozen));
+substituído por: let _ = ();
+SHA-256 desligado: c62d206d607fa8da0d368f901e2cce8f6a23f9d24a85ea486858cd9cd460b5e0
+SHA-256 restaurado: 1783ef1194771fa624ad9584607da6240cb13e104057f8fefdf833785557eeee
+saida: 101
+panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:740:5:
+assertion `left == right` failed
+  left: "contract_schedule_refused"
+ right: "invalid_input"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 221 filtered out; finished in 13.35s
+assertion `left == right` failed
+  left: "contract_schedule_refused"
+ right: "invalid_input"
+
+## P5 Aprovação só com a versão fechada (aplicação)
+arquivo: crates/application/src/auth/organizations/contract_schedules.rs, linha 985
+trecho desligado: if !issues.is_empty() {
+substituído por: if false {
+SHA-256 desligado: 7a4382303206a7c6190023cd4004f40b04d4dcebf0a30c43bd92a3e7cf9f9ff9
+SHA-256 restaurado: 1783ef1194771fa624ad9584607da6240cb13e104057f8fefdf833785557eeee
+saida: 101
+panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:388:5:
+assertion `left == right` failed
+  left: "contract_schedule_refused"
+ right: "contract_schedule_not_ready"
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 220 filtered out; finished in 21.11s
+assertion `left == right` failed
+  left: "contract_schedule_refused"
+ right: "contract_schedule_not_ready"
+
+## P6 Texto livre só a quem pode vê-lo (aplicação)
+arquivo: crates/application/src/auth/organizations/contract_schedules.rs, linha 234
+trecho desligado: Some(v) if see(by) => v.clone(),
+substituído por: Some(v) => v.clone(),
+SHA-256 desligado: de6ab7631b1a409912f2d65aa59aecd574170427ada84b1becc7dddff7291d46
+SHA-256 restaurado: 1783ef1194771fa624ad9584607da6240cb13e104057f8fefdf833785557eeee
+saida: 101
+panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:815:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 221 filtered out; finished in 14.75s
+Chuvas fictícias acima da média atrasaram a fundação
+
+
+## P7 Valor do período é a parte exata (banco)
+arquivo: crates/persistence/migrations/0049_contract_schedules.sql, linha 380
+trecho desligado: PERFORM canteiro.contract_refuse('O valor do período é a parte exata do valor-base do grupo pelo percentual, com no máximo um centavo de resíduo.');
+substituído por: NULL;
+SHA-256 desligado: 13cb90a4de251b75bc731793574424707b878ff228024764b884dcf63503902f
+SHA-256 restaurado: f4b5aa75495c31dfbf8966c8e1f63db395ea1fccb354c8c93a716e2372f1acf3
+saida: 101
+panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:492:5:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 220 filtered out; finished in 21.90s
+o banco devia recusar
+
+
+## P8 Distribuição só junto com a versão da proposta (banco)
+arquivo: crates/persistence/migrations/0049_contract_schedules.sql, linha 371
+trecho desligado: PERFORM canteiro.contract_refuse('A distribuição muda junto com a versão da proposta, na mesma operação. Atualize a página e grave de novo.');
+substituído por: NULL;
+SHA-256 desligado: e7b6f3a3765dea9203200a378a1160a89a50c932bfe9708e708a421c16e24c6a
+SHA-256 restaurado: f4b5aa75495c31dfbf8966c8e1f63db395ea1fccb354c8c93a716e2372f1acf3
+saida: 101
+panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:499:5:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 220 filtered out; finished in 21.74s
+o banco devia recusar
+
+
+## P9 Período encerrado fica como estava (banco)
+arquivo: crates/persistence/migrations/0049_contract_schedules.sql, linha 375
+trecho desligado: PERFORM canteiro.contract_refuse('O período encerrado até a vigência da reprogramação fica como na versão anterior.');
+substituído por: NULL;
+SHA-256 desligado: 78d155d211384ea6eb17dcda95f96f995134fffac73a2f9b46183758190546a0
+SHA-256 restaurado: f4b5aa75495c31dfbf8966c8e1f63db395ea1fccb354c8c93a716e2372f1acf3
+saida: 101
+panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:748:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 221 filtered out; finished in 13.36s
+o banco devia recusar
+
+
+## P10 Versão aprovada é definitiva nas células (banco)
+arquivo: crates/persistence/migrations/0049_contract_schedules.sql, linha 363
+trecho desligado: PERFORM canteiro.contract_refuse('Versão aprovada ou descartada é definitiva: percentuais, valores e datas não mudam. Abra nova reprogramação.');
+substituído por: NULL;
+SHA-256 desligado: 80e53c940bccc6c9cdf76a5b35cf365cc635c844aaf57eaf27589ef6e7df4659
+SHA-256 restaurado: f4b5aa75495c31dfbf8966c8e1f63db395ea1fccb354c8c93a716e2372f1acf3
+saida: 0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 221 filtered out; finished in 15.13s
+
+## P11 Término diferente exige instrumento e memória (banco)
+arquivo: crates/persistence/migrations/0049_contract_schedules.sql, linha 186
+trecho desligado: PERFORM canteiro.contract_refuse('Término diferente exige instrumento assinado próprio da referência, diferente do contrato original, e memória do novo prazo.');
+substituído por: NULL;
+SHA-256 desligado: e9fc93b174d592d3c411ae29146695beb2489d12501fd1909267c731c45acba9
+SHA-256 restaurado: f4b5aa75495c31dfbf8966c8e1f63db395ea1fccb354c8c93a716e2372f1acf3
+saida: 101
+panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:702:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 221 filtered out; finished in 12.84s
+o banco devia recusar
+
+
+## P12 Conteúdo da versão gravado na abertura (banco)
+arquivo: crates/persistence/migrations/0049_contract_schedules.sql, linha 199
+trecho desligado: PERFORM canteiro.contract_refuse('Número, datas, calendário, motivo, instrumento e valor da versão são gravados na abertura e não mudam; para mudar, abra nova versão.');
+substituído por: NULL;
+SHA-256 desligado: 1e16462d51213535de5eacf482ce67c57c25ace6364592c5449e5ba31cbf07a5
+SHA-256 restaurado: f4b5aa75495c31dfbf8966c8e1f63db395ea1fccb354c8c93a716e2372f1acf3
+saida: 101
+panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:1016:9:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 220 filtered out; finished in 24.35s
+gravados na abertura: 23514: new row for relation "contract_schedules" violates check constraint "contract_schedules_check2"
+
+
+## P13 Número nunca reutilizado (banco)
+arquivo: crates/persistence/migrations/0049_contract_schedules.sql, linha 171
+trecho desligado: SELECT max(number) INTO top FROM canteiro.contract_schedules WHERE tenant_id = NEW.tenant_id AND contract_id = NEW.contract_id;
+substituído por: SELECT max(number) INTO top FROM canteiro.contract_schedules WHERE tenant_id = NEW.tenant_id AND contract_id = NEW.contract_id AND state <> 'discarded';
+SHA-256 desligado: df61e1c1777d7fde50b3e208eeb874408d29fa6e0ce2af78de5371de93dfa3fc
+SHA-256 restaurado: f4b5aa75495c31dfbf8966c8e1f63db395ea1fccb354c8c93a716e2372f1acf3
+saida: 101
+panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:807:5:
+assertion `left == right` failed
+  left: "proposal"
+ right: "discarded"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 221 filtered out; finished in 14.66s
+assertion `left == right` failed
+  left: "proposal"
+ right: "discarded"
+
+## P14 Períodos civis gerados pelo banco
+arquivo: crates/persistence/migrations/0049_contract_schedules.sql, linha 290
+trecho desligado: CASE WHEN NEW.calendar_policy = 'CALENDARIO_CIVIL' THEN (NEW.start_date + make_interval(months => i - 1))::date
+substituído por: CASE WHEN false THEN NEW.start_date
+SHA-256 desligado: 94ed6b5802d558ea2e5d32747517375e571cfee8bb479ac2bb8c170fd535053e
+SHA-256 restaurado: f4b5aa75495c31dfbf8966c8e1f63db395ea1fccb354c8c93a716e2372f1acf3
+saida: 101
+panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:955:9:
+assertion `left == right` failed: período 1
+  left: "08/01/2027"
+ right: "09/01/2027"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 221 filtered out; finished in 9.36s
+assertion `left == right` failed: período 1
+  left: "08/01/2027"
+ right: "09/01/2027"
+
+## P15 Valor do grupo fechado pelos maiores restos (domínio)
+arquivo: crates/domain/src/contract_schedule.rs, linha 334
+trecho desligado: if !matches!(closure(percents)?, Closure::Closed) {
+substituído por: if true {
+SHA-256 desligado: 7c5bdcee54dbe01af523278db29156e2a685d2866696d690ed0c37a386326c6e
+SHA-256 restaurado: a93ee73d9de1a405cea94114544fed1983869ea6921f8f02c7a647c51aa188cd
+saida: 101
+panicked at crates/domain/src/contract_schedule.rs:580:9:
+assertion `left == right` failed
+  left: ["0.05", "0.02", "0.02"]
+ right: ["0.05", "0.03", "0.02"]
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 84 filtered out; finished in 0.00s
+assertion `left == right` failed
+  left: ["0.05", "0.02", "0.02"]
+ right: ["0.05", "0.03", "0.02"]
+
+Observação P10: com a linha desligada o teste continuou passando. A recusa de célula em versão aprovada ou descartada é coberta antes por outras guardas: a célula só muda por gestor que consta entre os editores e na mesma transação em que a versão avançou, e guard_contract_schedule recusa avançar versão que não está em preparação. A linha fica como camada extra, sem prova isolada; não é afirmada como regra testada sozinha.
+Observação P12: com a mensagem da guarda desligada, a mudança do motivo ainda foi recusada por uma restrição de verificação da tabela (23514), e o teste falhou porque esperava a mensagem da guarda.

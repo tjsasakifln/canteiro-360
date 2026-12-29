@@ -12,6 +12,7 @@ use leptos::{ev, prelude::*};
 use leptos_meta::Title;
 use std::collections::BTreeMap;
 
+mod schedule;
 mod services;
 mod stages;
 
@@ -812,6 +813,7 @@ fn detail(s: &ContractState, d: &ContractDetail) -> AnyView {
             {works(d)}
             {services::services(d)}
             {stages::stages(d)}
+            {schedule::schedule(d)}
             <section class="parties-part" aria-labelledby="ct-acts-heading" hidden=!(d.can_submit || d.can_formalize || needs_reason || !d.formalize_blocker.is_empty())>
                 <h3 id="ct-acts-heading">"Envio e formalização"</h3>
                 <p hidden=d.formalize_blocker.is_empty()>{d.formalize_blocker.clone()}</p>

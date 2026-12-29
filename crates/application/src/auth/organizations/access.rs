@@ -1900,6 +1900,64 @@ pub(super) async fn formalize_authority(
     amount: Money,
     now: DateTime<Utc>,
 ) -> Result<Authority, AuthError> {
+    contract_authority(
+        tx,
+        tenant,
+        actor,
+        scope,
+        subject,
+        proposer,
+        involved,
+        amount,
+        now,
+        AccessAction::FormalizeContract,
+    )
+    .await
+}
+
+/// Issue 26 (decisão 0024): aprovação de versão do cronograma contratual por quem tem
+/// Aprovar alteração no contrato, com a mesma segregação da formalização: quem editou a
+/// versão, os gestores do contrato e quem está ligado a essas pessoas por delegação não
+/// aprovam. O cronograma não muda o valor do contrato; a alçada é conferida sobre zero.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn schedule_authority(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    actor: Uuid,
+    scope: Uuid,
+    subject: (Uuid, i64),
+    proposer: Uuid,
+    involved: Vec<Uuid>,
+    now: DateTime<Utc>,
+) -> Result<Authority, AuthError> {
+    contract_authority(
+        tx,
+        tenant,
+        actor,
+        scope,
+        subject,
+        proposer,
+        involved,
+        zero(),
+        now,
+        AccessAction::ApproveChange,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn contract_authority(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    actor: Uuid,
+    scope: Uuid,
+    subject: (Uuid, i64),
+    proposer: Uuid,
+    involved: Vec<Uuid>,
+    amount: Money,
+    now: DateTime<Utc>,
+    action: AccessAction,
+) -> Result<Authority, AuthError> {
     let data = Snapshot::load(tx, tenant).await?;
     let Ok(target) = data.scope(scope) else {
         return Ok(Authority::Denied);
@@ -1908,16 +1966,13 @@ pub(super) async fn formalize_authority(
     let mut conflicted = data.delegation_peers(
         scope,
         involved.clone(),
-        &[
-            AccessAction::ManageContract,
-            AccessAction::FormalizeContract,
-        ],
+        &[AccessAction::ManageContract, action],
     );
     conflicted.extend(involved);
     let context = rules::ApprovalContext {
         proposal_id: subject.0,
         scope: target,
-        action: AccessAction::FormalizeContract,
+        action,
         version: subject.1,
         proposer_id: proposer,
         impact: rules::MonetaryImpact::new(amount, zero()).map_err(rule_error)?,

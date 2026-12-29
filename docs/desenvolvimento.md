@@ -151,6 +151,8 @@ Os ensaios de navegador usam só a conexão de execução. Até a issue 20 algun
 
 Rode o pacote inteiro (`cargo test --locked -p canteiro-e2e -- --ignored --nocapture`), como a integração contínua, e não só os arquivos da issue: foi assim que a falha de `browser.rs` entre as issues 13 e 20 passou sem ser vista ([registro da issue 20](validacao/ISSUE-020.md)).
 
+O ensaio do cronograma contratual (`tools/e2e/tests/quotations/contract_schedule.rs`, issue 26) é o primeiro a formalizar um contrato: envia o instrumento e o termo aditivo fictícios pela API de documentos (abertura, transferência do conteúdo e inspeção do servidor), registra a assinatura externa e só então segue pela tela. Precisa do armazenamento de documentos configurado como nos ensaios de documentos.
+
 Medidas, imagens e resultados ficam em `target/evidence/`. O workflow preserva esse diretório como artefato associado ao commit. As evidências anteriores da fundação permanecem no [registro da issue 1](validacao/ISSUE-001.md); não substituem a execução da revisão atual.
 
 ## 7. Banco real na integração contínua

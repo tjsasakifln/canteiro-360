@@ -237,6 +237,18 @@ O orçamento usa períodos de 30 dias por padrão. Para a cadência do cronogram
 
 O caput e o parágrafo do art. 13 da IN possuem redações que precisam de leitura conjunta. Para a política privada, a consolidação dos dias de pausa usa o instrumento específico dos arts. 11 e 12; qualquer prorrogação além desse efeito e qualquer extensão de vigência usam aditivo. Não se atribui ao texto uma precisão que ele não oferece.
 
+### 9.1 Política `C360-CRONOGRAMA-CONTRATO-1` (issue 26)
+
+Decisão do produto, pendente de confirmação ([0024](../decisoes/0024-cronograma-contratual.md)), com origem em CR-01 e CR-02. Vale para o cronograma contratual.
+
+- Âncora: início da execução do contrato. Mensal civil: o período `i` começa em `âncora + (i-1) meses` (último dia do mês quando o dia não existe, sem perder a âncora) e termina no início do seguinte. Mensal de 30 dias: o período `i` começa em `âncora + 30(i-1) dias`. O último período termina no término do cronograma e é residual quando menor. Dias do período = fim menos início. Até 130 períodos. Exemplo testado: início 31/01/2027 e término 30/04/2027 dão, no civil, fins em 28/02, 31/03 e 30/04 (28, 31 e 30 dias) e, em 30 dias, fins em 02/03, 01/04 e 30/04 (30, 30 e 29 dias, o último residual). As datas diferentes são o critério 3.
+- Percentual do grupo `g` no período `p`: decimal com duas casas, 0 a 100, ponto ou vírgula na tela; cada grupo fecha exatamente 100,00. Mensagens: "Sem distribuição", "Fecha 100%", "Faltam X pontos", "Passa X pontos de 100%".
+- Valor do período: com o grupo fechado, `V_g` repartido pelos percentuais por maiores restos (§10), com desempate pela posição, soma igual a `V_g`. Exemplos testados: 100,00 com 33,33%, 33,33% e 33,34% dão 33,33, 33,33 e 33,34; 0,10 com 50%, 25% e 25% dão 0,05, 0,03 e 0,02. Enquanto não fecha, `trunc(V_g × pct / 100, 2)` por período, sem resíduo: 0,10 com 50%, 25% e 0% dão 0,05, 0,02 e 0,00. O banco aceita só valor entre essa parte truncada e um centavo acima, e zero com percentual zero.
+- Distribuir pelos dias: os pontos que faltam (100 menos os períodos mantidos) repartidos pelos dias dos períodos livres, por maiores restos. Exemplos testados com os períodos civis acima: tudo livre dá 31,46, 34,83 e 33,71; com 10,00 mantido no primeiro, 10,00, 45,74 e 44,26. Mantidos acima de 100 são recusados.
+- Total do período = soma dos grupos; acumulado e percentual financeiro acumulado sobre o valor do cronograma, com duas casas truncadas na curva.
+- Grupos: `V_g` = soma exata dos totais dos serviços do código de grupo; soma dos `V_g` = total dos serviços = valor do contrato, diferença zero.
+- Reprogramação: períodos encerrados até a vigência ficam com o percentual da versão vigente; a execução acumulada (CR-01) entra na issue 42.
+
 ## 10. Rateios e reconciliação
 
 Trabalhar com percentuais internos de até seis casas. Na exibição com duas casas, distribuir o residual pelo método dos maiores restos, com desempate por posição estável crescente e, em seguida, identificador estável. Mesma técnica para repartir centavos de um valor fechado. Exemplo: R$ 100,00 em três parcelas iguais resulta em 33,34; 33,33; 33,33. Mostrar a parcela que absorveu o residual. A linearização de três períodos usa 33,34%; 33,33%; 33,33%, com o mesmo desempate. A ordem acidental da consulta ao banco não altera o resultado.

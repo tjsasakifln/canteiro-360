@@ -493,6 +493,24 @@ pub(crate) const ACTION_LABELS: &[(&str, &str)] = &[
         "contract_stage_criterion_saved",
         "Critério de entrega da etapa gravado",
     ),
+    // Issue 26: cronograma contratual e versões de planejamento.
+    ("contract_schedule_opened", "Versão do cronograma aberta"),
+    (
+        "contract_schedule_distributed",
+        "Distribuição do cronograma gravada",
+    ),
+    (
+        "contract_schedule_approved",
+        "Versão do cronograma aprovada",
+    ),
+    (
+        "contract_schedule_discarded",
+        "Versão do cronograma descartada",
+    ),
+    (
+        "contract_schedule_exported",
+        "Cronograma do contrato exportado",
+    ),
 ];
 
 pub(crate) const FALLBACK_LABEL: &str = "Registro da empresa";
@@ -818,6 +836,21 @@ fn field_label(key: &str) -> String {
         "alcada" => "Alçada usada".into(),
         "campos_alterados" => "Campos alterados".into(),
         "pessoas_que_podem_formalizar" => "Pessoas que podem formalizar".into(),
+        // Issue 26: cronograma contratual.
+        "numero_cronograma" => "Versão do cronograma".into(),
+        "papel_cronograma" => "Papel da versão".into(),
+        "termino" => "Término".into(),
+        "periodos" => "Períodos".into(),
+        "valor_cronograma" => "Valor distribuído".into(),
+        "vigencia_reprogramacao" => "Vigência da reprogramação".into(),
+        "motivo_reprogramacao" => "Motivo da reprogramação".into(),
+        "memoria_prazo" => "Memória do novo prazo".into(),
+        "grupo" => "Grupo".into(),
+        "percentuais" => "Percentuais por período".into(),
+        "fechamento" => "Fechamento do grupo".into(),
+        "forma_distribuicao" => "Forma de distribuição".into(),
+        "versao_substituida" => "Versão substituída".into(),
+        "motivo_descarte_cronograma" => "Motivo do descarte".into(),
         other => other.replace('_', " "),
     }
 }
@@ -883,6 +916,8 @@ pub(crate) struct Reader {
     /// Contratos em que a pessoa gere ou formaliza: nelas lê justificativas e motivos do
     /// contrato, como na ficha (revisão 023, M1).
     contract_roles: BTreeSet<Uuid>,
+    /// Issue 26: contratos em que a pessoa aprova alterações (lê o cronograma decidido).
+    schedule_roles: BTreeSet<Uuid>,
 }
 
 impl Reader {
@@ -941,6 +976,14 @@ impl Reader {
             )
             .await?
         };
+        // Issue 26: quem aprova alterações do contrato lê o motivo das versões do
+        // cronograma que decide, e só delas.
+        let schedule_roles = if full {
+            BTreeSet::new()
+        } else {
+            let now = tx.now().await?;
+            access::scopes_with_any(tx, tenant, actor, &[AccessAction::ApproveChange], now).await?
+        };
         Ok(Self {
             full,
             contracts,
@@ -948,15 +991,18 @@ impl Reader {
             actor,
             emails,
             contract_roles,
+            schedule_roles,
         })
     }
 
     /// Quem gere ou formaliza o contrato do evento lê as justificativas dele.
     fn contract_party(&self, event: &StoredAuditEvent) -> bool {
         event.action.starts_with("contract_")
-            && event
-                .scope_id
-                .is_some_and(|s| self.contract_roles.contains(&s))
+            && event.scope_id.is_some_and(|s| {
+                self.contract_roles.contains(&s)
+                    || (event.action.starts_with("contract_schedule_")
+                        && self.schedule_roles.contains(&s))
+            })
     }
 
     /// Quem encaminhou ou recebeu um item da caixa de pendências.
@@ -1156,6 +1202,10 @@ fn review_role(action: &str) -> Option<&'static str> {
         "contract_returned" => Some("Gestor do contrato ou quem formaliza"),
         // Revisão 023, I4: sem gestor efetivo, o administrador indica o sucessor.
         "contract_manager_designated" => Some("Administrador da empresa"),
+        // Issue 26 (decisão 0024): aprovar o cronograma é de quem aprova alterações; a
+        // exportação, de quem consulta o contrato.
+        "contract_schedule_approved" => Some("Quem aprova alterações do contrato"),
+        "contract_schedule_exported" => Some("Quem consulta o contrato"),
         a if a.starts_with("contract_") => Some("Gestor do contrato"),
         _ => None,
     }
@@ -1196,6 +1246,10 @@ const FREE_TEXT_KEYS: &[&str] = &[
     "justificativa_origem",
     // Issue 25: critério de entrega da etapa do preço global.
     "criterio_entrega",
+    // Issue 26: motivo e memória da reprogramação e motivo do descarte do cronograma.
+    "motivo_reprogramacao",
+    "memoria_prazo",
+    "motivo_descarte_cronograma",
 ];
 const REASON_MASK: &str = "Registrado; visível ao administrador";
 const FREE_TEXT_MASK: &str = "Registrado; visível ao administrador e a quem registrou";

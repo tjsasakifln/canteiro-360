@@ -1,0 +1,22 @@
+início dos gates: 2026-12-29T18:53:20Z
+native início 2026-12-29T19:02:49Z
+native fim 2026-12-29T19:06:08Z
+persistence início 2026-12-29T19:06:08Z
+persistence fim 2026-12-29T19:06:54Z
+application início 2026-12-29T19:06:54Z
+application fim 2026-12-29T19:26:05Z
+http início 2026-12-29T19:26:05Z
+http fim 2026-12-29T19:32:00Z
+GATES-FIM
+fmt e xtask check (repetidos depois da última mudança de código) início 2026-12-29T19:33:29Z
+build início 2026-12-29T19:33:33Z
+budget início 2026-12-29T19:41:31Z
+verifier início 2026-12-29T19:41:31Z
+e2e início 2026-12-29T19:41:41Z
+e2e fim 2026-12-29T19:57:59Z
+GATES2-FIM
+Observações:
+- Última mudança de conteúdo do código: 18:55:38 (testes da aplicação, empréstimos desnecessários apontados pelo clippy) e, pouco antes, no domínio (sort_by_key, mesma correção do clippy). Clippy SSR terminou 18:56:26 e clippy WASM 18:56:57, depois dessa mudança.
+- As provas de regra desligada rodaram de 18:57:05 a 19:02:18 e restauraram os arquivos por cópia (o horário de modificação desses arquivos muda; o conteúdo é o original, conferido pelo SHA-256 no registro das provas). Os testes nativos começaram depois disso.
+- fmt e xtask check foram repetidos às 19:33 depois de todos os outros gates de código; o registro antigo foi substituído.
+xtask check repetido depois da última mudança da documentação 2026-12-29T20:03:48Z

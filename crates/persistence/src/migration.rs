@@ -167,6 +167,12 @@ pub async fn migrate(
         GRANT EXECUTE ON FUNCTION canteiro.contract_stage_checks(uuid, uuid) TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.contract_choice_complete(uuid, uuid), canteiro.quotation_responder_admin_block(uuid, uuid), canteiro.quotation_successors(uuid, uuid, uuid) TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.contract_choice_origin_intact(uuid, uuid) TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.contract_schedules TO {role}; \
+        GRANT UPDATE (state, end_date, effective_from, reason, memory, base_total, editors, version, updated_by, approved_by, approval_grant_id, approval_grant_version, discarded_by, discard_reason) ON canteiro.contract_schedules TO {role}; \
+        GRANT SELECT ON canteiro.contract_schedule_periods, canteiro.contract_schedule_groups, canteiro.contract_schedule_cells TO {role}; \
+        GRANT UPDATE (percent, amount) ON canteiro.contract_schedule_cells TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.contract_schedule_checks(uuid, uuid) TO {role}; \
+        REVOKE EXECUTE ON FUNCTION canteiro.contract_schedule_ready(uuid, uuid) FROM {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \

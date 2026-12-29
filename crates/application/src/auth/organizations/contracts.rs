@@ -43,6 +43,11 @@ use services::{Services, load_services};
 mod stages;
 use canteiro_contracts::contracts::StagesView;
 use stages::{Stages, load_stages};
+// Issue 26: cronograma contratual e versões de planejamento.
+#[path = "contract_schedules.rs"]
+mod schedules;
+use canteiro_contracts::contracts::ScheduleView;
+use schedules::{Schedules, load_schedules};
 
 fn forbidden(code: &'static str, message: &'static str) -> AuthError {
     AuthError::new(AuthErrorKind::Forbidden, code, message)
@@ -58,6 +63,12 @@ fn manage_denied() -> AuthError {
     forbidden(
         "contract_manage_denied",
         "Sua conta não gere este contrato. Peça ao administrador um vínculo de Gestor com o ato Gerir contrato e a indicação como gestor. Nada foi gravado.",
+    )
+}
+fn schedule_approve_denied() -> AuthError {
+    forbidden(
+        "contract_schedule_approve_denied",
+        "Aprovar o cronograma exige vínculo vigente com o ato Aprovar alteração neste contrato. Peça esse acesso ao administrador. Nada foi gravado.",
     )
 }
 fn formalize_denied() -> AuthError {
@@ -298,6 +309,8 @@ struct Can {
     manage: bool,
     manager: bool,
     formalize: bool,
+    /// Issue 26: Aprovar alteração no contrato (aprova versões do cronograma).
+    approve: bool,
 }
 
 async fn can(
@@ -319,6 +332,7 @@ async fn can(
         manage,
         manager,
         formalize: acts.contains(&AccessAction::FormalizeContract),
+        approve: acts.contains(&AccessAction::ApproveChange),
     })
 }
 
@@ -369,6 +383,7 @@ struct Loaded {
     today: CivilDate,
     services: Services,
     stages: Stages,
+    schedules: Schedules,
 }
 
 async fn load(
@@ -398,6 +413,7 @@ async fn load(
     let today = date(&tx.contract_today().await?)?;
     let services = load_services(tx, tenant, contract).await?;
     let stages = Box::pin(load_stages(tx, tenant, contract)).await?;
+    let schedules = Box::pin(load_schedules(tx, tenant, contract)).await?;
     Ok(Loaded {
         c,
         works,
@@ -411,6 +427,7 @@ async fn load(
         today,
         services,
         stages,
+        schedules,
     })
 }
 
@@ -913,6 +930,19 @@ async fn contract_state(
         }
     };
     let add_manager = me.manager || (full && !effective_manager(tx, tenant, &l).await?);
+    // Issue 26: quem aprova alterações lê o motivo da reprogramação que vai decidir.
+    let approval = Box::pin(schedules::approval_state(
+        tx,
+        actor,
+        tenant,
+        &l,
+        me.approve,
+        me.manage || me.manager,
+    ))
+    .await?;
+    let schedule = l.schedules.view(&l, me.manager, &approval, &|author| {
+        see_reasons || me.approve || author == Some(actor.id)
+    });
     let status = status_of(&l.c);
     let c = &l.c;
     let base_warning = if instrument == InstrumentState::Formalized && !l.bases_current {
@@ -1101,6 +1131,7 @@ async fn contract_state(
             me.manager && instrument == InstrumentState::Draft,
             &|author| see_reasons || author == Some(actor.id),
         )),
+        schedule: Box::new(schedule),
     });
     Ok(state)
 }
@@ -1124,6 +1155,10 @@ fn act(command: &ContractCommand) -> &'static str {
         ContractCommand::RemoveIncidence { .. } => "contracts.remove_incidence",
         ContractCommand::SaveDimension { .. } => "contracts.save_dimension",
         ContractCommand::SaveStageCriterion { .. } => "contracts.save_stage_criterion",
+        ContractCommand::OpenSchedule { .. } => "contracts.open_schedule",
+        ContractCommand::SaveScheduleGroup { .. } => "contracts.save_schedule_group",
+        ContractCommand::ApproveSchedule { .. } => "contracts.approve_schedule",
+        ContractCommand::DiscardSchedule { .. } => "contracts.discard_schedule",
     }
 }
 
@@ -1537,11 +1572,21 @@ impl AuthService {
             ContractCommand::AddManager { .. } if !me.manager && !full => {
                 return Err(manage_denied());
             }
+            // Issue 26: aprovar o cronograma é de quem aprova alterações, com segundo fator.
+            ContractCommand::ApproveSchedule { .. } if !me.approve => {
+                return Err(schedule_approve_denied());
+            }
+            ContractCommand::ApproveSchedule { .. } if !actor.mfa => return Err(mfa_required()),
+            // Decisão 0024: quem gere o contrato (indicação ou Gerir contrato) não aprova.
+            ContractCommand::ApproveSchedule { .. } if me.manage || me.manager => {
+                return Err(schedules::manager_conflict());
+            }
             ContractCommand::Create { .. }
             | ContractCommand::Formalize { .. }
             | ContractCommand::Return { .. }
             | ContractCommand::CorrectStatus { .. }
-            | ContractCommand::AddManager { .. } => {}
+            | ContractCommand::AddManager { .. }
+            | ContractCommand::ApproveSchedule { .. } => {}
             _ if !me.manager => return Err(manage_denied()),
             _ => {}
         }
@@ -1724,6 +1769,18 @@ impl AuthService {
             )
             .await;
         }
+        if matches!(
+            command,
+            ContractCommand::OpenSchedule { .. }
+                | ContractCommand::SaveScheduleGroup { .. }
+                | ContractCommand::ApproveSchedule { .. }
+                | ContractCommand::DiscardSchedule { .. }
+        ) {
+            return Box::pin(
+                self.contract_schedule_apply(tx, actor, tenant, contract, &l, command),
+            )
+            .await;
+        }
         if matches!(command, ContractCommand::SaveStageCriterion { .. }) {
             draft_only()?;
             return Box::pin(self.contract_stage_apply(tx, actor, tenant, contract, &l, command))
@@ -1735,7 +1792,11 @@ impl AuthService {
             | ContractCommand::SaveIncidence { .. }
             | ContractCommand::RemoveIncidence { .. }
             | ContractCommand::SaveDimension { .. }
-            | ContractCommand::SaveStageCriterion { .. } => Err(AuthError::unavailable()),
+            | ContractCommand::SaveStageCriterion { .. }
+            | ContractCommand::OpenSchedule { .. }
+            | ContractCommand::SaveScheduleGroup { .. }
+            | ContractCommand::ApproveSchedule { .. }
+            | ContractCommand::DiscardSchedule { .. } => Err(AuthError::unavailable()),
             ContractCommand::SaveCover {
                 cover: input_cover, ..
             } => {

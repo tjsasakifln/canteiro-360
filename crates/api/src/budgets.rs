@@ -271,7 +271,9 @@ async fn report(
     }
 }
 
-fn attachment(file: canteiro_application::auth::organizations::SheetExportFile) -> Response {
+pub(crate) fn attachment(
+    file: canteiro_application::auth::organizations::SheetExportFile,
+) -> Response {
     let Ok(disposition) =
         HeaderValue::from_str(&crate::documents::disposition(&file.file_name, false))
     else {

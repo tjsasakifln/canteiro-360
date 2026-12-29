@@ -1036,3 +1036,7 @@ async fn global_stages_regime_switch_guards_and_reinclusion_body() {
     error(f.ct_simple(&d.mgr, &c, submit).await, "contract_not_ready");
     f.close().await;
 }
+
+// Issue 26: cronograma contratual e versões de planejamento.
+#[path = "contract_schedules_tests.rs"]
+mod contract_schedules_tests;

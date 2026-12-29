@@ -1,7 +1,7 @@
 //! Issue 23 pela fronteira HTTP: origem, CSRF e chave de operação nas mutações, corpo
 //! validado e limitado, e contrato de outra empresa ou inexistente com a mesma resposta.
 //! Desde a issue 24, também os atos de serviços contratados; desde a issue 25, o critério de
-//! entrega da etapa do preço global.
+//! entrega da etapa do preço global; desde a issue 26, os atos e a exportação do cronograma.
 use super::*;
 
 #[tokio::test]
@@ -83,6 +83,17 @@ async fn contracts_http_requires_csrf_and_key_and_answers_the_same_outside_acces
         json!({"command":"save_stage_criterion","context":context(&current),"contract_id":Uuid::new_v4(),
             "expected_version":1,"stage_id":Uuid::new_v4(),"stage_version":1,
             "criterion":"Etapa concluída e vistoriada"}),
+        // Issue 26: cronograma contratual.
+        json!({"command":"open_schedule","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1}),
+        json!({"command":"save_schedule_group","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1,"schedule_id":Uuid::new_v4(),"schedule_version":1,
+            "group_id":Uuid::new_v4(),"percents":["100"]}),
+        json!({"command":"approve_schedule","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1,"schedule_id":Uuid::new_v4(),"schedule_version":1}),
+        json!({"command":"discard_schedule","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1,"schedule_id":Uuid::new_v4(),"schedule_version":1,
+            "reason":"Proposta fictícia substituída"}),
     ] {
         let no_csrf = post(body.to_string(), None, key()).await;
         assert_eq!(no_csrf.status, StatusCode::FORBIDDEN, "{}", no_csrf.text);
@@ -97,6 +108,31 @@ async fn contracts_http_requires_csrf_and_key_and_answers_the_same_outside_acces
     for bad in ["?contrato=nao-e-id", "?outro=1"] {
         let r = get(&f, &a, &format!("/api/contratos/contexto{bad}")).await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.text);
+        assert!(!r.text.contains("canteiro."), "{}", r.text);
+    }
+    // Issue 26: exportação do cronograma, com a mesma resposta fora do acesso.
+    let path = format!(
+        "/api/contratos/cronograma/exportar?contrato={}&versao={}",
+        Uuid::new_v4(),
+        Uuid::new_v4()
+    );
+    let anonymous = send(&f, None, "GET", &path, None, None, None).await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+    let outside = get(&f, &a, &path).await;
+    assert_eq!(outside.status, StatusCode::NOT_FOUND, "{}", outside.text);
+    assert_eq!(outside.text, missing.text);
+    for bad in [
+        "?contrato=1",
+        "?contrato=nao-e-id&versao=x",
+        "?versao=1&outro=2",
+    ] {
+        let r = get(&f, &a, &format!("/api/contratos/cronograma/exportar{bad}")).await;
+        assert!(
+            [StatusCode::BAD_REQUEST, StatusCode::NOT_FOUND].contains(&r.status),
+            "{bad}: {} {}",
+            r.status,
+            r.text
+        );
         assert!(!r.text.contains("canteiro."), "{}", r.text);
     }
 }
