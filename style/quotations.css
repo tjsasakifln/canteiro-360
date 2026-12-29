@@ -1,0 +1,15 @@
+.qt-picker { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin: 0 0 1rem; }
+.qt-requests, .qt-invitations, .qt-decisions { padding-left: 1.25rem; }
+.qt-requests li, .qt-invitations li, .qt-decisions li { margin: .25rem 0; overflow-wrap: anywhere; }
+.qt-box { border: 1px solid var(--border); border-radius: 10px; padding: .5rem 1rem; margin: 0 0 1rem; }
+.qt-box summary { font-weight: 650; cursor: pointer; padding: .25rem 0; }
+.qt-detail { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: .5rem; }
+.qt-line { border: 1px solid var(--border); border-radius: 8px; margin: 0 0 .5rem; padding: .25rem .75rem; }
+.qt-line legend { font-weight: 650; overflow-wrap: anywhere; }
+.qt-inline, .qt-eq { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; margin: .25rem 0; }
+.qt-table { min-width: 44rem; }
+.qt-detail .tc-table th { overflow-wrap: normal; }
+.qt-table td.qt-missing { background: #fff4e5; }
+.qt-ready { font-weight: 650; color: var(--primary); }
+.qt-proposal { margin: .25rem 0; }
+@media (max-width: 40rem) { .qt-picker, .qt-inline, .qt-eq { flex-direction: column; align-items: stretch; } }

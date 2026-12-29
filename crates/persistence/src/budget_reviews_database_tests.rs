@@ -1368,3 +1368,6 @@ async fn segregation_snapshot_and_unapproval_hold_against_direct_sql() {
     );
     fixture.cleanup().await;
 }
+
+#[path = "quotations_database_tests.rs"]
+mod quotations;

@@ -1,0 +1,7 @@
+dev-migrate rc=0
+fmt rc=0
+xtask-check rc=0
+clippy-ssr rc=0
+clippy-wasm rc=0
+native rc=101
+persistence rc=0

@@ -1,0 +1,57 @@
+   Compiling canteiro-domain v0.1.0 (/home/user/canteiro-360/crates/domain)
+   Compiling canteiro-pdf v0.1.0 (/home/user/canteiro-360/crates/pdf)
+   Compiling canteiro-contracts v0.1.0 (/home/user/canteiro-360/crates/contracts)
+   Compiling canteiro-persistence v0.1.0 (/home/user/canteiro-360/crates/persistence)
+   Compiling canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+    Finished `test` profile [unoptimized] target(s) in 39.73s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_application-ae6e85b49e56e237)
+
+running 128 tests
+test auth::organizations::tests::access_requests_need_decision_and_rotation_invalidates_shared_code ... ok
+test auth::organizations::tests::access_tests::access_delegation_is_bounded_and_loses_effect_when_its_source_or_membership_ends ... ok
+test auth::organizations::tests::access_tests::access_external_budgeter_only_operates_the_granted_budget_during_current_validity ... ok
+test auth::organizations::tests::access_tests::access_mixed_amount_segregation_concurrent_approvals_and_revisions_preserve_history ... ok
+test auth::organizations::tests::access_tests::access_replay_of_decision_delegation_and_revocation_revalidates_the_original_right ... ok
+test auth::organizations::tests::access_tests::access_replay_requires_the_same_right_as_the_original_act ... ok
+test auth::organizations::tests::access_tests::access_required_responsible_survives_member_changes_and_concurrent_revocations ... ok
+test auth::organizations::tests::access_tests::access_roles_exact_scope_and_organization_do_not_allow_direct_command_escalation ... ok
+test auth::organizations::tests::access_tests::access_stale_context_grant_policy_and_request_versions_leave_no_business_write ... ok
+test auth::organizations::tests::access_tests::documents_tests::concurrent_replacements_conflict_repeat_and_revoked_author_are_safe ... ok
+test auth::organizations::tests::access_tests::documents_tests::documents_versions_keep_history_hash_and_exact_scope_access ... ok
+test auth::organizations::tests::access_tests::documents_tests::r5_changes_during_inspection_win ... ok
+test auth::organizations::tests::access_tests::documents_tests::r5_conflict_registration_counts_attempts_and_checks_version_first ... ok
+test auth::organizations::tests::access_tests::documents_tests::r5_one_inspection_per_company_and_other_companies_proceed ... ok
+test auth::organizations::tests::access_tests::documents_tests::r5_pdf_upload_quota_per_person_and_company ... ok
+test auth::organizations::tests::access_tests::documents_tests::r6_abandoned_slot_request_is_released_and_held_slot_is_renewed ... ok
+test auth::organizations::tests::access_tests::documents_tests::r6_one_inspection_per_person_across_companies ... ok
+test auth::organizations::tests::access_tests::documents_tests::r6_pdf_quota_per_person_everywhere_with_race_and_real_deadline ... ok
+test auth::organizations::tests::access_tests::documents_tests::r6_server_failures_are_limited_then_held_and_resumed ... ok
+test auth::organizations::tests::access_tests::documents_tests::r7_held_uploads_are_discarded_by_the_person_or_expire ... ok
+test auth::organizations::tests::access_tests::documents_tests::rejected_and_quarantined_files_are_never_reachable_by_any_url ... ok
+test auth::organizations::tests::access_tests::documents_tests::review4_failed_inspection_is_retried_then_refused ... ok
+test auth::organizations::tests::access_tests::documents_tests::review4_legacy_pdf_without_copy_is_never_delivered ... ok
+test auth::organizations::tests::access_tests::documents_tests::review4_markups_removed_from_this_file_are_announced ... ok
+test auth::organizations::tests::access_tests::documents_tests::review4_no_connection_is_held_while_inspecting ... ok
+test auth::organizations::tests::access_tests::documents_tests::review_conflict_resolution_rechecks_with_the_configured_scanner ... ok
+test auth::organizations::tests::access_tests::documents_tests::review_failure_in_conflict_resolution_and_transfer_recovers ... ok
+test auth::organizations::tests::access_tests::documents_tests::review_overlapping_transfers_never_swap_bytes ... ok
+test auth::organizations::tests::access_tests::documents_tests::review_round3_pdfs_are_served_only_as_safe_copies ... ok
+test auth::organizations::tests::access_tests::documents_tests::review_worker_failure_after_promotion_retries_without_false_refusal ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_access_company_version_replay_races_lease_and_manager_are_enforced ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::header_authors_unapproval_quorum_and_latest_revision_follow_the_rules ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::buyer_records_a_received_proposal_only_with_a_proposal_document ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::quotation_compares_with_alerts_keeps_suppliers_apart_and_segregates_the_choice ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::supplier_races_decline_and_visible_prices_follow_the_rules ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::return_key_replay_technical_pending_race_and_linked_revision_follow_the_rules ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::review_blocks_finalize_segregates_approval_and_detects_changes_after_preview ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_revisions_tests::budget_command_response_and_future_sizes_stay_under_the_ceiling ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_revisions_tests::factor_and_index_update_only_the_chosen_lines_of_the_revision_in_preparation ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_revisions_tests::new_revisions_duplicate_or_update_prices_and_never_touch_the_source ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::budget_sheet_files_never_run_formulas_or_macros ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::budget_sheet_import_access_version_key_race_and_lost_link_are_enforced ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::budget_sheet_import_is_previewed_atomic_and_resent_without_duplicates ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::double_upload_of_the_same_file_opens_the_same_lot ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::hidden_rows_are_warned_and_the_full_preview_report_is_downloadable ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::stored_hostile_numbers_reach_preview_exclude_and_confirm_without_panic ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_sheets_tests::ten_thousand_services_exported_and_reimported_keep_hierarchy_values_and_totals ... ok
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_structure_totals_move_copy_delete_and_schedule_follow_the_acceptance ... 

@@ -29,10 +29,12 @@ pub enum DocumentCategory {
     Fotografia,
     Comprovante,
     Outro,
+    /// Proposta de fornecedor (issue 22): leitura restrita a quem conduz ou aprova a cotação.
+    Proposta,
 }
 
 impl DocumentCategory {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Memorial,
         Self::Projeto,
         Self::Especificacao,
@@ -40,6 +42,7 @@ impl DocumentCategory {
         Self::Fotografia,
         Self::Comprovante,
         Self::Outro,
+        Self::Proposta,
     ];
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -50,6 +53,7 @@ impl DocumentCategory {
             Self::Fotografia => "fotografia",
             Self::Comprovante => "comprovante",
             Self::Outro => "outro",
+            Self::Proposta => "proposta",
         }
     }
     pub const fn label(self) -> &'static str {
@@ -61,6 +65,7 @@ impl DocumentCategory {
             Self::Fotografia => "Fotografia",
             Self::Comprovante => "Comprovante",
             Self::Outro => "Outro",
+            Self::Proposta => "Proposta de fornecedor",
         }
     }
     pub fn parse(value: &str) -> Option<Self> {

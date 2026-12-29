@@ -1,0 +1,10 @@
+D05: fornecedor lê preço interno oculto
+arquivo: crates/persistence/migrations/0040_quotations.sql
+desligado: '                       AND q.id = quotation_item_prices.request_id AND NOT q.hide_internal_prices)));'
+virou: '                       AND q.id = quotation_item_prices.request_id)));'
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored quotations
+rc=101
+
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::quotations::quotations_keep_suppliers_apart_and_decisions_segregated_against_direct_sql' (9349) panicked at crates/persistence/src/quotations_database_tests.rs:444:5:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 106 filtered out; finished in 1.52s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

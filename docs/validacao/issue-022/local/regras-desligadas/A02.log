@@ -1,0 +1,12 @@
+A02: conteúdo das propostas antes do encerramento
+arquivo: crates/application/src/auth/organizations/quotations.rs
+desligado: '    let sealed = matches!(state, RequestState::Draft | RequestState::Open);'
+virou: '    let sealed = false && matches!(state, RequestState::Draft | RequestState::Open);'
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 quotations_tests
+rc=101
+
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::quotation_compares_with_alerts_keeps_suppliers_apart_and_segregates_the_choice --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::quotation_compares_with_alerts_keeps_suppliers_apart_and_segregates_the_choice' (17046) panicked at crates/application/src/auth/organizations/quotations_tests.rs:525:5:
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::quotation_compares_with_alerts_keeps_suppliers_apart_and_segregates_the_choice
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 195 filtered out; finished in 24.94s
+error: test failed, to rerun pass `-p canteiro-application --lib`

@@ -1,0 +1,10 @@
+D09: quem propôs decide a escolha
+arquivo: crates/persistence/migrations/0040_quotations.sql
+desligado: "        IF actor = OLD.proposed_by OR canteiro.quotation_responder(q.id) OR q.state <> 'closed'"
+virou: "        IF canteiro.quotation_responder(q.id) OR q.state <> 'closed'"
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored quotations
+rc=101
+
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::quotations::quotations_keep_suppliers_apart_and_decisions_segregated_against_direct_sql' (11254) panicked at crates/persistence/src/quotations_database_tests.rs:919:5:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 106 filtered out; finished in 1.54s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

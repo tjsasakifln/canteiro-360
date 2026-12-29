@@ -1,0 +1,23 @@
+Regras desligadas uma de cada vez (issue 22), 2026-12-29T00:22:02.862998+00:00
+sha256 1d9d001a2ef9ce936082d22108c8ac99f365fc1403d0c821483288fda6459121  crates/persistence/src/quotations_database_tests.rs
+sha256 eddcab837b6cca9298647f4666747d6ada11ef6f9a8e87de2580d3abcdb82e5b  crates/application/src/auth/organizations/quotations_tests.rs
+D01 FALHOU (esperado) rc=101 atos de cotação fora de orçamento
+D02 FALHOU (esperado) rc=101 Conduzir cotação para quem não é orçamentista
+D03 FALHOU (esperado) rc=101 vínculo no orçamento para quem responde por fornecedor
+D04 FALHOU (esperado) rc=101 fornecedor lê proposta de outro
+D05 FALHOU (esperado) rc=101 fornecedor lê preço interno oculto
+D06 FALHOU (esperado) rc=101 documento de proposta visível fora da cotação
+D07 FALHOU (esperado) rc=101 trilha de cotação visível a outro fornecedor
+D08 FALHOU (esperado) rc=101 chaves de operação de outro fornecedor
+D09 FALHOU (esperado) rc=101 quem propôs decide a escolha
+D10 FALHOU (esperado) rc=101 alçada da escolha
+D11 FALHOU (esperado) rc=101 proposta depois do prazo
+D12 FALHOU (esperado) rc=101 proposta enviada alterada
+D13 FALHOU (esperado) rc=101 duas escolhas vivas na mesma cotação
+D14 FALHOU (esperado) rc=101 aprovar com escopo revisto
+A01 FALHOU (esperado) rc=101 omissão sem equalização entra na classificação (domínio)
+A02 FALHOU (esperado) rc=101 conteúdo das propostas antes do encerramento
+A03 FALHOU (esperado) rc=101 documento de proposta enviado por quem não conduz a cotação
+A05 FALHOU (esperado) rc=101 proposta registrada com documento que não é de proposta
+D15 FALHOU (esperado) rc=101 convite de outro fornecedor visível
+A04 FALHOU (esperado) rc=101 verificação em duas etapas para decidir

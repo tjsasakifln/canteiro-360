@@ -71,3 +71,5 @@ Todo erro aparece no topo da área de trabalho, diz o motivo e como resolver, e 
 ## Histórico
 
 Cada operação fica no histórico da empresa com quem fez, quando, o total antes e depois e os rótulos legíveis (natureza, política, calendário, modo de colagem), sem identificadores internos.
+
+Cotações privadas a partir de uma revisão finalizada ou aprovada (issue 22, ORC23): ver [cotações](cotacoes.md).

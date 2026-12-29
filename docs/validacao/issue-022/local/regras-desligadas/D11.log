@@ -1,0 +1,10 @@
+D11: proposta depois do prazo
+arquivo: crates/persistence/migrations/0040_quotations.sql
+desligado: "        IF NEW.source = 'supplier' AND (actor <> i.responder_id OR clock_timestamp() >= q.deadline_at) THEN"
+virou: "        IF NEW.source = 'supplier' AND (actor <> i.responder_id) THEN"
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored quotations
+rc=101
+
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::quotations::two_decisions_racing_for_the_same_quotation_keep_one' (12202) panicked at crates/persistence/src/quotations_database_tests.rs:1140:5:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 106 filtered out; finished in 1.65s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

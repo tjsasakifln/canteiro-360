@@ -141,6 +141,13 @@ pub async fn migrate(
         GRANT EXECUTE ON FUNCTION canteiro.budget_review_scope_lock(uuid, uuid), canteiro.budget_node_group(uuid, uuid), canteiro.budget_review_impeded(uuid, uuid, uuid, bigint), canteiro.budget_revision_complete(uuid, uuid, uuid) TO {role}; \
         GRANT SELECT ON canteiro.budget_scope_editors TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.budget_revision_authors(uuid, uuid, uuid), canteiro.budget_independent_count(uuid[], uuid[]) TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.quotation_requests, canteiro.quotation_items, canteiro.quotation_item_prices, canteiro.quotation_invitations, canteiro.quotation_proposals, canteiro.quotation_proposal_lines, canteiro.quotation_proposal_documents, canteiro.quotation_equalizations, canteiro.quotation_decisions TO {role}; \
+        GRANT UPDATE (title, criteria, requested_days, hide_internal_prices, state, deadline_at, opened_at, closed_at, comparison_hash, comparison_by, comparison_at, cancel_reason, version, updated_by, updated_at) ON canteiro.quotation_requests TO {role}; \
+        GRANT UPDATE (state, state_reason, version, updated_by, updated_at) ON canteiro.quotation_invitations TO {role}; \
+        GRANT UPDATE (state, state_by, state_at) ON canteiro.quotation_proposals TO {role}; \
+        GRANT UPDATE (superseded_by, superseded_at) ON canteiro.quotation_equalizations TO {role}; \
+        GRANT UPDATE (state, decided_by, decided_at, decision_reason, decision_grant_id, decision_grant_version, version) ON canteiro.quotation_decisions TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.quotation_reader(uuid), canteiro.quotation_today(), canteiro.quotation_scope_hash(uuid, uuid), canteiro.quotation_actor(), canteiro.quotation_responder(uuid), canteiro.quotation_own_invitation(uuid), canteiro.quotation_manager(uuid, uuid), canteiro.quotation_stale(uuid, uuid), canteiro.quotation_authority(uuid, uuid, bigint, uuid, uuid, numeric), canteiro.quotation_refuse(text), canteiro.quotation_equalized_total(uuid, uuid), canteiro.quotation_responder_on(uuid, uuid, uuid) TO {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \

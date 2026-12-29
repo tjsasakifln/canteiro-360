@@ -54,6 +54,9 @@ fn rule_error(error: rules::AccessError) -> AuthError {
         E::ProjectActionScope => invalid(
             "Gerir projeto só pode ser concedido num projeto, ao gestor ou ao responsável técnico.",
         ),
+        E::QuotationActionScope => invalid(
+            "Conduzir cotação e Aprovar escolha de fornecedor só podem ser concedidos numa referência de orçamento.",
+        ),
         E::InvalidGrant => invalid(
             "Selecione os atos permitidos ao papel, sem repetição, e mantenha o direito de consulta.",
         ),
@@ -1808,6 +1811,74 @@ pub(super) async fn budget_approval(
         valid: before.valid,
         valid_with_mine: with,
     })
+}
+
+/// Alçada para aprovar a escolha de fornecedor (issue 22; decisão 0020): vínculo vigente
+/// no orçamento com Aprovar escolha de fornecedor, alçada para o total equalizado e
+/// impedimento de quem propôs, de quem responde por fornecedor e de quem está ligado a
+/// essas pessoas por delegação nos atos da cotação. Uma aprovação.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn selection_authority(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    actor: Uuid,
+    scope: Uuid,
+    subject: (Uuid, i64),
+    proposer: Uuid,
+    involved: Vec<Uuid>,
+    amount: Money,
+    now: DateTime<Utc>,
+) -> Result<Authority, AuthError> {
+    let data = Snapshot::load(tx, tenant).await?;
+    let Ok(target) = data.scope(scope) else {
+        return Ok(Authority::Denied);
+    };
+    let conflicted = data.delegation_peers(
+        scope,
+        involved,
+        &[
+            AccessAction::ManageQuotation,
+            AccessAction::ApproveSupplierSelection,
+        ],
+    );
+    let context = rules::ApprovalContext {
+        proposal_id: subject.0,
+        scope: target,
+        action: AccessAction::ApproveSupplierSelection,
+        version: subject.1,
+        proposer_id: proposer,
+        impact: rules::MonetaryImpact::new(amount, zero()).map_err(rule_error)?,
+        rule: rules::ApprovalRule {
+            threshold: zero(),
+            approvals_above_threshold: 1,
+            segregate_proposer: true,
+        },
+        conflicted_users: conflicted,
+    };
+    let mut mine = Authority::Denied;
+    for right in data
+        .rights
+        .iter()
+        .filter(|g| g.user_id == actor && g.scope == target)
+    {
+        match rules::authorize_approval(&context, right, data.source(right), actor, now) {
+            Ok(done) => {
+                let version = data
+                    .grants
+                    .iter()
+                    .find(|g| g.id == done.grant_id)
+                    .map(|g| g.version)
+                    .ok_or_else(AuthError::unavailable)?;
+                return Ok(Authority::Granted((done.grant_id, version)));
+            }
+            Err(rules::AccessError::ConflictOfInterest) => mine = Authority::Conflict,
+            Err(rules::AccessError::ValueLimit) if !matches!(mine, Authority::Conflict) => {
+                mine = Authority::Limit
+            }
+            Err(_) => {}
+        }
+    }
+    Ok(mine)
 }
 
 #[cfg(test)]

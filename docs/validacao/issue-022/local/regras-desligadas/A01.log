@@ -1,0 +1,15 @@
+A01: omissão sem equalização entra na classificação (domínio)
+arquivo: crates/domain/src/quotation.rs
+desligado: '        let equalized_total = if equalized.len() == missing.len() {'
+virou: '        let equalized_total = if true {'
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 quotations_tests
+rc=101
+
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::quotation_compares_with_alerts_keeps_suppliers_apart_and_segregates_the_choice --- FAILED
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::supplier_races_decline_and_visible_prices_follow_the_rules --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::quotation_compares_with_alerts_keeps_suppliers_apart_and_segregates_the_choice' (15311) panicked at crates/application/src/auth/organizations/quotations_tests.rs:564:5:
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::supplier_races_decline_and_visible_prices_follow_the_rules' (15355) panicked at crates/application/src/auth/organizations/quotations_tests.rs:934:5:
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::quotation_compares_with_alerts_keeps_suppliers_apart_and_segregates_the_choice
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::supplier_races_decline_and_visible_prices_follow_the_rules
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 195 filtered out; finished in 25.95s
+error: test failed, to rerun pass `-p canteiro-application --lib`

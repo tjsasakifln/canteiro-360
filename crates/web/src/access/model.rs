@@ -317,6 +317,13 @@ impl Access {
             .into_iter()
             .any(|s| s.id == id && s.kind == ScopeKind::Work)
     }
+    /// A referência escolhida é um orçamento.
+    pub fn selected_is_budget(self) -> bool {
+        let id = self.draft.get().selected_scope;
+        self.scopes()
+            .into_iter()
+            .any(|s| s.id == id && s.kind == ScopeKind::Budget)
+    }
     /// A referência escolhida é um projeto.
     pub fn selected_is_project(self) -> bool {
         let id = self.draft.get().selected_scope;
@@ -609,6 +616,15 @@ impl Access {
         if !self.selected_is_project() {
             d.grant_actions
                 .retain(|a| *a != AccessAction::ManageProject);
+        }
+        // Atos de cotação só são concedidos num orçamento (issue 22).
+        if !self.selected_is_budget() {
+            d.grant_actions.retain(|a| {
+                !matches!(
+                    a,
+                    AccessAction::ManageQuotation | AccessAction::ApproveSupplierSelection
+                )
+            });
         }
         let Some(max_amount) = self.amount(&d.grant_limit, "perm-grant-limit") else {
             return;

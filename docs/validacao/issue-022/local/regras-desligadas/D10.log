@@ -1,0 +1,10 @@
+D10: alçada da escolha
+arquivo: crates/persistence/migrations/0040_quotations.sql
+desligado: "        holder := CASE WHEN NEW.state = 'approved' THEN canteiro.quotation_authority(NEW.tenant_id, NEW.decision_grant_id,\n                      NEW.decision_grant_version, actor, NEW.budget_id, NEW.amount) END;"
+virou: "        holder := CASE WHEN NEW.state = 'approved' THEN actor END;"
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored quotations
+rc=101
+
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::quotations::quotations_keep_suppliers_apart_and_decisions_segregated_against_direct_sql' (11727) panicked at crates/persistence/src/quotations_database_tests.rs:883:5:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 106 filtered out; finished in 1.57s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

@@ -117,7 +117,13 @@ impl Fixture {
                         .into_iter()
                         .filter(|action| {
                             role.permits(*action)
-                                && !matches!(action, Action::EditWork | Action::ManageProject)
+                                && !matches!(
+                                    action,
+                                    Action::EditWork
+                                        | Action::ManageProject
+                                        | Action::ManageQuotation
+                                        | Action::ApproveSupplierSelection
+                                )
                         })
                         .collect(),
                     max_amount: money(maximum),

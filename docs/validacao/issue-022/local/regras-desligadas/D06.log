@@ -1,0 +1,10 @@
+D06: documento de proposta visível fora da cotação
+arquivo: crates/persistence/migrations/0040_quotations.sql
+desligado: "    USING (category <> 'proposta' OR canteiro.quotation_actor() IS NULL OR canteiro.quotation_reader(scope_id));"
+virou: '    USING (true);'
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored quotations
+rc=101
+
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::quotations::proposal_documents_are_hidden_from_everyone_outside_the_quotation' (9820) panicked at crates/persistence/src/quotations_database_tests.rs:1010:9:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 106 filtered out; finished in 1.58s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

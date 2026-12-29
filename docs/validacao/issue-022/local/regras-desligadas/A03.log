@@ -1,0 +1,12 @@
+A03: documento de proposta enviado por quem não conduz a cotação
+arquivo: crates/application/src/auth/organizations/documents.rs
+desligado: '                if proposal {'
+virou: '                if false && proposal {'
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 quotations_tests
+rc=101
+
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::buyer_records_a_received_proposal_only_with_a_proposal_document --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::buyer_records_a_received_proposal_only_with_a_proposal_document' (17688) panicked at crates/application/src/auth/organizations/documents_tests.rs:90:18:
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::buyer_records_a_received_proposal_only_with_a_proposal_document
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 195 filtered out; finished in 24.60s
+error: test failed, to rerun pass `-p canteiro-application --lib`

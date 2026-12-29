@@ -1083,3 +1083,6 @@ async fn header_authors_unapproval_quorum_and_latest_revision_follow_the_rules()
     assert!(blocked.to_string().contains("revisão 2"), "{blocked}");
     f.close().await;
 }
+
+#[path = "quotations_tests.rs"]
+mod quotations_tests;

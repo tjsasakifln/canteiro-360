@@ -37,11 +37,19 @@ fn grant(number: u128, user: u128, role: Role) -> AccessGrant {
         user_id: id(user),
         scope: scope(),
         role,
-        // Editar cadastro da obra só vale em referência de obra.
+        // Editar cadastro da obra, gerir projeto e os atos de cotação só valem na própria
+        // referência.
         actions: Action::ALL
             .into_iter()
             .filter(|action| {
-                role.permits(*action) && !matches!(action, Action::EditWork | Action::ManageProject)
+                role.permits(*action)
+                    && !matches!(
+                        action,
+                        Action::EditWork
+                            | Action::ManageProject
+                            | Action::ManageQuotation
+                            | Action::ApproveSupplierSelection
+                    )
             })
             .collect(),
         valid_from: time("2026-01-01T00:00:00Z"),
@@ -156,6 +164,34 @@ fn wire_names_remain_stable_and_distinguish_technical_and_financial_roles() {
         validate_grant(&edit_on_project),
         Err(AccessError::WorkActionScope)
     );
+    // Issue 22: Conduzir cotação só para orçamentista, Aprovar escolha de fornecedor só para
+    // aprovador, e os dois só num orçamento.
+    for role in Role::ALL {
+        assert_eq!(
+            role.permits(Action::ManageQuotation),
+            role == Role::Budgeter
+        );
+        assert_eq!(
+            role.permits(Action::ApproveSupplierSelection),
+            role == Role::Approver
+        );
+    }
+    for (role, action) in [
+        (Role::Budgeter, Action::ManageQuotation),
+        (Role::Approver, Action::ApproveSupplierSelection),
+    ] {
+        let mut quote = grant(93, 20, role);
+        quote.actions = vec![Action::View, action];
+        for kind in [ScopeKind::Contract, ScopeKind::Work, ScopeKind::Project] {
+            quote.scope.kind = kind;
+            assert_eq!(
+                validate_grant(&quote),
+                Err(AccessError::QuotationActionScope)
+            );
+        }
+        quote.scope.kind = ScopeKind::Budget;
+        assert_eq!(validate_grant(&quote), Ok(()));
+    }
     for role in [Role::Support, Role::Viewer, Role::Client] {
         for action in Action::ALL {
             assert_eq!(role.permits(action), action == Action::View);

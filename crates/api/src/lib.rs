@@ -15,6 +15,7 @@ mod organizations;
 mod parties;
 mod portfolio;
 mod projects;
+mod quotations;
 mod technical;
 
 use axum::{
@@ -48,6 +49,7 @@ pub fn router(config: &Config) -> Router {
         .merge(portfolio::routes())
         .merge(projects::routes())
         .merge(technical::routes())
+        .merge(quotations::routes())
         .merge(catalogs::routes())
         .merge(budgets::routes())
         .merge(compositions::routes())

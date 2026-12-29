@@ -35,6 +35,12 @@ pub(super) const BUDGET_VIA: [AccessAction; 3] = [
     AccessAction::ApproveBudget,
 ];
 
+/// Atos pelos quais quem conduz ou aprova uma cotação participa da escolha (issue 22).
+pub(super) const QUOTATION_VIA: [AccessAction; 2] = [
+    AccessAction::ManageQuotation,
+    AccessAction::ApproveSupplierSelection,
+];
+
 fn unavailable_item() -> AuthError {
     AuthError::new(
         AuthErrorKind::Forbidden,
@@ -109,6 +115,7 @@ fn action_str(action: AccessAction) -> Option<&'static str> {
         AccessAction::ManageTechnical => Some("manage_technical"),
         AccessAction::ApproveTechnicalException => Some("approve_technical_exception"),
         AccessAction::ApproveBudget => Some("approve_budget"),
+        AccessAction::ApproveSupplierSelection => Some("approve_supplier_selection"),
         _ => None,
     }
 }
@@ -117,6 +124,7 @@ fn action_parse(value: &str) -> Option<AccessAction> {
         "manage_technical" => Some(AccessAction::ManageTechnical),
         "approve_technical_exception" => Some(AccessAction::ApproveTechnicalException),
         "approve_budget" => Some(AccessAction::ApproveBudget),
+        "approve_supplier_selection" => Some(AccessAction::ApproveSupplierSelection),
         _ => None,
     }
 }
@@ -445,6 +453,79 @@ pub(super) async fn unapproval_requested(
     Ok(people.len())
 }
 
+/// Escolha de fornecedor proposta: quem tem Aprovar escolha de fornecedor no orçamento,
+/// com alçada para o total, sem ser quem propôs, alguém ligado a ela por delegação ou
+/// quem responde por fornecedor na cotação, recebe o item. Devolve quantas pessoas podem
+/// decidir.
+pub(super) async fn selection_proposed(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    budget: Uuid,
+    decision: Uuid,
+    proposer: Uuid,
+    impeded: &[Uuid],
+    total: Money,
+) -> Result<usize, AuthError> {
+    let now = tx.now().await?;
+    let rights = access::rights(tx, tenant).await?;
+    let mut excluded: Vec<Uuid> = impeded.iter().copied().chain([proposer]).collect();
+    excluded.sort();
+    excluded.dedup();
+    let people: BTreeSet<Uuid> = rights
+        .holders_up_to(
+            budget,
+            AccessAction::ApproveSupplierSelection,
+            total,
+            &excluded,
+            &QUOTATION_VIA,
+            now,
+        )
+        .into_iter()
+        .collect();
+    excluded.truncate(50);
+    raise(
+        tx,
+        tenant,
+        &Duty {
+            duty_key: format!("quotation_decision:{decision}:decide"),
+            event_key: format!("quotation_decision:{decision}:proposed"),
+            category: Category::Approval,
+            impact: Impact::High,
+            source_type: "quotation_decision",
+            source_id: decision,
+            scope_id: Some(budget),
+            required_action: Some(AccessAction::ApproveSupplierSelection),
+            excluded: &excluded,
+            admin_only: false,
+            due_on: None,
+        },
+        &people,
+        Some(proposer),
+    )
+    .await?;
+    Ok(people.len())
+}
+
+/// Escolha decidida, anulada ou cotação cancelada: encerra o item de aprovação.
+pub(super) async fn selection_settled(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    decision: Uuid,
+    outcome: &str,
+    resolved: bool,
+    actor: Uuid,
+) -> Result<(), AuthError> {
+    settle(
+        tx,
+        tenant,
+        &format!("quotation_decision:{decision}:decide"),
+        &format!("quotation_decision:{decision}:{outcome}"),
+        resolved,
+        Some(actor),
+    )
+    .await
+}
+
 /// Aprovação desfeita: encerra o pedido de confirmação e avisa quem tinha aprovado.
 pub(super) async fn unapproval_done(
     tx: &mut AuthTransaction,
@@ -598,6 +679,7 @@ impl Gate {
                 let via: &[AccessAction] = match item.source_type.as_str() {
                     "technical_exception" => &TECHNICAL_VIA,
                     "budget_revision" => &BUDGET_VIA,
+                    "quotation_decision" => &QUOTATION_VIA,
                     _ => &[],
                 };
                 self.rights
@@ -888,6 +970,13 @@ async fn view(
             "Você aprovou esta revisão. Ela voltou para conferência; o motivo e quem confirmou estão em Orçamentos e no histórico.".to_owned(),
             item.scope_id.map(|s| format!("/orcamentos?orcamento={s}")),
             "Abrir Orçamentos".to_owned(),
+        ),
+        ("quotation_decision", _) => (
+            "Escolha de fornecedor aguardando sua aprovação".to_owned(),
+            scope.clone(),
+            "Outra pessoa propôs a escolha de um fornecedor neste orçamento. Você tem Aprovar escolha de fornecedor nesta referência, com alçada para o total, e não propôs a escolha. Aprovar não cria contrato.".to_owned(),
+            item.scope_id.map(|s| format!("/cotacoes?orcamento={s}")),
+            "Abrir Cotações para conferir e decidir".to_owned(),
         ),
         ("invitation", Category::Notice) => {
             let email = tx

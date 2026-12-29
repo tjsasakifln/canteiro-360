@@ -1,0 +1,5 @@
+   Compiling xtask v0.1.0 (/home/user/canteiro-360/tools/xtask)
+    Finished `dev` profile [unoptimized] target(s) in 1.10s
+     Running `target/debug/xtask check`
+Plano aprovado: 72 issues, 192 regras, dependências, fontes e documentos coerentes.
+Política aprovada: 2221 arquivos, sem lógica JS/TS própria ou credenciais embutidas detectadas.

@@ -18,6 +18,7 @@ pub mod notifications;
 pub mod parties;
 pub mod portfolio;
 pub mod projects;
+pub mod quotation;
 pub mod technical;
 pub mod units;
 

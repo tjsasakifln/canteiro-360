@@ -1822,6 +1822,20 @@ impl AuthService {
                         ),
                     ),
                 };
+                // Proposta de fornecedor (issue 22, decisão 0020, C16): enviar documento novo
+                // ou nova versão exige Conduzir cotação na referência do orçamento.
+                let proposal = category == Some(DocumentCategory::Proposta)
+                    || target.as_ref().is_some_and(|d| d.category == "proposta");
+                if proposal {
+                    require(
+                        &mut tx,
+                        tenant,
+                        actor.id,
+                        scope,
+                        AccessAction::ManageQuotation,
+                    )
+                    .await?;
+                }
                 let hash =
                     protection::request_hash("documents.start_upload", tenant, actor.id, &command)?;
                 let operation = protection::begin_operation(

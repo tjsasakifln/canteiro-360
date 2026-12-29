@@ -1,0 +1,12 @@
+A04: verificação em duas etapas para decidir
+arquivo: crates/application/src/auth/organizations/quotations.rs
+desligado: '            QuotationCommand::Decide { .. } if !actor.mfa => return Err(mfa_required()),'
+virou: '            QuotationCommand::Decide { .. } if false && !actor.mfa => return Err(mfa_required()),'
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 quotations_tests
+rc=101
+
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::supplier_races_decline_and_visible_prices_follow_the_rules --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::supplier_races_decline_and_visible_prices_follow_the_rules' (20018) panicked at crates/application/src/auth/organizations/quotations_tests.rs:993:5:
+    auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::supplier_races_decline_and_visible_prices_follow_the_rules
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 195 filtered out; finished in 25.79s
+error: test failed, to rerun pass `-p canteiro-application --lib`

@@ -1,0 +1,10 @@
+D12: proposta enviada alterada
+arquivo: crates/persistence/migrations/0040_quotations.sql
+desligado: "        PERFORM canteiro.quotation_refuse('Proposta enviada não muda; envie nova versão.');"
+virou: '        RETURN NEW;'
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored quotations
+rc=101
+
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::quotations::quotations_keep_suppliers_apart_and_decisions_segregated_against_direct_sql' (12674) panicked at crates/persistence/src/quotations_database_tests.rs:596:9:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 106 filtered out; finished in 1.55s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

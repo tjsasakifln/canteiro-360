@@ -18,6 +18,7 @@ pub mod parties;
 mod pool;
 pub mod portfolio;
 pub mod projects;
+pub mod quotations;
 mod settings;
 pub mod technical;
 mod unit_of_work;
