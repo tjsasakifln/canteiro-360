@@ -1,5 +1,7 @@
 # Contratos, partes, regime e vigência
 
+Desde a issue 24, também os serviços contratados (seção própria abaixo e [decisão 0022](decisoes/0022-servicos-contratados.md)).
+
 Issue 23. Regras: CT-01, CT-02, CT-03, CT-06 e BR14 (fontes na [issue](issues/023.md) e na [matriz](MATRIZ-RASTREABILIDADE.md)) e as decisões do produto da [decisão 0021](decisoes/0021-contratos.md), pendentes de confirmação. Vale para contratos privados: não há licitação, publicação, garantia legal nem outra obrigação de contratação pública.
 
 ## Quem faz o quê
@@ -36,3 +38,17 @@ A revisão de orçamento aprovada e a escolha de fornecedor aprovada que sustent
 ## Quem vê motivos
 
 Motivo de devolução e de descarte e justificativa de evento de situação aparecem a quem gere ou formaliza o contrato, ao administrador com verificação em duas etapas e a quem registrou; os demais leem que há motivo registrado. A mesma regra vale no histórico da empresa.
+
+## Serviços contratados (issue 24)
+
+Regras CT-07, CT-08 e CT-09 ([issue](issues/024.md)) e decisões do produto da [decisão 0022](decisoes/0022-servicos-contratados.md), pendentes de confirmação; cálculos na política `C360-CONTRATO-SERVICOS-1` ([cálculos 3.4](regras/calculos.md)).
+
+- Ao incluir a obra, o banco copia os itens da base escolhida: título, item, unidade, quantidade, preço, total, data do preço e de onde veio (orçamento, revisão e item, ou proposta do fornecedor escolhido). Mudanças posteriores no orçamento ou no catálogo não alteram essa cópia. Retirar a obra leva junto os itens dela.
+- O valor calculado passa a ser a soma dos itens e das incidências. Os itens de cada obra precisam somar o valor da base.
+- Preço digitado no orçamento precisa de justificativa de origem do gestor antes do envio. Item sem unidade ou sem preço impede enviar e formalizar: escolha outra base ou abra nova rodada de cotação.
+- Incidência percentual: o gestor informa título, item, unidade, taxa, títulos elegíveis, exclusões, outras incidências que entram na base e o rateio entre as obras (soma exata de 100%). A própria incidência nunca entra na base e ciclos são recusados. Cada gravação abre nova versão da lista; as anteriores ficam preservadas.
+- Dimensões por obra e unidade; os totais só somam a mesma unidade.
+- A ficha mostra o total contratado, o executado e o saldo ainda sem execução; nesta etapa ainda não há execução registrada.
+- Enviado ou formalizado, nada muda nos serviços. A formalização marca a revisão base como vinculada a contrato.
+- Quem consulta o contrato vê os serviços sem formulários; a justificativa de origem aparece no histórico só a quem gere ou formaliza o contrato.
+

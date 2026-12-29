@@ -8,3 +8,5 @@
 .tc-table { border-collapse: collapse; width: 100%; min-width: 36rem; }
 .tc-table th, .tc-table td { border-bottom: 1px solid var(--border); padding: .4rem .5rem; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
 .tc-table th { font-weight: 650; color: var(--text-muted); font-size: .9rem; }
+/* Issue 24: serviços contratados rolam na própria tabela em telas estreitas. */
+.cs-table { min-width: 46rem; }

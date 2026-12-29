@@ -51,6 +51,7 @@ async fn submitted(f: &Fixture, d: &Desk2) -> (String, String) {
     f.ct_save(&d.mgr, &c, f.ready_cover(d, &option.amount).await)
         .await
         .unwrap();
+    f.ct_justify(&d.mgr, &c).await;
     f.ct_simple(&d.mgr, &c, submit).await.unwrap();
     (c, option.base_id)
 }
@@ -395,7 +396,14 @@ async fn contract_formalization_refuses_each_condition_alone_in_the_database_bod
         )
         .await
         .unwrap_err();
-    assert_eq!(e.code(), "revision_in_contract", "{}", e.message());
+    // Issue 24: a formalização marca a revisão como vinculada a contrato; a regra da
+    // revisão responde antes da conferência da trava (que segue no banco, abaixo).
+    assert_eq!(e.code(), "review_state", "{}", e.message());
+    assert!(
+        e.message().contains("vinculada a contrato"),
+        "{}",
+        e.message()
+    );
     // Direto no banco, antes de qualquer outra conferência do ato.
     let mut tx = f.admin.begin().await.unwrap();
     let r = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
@@ -928,3 +936,7 @@ async fn quotation_review_fixes_close_promotion_registrar_and_scope_body() {
     );
     f.close().await;
 }
+
+// Issue 24: serviços contratados e orçamento de referência.
+#[path = "contract_services_tests.rs"]
+mod contract_services_tests;

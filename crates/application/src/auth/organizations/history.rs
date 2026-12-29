@@ -476,6 +476,19 @@ pub(crate) const ACTION_LABELS: &[(&str, &str)] = &[
         "contract_status_corrected",
         "Evento de situação do contrato corrigido",
     ),
+    (
+        "contract_origin_justified",
+        "Origem de itens contratados justificada",
+    ),
+    ("contract_incidence_saved", "Incidência percentual gravada"),
+    (
+        "contract_incidence_removed",
+        "Incidência percentual retirada",
+    ),
+    (
+        "contract_dimension_saved",
+        "Dimensão da obra do contrato gravada",
+    ),
 ];
 
 pub(crate) const FALLBACK_LABEL: &str = "Registro da empresa";
@@ -725,6 +738,11 @@ fn field_label(key: &str) -> String {
         "prazo_dias" => "Prazo (dias)".into(),
         "calendario" => "Calendário".into(),
         "justificativa" => "Justificativa".into(),
+        "justificativa_origem" => "Justificativa da origem".into(),
+        "taxa" => "Taxa".into(),
+        "titulos_elegiveis" => "Títulos elegíveis".into(),
+        "versao_lista" => "Versão da lista".into(),
+        "valor_incidencia" => "Valor da incidência".into(),
         "grupos_zerados" => "Grupos com percentuais zerados".into(),
         "celulas" => "Percentuais alterados".into(),
         "grupos" => "Grupos".into(),
@@ -1167,6 +1185,8 @@ const FREE_TEXT_KEYS: &[&str] = &[
     "motivo_devolucao",
     "motivo_desaprovacao",
     "justificativa_situacao",
+    // Issue 24: justificativa da origem digitada dos itens contratados.
+    "justificativa_origem",
 ];
 const REASON_MASK: &str = "Registrado; visível ao administrador";
 const FREE_TEXT_MASK: &str = "Registrado; visível ao administrador e a quem registrou";

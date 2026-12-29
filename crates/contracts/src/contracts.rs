@@ -157,6 +157,65 @@ pub enum ContractCommand {
         effective_on: String,
         justification: String,
     },
+    /// Issue 24: justifica a origem digitada dos itens indicados, no rascunho.
+    JustifyOrigins {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        service_ids: Vec<String>,
+        note: String,
+    },
+    /// Issue 24: inclui (sem `incidence_id`) ou grava nova versão da incidência percentual.
+    SaveIncidence {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        #[serde(default)]
+        incidence_id: String,
+        incidence: Box<IncidenceInput>,
+    },
+    RemoveIncidence {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        incidence_id: String,
+    },
+    /// Issue 24: dimensão da obra numa unidade; quantidade vazia retira.
+    SaveDimension {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        link_id: String,
+        unit: String,
+        #[serde(default)]
+        quantity: String,
+    },
+}
+
+/// Incidência percentual como digitada (taxa e percentuais com ponto decimal).
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct IncidenceInput {
+    pub title_code: String,
+    pub title_name: String,
+    pub code: String,
+    pub description: String,
+    #[serde(default)]
+    pub unit: String,
+    pub rate: String,
+    pub titles: Vec<String>,
+    #[serde(default)]
+    pub excluded: Vec<String>,
+    #[serde(default)]
+    pub included: Vec<String>,
+    pub shares: Vec<ShareInput>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ShareInput {
+    pub work_id: String,
+    pub percent: String,
 }
 
 impl ContractCommand {
@@ -173,7 +232,11 @@ impl ContractCommand {
             | Self::Discard { context, .. }
             | Self::Formalize { context, .. }
             | Self::RecordStatus { context, .. }
-            | Self::CorrectStatus { context, .. } => context,
+            | Self::CorrectStatus { context, .. }
+            | Self::JustifyOrigins { context, .. }
+            | Self::SaveIncidence { context, .. }
+            | Self::RemoveIncidence { context, .. }
+            | Self::SaveDimension { context, .. } => context,
         }
     }
     pub fn contract_id(&self) -> &str {
@@ -189,7 +252,11 @@ impl ContractCommand {
             | Self::Discard { contract_id, .. }
             | Self::Formalize { contract_id, .. }
             | Self::RecordStatus { contract_id, .. }
-            | Self::CorrectStatus { contract_id, .. } => contract_id,
+            | Self::CorrectStatus { contract_id, .. }
+            | Self::JustifyOrigins { contract_id, .. }
+            | Self::SaveIncidence { contract_id, .. }
+            | Self::RemoveIncidence { contract_id, .. }
+            | Self::SaveDimension { contract_id, .. } => contract_id,
         }
     }
     pub fn expected_version(&self) -> Option<i64> {
@@ -226,6 +293,18 @@ impl ContractCommand {
                 expected_version, ..
             }
             | Self::CorrectStatus {
+                expected_version, ..
+            }
+            | Self::JustifyOrigins {
+                expected_version, ..
+            }
+            | Self::SaveIncidence {
+                expected_version, ..
+            }
+            | Self::RemoveIncidence {
+                expected_version, ..
+            }
+            | Self::SaveDimension {
                 expected_version, ..
             } => Some(*expected_version),
         }
@@ -387,6 +466,84 @@ pub struct ContractDetail {
     pub can_add_manager: bool,
     /// Aviso quando a base de valor de um contrato formalizado deixou de valer.
     pub base_warning: String,
+    /// Issue 24: serviços contratados, incidências, rateios e saldo.
+    #[serde(default)]
+    pub services: ServicesView,
+}
+
+/// Serviços contratados (issue 24). Valores já formatados para exibição; os ids servem
+/// aos comandos.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ServicesView {
+    pub works: Vec<WorkServices>,
+    pub incidences: Vec<IncidenceView>,
+    /// Títulos com itens com preço: valor = código, rótulo = código e nome.
+    pub titles: Vec<Choice>,
+    pub units: Vec<String>,
+    pub total: String,
+    pub executed: String,
+    pub balance: String,
+    /// Itens digitados sem justificativa.
+    pub pending_notes: Vec<String>,
+    /// Somas das dimensões por unidade (CT-08).
+    pub dimension_totals: Vec<String>,
+    pub ruleset: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct WorkServices {
+    pub link_id: String,
+    pub work_id: String,
+    pub work: String,
+    pub total: String,
+    pub base: String,
+    pub reconciled: bool,
+    pub participation: String,
+    pub dimensions: Vec<DimensionView>,
+    pub items: Vec<ServiceView>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct DimensionView {
+    pub unit: String,
+    pub quantity: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ServiceView {
+    pub id: String,
+    pub title: String,
+    pub code: String,
+    pub description: String,
+    pub unit: String,
+    pub quantity: String,
+    pub unit_price: String,
+    pub total: String,
+    pub price_date: String,
+    /// De onde veio o item: orçamento e revisão, ou proposta, e a origem do preço.
+    pub origin: String,
+    pub note: String,
+    pub issues: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct IncidenceView {
+    pub id: String,
+    pub version: i64,
+    pub list_version: i32,
+    pub input: IncidenceInput,
+    pub rate_label: String,
+    pub base: String,
+    pub total: String,
+    pub shares: Vec<ShareView>,
+    pub issues: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ShareView {
+    pub work: String,
+    pub percent: String,
+    pub amount: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

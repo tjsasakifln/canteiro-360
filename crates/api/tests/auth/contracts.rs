@@ -1,5 +1,6 @@
 //! Issue 23 pela fronteira HTTP: origem, CSRF e chave de operação nas mutações, corpo
 //! validado e limitado, e contrato de outra empresa ou inexistente com a mesma resposta.
+//! Desde a issue 24, também os atos de serviços contratados.
 use super::*;
 
 #[tokio::test]
@@ -65,6 +66,29 @@ async fn contracts_http_requires_csrf_and_key_and_answers_the_same_outside_acces
     .await;
     assert_eq!(by_id.status, StatusCode::NOT_FOUND);
     assert_eq!(by_id.text, missing.text);
+    // Issue 24: os atos de serviços contratados passam pela mesma fronteira.
+    let share = json!([{"work_id": Uuid::new_v4(), "percent": "100"}]);
+    for body in [
+        json!({"command":"justify_origins","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1,"service_ids":[Uuid::new_v4()],"note":"Cotação avulsa fictícia"}),
+        json!({"command":"save_incidence","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1,"incidence":{"title_code":"ADM","title_name":"Indiretas","code":"INC-1",
+            "description":"Incidência fictícia","rate":"10","titles":["SRV"],"shares":share}}),
+        json!({"command":"remove_incidence","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1,"incidence_id":Uuid::new_v4()}),
+        json!({"command":"save_dimension","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1,"link_id":Uuid::new_v4(),"unit":"km","quantity":"2"}),
+    ] {
+        let no_csrf = post(body.to_string(), None, key()).await;
+        assert_eq!(no_csrf.status, StatusCode::FORBIDDEN, "{}", no_csrf.text);
+        let outside = post(body.to_string(), Some(csrf.clone()), key()).await;
+        assert_eq!(outside.status, StatusCode::NOT_FOUND, "{}", outside.text);
+        assert_eq!(outside.text, missing.text);
+        let mut extra = body.clone();
+        extra["line_total"] = json!("1.00");
+        let unknown = post(extra.to_string(), Some(csrf.clone()), key()).await;
+        assert_eq!(unknown.status, StatusCode::BAD_REQUEST, "{}", unknown.text);
+    }
     for bad in ["?contrato=nao-e-id", "?outro=1"] {
         let r = get(&f, &a, &format!("/api/contratos/contexto{bad}")).await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.text);

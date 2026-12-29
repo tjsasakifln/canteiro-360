@@ -1,0 +1,8 @@
+# Migração da base de desenvolvimento (issue 24), 29/12/2026, PostgreSQL 16.15 local.
+# Comando (papéis de execução e de migração da base de desenvolvimento, sem senha na linha):
+# CANTEIRO_ENV=development CANTEIRO_DATABASE_URL=<papel de execução> CANTEIRO_MIGRATION_DATABASE_URL=<papel de migração> \
+#   cargo run --locked -p canteiro-persistence --bin canteiro-db -- migrate
+Migrações verificadas e usuário de execução conferido.
+# Conferência: SELECT version, success FROM public._sqlx_migrations ORDER BY version DESC LIMIT 2
+45|t
+44|t

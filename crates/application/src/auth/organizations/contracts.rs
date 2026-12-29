@@ -33,6 +33,12 @@ use std::str::FromStr;
 
 const ENTITY: &str = "contract";
 
+// Issue 24: serviços contratados, incidências, rateios e dimensões.
+#[path = "contract_services.rs"]
+mod services;
+use canteiro_contracts::contracts::{IncidenceInput, ServicesView};
+use services::{Services, load_services};
+
 fn forbidden(code: &'static str, message: &'static str) -> AuthError {
     AuthError::new(AuthErrorKind::Forbidden, code, message)
 }
@@ -356,6 +362,7 @@ struct Loaded {
     choice_parties: Vec<Option<Uuid>>,
     bases_current: bool,
     today: CivilDate,
+    services: Services,
 }
 
 async fn load(
@@ -383,6 +390,7 @@ async fn load(
     }
     let (_, bases_current, _) = tx.contract_checks(tenant, contract).await?;
     let today = date(&tx.contract_today().await?)?;
+    let services = load_services(tx, tenant, contract).await?;
     Ok(Loaded {
         c,
         works,
@@ -394,16 +402,19 @@ async fn load(
         choice_parties,
         bases_current,
         today,
+        services,
     })
 }
 
 impl Loaded {
+    /// Issue 24 (CT-07): o calculado é a soma exata dos itens contratados e das
+    /// incidências, sem novo arredondamento; cada obra concilia itens com a base.
     fn values(&self) -> rules::Values {
-        let bases: Vec<Option<Money>> = self
-            .works
-            .iter()
-            .map(|w| parse_money(&w.base_amount))
-            .collect();
+        let bases: Vec<Option<Money>> = if self.works.is_empty() {
+            vec![]
+        } else {
+            vec![self.services.total()]
+        };
         rules::values(
             self.c.declared_value.as_deref().and_then(parse_money),
             &bases,
@@ -488,6 +499,7 @@ impl Loaded {
         if !self.choices_fit() {
             out.push("Base em escolha de fornecedor exige contrato de despesa com o fornecedor escolhido como outra parte.".into());
         }
+        out.extend(self.services.issues(&self.works));
         out
     }
 
@@ -1067,6 +1079,11 @@ async fn contract_state(
         can_record_status: me.manager && instrument == InstrumentState::Formalized,
         can_add_manager: add_manager && instrument != InstrumentState::Discarded,
         base_warning,
+        services: l.services.view(
+            &l.works,
+            me.manager && instrument == InstrumentState::Draft,
+            instrument,
+        ),
     });
     Ok(state)
 }
@@ -1085,6 +1102,10 @@ fn act(command: &ContractCommand) -> &'static str {
         ContractCommand::Formalize { .. } => "contracts.formalize",
         ContractCommand::RecordStatus { .. } => "contracts.record_status",
         ContractCommand::CorrectStatus { .. } => "contracts.correct_status",
+        ContractCommand::JustifyOrigins { .. } => "contracts.justify_origins",
+        ContractCommand::SaveIncidence { .. } => "contracts.save_incidence",
+        ContractCommand::RemoveIncidence { .. } => "contracts.remove_incidence",
+        ContractCommand::SaveDimension { .. } => "contracts.save_dimension",
     }
 }
 
@@ -1663,8 +1684,24 @@ impl AuthService {
             }
         };
         let version = l.c.version;
+        if matches!(
+            command,
+            ContractCommand::JustifyOrigins { .. }
+                | ContractCommand::SaveIncidence { .. }
+                | ContractCommand::RemoveIncidence { .. }
+                | ContractCommand::SaveDimension { .. }
+        ) {
+            draft_only()?;
+            return self
+                .contract_services_apply(tx, actor, tenant, contract, &l, command)
+                .await;
+        }
         match command {
-            ContractCommand::Create { .. } => Err(AuthError::unavailable()),
+            ContractCommand::Create { .. }
+            | ContractCommand::JustifyOrigins { .. }
+            | ContractCommand::SaveIncidence { .. }
+            | ContractCommand::RemoveIncidence { .. }
+            | ContractCommand::SaveDimension { .. } => Err(AuthError::unavailable()),
             ContractCommand::SaveCover {
                 cover: input_cover, ..
             } => {
@@ -1799,6 +1836,8 @@ impl AuthService {
                     }
                     other => done(other)?,
                 }
+                // Issue 24: o banco fotografou os itens da base; as incidências recalculam.
+                services::refresh(tx, tenant, contract, actor.id).await?;
                 done(
                     tx.contract_update(tenant, contract, version, &ContractChange::Touch, actor.id)
                         .await?,
@@ -1822,7 +1861,7 @@ impl AuthService {
                 )
                 .await?;
                 Ok(format!(
-                    "Obra {work_name} incluída com a base {} de {}. O valor calculado foi atualizado.",
+                    "Obra {work_name} incluída com a base {} de {}. Os itens da base foram copiados para Serviços contratados; mudanças posteriores no orçamento ou no catálogo não os alteram. O valor calculado foi atualizado.",
                     kind.label().to_lowercase(),
                     money_label(&option.amount)
                 ))
@@ -1836,7 +1875,16 @@ impl AuthService {
                         "Esta obra já não está no contrato. Atualize a página. Nada foi gravado.",
                     )
                 })?;
+                if let Some(code) = l.services.excluding(link) {
+                    return Err(conflict(
+                        "contract_work_excluded",
+                        &format!(
+                            "A incidência {code} exclui um item desta obra. Grave a incidência sem essa exclusão antes de retirar a obra. Nada foi gravado."
+                        ),
+                    ));
+                }
                 done(tx.contract_work_delete(tenant, contract, link).await?)?;
+                services::refresh(tx, tenant, contract, actor.id).await?;
                 done(
                     tx.contract_update(tenant, contract, version, &ContractChange::Touch, actor.id)
                         .await?,

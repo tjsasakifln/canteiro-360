@@ -348,6 +348,25 @@ impl Fixture {
         let v = self.ct_detail(p, id).await.version;
         self.ct_x(p, make(self.ct_ctx(p).await, id.into(), v)).await
     }
+    /// Issue 24: justifica a origem dos itens de preço digitado ainda pendentes.
+    async fn ct_justify(&self, p: &Person, id: &str) {
+        let det = self.ct_detail(p, id).await;
+        if det.services.pending_notes.is_empty() {
+            return;
+        }
+        self.ct_x(
+            p,
+            ContractCommand::JustifyOrigins {
+                context: self.ct_ctx(p).await,
+                contract_id: id.into(),
+                expected_version: det.version,
+                service_ids: det.services.pending_notes.clone(),
+                note: "Preço de cotação avulsa fictícia arquivada na obra".into(),
+            },
+        )
+        .await
+        .unwrap();
+    }
 }
 
 fn submit(context: ContractContext, contract_id: String, expected_version: i64) -> ContractCommand {
@@ -674,6 +693,17 @@ async fn contract_draft_values_formalization_segregation_and_status_follow_the_r
         .await,
         "operation_key_reused",
     );
+    // Issue 24: o item de preço digitado no orçamento só passa com origem justificada.
+    let det = f.ct_detail(&d.mgr, &c).await;
+    assert!(
+        det.missing
+            .iter()
+            .any(|m| m.contains("sem justificativa de origem")),
+        "{:?}",
+        det.missing
+    );
+    error(f.ct_simple(&d.mgr, &c, submit).await, "contract_not_ready");
+    f.ct_justify(&d.mgr, &c).await;
     let det = f.ct_detail(&d.mgr, &c).await;
     assert!(det.values.consolidable, "{:?}", det.values);
     assert!(det.missing.is_empty(), "{:?}", det.missing);

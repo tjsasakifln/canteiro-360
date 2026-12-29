@@ -276,3 +276,7 @@ async fn contracts_work_in_the_browser() -> TestResult {
     browser.close().await?;
     Ok(())
 }
+
+// Issue 24: serviços contratados.
+#[path = "contract_services.rs"]
+mod contract_services;

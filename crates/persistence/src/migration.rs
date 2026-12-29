@@ -157,6 +157,11 @@ pub async fn migrate(
         GRANT SELECT ON canteiro.contract_editors TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.contract_today(), canteiro.contract_actor(), canteiro.contract_operable(uuid, uuid), canteiro.contract_choice_party(uuid, uuid), canteiro.contract_choice_people(uuid, uuid), canteiro.contract_document_signed(uuid, uuid, uuid, uuid, bytea), canteiro.contract_base_options(uuid, uuid), canteiro.contract_checks(uuid, uuid), canteiro.contract_signers(uuid, uuid), canteiro.contract_sequence_full(uuid), canteiro.contract_base_locked(uuid, uuid, uuid), canteiro.owner_reads_budget() TO {role}; \
         REVOKE EXECUTE ON FUNCTION canteiro.contract_refuse(text), canteiro.contract_manager(uuid), canteiro.contract_base_amount(uuid, text, uuid, uuid, uuid), canteiro.contract_document_fits(uuid, uuid, uuid, uuid, bytea), canteiro.contract_fee_cycle(uuid, uuid, uuid), canteiro.contract_party_fits(uuid, uuid, text), canteiro.contract_ready(uuid, uuid), canteiro.contract_bases_current(uuid, uuid), canteiro.contract_current_status(uuid, uuid), canteiro.contract_cover(canteiro.contracts), canteiro.contract_head(uuid, uuid), canteiro.contract_choices_fit(uuid, uuid, text, uuid) FROM {role}; \
+        GRANT SELECT, INSERT ON canteiro.contract_services, canteiro.contract_incidence_bases, canteiro.contract_service_allocations, canteiro.contract_work_dimensions TO {role}; \
+        GRANT UPDATE (group_code, group_title, code, description, unit, unit_price, line_total, rate, base_amount, list_version, origin_note, origin_noted_by, version, updated_by) ON canteiro.contract_services TO {role}; \
+        GRANT UPDATE (quantity, created_by) ON canteiro.contract_work_dimensions TO {role}; \
+        GRANT DELETE ON canteiro.contract_services, canteiro.contract_work_dimensions TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.contract_service_checks(uuid, uuid) TO {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \

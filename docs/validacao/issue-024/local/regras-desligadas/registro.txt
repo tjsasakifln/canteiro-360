@@ -1,0 +1,53 @@
+C1 | Incidência truncada em 2 casas (cálculos 5.1) | crates/domain/src/contract_services.rs | desligado sha256=05be6cc3917b93debb929e2a2d46e946222c6dd7ada14ea82462f194f0830cad | restaurado sha256=9ded4b8c137940e65978ab1f1acd6c36739cfa7b2ad685fc4a85e6fdeb09f297 | saída=101 | 2026-12-29T10:39:05.726869+00:00
+  thread 'contract_services::tests::incidence_follows_the_worked_example_and_never_includes_itself' (12007) panicked at crates/domain/src/contract_services.rs:374:75:
+  thread 'contract_services::tests::other_incidences_enter_only_when_selected_in_topological_order_without_cycles' (12009) panicked at crates/domain/src/contract_services.rs:385:68:
+  test result: FAILED. 5 passed; 2 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.00s
+  error: test failed, to rerun pass `-p canteiro-domain --lib`
+C2 | A própria incidência não entra na base | crates/domain/src/contract_services.rs | desligado sha256=f3da7391316a921e14c3e6072bde516b76887d467144a1db3fc4a1c45ec07e2f | restaurado sha256=9ded4b8c137940e65978ab1f1acd6c36739cfa7b2ad685fc4a85e6fdeb09f297 | saída=101 | 2026-12-29T10:39:06.964127+00:00
+  thread 'contract_services::tests::incidence_follows_the_worked_example_and_never_includes_itself' (12268) panicked at crates/domain/src/contract_services.rs:365:9:
+  test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.00s
+  error: test failed, to rerun pass `-p canteiro-domain --lib`
+C3 | Inclusões sem ciclo (ordem topológica) | crates/domain/src/contract_services.rs | desligado sha256=80fe5f9ad57119843c825458b0d2a6530cf767b673105ba3a2b6e22cde0a9f85 | restaurado sha256=9ded4b8c137940e65978ab1f1acd6c36739cfa7b2ad685fc4a85e6fdeb09f297 | saída=101 | 2026-12-29T10:39:08.229341+00:00
+  thread 'contract_services::tests::other_incidences_enter_only_when_selected_in_topological_order_without_cycles' (12531) panicked at crates/domain/src/contract_services.rs:398:9:
+  test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.00s
+  error: test failed, to rerun pass `-p canteiro-domain --lib`
+C4 | Rateio soma exatamente 100% | crates/domain/src/contract_services.rs | desligado sha256=d1710c2c60aa9ac6a523534be00ca2268180bcba4fe50ef6502adec39458ffab | restaurado sha256=9ded4b8c137940e65978ab1f1acd6c36739cfa7b2ad685fc4a85e6fdeb09f297 | saída=101 | 2026-12-29T10:39:09.532601+00:00
+  thread 'contract_services::tests::participation_sums_exactly_one_hundred_and_shares_reconcile_the_value' (12795) panicked at crates/domain/src/contract_services.rs:460:9:
+  test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.00s
+  error: test failed, to rerun pass `-p canteiro-domain --lib`
+C5 | Dimensões somam só na mesma unidade | crates/domain/src/contract_services.rs | desligado sha256=5453e16c237bdde8f2d6ab1c035364a63058f7be6f56f0c3a5de0860945a679d | restaurado sha256=9ded4b8c137940e65978ab1f1acd6c36739cfa7b2ad685fc4a85e6fdeb09f297 | saída=101 | 2026-12-29T10:39:10.787109+00:00
+  thread 'contract_services::tests::dimensions_sum_only_within_the_same_unit' (13070) panicked at crates/domain/src/contract_services.rs:508:21:
+  test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.00s
+  error: test failed, to rerun pass `-p canteiro-domain --lib`
+C6 | Preço digitado exige justificativa (servidor) | crates/domain/src/contract_services.rs | desligado sha256=b40c81e58e96587c003476ccc4eecf3a924046e54aece92ae3f9d7f11c40e465 | restaurado sha256=9ded4b8c137940e65978ab1f1acd6c36739cfa7b2ad685fc4a85e6fdeb09f297 | saída=101 | 2026-12-29T10:39:12.076296+00:00
+  thread 'contract_services::tests::item_without_unit_price_or_justified_origin_is_listed' (13333) panicked at crates/domain/src/contract_services.rs:521:9:
+  test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 69 filtered out; finished in 0.00s
+  error: test failed, to rerun pass `-p canteiro-domain --lib`
+S1 | Banco: item com preço só pela fotografia | crates/persistence/migrations/0045_contract_services.sql | desligado sha256=bf17b9e1868007ec7ba29be39180e2e6051bab79eaae42cc957ac23e1457c34d | restaurado sha256=0db4152c0215a6ce2ab69aa324fe748daf72b6cbfdfb88c6154fa4a6674e87da | saída=101 | 2026-12-29T10:39:33.518101+00:00
+  thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_services_database_refuses_direct_changes_and_strangers' (14254) panicked at crates/application/src/auth/organizations/contract_services_tests.rs:520:5:
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 211 filtered out; finished in 8.47s
+  error: test failed, to rerun pass `-p canteiro-application --lib`
+S2 | Banco: sem unidade, preço ou origem não formaliza | crates/persistence/migrations/0045_contract_services.sql | desligado sha256=c668b45e68c56b4f34454c6d644c5118c00bc2e7ccf4348cf160503a2d9dbed3 | restaurado sha256=0db4152c0215a6ce2ab69aa324fe748daf72b6cbfdfb88c6154fa4a6674e87da | saída=101 | 2026-12-29T10:39:48.265054+00:00
+  thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_services_database_refuses_direct_changes_and_strangers' (14694) panicked at crates/application/src/auth/organizations/contract_services_tests.rs:653:9:
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 211 filtered out; finished in 9.36s
+  error: test failed, to rerun pass `-p canteiro-application --lib`
+S3 | Banco: ciclo de incidências recusado | crates/persistence/migrations/0045_contract_services.sql | desligado sha256=17114960d544410f48b9db8ca6c235c0c8c8aa6a8ff8a47a64c8e58a406cf998 | restaurado sha256=0db4152c0215a6ce2ab69aa324fe748daf72b6cbfdfb88c6154fa4a6674e87da | saída=101 | 2026-12-29T10:40:01.662660+00:00
+  thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_services_database_refuses_direct_changes_and_strangers' (15151) panicked at crates/application/src/auth/organizations/contract_services_tests.rs:564:5:
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 211 filtered out; finished in 8.21s
+  error: test failed, to rerun pass `-p canteiro-application --lib`
+S4 | Banco: leitura só com Consultar no contrato | crates/persistence/migrations/0045_contract_services.sql | desligado sha256=2c7ae1100cafee3ec183fc04d1cd750f585ae7c1942600f0197e08f48e215597 | restaurado sha256=0db4152c0215a6ce2ab69aa324fe748daf72b6cbfdfb88c6154fa4a6674e87da | saída=101 | 2026-12-29T10:40:15.191242+00:00
+  thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_services_database_refuses_direct_changes_and_strangers' (15605) panicked at crates/application/src/auth/organizations/contract_services_tests.rs:494:13:
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 211 filtered out; finished in 8.15s
+  error: test failed, to rerun pass `-p canteiro-application --lib`
+S5 | Banco: conferência só a quem tem vínculo | crates/persistence/migrations/0045_contract_services.sql | desligado sha256=5b9f57948ccda8866f66cc0c8f66a9953d07dd975ff206d4ce1402d07c915108 | restaurado sha256=0db4152c0215a6ce2ab69aa324fe748daf72b6cbfdfb88c6154fa4a6674e87da | saída=101 | 2026-12-29T10:40:28.667289+00:00
+  thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_services_database_refuses_direct_changes_and_strangers' (16061) panicked at crates/application/src/auth/organizations/contract_services_tests.rs:494:13:
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 211 filtered out; finished in 8.13s
+  error: test failed, to rerun pass `-p canteiro-application --lib`
+S6 | Banco: revisão marcada como vinculada na formalização | crates/persistence/migrations/0045_contract_services.sql | desligado sha256=91d7adc0c05d8897502de47782454b5983901114771fb084bf9ac13256a62731 | restaurado sha256=0db4152c0215a6ce2ab69aa324fe748daf72b6cbfdfb88c6154fa4a6674e87da | saída=101 | 2026-12-29T10:40:45.468508+00:00
+  thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_services_snapshot_incidences_and_formalization_follow_the_rules' (16511) panicked at crates/application/src/auth/organizations/contract_services_tests.rs:414:5:
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 211 filtered out; finished in 11.40s
+  error: test failed, to rerun pass `-p canteiro-application --lib`
+S7 | Servidor: serviços só mudam no rascunho | crates/application/src/auth/organizations/contracts.rs | desligado sha256=25484187eec0cd8667047e0edc294d29287693abba220cce4fe4d40715ece6e4 | restaurado sha256=1a9c1324835494b045c7e9ed9ec1af6b9010544a84777e02c5c4e32dc168a58c | saída=101 | 2026-12-29T10:41:04.791528+00:00
+  thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_services_snapshot_incidences_and_formalization_follow_the_rules' (16953) panicked at crates/application/src/auth/organizations/contract_services_tests.rs:402:5:
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 211 filtered out; finished in 11.66s
+  error: test failed, to rerun pass `-p canteiro-application --lib`

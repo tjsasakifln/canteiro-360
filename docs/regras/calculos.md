@@ -87,6 +87,18 @@ Decisão do produto, pendente de confirmação ([0018](../decisoes/0018-revisoes
 - Acúmulo: aplicar outro fator a linha já atualizada usa o preço já arredondado como base (sem recompor o fator acumulado); 100 × 1,10 × 1,10 = 121,00.
 - Preço novo acima do limite aceito para preço unitário é recusado, nunca truncado (exemplo do teste: 99.999.999.999.999,999999 × 10).
 
+### 3.4 Política `C360-CONTRATO-SERVICOS-1` (issue 24)
+
+Decisão do produto, pendente de confirmação ([0022](../decisoes/0022-servicos-contratados.md)); complementa `C360-ORCAMENTO-1` sem alterá-la. Vale para os serviços contratados do rascunho do contrato.
+
+- Item contratado: cópia da base com quantidade e preço como estavam; total `truncar2(quantidade × preço)`, igual ao da base. Linha omitida na proposta fica sem preço e com total zero, e impede formalizar.
+- Valor calculado do contrato (CT-07): soma exata dos totais dos itens e das incidências, sem novo arredondamento. Exemplo: 2 × 10,00 e 3 × 7,50 dão 42,50; informado 43,00 mostra diferença de 0,50 e não formaliza.
+- Conciliação por obra: soma exata dos itens da obra igual ao valor da base; diferença zero.
+- Incidência (§5.1 na contratação): `H = truncar2(B × taxa / 100)`, com `B` = itens com preço dos títulos elegíveis, menos exclusões, mais incidências escolhidas, em ordem topológica. Exemplos: 10.000,00 × 20% = 2.000,00; 333,33 × 3,333333% = 11,11; base 1.000,00 com incidência incluída de 100,10 dá 1.100,10 × 5% = 55,00.
+- Participação das obras (CT-08): percentuais pelos maiores restos (§10) com seis casas para guardar e duas para exibir. Exemplo: 60.000,00 e 40.000,00 dão 60% e 40%; três obras iguais dão 33,333334; 33,333333; 33,333333.
+- Rateio da incidência: percentuais informados somam exatamente 100 (60 + 30 é recusado); o valor é repartido em centavos pelos maiores restos: R$ 100,00 em 33,333334/33,333333/33,333333 dá 33,34; 33,33; 33,33.
+- Dimensões: somam só na mesma unidade; 2 km e 3 km dão 5 km, e m² fica separado.
+
 ## 4. Medição por preço unitário
 
 Para cada item e segmento econômico com preço fixado:
