@@ -366,6 +366,10 @@ pub struct RequestDetail {
     pub deadline_label: String,
     pub revision_label: String,
     pub stale: bool,
+    /// A revisão cotada voltou para conferência ou foi desaprovada depois da cotação: a
+    /// escolha desta cotação não vira contrato (revisão 025-fix, I-1).
+    #[serde(default)]
+    pub origin_changed: bool,
     pub cancel_reason: Option<String>,
     pub items: Vec<ItemView>,
     pub invitations: Vec<InvitationView>,

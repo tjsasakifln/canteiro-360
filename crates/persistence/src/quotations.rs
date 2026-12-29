@@ -357,6 +357,41 @@ impl AuthTransaction {
             .await?)
     }
 
+    /// A revisão de origem da cotação não voltou para conferência nem foi desaprovada
+    /// depois da criação da cotação (revisão 025-fix, I-1; 0050). Falso para quem não
+    /// conduz nem aprova a cotação.
+    pub async fn quotation_request_origin_intact(
+        &mut self,
+        tenant: Uuid,
+        request: Uuid,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT canteiro.quotation_request_origin_intact($1,$2)")
+                .bind(tenant)
+                .bind(request)
+                .fetch_one(&mut *self.tx)
+                .await?,
+        )
+    }
+
+    /// A revisão é origem de cotação em andamento ou de escolha pendente ou aprovada
+    /// (revisão 025-fix, I-1; 0050). Falso para quem não confere nem aprova o orçamento.
+    pub async fn budget_revision_quoted(
+        &mut self,
+        tenant: Uuid,
+        budget: Uuid,
+        revision: Uuid,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT canteiro.budget_revision_quoted($1,$2,$3)")
+                .bind(tenant)
+                .bind(budget)
+                .bind(revision)
+                .fetch_one(&mut *self.tx)
+                .await?,
+        )
+    }
+
     /// Propostas lacradas (antes do encerramento): só quem enviou, a versão e quando, sem
     /// conteúdo (revisão 022, B1). O banco só devolve a quem conduz ou aprova.
     pub async fn quotation_receipts(

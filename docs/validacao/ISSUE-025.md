@@ -168,3 +168,10 @@ Capturas da rodada em [correcao/capturas](issue-025/local/correcao/capturas/), a
 - Sem testes de corrida para a trava da formalização e para a do regime na incidência; a cadeia de cópias de B1 sem teste pelo fluxo.
 - Teste `worksheet_html_contains_only_its_page_before_hydration`: travamento intermitente com causa não identificada.
 - PostgreSQL local 16; a integração contínua usa 17.7. Nada disto afirma aprovação comercial.
+
+### Nota da revisão da correção (revisão 025-fix, registrada na correção da issue 26)
+
+As evidências acima ficam como estavam. Duas inexatidões apontadas pela revisão 025-fix, sem efeito no resultado:
+
+- m3: na tabela das provas, a falha de K08b não é "recusa direta ausente". O INSERT direto de `unapprove` continuou recusado por outra guarda; o teste falhou porque a recusa veio sem o texto da base sustentada (`contracts_tests.rs:1349`). Leia "recusa por outra regra, sem o texto da base sustentada". A devolução da origem no banco está implementada em dois ramos da 0048; a prova que desliga `'return'` na lista da linha 86 (as duas recusas juntas) foi feita na correção da issue 26 (prova R6 de [ISSUE-026.md](ISSUE-026.md)).
+- m4: a última mudança de código foi às 16:27:27Z, não 16:27:12Z: K09b alterou a `0046` das 16:27:12 às 16:27:27Z e a restaurou por cópia. A `0046` não está em `arquivos-sha256.txt`; o SHA-256 restaurado é o do commit `20c2033`, e os gates começaram às 16:31:40Z, depois da restauração.

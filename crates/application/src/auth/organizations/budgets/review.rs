@@ -75,6 +75,15 @@ fn rule_required() -> AuthError {
 /// Ordem fixa das seções do resumo da conferência.
 const SECTIONS: [Section; 7] = Section::ALL;
 
+/// Revisão 025-fix, I-2: a saída real para mudar o orçamento quando a origem da escolha
+/// ligada a contrato formalizado não volta para conferência. Enquanto ela estiver
+/// finalizada, nenhuma outra revisão da variação é criada; a aprovação dela libera a nova.
+const LOCKED_ORIGIN_WAY: &str = "Para mudar o orçamento, a revisão precisa antes ser aprovada por quem tem a alçada; depois, crie uma nova revisão a partir dela. Enquanto ela estiver finalizada, nenhuma outra revisão desta variação é criada. Se ninguém puder aprová-la (alçada ou segregação), a variação fica sem nova revisão até a decisão pendente do responsável pelo produto; fale com o administrador.";
+const LOCKED_ORIGIN_NOTE: &str = "Esta revisão é a origem da cotação da escolha que sustenta um contrato formalizado e não volta para conferência. A mudança do contrato segue por aditivo. Para mudar o orçamento, a revisão precisa antes ser aprovada por quem tem a alçada; depois, crie uma nova revisão a partir dela. Enquanto ela estiver finalizada, nenhuma outra revisão desta variação é criada. Se ninguém puder aprová-la (alçada ou segregação), a variação fica sem nova revisão até a decisão pendente do responsável pelo produto; fale com o administrador.";
+/// Revisão 025-fix, I-1: aviso antes de devolver ou desaprovar a origem de cotação.
+const QUOTED_NOTE: &str = "Esta revisão é a origem de cotação em andamento ou de escolha pendente ou aprovada. Se for devolvida ou desaprovada, mesmo sem mudança, a escolha dessa cotação não poderá virar contrato: será preciso fazer nova cotação a partir da revisão atual.";
+const QUOTED_DONE: &str = " Esta revisão é origem de cotação: a escolha dessa cotação não vira mais contrato; faça nova cotação depois de finalizar a revisão de novo.";
+
 /// O que foi conferido, por seção, com o resumo de cada uma e o resumo geral.
 pub(super) struct Review {
     pub content: Value,
@@ -923,9 +932,18 @@ pub(super) async fn view(
         && (can.review || can.approve)
         && tx.contract_base_locked(reach.tenant, b.id, r.id).await?;
     if returns_locked {
-        notes.push(
-            "Esta revisão é a origem da cotação da escolha que sustenta um contrato formalizado e não volta para conferência. A mudança do contrato segue por aditivo; para mudar o orçamento, crie uma nova revisão.".into(),
-        );
+        notes.push(LOCKED_ORIGIN_NOTE.into());
+    }
+    // Revisão 025-fix, I-1: devolver ou desaprovar a origem de cotação em andamento derruba
+    // a escolha dela, mesmo sem mudança; o aviso vem antes do ato.
+    if ((state == RevisionState::Finalized
+        && !returns_locked
+        && !r.contract_linked
+        && (can.review || can.approve))
+        || can_unapprove)
+        && tx.budget_revision_quoted(reach.tenant, b.id, r.id).await?
+    {
+        notes.push(QUOTED_NOTE.into());
     }
     let approved = if state == RevisionState::Approved {
         tx.budget_approval_current(tenant, r.id).await?
@@ -1242,10 +1260,14 @@ pub(super) async fn act(
     if action == ReviewAction::Return && tx.contract_base_locked(tenant, b.id, r.id).await? {
         return Err(conflict(
             "revision_in_contract",
-            "Esta revisão é a origem da cotação da escolha que sustenta um contrato formalizado e não volta para conferência: os serviços e as etapas do contrato apontam para ela como foi cotada. A mudança do contrato segue por aditivo, em etapa própria; para mudar o orçamento, crie uma nova revisão. Nada foi gravado.",
+            format!(
+                "Esta revisão é a origem da cotação da escolha que sustenta um contrato formalizado e não volta para conferência: os serviços e as etapas do contrato apontam para ela como foi cotada. A mudança do contrato segue por aditivo, em etapa própria. {LOCKED_ORIGIN_WAY} Nada foi gravado."
+            ),
         ));
     }
     let to = review_rules::transition(state, r.contract_linked, action).map_err(review_error)?;
+    let quoted = matches!(action, ReviewAction::Return | ReviewAction::Unapprove)
+        && tx.budget_revision_quoted(tenant, b.id, r.id).await?;
     // Trava o que a conferência lê e carrega depois da trava.
     tx.budget_review_lock(tenant, b.id).await?;
     let b = tx
@@ -1540,7 +1562,19 @@ pub(super) async fn act(
         }
         ReviewStep::Unapprove { reason } => {
             let reason = review_rules::reason(reason).map_err(review_error)?;
-            Box::pin(unapprove(tx, actor, reach, &b, r, &acts, &people, &reason)).await
+            Box::pin(unapprove(tx, actor, reach, &b, r, &acts, &people, &reason))
+                .await
+                .map(|(m, x, y)| {
+                    (
+                        if quoted {
+                            format!("{m}{QUOTED_DONE}")
+                        } else {
+                            m
+                        },
+                        x,
+                        y,
+                    )
+                })
         }
         ReviewStep::Return { reason } => {
             let reason = review_rules::reason(reason).map_err(review_error)?;
@@ -1579,8 +1613,9 @@ pub(super) async fn act(
             notify_people(tx, tenant, actor.id, &people, seq).await?;
             Ok((
                 format!(
-                    "Revisão {} devolvida para ajuste. Quem edita o orçamento pode reservar a edição; depois, a conferência é finalizada de novo.",
-                    r.sequence
+                    "Revisão {} devolvida para ajuste. Quem edita o orçamento pode reservar a edição; depois, a conferência é finalizada de novo.{}",
+                    r.sequence,
+                    if quoted { QUOTED_DONE } else { "" }
                 ),
                 Some(b.id),
                 Some(b.id),

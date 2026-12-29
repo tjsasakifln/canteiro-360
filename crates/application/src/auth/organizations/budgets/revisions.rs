@@ -162,6 +162,17 @@ async fn copy_plan(
         .iter()
         .find(|x| matches!(x.state.as_str(), "in_review" | "finalized") && !x.contract_linked)
     {
+        // Revisão 025-fix, I-2: a origem da escolha ligada a contrato formalizado não volta
+        // para conferência; a mensagem diz a saída que funciona.
+        if open.state == "finalized" && tx.contract_base_locked(tenant, b.id, open.id).await? {
+            return Err(conflict(
+                "revision_in_preparation",
+                format!(
+                    "A revisão {} desta variação está finalizada e é a origem da cotação da escolha que sustenta um contrato formalizado: ela não volta para conferência. Nova revisão só é criada depois que ela for aprovada por quem tem a alçada; então crie a nova a partir dela. Se ninguém puder aprová-la (alçada ou segregação), fale com o administrador: a saída depende de decisão pendente do responsável pelo produto. Nada foi gravado.",
+                    open.sequence
+                ),
+            ));
+        }
         return Err(in_preparation(open.sequence));
     }
     let sequence = siblings
@@ -1021,11 +1032,23 @@ pub(super) async fn revision_extras(
         } else {
             vec![]
         };
+        // Revisão 025-fix, I-2: a origem da escolha ligada a contrato formalizado não volta
+        // para conferência; a saída real é aprová-la e criar a nova a partir dela.
+        let locked = match open {
+            Some(o) if o.state == "finalized" => {
+                tx.contract_base_locked(tenant, b.id, o.id).await?
+            }
+            _ => false,
+        };
         Some(NewRevisionView {
             allowed: open.is_none(),
             blocked_reason: match open {
+                Some(o) if locked => format!(
+                    "A revisão {} desta variação está finalizada e é a origem da cotação da escolha que sustenta um contrato formalizado: ela não volta para conferência. Nova revisão só é criada depois que ela for aprovada por quem tem a alçada; então crie a nova a partir dela. Se ninguém puder aprová-la (alçada ou segregação), fale com o administrador: a saída depende de decisão pendente do responsável pelo produto.",
+                    o.sequence
+                ),
                 Some(o) if o.id == r.id && o.state == "finalized" => format!(
-                    "Esta revisão {} está finalizada, à espera de aprovação. Aprove-a ou devolva-a para ajuste; nova revisão só é criada quando nenhuma revisão da variação está em conferência nem finalizada.",
+                    "Esta revisão {} está finalizada, à espera de aprovação. Ela precisa ser aprovada, ou devolvida para ajuste por quem confere, antes de nova revisão; a devolução é recusada quando ela é a origem da escolha que sustenta contrato formalizado, e então só a aprovação libera a nova revisão.",
                     o.sequence
                 ),
                 Some(o) if o.id == r.id => format!(

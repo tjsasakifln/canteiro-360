@@ -345,6 +345,8 @@ fn detail(s: QuotationState, d: RequestDetail) -> AnyView {
             <p class="tc-summary">{format!("{} · {} · {}", d.state_label, d.deadline_label, d.revision_label)}</p>
             <div class="tc-alerts" role="alert" hidden=!d.stale><h3>"O escopo mudou"</h3>
                 <p>"A revisão desta cotação foi devolvida, substituída ou alterada. A comparação não vale para escolher e a escolha aprovada deixa de estar pronta para contrato. Abra uma nova rodada a partir da revisão atual."</p></div>
+            <div class="tc-alerts" role="alert" hidden=!d.origin_changed><h3>"A revisão cotada voltou para ajuste"</h3>
+                <p>"A revisão do orçamento desta cotação foi devolvida para conferência ou desaprovada depois da cotação. A escolha desta cotação não vira contrato e não é proposta nem aprovada. Recuse a escolha pendente, se houver, e faça nova cotação a partir da revisão atual."</p></div>
             <p hidden=d.cancel_reason.is_none()>{format!("Cancelada: {}", d.cancel_reason.clone().unwrap_or_default())}</p>
             <p hidden=d.round_reason.is_none()>{format!("Motivo da rodada: {}", d.round_reason.clone().unwrap_or_default())}</p>
             <p hidden=d.criteria.is_empty()>{format!("Condições: {}", d.criteria)}</p>
@@ -421,7 +423,7 @@ fn board(s: &QuotationState, d: &RequestDetail, c: ComparisonView) -> AnyView {
         .into_iter()
         .map(|k| check(format!("qt-crit-{}", k.as_str()), k.label().into()))
         .collect_view();
-    let pick = (manage && c.confirmed && !d.stale && !d.decisions.iter().any(|x| x.state == "pending" || x.state == "approved")).then(|| view! {
+    let pick = (manage && c.confirmed && !d.stale && !d.origin_changed && !d.decisions.iter().any(|x| x.state == "pending" || x.state == "approved")).then(|| view! {
         <div class="qt-box"><h3>"Propor escolha"</h3>
             <p>"Nenhum peso automático é aplicado: marque os critérios e explique. Escolher quem não é o menor comparável e escolher com uma só proposta exigem motivo próprio."</p>
             {select("qt-pick".into(), "Proposta", options, None)}{crits}

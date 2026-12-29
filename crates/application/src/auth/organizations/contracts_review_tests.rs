@@ -888,8 +888,9 @@ async fn quotation_review_fixes_close_promotion_registrar_and_scope_body() {
     // continua recusada, na aplicação e no banco; a mensagem diz que a restrição pode não
     // ter prazo e não oferece o cancelamento como saída.
     let det = f.qdetail(&b.buyer, &id).await;
-    assert!(
-        f.qx(
+    // Revisão 025-fix, m5: confere o código e a saída dita, não só que houve erro.
+    let Err(e) = f
+        .qx(
             &b.buyer,
             QuotationCommand::Cancel {
                 context: f.qctx(&b.buyer).await,
@@ -899,7 +900,16 @@ async fn quotation_review_fixes_close_promotion_registrar_and_scope_body() {
             },
         )
         .await
-        .is_err()
+    else {
+        panic!("o cancelamento devia ser recusado com escolha aprovada");
+    };
+    assert_eq!(e.code(), "decision_exists");
+    assert!(
+        e.message().contains("Há escolha aprovada")
+            && e.message().contains("crie uma nova cotação")
+            && !e.message().contains("recusada antes"),
+        "{}",
+        e.message()
     );
     let Err(e) = f
         .execute(
@@ -915,7 +925,7 @@ async fn quotation_review_fixes_close_promotion_registrar_and_scope_body() {
     };
     assert!(
         e.message()
-            .contains("Com escolha pendente ou aprovada, a cotação não é cancelada")
+            .contains("Com escolha aprovada, a cotação não é cancelada")
             && e.message().contains("pode não ter prazo"),
         "{}",
         e.message()

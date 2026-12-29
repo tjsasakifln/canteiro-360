@@ -1,0 +1,7 @@
+Base de desenvolvimento migrada pelo papel migrador (canteiro_development_migrator), sem superusuário nem dispensa de RLS (rolsuper, rolbypassrls: false false).
+Início: 2026-12-29T21:10:33Z; fim: 2026-12-29T21:10:42Z
+Comando: CANTEIRO_ENV=development CANTEIRO_DATABASE_URL=postgres://canteiro_development_runtime@127.0.0.1:5432/canteiro_development CANTEIRO_MIGRATION_DATABASE_URL=postgres://canteiro_development_migrator@127.0.0.1:5432/canteiro_development cargo run --locked -p canteiro-persistence --bin canteiro-db -- migrate
+Saída: Migrações verificadas e usuário de execução conferido.
+Versão 50 registrada com SHA-384 8c1e6f9b433476c725ac3730a186ffd56ce68a9b689ad394f994d777d79da09327026592f5265fa2ffb31ef4a70fe789
+sha384sum crates/persistence/migrations/0050_schedule_and_quotation_origin_review.sql: 8c1e6f9b433476c725ac3730a186ffd56ce68a9b689ad394f994d777d79da09327026592f5265fa2ffb31ef4a70fe789 (iguais)
+PostgreSQL local 16.15 (a integração contínua usa 17.7).

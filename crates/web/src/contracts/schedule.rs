@@ -129,6 +129,7 @@ fn version(v: &ScheduleVersionView, contract: &str) -> AnyView {
         .map(|g| {
             let (sid, sv, gid) = (v.id.clone(), v.version, g.id.clone());
             let (sid2, gid2) = (sid.clone(), gid.clone());
+            let (gid_clear, gid_clear2) = (gid.clone(), gid.clone());
             let server: Vec<String> = g.cells.iter().map(|c| c.percent.clone()).collect();
             let save = move || {
                 // Célula não digitada segue com o percentual gravado.
@@ -152,7 +153,8 @@ fn version(v: &ScheduleVersionView, contract: &str) -> AnyView {
                             linear: false,
                         }
                     },
-                    "sc-v-",
+                    // Revisão 026, m6: limpa só o que foi digitado neste grupo.
+                    format!("sc-v-{gid_clear}-"),
                 )
             };
             let linear = move || {
@@ -170,7 +172,7 @@ fn version(v: &ScheduleVersionView, contract: &str) -> AnyView {
                             linear: true,
                         }
                     },
-                    "sc-v-",
+                    format!("sc-v-{gid_clear2}-"),
                 )
             };
             view! {

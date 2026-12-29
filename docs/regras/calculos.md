@@ -247,7 +247,7 @@ Decisão do produto, pendente de confirmação ([0024](../decisoes/0024-cronogra
 - Distribuir pelos dias: os pontos que faltam (100 menos os períodos mantidos) repartidos pelos dias dos períodos livres, por maiores restos. Exemplos testados com os períodos civis acima: tudo livre dá 31,46, 34,83 e 33,71; com 10,00 mantido no primeiro, 10,00, 45,74 e 44,26. Mantidos acima de 100 são recusados.
 - Total do período = soma dos grupos; acumulado e percentual financeiro acumulado sobre o valor do cronograma, com duas casas truncadas na curva.
 - Grupos: `V_g` = soma exata dos totais dos serviços do código de grupo; soma dos `V_g` = total dos serviços = valor do contrato, diferença zero.
-- Reprogramação: períodos encerrados até a vigência ficam com o percentual da versão vigente; a execução acumulada (CR-01) entra na issue 42.
+- Reprogramação: períodos encerrados até a vigência ficam com o percentual e o valor da versão vigente. O valor dos períodos livres reparte só o que sobra, `R_g = V_g - soma dos valores encerrados`, pelos percentuais sobre os pontos livres `L_g = 100 - soma dos percentuais encerrados`: com o grupo fechado, `R_g` por maiores restos (§10) entre os livres; enquanto não fecha, `trunc(R_g × pct / L_g, 2)`. O banco aceita, em cada período livre, de `trunc(R_g × pct / L_g, 2)` a um centavo acima (revisão 026, B-1; migração 0050). Exemplo testado: R$ 532,00 com 33,33% no período 1 encerrado a R$ 177,32 e 33,30% e 33,37% nos livres dão 177,32, 177,15 e 177,53 (a repartição global daria 177,31 ao período encerrado). A cópia da versão vigente é pela data de início de cada período. A execução acumulada (CR-01) entra na issue 42.
 
 ## 10. Rateios e reconciliação
 

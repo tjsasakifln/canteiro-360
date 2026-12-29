@@ -117,6 +117,12 @@ fn rule(error: QuotationError) -> AuthError {
         _ => conflict("quotation_rule", &error.to_string()),
     }
 }
+fn origin_changed() -> AuthError {
+    conflict(
+        "quotation_origin_changed",
+        "A revisão do orçamento cotada voltou para conferência ou foi desaprovada depois que a cotação foi criada. Mesmo finalizada de novo, a escolha desta cotação não vira contrato, e por isso não é proposta nem aprovada. Recuse a escolha pendente, se houver, e faça nova cotação a partir da revisão atual do orçamento. Nada foi gravado.",
+    )
+}
 fn scope_revised() -> AuthError {
     conflict(
         "scope_revised",
@@ -224,6 +230,9 @@ struct Loaded {
     equalizations: Vec<StoredEqualization>,
     decisions: Vec<StoredDecision>,
     stale: bool,
+    /// A revisão cotada voltou para conferência ou foi desaprovada depois da criação da
+    /// cotação (revisão 025-fix, I-1). Só para quem conduz ou aprova.
+    origin_changed: bool,
 }
 
 /// `buyer`: leitura de quem conduz ou aprova. Antes do encerramento efetivo do recebimento
@@ -258,6 +267,7 @@ async fn load(
     let equalizations = tx.quotation_equalizations(tenant, id).await?;
     let decisions = tx.quotation_decisions(tenant, id).await?;
     let stale = tx.quotation_stale(tenant, id).await?;
+    let origin_changed = buyer && !tx.quotation_request_origin_intact(tenant, id).await?;
     Ok(Loaded {
         sealed,
         request,
@@ -270,6 +280,7 @@ async fn load(
         equalizations,
         decisions,
         stale,
+        origin_changed,
     })
 }
 
@@ -840,7 +851,7 @@ fn detail(
             decided_at: d.decided_at.map(instant_label),
             decision_reason: d.decision_reason.clone(),
             version: d.version,
-            ready_for_contract: d.state == "approved" && !l.stale,
+            ready_for_contract: d.state == "approved" && !l.stale && !l.origin_changed,
         })
         .collect();
     Ok(RequestDetail {
@@ -859,6 +870,7 @@ fn detail(
         deadline_label: deadline_label(q.deadline_at),
         revision_label,
         stale: l.stale,
+        origin_changed: l.origin_changed,
         cancel_reason: q.cancel_reason.clone(),
         items,
         invitations,
@@ -2131,6 +2143,9 @@ impl AuthService {
                 if l.stale {
                     return Err(scope_revised());
                 }
+                if l.origin_changed {
+                    return Err(origin_changed());
+                }
                 let (cmp, hash) = l.comparison(today)?;
                 if &hash != comparison_hash {
                     return Err(comparison_changed());
@@ -2308,6 +2323,9 @@ impl AuthService {
                 if l.stale {
                     return Err(scope_revised());
                 }
+                if l.origin_changed {
+                    return Err(origin_changed());
+                }
                 let p = l
                     .proposals
                     .iter()
@@ -2392,6 +2410,12 @@ impl AuthService {
                 // Escolha aprovada só cai pela nova rodada quando o escopo foi revisto; sem isso,
                 // quem conduz não desfaz sozinho a decisão do aprovador (revisão 022, I7).
                 if !l.stale && approved.is_some() {
+                    if l.origin_changed {
+                        return Err(conflict(
+                            "approved_selection",
+                            "A escolha aprovada não vira contrato: a revisão cotada voltou para conferência ou foi desaprovada depois da cotação. Com o mesmo escopo, ela não é anulada por nova rodada nem a cotação é cancelada (decisão pendente do responsável pelo produto). Para contratar, crie uma nova cotação a partir da revisão atual do orçamento. Nada foi gravado.",
+                        ));
+                    }
                     return Err(same_scope());
                 }
                 // Revisão 023, I3: escolha que sustenta contrato formalizado não é anulada.
@@ -2438,7 +2462,7 @@ impl AuthService {
                     if now.is_none() {
                         return Err(conflict(
                             "approved_selection",
-                            "Há escolha aprovada e a revisão escolhida não parte da revisão cotada, então não tem os serviços desta cotação. Escolha a revisão cotada ou uma criada a partir dela. Nada foi gravado.",
+                            "Há escolha aprovada e a revisão escolhida não tem os serviços desta cotação: ela não parte da revisão cotada ou retirou todos os serviços cotados. Escolha a revisão cotada ou uma criada a partir dela que mantenha algum serviço cotado. Nada foi gravado.",
                         ));
                     }
                     if now == tx.quotation_scope_signature(tenant, request, None).await? {
@@ -2583,10 +2607,16 @@ impl AuthService {
                         "Esta cotação já foi encerrada por outra rodada ou cancelada. Nada foi gravado.",
                     ));
                 }
-                if l.live_decision().is_some() {
+                if let Some(live) = l.live_decision() {
+                    // Revisão 025-fix, I-1: a escolha aprovada não é recusada; a mensagem diz
+                    // a saída que funciona em cada caso.
                     return Err(conflict(
                         "decision_exists",
-                        "Há escolha pendente ou aprovada. Para cancelar, ela precisa ser recusada antes. Nada foi gravado.",
+                        if live.state == "approved" {
+                            "Há escolha aprovada nesta cotação, e ela não é cancelada. Para contratar outro fornecedor ou outro escopo, crie uma nova cotação a partir da revisão atual do orçamento. Nada foi gravado."
+                        } else {
+                            "Há escolha pendente nesta cotação. Para cancelar, peça antes a quem aprova escolhas que a recuse. Nada foi gravado."
+                        },
                     ));
                 }
                 let reason = line_text(

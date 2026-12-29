@@ -812,6 +812,15 @@ async fn global_stages_from_supplier_choice_follow_the_quoted_structure_body() {
     )
     .await
     .unwrap();
+    // Revisão 025-fix, m5: a opção aparece marcada como indisponível, com a saída.
+    let det = f.ct_detail(&d.mgr, &c).await;
+    assert!(
+        det.base_options
+            .iter()
+            .any(|o| o.base_kind == "supplier_choice" && o.label.contains("indisponível")),
+        "{:?}",
+        det.base_options
+    );
     error(
         Box::pin(gs_add_choice(&f, &d, &c)).await,
         "contract_choice_origin_changed",
@@ -1034,6 +1043,296 @@ async fn global_stages_regime_switch_guards_and_reinclusion_body() {
         det.stages.issues
     );
     error(f.ct_simple(&d.mgr, &c, submit).await, "contract_not_ready");
+    // Revisão 025-fix, m5: num contrato formalizado assim (estado montado direto, sem
+    // gatilhos, como os formalizados antes da 0047), a pendência não oferece a nova
+    // inclusão, que não existe depois da formalização.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.contracts SET state='formalized', execution_status='not_started', formalized_at=clock_timestamp(), formalized_by='{0}', formalization_grant_id=gen_random_uuid(), formalization_grant_version=1 WHERE id='{c}'; COMMIT;",
+        d.formal.id
+    )))
+    .execute(&f.admin)
+    .await
+    .unwrap();
+    let det = f.ct_detail(&d.mgr, &c).await;
+    assert_eq!(det.stages.issues.len(), 1, "{:?}", det.stages.issues);
+    assert!(
+        det.stages.issues[0].contains("formalizado antes da estrutura por etapas")
+            && !det.stages.issues[0].contains("retire a obra"),
+        "{:?}",
+        det.stages.issues
+    );
+    f.close().await;
+}
+
+async fn qo_text(f: &Fixture, sql: &str) -> String {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
+        .fetch_one(&f.admin)
+        .await
+        .unwrap()
+}
+
+/// Cotação até a escolha proposta (pendente), com os mesmos preços de `gs_choice`;
+/// devolve a cotação.
+async fn qo_pending(f: &Fixture, d: &Desk2) -> String {
+    let full = |a: &str, b2: &str| {
+        proposal(
+            vec![
+                ("SRV-1", LineStatus::Quoted, a),
+                ("SRV-2", LineStatus::Quoted, b2),
+            ],
+            30,
+        )
+    };
+    let id = Box::pin(f.opened(&d.b, false)).await;
+    f.qsubmit(&d.b.r1, 0, full("100", "9")).await.unwrap();
+    f.qsubmit(&d.b.r2, 0, full("90", "8")).await.unwrap();
+    f.close_request(&d.b, &id).await;
+    let det = f.qdetail(&d.b.buyer, &id).await;
+    let cmp = det.comparison.clone().unwrap();
+    f.qx(
+        &d.b.buyer,
+        QuotationCommand::Confirm {
+            context: f.qctx(&d.b.buyer).await,
+            request_id: id.clone(),
+            expected_version: det.version,
+            comparison_hash: cmp.hash.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let det = f.qdetail(&d.b.buyer, &id).await;
+    let cmp = det.comparison.clone().unwrap();
+    let low = cmp.columns.iter().find(|x| x.lowest).unwrap().clone();
+    f.qx(
+        &d.b.buyer,
+        QuotationCommand::Propose {
+            context: f.qctx(&d.b.buyer).await,
+            request_id: id.clone(),
+            expected_version: det.version,
+            comparison_hash: cmp.hash.clone(),
+            proposal_id: low.proposal_id.clone(),
+            criteria: vec![Criterion::Price],
+            reasons: "Menor preço comparável".into(),
+            not_lowest_reason: String::new(),
+            single_reason: String::new(),
+        },
+    )
+    .await
+    .unwrap();
+    id
+}
+
+fn qo_decide(
+    id: &str,
+    dec: &DecisionView,
+    hash: &str,
+    approve: bool,
+    ctx: QuotationContext,
+) -> QuotationCommand {
+    QuotationCommand::Decide {
+        context: ctx,
+        request_id: id.into(),
+        decision_id: dec.id.clone(),
+        expected_version: dec.version,
+        approve,
+        reason: if approve {
+            String::new()
+        } else {
+            "Escolha fictícia recusada porque a origem mudou".into()
+        },
+        comparison_hash: hash.into(),
+    }
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn quotation_origin_returned_is_announced_and_blocks_the_choice() {
+    Box::pin(quotation_origin_returned_is_announced_and_blocks_the_choice_body()).await;
+}
+
+/// Revisão 025-fix, I-1: a conferência avisa antes de devolver a origem de cotação em
+/// andamento; devolvida e finalizada de novo sem mudança, a cotação mostra que a origem
+/// mudou, a escolha pendente não é aprovada (aplicação e banco) e a saída anunciada
+/// (recusar e cancelar, ou nova cotação) funciona; m1, a hora de criação é do banco.
+#[allow(clippy::too_many_lines)]
+async fn quotation_origin_returned_is_announced_and_blocks_the_choice_body() {
+    let f = Fixture::new(10).await;
+    let d = Box::pin(f.contract_desk("qo1")).await;
+    let s = &d.b.d.s;
+    let t = s.company.clone();
+    let id = Box::pin(qo_pending(&f, &d)).await;
+    // m1: a hora de criação gravada pelo papel de execução vem do relógio do banco. A
+    // divisão por zero só acontece, na execução, se a hora gravada for a do banco (a
+    // divisão não é constante, então o planejador não a avalia antes).
+    let ahead = f
+        .cs_count(&format!(
+            "SELECT count(*) FROM canteiro.quotation_requests WHERE id='{id}' AND created_at > clock_timestamp()"
+        ))
+        .await;
+    assert_eq!(ahead, 0);
+    let future = format!(
+        "INSERT INTO canteiro.quotation_requests(tenant_id,id,budget_id,variation_id,revision_id,revision_sequence,scope_hash,title,criteria,hide_internal_prices,created_by,updated_by,created_at) SELECT tenant_id,'{0}',budget_id,variation_id,revision_id,revision_sequence,scope_hash,'Cotação fictícia com data futura',criteria,hide_internal_prices,'{1}','{1}','2099-01-01' FROM canteiro.quotation_requests WHERE id='{id}'; SELECT CASE WHEN created_at < '2099-01-01' THEN 1/(extract(year FROM created_at)::int - extract(year FROM created_at)::int) END FROM canteiro.quotation_requests WHERE id='{0}'",
+        Uuid::new_v4(),
+        d.b.buyer.id
+    );
+    refused_with(f.ct_statement(&t, &d.b.buyer, &future).await, "22012");
+    // A conferência avisa antes do ato.
+    let rev = f.revision(&d.b.d.first, &d.b.d.budget).await;
+    assert!(review_of(&rev).can_return);
+    assert!(
+        review_of(&rev)
+            .notes
+            .iter()
+            .any(|n| n.contains("origem de cotação em andamento ou de escolha pendente")),
+        "{:?}",
+        review_of(&rev).notes
+    );
+    // Quem não confere nem aprova o orçamento não tem a resposta do banco.
+    let quoted = format!(
+        "SELECT count(*) FROM (SELECT canteiro.budget_revision_quoted('{t}','{}','{}') AS x) q WHERE x",
+        d.b.d.budget, d.b.revision
+    );
+    assert_eq!(f.ct_seen(&t, &d.b.d.first, &quoted).await, 1);
+    assert_eq!(f.ct_seen(&t, &d.b.r1, &quoted).await, 0);
+    let back = f
+        .rx(
+            &d.b.d.first,
+            &d.b.d.budget,
+            ReviewStep::Return {
+                reason: "Revisão fictícia devolvida sem mudança de escopo".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        back.message
+            .contains("a escolha dessa cotação não vira mais contrato"),
+        "{}",
+        back.message
+    );
+    let (_, step) = f.seen(&d.b.d.s.second, &d.b.d.budget, false).await;
+    f.rx(&d.b.d.s.second, &d.b.d.budget, step).await.unwrap();
+    // A cotação mostra a mudança; a escolha não fica pronta nem é aprovada.
+    let det = f.qdetail(&d.b.buyer, &id).await;
+    assert!(!det.stale && det.origin_changed);
+    assert!(!det.decisions[0].ready_for_contract);
+    assert!(f.qdetail(&d.b.chooser, &id).await.origin_changed);
+    let cmp = det.comparison.clone().unwrap();
+    let dec = det.decisions[0].clone();
+    let Err(e) = f
+        .qx(
+            &d.b.chooser,
+            qo_decide(&id, &dec, &cmp.hash, true, f.qctx(&d.b.chooser).await),
+        )
+        .await
+    else {
+        panic!("a escolha com origem devolvida não devia ser aprovada");
+    };
+    assert_eq!(e.code(), "quotation_origin_changed");
+    assert!(
+        e.message().contains("Recuse a escolha pendente") && e.message().contains("nova cotação"),
+        "{}",
+        e.message()
+    );
+    let grant: String = qo_text(
+            &f,
+            &format!(
+            "SELECT id::text FROM canteiro.access_grants WHERE user_id='{}' AND 'approve_supplier_selection'=ANY(actions) ORDER BY id LIMIT 1",
+            d.b.chooser.id
+        ))
+        .await;
+    let approve = format!(
+        "UPDATE canteiro.quotation_decisions SET state='approved', decided_by='{0}', decision_grant_id='{grant}', decision_grant_version=(SELECT version FROM canteiro.access_grants WHERE id='{grant}'), version=version+1 WHERE id='{1}'",
+        d.b.chooser.id, dec.id
+    );
+    refused_with(
+        f.ct_statement(&t, &d.b.chooser, &approve).await,
+        "a escolha não é aprovada",
+    );
+    // A saída anunciada: recusar a escolha e cancelar a cotação.
+    f.qx(
+        &d.b.chooser,
+        qo_decide(&id, &dec, &cmp.hash, false, f.qctx(&d.b.chooser).await),
+    )
+    .await
+    .unwrap();
+    let det = f.qdetail(&d.b.buyer, &id).await;
+    f.qx(
+        &d.b.buyer,
+        QuotationCommand::Cancel {
+            context: f.qctx(&d.b.buyer).await,
+            request_id: id.clone(),
+            expected_version: det.version,
+            reason: "Cotação fictícia cancelada porque a origem mudou".into(),
+        },
+    )
+    .await
+    .unwrap();
+    // Nova cotação depois da devolução: a origem vale para ela.
+    let fresh = Box::pin(f.opened(&d.b, false)).await;
+    assert!(!f.qdetail(&d.b.buyer, &fresh).await.origin_changed);
+    f.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn quotation_origin_unapproved_after_choice_is_announced() {
+    Box::pin(quotation_origin_unapproved_after_choice_is_announced_body()).await;
+}
+
+/// Revisão 025-fix, I-1 e m5: desaprovar a origem depois da escolha aprovada (ramo da
+/// desaprovação) é avisado antes, derruba a escolha e a saída é nova cotação.
+async fn quotation_origin_unapproved_after_choice_is_announced_body() {
+    let f = Fixture::new(10).await;
+    let d = Box::pin(f.contract_desk("qo2")).await;
+    let s = &d.b.d.s;
+    let t = s.company.clone();
+    let id = Box::pin(gs_choice(&f, &d)).await;
+    let dec: String = qo_text(
+            &f,
+            &format!(
+            "SELECT id::text FROM canteiro.quotation_decisions WHERE request_id='{id}' AND state='approved'"
+        ))
+        .await;
+    assert!(f.qdetail(&d.b.buyer, &id).await.decisions[0].ready_for_contract);
+    f.budget_policy(s, "100000", 1, true).await;
+    Box::pin(f.approve_revision(&d.b)).await;
+    // A conferência exposta da 0048 (ramo da desaprovação de `quotation_origin_intact`),
+    // lida por quem conduz a cotação.
+    let intact = format!(
+        "SELECT count(*) FROM (SELECT canteiro.contract_choice_origin_intact('{t}','{dec}') AS x) q WHERE x"
+    );
+    assert_eq!(f.ct_seen(&t, &d.b.buyer, &intact).await, 1);
+    let rev = f.revision(&d.b.d.first, &d.b.d.budget).await;
+    assert!(review_of(&rev).can_unapprove, "{:?}", review_of(&rev).notes);
+    assert!(
+        review_of(&rev)
+            .notes
+            .iter()
+            .any(|n| n.contains("origem de cotação em andamento ou de escolha pendente")),
+        "{:?}",
+        review_of(&rev).notes
+    );
+    let back = f
+        .rx(
+            &d.b.d.first,
+            &d.b.d.budget,
+            ReviewStep::Unapprove {
+                reason: "Valor revisto pelo cliente fictício".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        back.message
+            .contains("a escolha dessa cotação não vira mais contrato"),
+        "{}",
+        back.message
+    );
+    assert_eq!(f.ct_seen(&t, &d.b.buyer, &intact).await, 0);
+    let det = f.qdetail(&d.b.buyer, &id).await;
+    assert!(det.origin_changed);
+    assert!(!det.decisions[0].ready_for_contract);
     f.close().await;
 }
 

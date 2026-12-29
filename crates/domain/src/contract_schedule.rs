@@ -25,6 +25,8 @@ pub const RULESET: &str = "C360-CRONOGRAMA-CONTRATO-1";
 pub const MAX_PERIODS: usize = 130;
 /// Maior número de grupos de uma versão.
 pub const MAX_GROUPS: usize = 200;
+/// Mensagem quando o contrato tem mais grupos do que uma versão comporta (revisão 026, m5).
+pub const TOO_MANY_GROUPS: &str = "O contrato tem mais de 200 códigos de grupo nos serviços, e o cronograma comporta até 200 grupos. Agrupe os serviços em até 200 códigos para abrir o cronograma.";
 /// Maior número de versões por contrato.
 pub const MAX_NUMBER: i32 = 999;
 /// Motivo da reprogramação: de 20 a 1.000 caracteres, numa linha (também no banco).
@@ -42,7 +44,7 @@ pub enum ScheduleError {
     #[error("As datas ultrapassam o calendário admitido, entre os anos 0001 e 9999.")]
     DateRange,
     #[error(
-        "O término passa do fim da vigência do contrato. Uma reprogramação não estende a vigência: registre antes o aditivo de vigência, em etapa própria."
+        "O término passa do fim da vigência do contrato. Uma reprogramação não estende a vigência: escolha um término até o fim da vigência atual. A ampliação da vigência por aditivo ainda não está disponível nesta versão do sistema."
     )]
     AfterValidity,
     #[error(
@@ -361,6 +363,86 @@ pub fn amounts(base: Money, percents: &[ExactDecimal]) -> Result<Vec<ExactDecima
         .collect())
 }
 
+/// Valor de cada período quando há períodos encerrados (reprogramação; revisão 026, B-1).
+/// O período encerrado (`kept[i]` com o valor gravado) fica como estava, com percentual e
+/// valor; só o que sobra do valor-base (valor-base menos os valores travados) é repartido
+/// entre os períodos livres, na proporção dos percentuais deles sobre os pontos livres
+/// (100 menos os percentuais travados). Com o grupo fechado, por maiores restos com
+/// desempate pela posição, fechando o valor-base sem diferença; enquanto não fecha, a parte
+/// exata truncada em centavos. Sem período travado, é exatamente [`amounts`]. A mesma
+/// fórmula é a do banco (migração 0050).
+pub fn amounts_kept(
+    base: Money,
+    percents: &[ExactDecimal],
+    kept: &[Option<ExactDecimal>],
+) -> Result<Vec<ExactDecimal>, ScheduleError> {
+    if kept.len() != percents.len() {
+        return Err(ScheduleError::PeriodCount);
+    }
+    if kept.iter().all(Option::is_none) {
+        return amounts(base, percents);
+    }
+    let fixed_points = sum(percents
+        .iter()
+        .zip(kept)
+        .filter(|(_, k)| k.is_some())
+        .map(|(p, _)| *p))
+    .ok_or(ScheduleError::Overflow)?;
+    let fixed_value = sum(kept.iter().flatten().copied()).ok_or(ScheduleError::Overflow)?;
+    let rest = base
+        .value()
+        .checked_sub(fixed_value)
+        .map_err(|_| ScheduleError::Overflow)?;
+    let free_points = budget::hundred()
+        .checked_sub(fixed_points)
+        .map_err(|_| ScheduleError::Overflow)?;
+    if rest.is_negative() || free_points.is_negative() {
+        return Err(ScheduleError::Frozen);
+    }
+    let free: Vec<(usize, ExactDecimal)> = percents
+        .iter()
+        .zip(kept)
+        .enumerate()
+        .filter(|(_, (_, k))| k.is_none())
+        .map(|(i, (p, _))| (i, *p))
+        .collect();
+    let mut out: Vec<ExactDecimal> = kept
+        .iter()
+        .map(|k| k.unwrap_or(ExactDecimal::ZERO))
+        .collect();
+    if free_points.is_zero() || free.iter().all(|(_, p)| p.is_zero()) {
+        // Nada a repartir: os períodos livres ficam em zero. Se ainda sobrar valor, a
+        // pendência de valores aparece na conferência.
+        return Ok(out);
+    }
+    if matches!(closure(percents)?, Closure::Closed) {
+        let weights: Vec<AllocationWeight> = free
+            .iter()
+            .map(|(i, p)| AllocationWeight {
+                id: format!("p{:04}", i + 1),
+                position: u32::try_from(i + 1).unwrap_or(u32::MAX),
+                weight: *p,
+            })
+            .collect();
+        let parts = allocate(rest, &weights, 2).map_err(|_| ScheduleError::Overflow)?;
+        for ((i, _), part) in free.iter().zip(parts.parts) {
+            out[*i] = part.value;
+        }
+        return Ok(out);
+    }
+    // Incompleto: a parte exata de cada percentual livre sobre o que sobra, truncada. Os
+    // pontos livres têm duas casas, então a divisão não exata fica a mais de um milionésimo
+    // de qualquer centavo e o arredondamento a doze casas não cruza o centavo.
+    for (i, p) in &free {
+        out[*i] = rest
+            .checked_mul(*p)
+            .and_then(|v| v.divide_rounded(free_points, 12))
+            .and_then(|v| v.truncate(2))
+            .map_err(|_| ScheduleError::Overflow)?;
+    }
+    Ok(out)
+}
+
 /// Grupo de uma versão como gravado.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Group {
@@ -368,6 +450,24 @@ pub struct Group {
     pub base: Money,
     pub percents: Vec<ExactDecimal>,
     pub amounts: Vec<ExactDecimal>,
+    /// Período encerrado até a vigência da reprogramação, que fica como estava.
+    pub frozen: Vec<bool>,
+}
+
+impl Group {
+    /// Valores que a regra espera para os percentuais gravados, com os encerrados mantidos.
+    pub fn expected(&self) -> Result<Vec<ExactDecimal>, ScheduleError> {
+        let kept: Vec<Option<ExactDecimal>> = (0..self.percents.len())
+            .map(|i| {
+                self.frozen
+                    .get(i)
+                    .copied()
+                    .unwrap_or(false)
+                    .then(|| self.amounts.get(i).copied().unwrap_or(ExactDecimal::ZERO))
+            })
+            .collect();
+        amounts_kept(self.base, &self.percents, &kept)
+    }
 }
 
 /// O que impede aprovar a versão.
@@ -380,7 +480,7 @@ pub enum Issue {
     #[error("O grupo {0} soma {1}% e precisa fechar exatamente 100%.")]
     NotClosed(String, String),
     #[error(
-        "Os valores por período do grupo {0} não fecham o valor-base. Grave a distribuição de novo."
+        "Os valores por período do grupo {0} não fecham o valor-base. Grave a distribuição desse grupo para recalcular os valores."
     )]
     Amounts(String),
     #[error(
@@ -411,8 +511,9 @@ pub fn issues(groups: &[Group], contract_total: Money) -> Vec<Issue> {
                     .replace('.', ","),
             )),
         }
-        // Só a distribuição fechada tem de repartir o valor-base inteiro.
-        let expected = amounts(g.base, &g.percents).ok();
+        // Só a distribuição fechada tem de repartir o valor-base inteiro; com períodos
+        // encerrados, o que sobra deles é repartido entre os livres (revisão 026, B-1).
+        let expected = g.expected().ok();
         if matches!(closure(&g.percents), Ok(Closure::Closed))
             && (sum(g.amounts.iter().copied()) != Some(g.base.value())
                 || expected.as_deref() != Some(g.amounts.as_slice()))
@@ -583,6 +684,7 @@ mod tests {
             base: m("100.00"),
             percents: p.to_vec(),
             amounts: amounts(m("100.00"), &p).unwrap(),
+            frozen: vec![false; 3],
         };
         assert!(issues(std::slice::from_ref(&ok), m("100.00")).is_empty());
         let short = Group {
@@ -620,6 +722,85 @@ mod tests {
         assert_eq!(percent("1.001"), Err(ScheduleError::Percent));
         assert_eq!(percent("-1"), Err(ScheduleError::Percent));
         assert_eq!(percent(" 12.5 ").unwrap(), x("12.5"));
+    }
+
+    /// Revisão 026, B-1: com período encerrado, só o que sobra do valor-base é repartido
+    /// entre os livres; o encerrado mantém percentual e valor.
+    #[test]
+    fn frozen_periods_keep_their_value_and_only_the_rest_is_split() {
+        // Caso do relatório: 532,00 com 33,33% (encerrado, 177,32), 33,30% e 33,37%.
+        let base = m("532.00");
+        let p = [x("33.33"), x("33.30"), x("33.37")];
+        // A repartição global daria 177,31 ao encerrado: o resto dele (0,56) perde para
+        // os outros dois (0,60 e 0,84), e o banco recusaria a célula encerrada.
+        assert_eq!(
+            texts(&amounts(base, &p).unwrap()),
+            ["177.31", "177.16", "177.53"]
+        );
+        let kept = [Some(x("177.32")), None, None];
+        let a = amounts_kept(base, &p, &kept).unwrap();
+        // Sobram 354,68 para 66,67 pontos livres: 177,1538 e 177,5261, truncados somam
+        // 354,67, e o centavo vai ao maior resto (0,0061 contra 0,0038).
+        assert_eq!(texts(&a), ["177.32", "177.15", "177.53"]);
+        let g = Group {
+            title: "01 Serviços".into(),
+            base,
+            percents: p.to_vec(),
+            amounts: a.clone(),
+            frozen: vec![true, false, false],
+        };
+        assert!(issues(std::slice::from_ref(&g), base).is_empty());
+        // A repartição global gravada com o encerrado mantido não confere.
+        let mut global = g.clone();
+        global.amounts = vec![x("177.32"), x("177.16"), x("177.53")];
+        assert_eq!(
+            issues(&[global], base),
+            [Issue::Amounts("01 Serviços".into())]
+        );
+        // Sem encerrado, é a repartição global de sempre.
+        assert_eq!(
+            amounts_kept(base, &p, &[None, None, None]).unwrap(),
+            amounts(base, &p).unwrap()
+        );
+        // Encerrados com centavos a mais: o livre absorve a diferença inteira, mais de um
+        // centavo, e ainda fecha o valor-base.
+        let p4 = [x("25"), x("25"), x("25"), x("25")];
+        let kept4 = [Some(x("0.26")), Some(x("0.26")), Some(x("0.26")), None];
+        let a4 = amounts_kept(m("1.01"), &p4, &kept4).unwrap();
+        assert_eq!(texts(&a4), ["0.26", "0.26", "0.26", "0.23"]);
+        // Incompleto: a parte truncada do que sobra pelos pontos livres.
+        let a5 = amounts_kept(base, &[x("33.33"), x("10"), x("0")], &kept).unwrap();
+        // 354,68 × 10 / 66,67 = 53,199...
+        assert_eq!(texts(&a5), ["177.32", "53.19", "0.00"]);
+        // Encerrados que passam do valor-base ou de 100 pontos são recusados.
+        assert_eq!(
+            amounts_kept(m("1.00"), &p4, &[Some(x("2")), None, None, None]),
+            Err(ScheduleError::Frozen)
+        );
+        assert_eq!(
+            amounts_kept(
+                base,
+                &[x("60"), x("50"), x("0")],
+                &[Some(x("1")), Some(x("1")), None]
+            ),
+            Err(ScheduleError::Frozen)
+        );
+        assert_eq!(
+            amounts_kept(base, &p, &[None]),
+            Err(ScheduleError::PeriodCount)
+        );
+        // Tudo encerrado: nada a repartir.
+        assert_eq!(
+            texts(
+                &amounts_kept(
+                    base,
+                    &p,
+                    &[Some(x("177.32")), Some(x("177.15")), Some(x("177.53"))]
+                )
+                .unwrap()
+            ),
+            ["177.32", "177.15", "177.53"]
+        );
     }
 
     #[test]
@@ -733,12 +914,14 @@ mod tests {
             base: m("300.00"),
             percents: vec![x("50"), x("50"), x("0")],
             amounts: vec![x("150.00"), x("150.00"), x("0")],
+            frozen: vec![false; 3],
         };
         let g2 = Group {
             title: "02".into(),
             base: m("100.00"),
             percents: vec![x("0"), x("0"), x("100")],
             amounts: vec![x("0"), x("0"), x("100.00")],
+            frozen: vec![false; 3],
         };
         let t = totals(&[g1.clone(), g2.clone()], 3);
         assert_eq!(texts(&t), ["150.00", "150.00", "100.00"]);

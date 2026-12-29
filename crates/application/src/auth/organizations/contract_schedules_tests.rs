@@ -320,9 +320,17 @@ async fn sc1_zero(f: &Fixture, d: &Desk2, apr: &Person) -> String {
         "{}",
         opened.message
     );
-    error(
-        f.sc_open(&d.mgr, &c, "", "", "", "", "").await,
-        "contract_schedule_open",
+    // Revisão 026, m2: a saída dita ao gestor é a que ele pode usar.
+    let Err(e) = f.sc_open(&d.mgr, &c, "", "", "", "", "").await else {
+        panic!("a segunda abertura devia ser recusada");
+    };
+    assert_eq!(e.code(), "contract_schedule_open");
+    assert!(
+        e.message()
+            .contains("Peça a aprovação a quem aprova alterações")
+            && !e.message().contains("Aprove ou descarte"),
+        "{}",
+        e.message()
     );
     let det = f.ct_detail(&d.mgr, &c).await;
     let z = version_of(&det, 0);
@@ -619,32 +627,80 @@ async fn sc1_approve(f: &Fixture, d: &Desk2, apr: &Person, apr_nomfa: &Person, c
             "SELECT string_agg(p.position||':'||p.start_date||':'||p.end_date||':'||x.percent||':'||x.amount, ',' ORDER BY p.position) FROM canteiro.contract_schedule_cells x JOIN canteiro.contract_schedule_periods p ON p.id=x.period_id WHERE x.contract_id='{c}'"
         ))
         .await;
-    for sql in [
-        cell_sql(c, &d.mgr, "50", "266"),
-        format!(
-            "UPDATE canteiro.contract_schedules SET end_date=end_date+1, version=version+1, updated_by='{0}' WHERE contract_id='{c}'",
-            d.mgr.id
+    // Revisão 026, I-3: cada recusa confere o texto da própria guarda do banco; onde o
+    // papel de execução nem tem o privilégio, a guarda é provada como dono do esquema.
+    for (sql, part) in [
+        (
+            // Sem versão em preparação, o avanço não muda nada, e a guarda de situação da
+            // própria célula recusa.
+            cell_sql(c, &d.mgr, "50", "266"),
+            "Versão aprovada ou descartada é definitiva: percentuais",
         ),
-        format!(
-            "UPDATE canteiro.contract_schedules SET state='discarded', discarded_by='{0}', discard_reason='Descarte fictício direto', version=version+1, updated_by='{0}' WHERE contract_id='{c}'",
-            d.mgr.id
+        (
+            format!(
+                "UPDATE canteiro.contract_schedules SET version=version+1, updated_by='{0}' WHERE contract_id='{c}'",
+                d.mgr.id
+            ),
+            "Versão de cronograma aprovada ou descartada é definitiva",
         ),
-        format!(
-            "UPDATE canteiro.contract_schedule_periods SET end_date=end_date+1 WHERE contract_id='{c}'"
+        (
+            format!(
+                "UPDATE canteiro.contract_schedules SET end_date=end_date+1, version=version+1, updated_by='{0}' WHERE contract_id='{c}'",
+                d.mgr.id
+            ),
+            "são gravados na abertura e não mudam",
+        ),
+        (
+            format!(
+                "UPDATE canteiro.contract_schedules SET state='discarded', discarded_by='{0}', discard_reason='Descarte fictício direto', version=version+1, updated_by='{0}' WHERE contract_id='{c}'",
+                d.mgr.id
+            ),
+            "Versão de cronograma aprovada ou descartada é definitiva",
+        ),
+        (
+            format!(
+                "UPDATE canteiro.contract_schedule_periods SET end_date=end_date+1 WHERE contract_id='{c}'"
+            ),
+            "42501",
         ),
     ] {
-        assert!(f.ct_statement(&t, &d.mgr, &sql).await.is_some(), "{sql}");
+        refused_with(f.ct_statement(&t, &d.mgr, &sql).await, part);
     }
-    for sql in [
-        format!("DELETE FROM canteiro.contract_schedule_cells WHERE contract_id='{c}'"),
-        format!("DELETE FROM canteiro.contract_schedules WHERE contract_id='{c}'"),
-        format!("DELETE FROM canteiro.contract_schedule_periods WHERE contract_id='{c}'"),
-        format!(
-            "UPDATE canteiro.contract_schedule_groups SET base_amount=1 WHERE contract_id='{c}'"
+    for (sql, part) in [
+        (
+            bare_cell_sql(c, "50", "266"),
+            "Versão aprovada ou descartada é definitiva: percentuais",
         ),
-        "TRUNCATE canteiro.contract_schedule_cells CASCADE".to_owned(),
+        (
+            format!("DELETE FROM canteiro.contract_schedule_cells WHERE contract_id='{c}'"),
+            "Célula de cronograma não é apagada",
+        ),
+        (
+            format!("DELETE FROM canteiro.contract_schedules WHERE contract_id='{c}'"),
+            "Versão de cronograma não é apagada",
+        ),
+        (
+            format!("DELETE FROM canteiro.contract_schedule_periods WHERE contract_id='{c}'"),
+            "gerados pelo banco na abertura da versão e não mudam nem são apagados",
+        ),
+        (
+            format!(
+                "UPDATE canteiro.contract_schedule_periods SET end_date=end_date+1 WHERE contract_id='{c}'"
+            ),
+            "gerados pelo banco na abertura da versão e não mudam nem são apagados",
+        ),
+        (
+            format!(
+                "UPDATE canteiro.contract_schedule_groups SET base_amount=1 WHERE contract_id='{c}'"
+            ),
+            "gerados pelo banco na abertura da versão e não mudam nem são apagados",
+        ),
+        (
+            "TRUNCATE canteiro.contract_schedule_cells CASCADE".to_owned(),
+            "não podem ser alterados ou removidos",
+        ),
     ] {
-        assert!(f.sc_owner(&t, &d.mgr, &sql).await.is_some(), "{sql}");
+        refused_with(f.sc_owner(&t, &d.mgr, &sql).await, part);
     }
 
     before
@@ -691,6 +747,21 @@ async fn sc1_reprogram(f: &Fixture, d: &Desk2, apr: &Person, c: &str, before: &s
     let addendum = f
         .signed_document(s, "Termo aditivo de prazo fictício", true)
         .await;
+    // Revisão 026, m4: o término depois da vigência diz o limite atual, sem mandar
+    // registrar um aditivo que ainda não existe.
+    let Err(e) = f
+        .sc_open(&d.mgr, c, &day(500), &from, REASON, &addendum, MEMORY)
+        .await
+    else {
+        panic!("o término depois da vigência devia ser recusado");
+    };
+    assert_eq!(e.code(), "invalid_input");
+    assert!(
+        e.message().contains("até o fim da vigência atual")
+            && e.message().contains("ainda não está disponível"),
+        "{}",
+        e.message()
+    );
     let det = f.ct_detail(&d.mgr, c).await;
     assert!(det.schedule.documents.iter().any(|x| x.id == addendum));
     assert!(!det.schedule.documents.iter().any(|x| x.id == d.doc));
@@ -731,6 +802,24 @@ async fn sc1_reprogram(f: &Fixture, d: &Desk2, apr: &Person, c: &str, before: &s
         p1.groups[0].cells[0].percent,
         version_of(&det, 0).groups[0].cells[0].percent
     );
+    // Revisão 026, I-2: o período residual da versão vigente é copiado para o período que
+    // começa na mesma data, agora cheio; a proposta continua fechando 100%.
+    let z0 = version_of(&det, 0);
+    let last = z0.periods.len() - 1;
+    assert!(z0.periods[last].residual);
+    let same = p1
+        .periods
+        .iter()
+        .position(|p| p.start == z0.periods[last].start)
+        .unwrap();
+    assert_ne!(p1.periods[same].end, z0.periods[last].end);
+    assert_ne!(z0.groups[0].cells[last].percent, "0.00");
+    assert_eq!(
+        p1.groups[0].cells[same].percent,
+        z0.groups[0].cells[last].percent
+    );
+    assert!(p1.groups[0].closed, "{:?}", p1.groups[0]);
+    assert!(!r.message.contains("não fecha"), "{}", r.message);
     let mut moved: Vec<String> = p1.groups[0]
         .cells
         .iter()
@@ -1106,4 +1195,244 @@ async fn sc2_approve(f: &Fixture, d: &Desk2, apr: &Person, apr2: &Person, c: &st
         .await,
         1
     );
+}
+
+/// Célula de um período (por posição) de uma versão, sem avançar a versão.
+fn pos_cell_sql(sid: &str, pos: i32, pct: &str, amt: &str) -> String {
+    format!(
+        "UPDATE canteiro.contract_schedule_cells SET percent={pct}, amount={amt} WHERE schedule_id='{sid}' AND period_id=(SELECT id FROM canteiro.contract_schedule_periods WHERE schedule_id='{sid}' AND position={pos})"
+    )
+}
+
+/// Avanço da versão em preparação, como a aplicação faz antes de mudar células.
+fn touch_sql(sid: &str, by: &Person) -> String {
+    format!(
+        "UPDATE canteiro.contract_schedules SET version=version+1, updated_by='{}' WHERE id='{sid}';",
+        by.id
+    )
+}
+
+/// Revisão 026: valor do período encerrado preservado na regravação (B-1), cópia do
+/// período residual da versão vigente com término vencido (I-2), descarte e célula na mesma
+/// transação (I-1) e a cláusula de envolvidos na aprovação pelo banco (m1).
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn contract_schedule_frozen_value_residual_copy_and_definitive_versions() {
+    Box::pin(contract_schedule_frozen_value_residual_copy_and_definitive_versions_body()).await;
+}
+
+async fn contract_schedule_frozen_value_residual_copy_and_definitive_versions_body() {
+    let f = Fixture::new(10).await;
+    let d = Box::pin(f.contract_desk("sc3")).await;
+    let apr = f.sc_approver(&d, "sc3-aprova", true).await;
+    let apr2 = f.sc_approver(&d, "sc3-aprova2", true).await;
+    let c = Box::pin(f.sc_formalized(&d, "CALENDARIO_CIVIL")).await;
+    Box::pin(sc3_zero(&f, &d, &apr, &apr2, &c)).await;
+    Box::pin(sc3_frozen_value(&f, &d, &apr, &c)).await;
+    // Outro orçamento e outra mesa: cada mesa aprova a revisão do orçamento uma vez.
+    let d4 = Box::pin(f.contract_desk("sc4")).await;
+    let apr4 = f.sc_approver(&d4, "sc4-aprova", true).await;
+    Box::pin(sc3_elapsed(&f, &d4, &apr4)).await;
+    f.close().await;
+}
+
+async fn sc3_zero(f: &Fixture, d: &Desk2, apr: &Person, apr2: &Person, c: &str) {
+    let t = d.b.d.s.company.clone();
+    f.sc_open(&d.mgr, c, "", "", "", "", "").await.unwrap();
+    let mut pcts = vec!["0".to_owned(); 12];
+    pcts[0] = "33.33".into();
+    pcts[5] = "33.33".into();
+    pcts[11] = "33.34".into();
+    f.sc_group(&d.mgr, c, 0, pcts, false).await.unwrap();
+    let sid = version_of(&f.ct_detail(&d.mgr, c).await, 0).id;
+    // I-1: descarte e célula na mesma transação, pelo gestor que descarta (gestor ativo,
+    // editor e pessoa da transação): só a guarda de situação da célula recusa.
+    let discard_and_cell = format!(
+        "UPDATE canteiro.contract_schedules SET state='discarded', discarded_by='{0}', discard_reason='Descarte fictício direto com célula', version=version+1, updated_by='{0}' WHERE id='{sid}'; {1}",
+        d.mgr.id,
+        pos_cell_sql(&sid, 1, "50", "266")
+    );
+    refused_with(
+        f.ct_statement(&t, &d.mgr, &discard_and_cell).await,
+        "Versão aprovada ou descartada é definitiva: percentuais",
+    );
+    refused_with(
+        f.sc_owner(&t, &d.mgr, &discard_and_cell).await,
+        "Versão aprovada ou descartada é definitiva: percentuais",
+    );
+    // m1: quem consta entre os editores (por exemplo, quem distribuiu e depois deixou a
+    // gestão) não aprova pelo banco, mesmo com o próprio vínculo de Aprovar alteração e sem
+    // Gerir contrato; só a cláusula de envolvidos recusa. O estado é montado direto, sem
+    // gatilhos, e desfeito depois.
+    let hack = |editors: &str| {
+        format!(
+            "BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.contract_schedules SET editors={editors} WHERE id='{sid}'; COMMIT;"
+        )
+    };
+    sqlx::raw_sql(sqlx::AssertSqlSafe(hack(&format!(
+        "editors || '{}'::uuid",
+        apr2.id
+    ))))
+    .execute(&f.admin)
+    .await
+    .unwrap();
+    let grant2: String = f
+        .sc_text(&format!(
+            "SELECT id::text FROM canteiro.access_grants WHERE user_id='{}' AND scope_id='{}' AND 'approve_change'=ANY(actions)",
+            apr2.id, d.b.d.s.contract
+        ))
+        .await;
+    let approve2 = format!(
+        "UPDATE canteiro.contract_schedules SET state='approved', approved_by='{0}', approval_grant_id='{grant2}', approval_grant_version=(SELECT version FROM canteiro.access_grants WHERE id='{grant2}'), version=version+1, updated_by='{0}' WHERE id='{sid}'",
+        apr2.id
+    );
+    refused_with(
+        f.ct_statement(&t, apr2, &approve2).await,
+        "Aprovar o cronograma exige",
+    );
+    error(f.sc_approve(apr2, c, 0).await, "contract_schedule_conflict");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(hack(&format!(
+        "array_remove(editors, '{}'::uuid)",
+        apr2.id
+    ))))
+    .execute(&f.admin)
+    .await
+    .unwrap();
+    assert!(f.ct_statement(&t, apr2, &approve2).await.is_none());
+    f.sc_approve(apr, c, 0).await.unwrap();
+}
+
+async fn sc3_frozen_value(f: &Fixture, d: &Desk2, apr: &Person, c: &str) {
+    let t = d.b.d.s.company.clone();
+    // B-1: reprogramação com o primeiro período encerrado até a vigência.
+    let start = CivilDate::from_str(&day(-20)).unwrap().as_naive_date();
+    let from = start
+        .checked_add_months(chrono::Months::new(1))
+        .unwrap()
+        .to_string();
+    let end: String = f
+        .sc_text(&format!(
+            "SELECT execution_end::text FROM canteiro.contracts WHERE id='{c}'"
+        ))
+        .await;
+    f.sc_open(&d.mgr, c, &end, &from, REASON, "", "")
+        .await
+        .unwrap();
+    let p1 = version_of(&f.ct_detail(&d.mgr, c).await, 1);
+    assert!(p1.periods[0].frozen && !p1.periods[1].frozen);
+    assert_eq!(p1.groups[0].cells[0].amount, "R$ 177,32");
+    assert!(p1.issues.is_empty(), "{:?}", p1.issues);
+    let sid = p1.id.clone();
+    // Banco: o que sobra (354,68) repartido pelos 66,67 pontos livres é aceito; fora da
+    // faixa do que sobra, recusado com o texto da regra nova.
+    let fits = format!(
+        "{} {}; {}",
+        touch_sql(&sid, &d.mgr),
+        pos_cell_sql(&sid, 6, "33.30", "177.15"),
+        pos_cell_sql(&sid, 12, "33.37", "177.53")
+    );
+    assert!(f.ct_statement(&t, &d.mgr, &fits).await.is_none());
+    refused_with(
+        f.ct_statement(
+            &t,
+            &d.mgr,
+            &format!(
+                "{} {}",
+                touch_sql(&sid, &d.mgr),
+                pos_cell_sql(&sid, 6, "33.30", "177.20")
+            ),
+        )
+        .await,
+        "do que sobra do valor-base",
+    );
+    // A regra nova não é só a antiga com outro texto: 0,25% num período livre vale
+    // 1,32 a 1,33 sobre o que sobra (354,68 × 0,25 / 66,67 = 1,3299...), enquanto a parte
+    // do valor-base inteiro (532,00 × 0,25 / 100 = 1,33) aceitaria 1,34.
+    refused_with(
+        f.ct_statement(
+            &t,
+            &d.mgr,
+            &format!(
+                "{} {}",
+                touch_sql(&sid, &d.mgr),
+                pos_cell_sql(&sid, 6, "0.25", "1.34")
+            ),
+        )
+        .await,
+        "do que sobra do valor-base",
+    );
+    let edge = format!(
+        "{} {}",
+        touch_sql(&sid, &d.mgr),
+        pos_cell_sql(&sid, 6, "0.25", "1.32")
+    );
+    assert!(f.ct_statement(&t, &d.mgr, &edge).await.is_none());
+    // Aplicação: 33,33 / 33,30 / 33,37 grava, e o encerrado continua com 177,32.
+    let mut pcts = vec!["0".to_owned(); 12];
+    pcts[0] = "33.33".into();
+    pcts[5] = "33,30".into();
+    pcts[11] = "33.37".into();
+    let pcts: Vec<String> = pcts.into_iter().map(|p| p.replace(',', ".")).collect();
+    let r = f.sc_group(&d.mgr, c, 1, pcts.clone(), false).await.unwrap();
+    assert!(r.message.contains("Fecha 100%"), "{}", r.message);
+    let p1 = version_of(&f.ct_detail(&d.mgr, c).await, 1);
+    let amounts: Vec<String> = [0, 5, 11]
+        .iter()
+        .map(|i| p1.groups[0].cells[*i].amount.clone())
+        .collect();
+    assert_eq!(amounts, ["R$ 177,32", "R$ 177,15", "R$ 177,53"]);
+    assert!(p1.issues.is_empty(), "{:?}", p1.issues);
+    let sums: (String, String) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT sum(percent)::text, sum(amount)::text FROM canteiro.contract_schedule_cells WHERE schedule_id='{sid}'"
+    )))
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(sums, ("100.00".into(), "532.00".into()));
+    // m3: regravar o que já confere não muda nada e diz por quê.
+    let again = f.sc_group(&d.mgr, c, 1, pcts, false).await.unwrap();
+    assert!(again.message.contains("já conferem"), "{}", again.message);
+    // Distribuir pelos dias com o encerrado mantido também fecha o valor-base.
+    f.sc_group(&d.mgr, c, 1, vec![], true).await.unwrap();
+    let p1 = version_of(&f.ct_detail(&d.mgr, c).await, 1);
+    assert_eq!(p1.groups[0].cells[0].amount, "R$ 177,32");
+    assert!(p1.issues.is_empty(), "{:?}", p1.issues);
+    f.sc_approve(apr, c, 1).await.unwrap();
+}
+
+async fn sc3_elapsed(f: &Fixture, d: &Desk2, apr: &Person) {
+    let s = &d.b.d.s;
+    // I-2: término da execução já vencido (12 dias a partir de 20 dias atrás).
+    let c = Box::pin(draft(f, d)).await;
+    let mut cover = f.ready_cover(d, "532.00").await;
+    cover.term_quantity = "12".into();
+    cover.term_unit = "days".into();
+    f.ct_save(&d.mgr, &c, cover).await.unwrap();
+    f.ct_justify(&d.mgr, &c).await;
+    f.ct_simple(&d.mgr, &c, submit).await.unwrap();
+    f.ct_simple(&d.formal, &c, formalize).await.unwrap();
+    f.sc_open(&d.mgr, &c, "", "", "", "", "").await.unwrap();
+    let z = version_of(&f.ct_detail(&d.mgr, &c).await, 0);
+    assert_eq!(z.periods.len(), 1);
+    assert!(z.periods[0].residual);
+    f.sc_group(&d.mgr, &c, 0, vec![], true).await.unwrap();
+    f.sc_approve(apr, &c, 0).await.unwrap();
+    let addendum = f
+        .signed_document(s, "Termo aditivo de prazo fictício vencido", true)
+        .await;
+    let r = f
+        .sc_open(&d.mgr, &c, &day(40), &day(10), REASON, &addendum, MEMORY)
+        .await
+        .unwrap();
+    assert!(!r.message.contains("não fecha"), "{}", r.message);
+    let p1 = version_of(&f.ct_detail(&d.mgr, &c).await, 1);
+    // O período residual antigo vira o primeiro período cheio, encerrado até a vigência:
+    // fica com o percentual e o valor que tinha, e a proposta fecha sem redistribuir.
+    assert!(p1.periods[0].frozen && !p1.periods[1].frozen);
+    assert_eq!(p1.periods[0].start, z.periods[0].start);
+    assert_ne!(p1.periods[0].end, z.periods[0].end);
+    assert_eq!(p1.groups[0].cells[0].percent, "100.00");
+    assert_eq!(p1.groups[0].cells[0].amount, "R$ 532,00");
+    assert!(p1.issues.is_empty(), "{:?}", p1.issues);
+    f.sc_approve(apr, &c, 1).await.unwrap();
 }

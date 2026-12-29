@@ -525,7 +525,11 @@ impl Loaded {
             out.push("Base em escolha de fornecedor exige contrato de despesa com o fornecedor escolhido como outra parte.".into());
         }
         out.extend(self.services.issues(&self.works));
-        out.extend(self.stages.issues(&self.c.regime, &self.services));
+        out.extend(self.stages.issues(
+            &self.c.regime,
+            &self.services,
+            state_of(&self.c) == InstrumentState::Formalized,
+        ));
         out
     }
 
@@ -838,8 +842,19 @@ async fn contract_state(
             if !usable || l.works.iter().any(|w| w.work_id == o.work_id) {
                 continue;
             }
+            // Revisão 025-fix, m5: a escolha cuja revisão cotada voltou para conferência
+            // ou foi desaprovada depois da cotação não sai da lista sem explicação; fica
+            // marcada como indisponível, com a saída.
             let label = match kind {
                 BaseKind::BudgetRevision => format!("Revisão {} aprovada", o.ordinal),
+                BaseKind::SupplierChoice
+                    if !tx.contract_choice_origin_intact(tenant, o.base_id).await? =>
+                {
+                    format!(
+                        "Escolha aprovada da cotação, rodada {} (indisponível: a revisão cotada voltou para conferência ou foi desaprovada depois da cotação; faça nova cotação)",
+                        o.ordinal
+                    )
+                }
                 BaseKind::SupplierChoice => {
                     format!("Escolha aprovada da cotação, rodada {}", o.ordinal)
                 }
@@ -1129,6 +1144,7 @@ async fn contract_state(
             &l.services,
             &l.works,
             me.manager && instrument == InstrumentState::Draft,
+            instrument == InstrumentState::Formalized,
             &|author| see_reasons || author == Some(actor.id),
         )),
         schedule: Box::new(schedule),

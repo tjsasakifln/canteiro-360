@@ -125,7 +125,12 @@ impl Stages {
     }
 
     /// O que falta na estrutura do preço global para enviar e formalizar (EPG02).
-    pub(super) fn issues(&self, regime: &str, services: &Services) -> Vec<String> {
+    pub(super) fn issues(
+        &self,
+        regime: &str,
+        services: &Services,
+        formalized: bool,
+    ) -> Vec<String> {
         if !regime_global(regime) || services.items.is_empty() {
             return vec![];
         }
@@ -137,6 +142,10 @@ impl Stages {
                 && x.contract_work_id
                     .is_some_and(|w| !staged_works.contains(&w))
         }) {
+            // Revisão 025-fix, m5: o contrato formalizado não tem essa saída.
+            if formalized {
+                return vec!["Este contrato foi formalizado antes da estrutura por etapas e não tem grupos nem etapas registrados. A estrutura de contrato formalizado só muda por aditivo, que ainda não está disponível nesta versão do sistema.".into()];
+            }
             return vec!["Uma obra foi incluída antes da estrutura por etapas e não tem grupos nem etapas. No rascunho, retire a obra e inclua de novo para trazer grupos e etapas da base; enviado, devolva ao rascunho antes.".into()];
         }
         let s = self.structure(services);
@@ -161,6 +170,7 @@ impl Stages {
         services: &Services,
         works: &[StoredContractWork],
         editable: bool,
+        formalized: bool,
         see: &dyn Fn(Option<Uuid>) -> bool,
     ) -> StagesView {
         let global = regime_global(regime);
@@ -192,7 +202,7 @@ impl Stages {
             .filter(|x| x.kind == "priced")
             .map(|x| (x.id, x))
             .collect();
-        let issues_all = self.issues(regime, services);
+        let issues_all = self.issues(regime, services, formalized);
         let groups = s
             .groups
             .iter()

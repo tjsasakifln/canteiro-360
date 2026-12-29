@@ -173,6 +173,7 @@ pub async fn migrate(
         GRANT UPDATE (percent, amount) ON canteiro.contract_schedule_cells TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.contract_schedule_checks(uuid, uuid) TO {role}; \
         REVOKE EXECUTE ON FUNCTION canteiro.contract_schedule_ready(uuid, uuid) FROM {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.quotation_request_origin_intact(uuid, uuid), canteiro.budget_revision_quoted(uuid, uuid, uuid) TO {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \

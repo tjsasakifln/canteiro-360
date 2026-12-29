@@ -1,0 +1,272 @@
+Provas de regra desligada da correção das revisões 025-fix e 026. Uma regra por vez, teste rodado com o código e os testes finais, restauração por cópia do arquivo guardado antes (cp), com SHA-256 conferido igual ao original.
+Uma rodada anterior (20:44 a 20:53 UTC) foi descartada: R1 continuou passando, porque o teste só tinha valores que a regra antiga também aceitava; o teste ganhou o caso de 0,25% com 1,34, que só a regra nova recusa, e todas as provas foram refeitas abaixo.
+Início: 2026-12-29T20:58:51Z
+Testes finais (SHA-256):
+24068dda14c48ae9256862b29451124167d749f0ca2eff6e1b16635819caed1f  crates/application/src/auth/organizations/contract_schedules_tests.rs
+aacd9f17a7a72959b0d22b3a4a23509f7251e99f9da4bf47e73e85f798fe7fdc  crates/application/src/auth/organizations/contract_stages_tests.rs
+9e67535c6bdbe890d1e5be391d8b43dc11fed80ac32713b1f6570f97bc710572  crates/application/src/auth/organizations/contracts_tests.rs
+a4eee458bd81c27f2c556df7941db42e5904a35ad7fea2c0788ea4250e1644aa  crates/application/src/auth/organizations/contracts_review_tests.rs
+1fc35e376ea40a3053e3a692958b1b0a468d7c39840ba5a07a3205e8a93fd887  crates/domain/src/contract_schedule.rs
+Comando (aplicação): CANTEIRO_TEST_DATABASE_URL=postgres://canteiro_test_admin@127.0.0.1:5432/canteiro_test cargo test --locked -p canteiro-application --lib <filtro> -- --ignored --test-threads=1
+Comando (domínio): cargo test --locked -p canteiro-domain --lib <filtro>
+
+## R1 B-1 (banco): o valor do período livre é a parte do que sobra depois dos encerrados
+arquivo: crates/persistence/migrations/0050_schedule_and_quotation_origin_review.sql
+trecho desligado: '    IF s.number > 0 THEN\n        -- Os encerrados'
+substituído por: '    IF false THEN\n        -- Os encerrados'
+SHA-256 original e restaurado: e9d116d3ff22160a1f0391f3288d11a79bed7fdac8abd2a3ef74b1f0305ac9be
+SHA-256 desligado: 60ee7c46721ef9610b040b82abea1a917bd7482dca63ec06ada69e94ba1118c1
+horário (UTC): 20:58:51
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_schedule_frozen_value_residual_copy_and_definitive_versions' (27104) panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:1328:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 224 filtered out; finished in 10.26s
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+## R2 B-1 (domínio): repartir só o que sobra entre os livres
+arquivo: crates/domain/src/contract_schedule.rs
+trecho desligado: '    if kept.iter().all(Option::is_none) {'
+substituído por: '    if true {'
+SHA-256 original e restaurado: 1fc35e376ea40a3053e3a692958b1b0a468d7c39840ba5a07a3205e8a93fd887
+SHA-256 desligado: ce9ab06fe4ffc98a090a0bbb5ab5452f74b6d8cb0871c2f23bbfe17df79ec3ee
+horário (UTC): 20:59:08
+saída: 101
+thread 'contract_schedule::tests::frozen_periods_keep_their_value_and_only_the_rest_is_split' (27415) panicked at crates/domain/src/contract_schedule.rs:744:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 90 filtered out; finished in 0.00s
+assertion `left == right` failed
+  left: ["177.31", "177.16", "177.53"]
+ right: ["177.32", "177.15", "177.53"]
+
+## R3 I-2: período residual copiado pela data de início
+arquivo: crates/persistence/migrations/0050_schedule_and_quotation_origin_review.sql
+trecho desligado: 'AND op.start_date = p.start_date) o ON true'
+substituído por: 'AND op.start_date = p.start_date AND op.end_date = p.end_date) o ON true'
+SHA-256 original e restaurado: e9d116d3ff22160a1f0391f3288d11a79bed7fdac8abd2a3ef74b1f0305ac9be
+SHA-256 desligado: 6fea6537c765b285dd964731c63b1ef34fbfca10320ebc8b1ce40bb42a64879e
+horário (UTC): 20:59:09
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_schedule_frozen_value_residual_copy_and_definitive_versions' (28342) panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:1404:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 224 filtered out; finished in 17.91s
+Reprogramação 1 aberta com 2 períodos até 07/02/2027. A distribuição da versão vigente foi copiada para os períodos que começam nas mesmas datas; os períodos encerrados até 08/01/2027 ficam como estavam. Depois da cópia, o grupo SG-01 Serviços preliminares não fecha 100%: distribua o que falta nos períodos livres. A versão vigente continua valendo até a aprovação.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+## R4 I-1 (P10 refeita): célula de versão aprovada ou descartada é definitiva
+arquivo: crates/persistence/migrations/0050_schedule_and_quotation_origin_review.sql
+trecho desligado: "    IF s.state IS DISTINCT FROM 'draft' THEN\n        PERFORM canteiro.contract_refuse('Versão aprovada ou descartada"
+substituído por: "    IF false THEN\n        PERFORM canteiro.contract_refuse('Versão aprovada ou descartada"
+SHA-256 original e restaurado: e9d116d3ff22160a1f0391f3288d11a79bed7fdac8abd2a3ef74b1f0305ac9be
+SHA-256 desligado: da662e4fb7bea95b09c308fd34896ecaea8c148887c781da7f53e01f1e14566f
+horário (UTC): 20:59:37
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_schedule_frozen_value_residual_copy_and_definitive_versions' (28836) panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:1232:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 224 filtered out; finished in 9.82s
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+## R5 m1 (P1 refeita): quem preparou ou distribuiu não aprova, só a cláusula dos envolvidos
+arquivo: crates/persistence/migrations/0049_contract_schedules.sql
+trecho desligado: 'OR actor = ANY(involved) OR holder = ANY(involved)\n'
+substituído por: '\n'
+SHA-256 original e restaurado: f4b5aa75495c31dfbf8966c8e1f63db395ea1fccb354c8c93a716e2372f1acf3
+SHA-256 desligado: f8b6e74f443e299dba720d948bbf885f2cb7a56cb83cf560def485dc9af26d50
+horário (UTC): 20:59:53
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_schedule_frozen_value_residual_copy_and_definitive_versions' (29304) panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:1266:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 224 filtered out; finished in 9.66s
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+## R6 025-fix m3: devolução da origem de escolha de contrato formalizado recusada no banco (as duas recusas)
+arquivo: crates/persistence/migrations/0048_contract_choice_origin.sql
+trecho desligado: "IF NEW.action NOT IN ('unapprove_sign','unapprove','return') THEN"
+substituído por: "IF NEW.action NOT IN ('unapprove_sign','unapprove') THEN"
+SHA-256 original e restaurado: 12f41a91be60050f96ac1713ceeed951730819c3cace3333d75ac1e774008012
+SHA-256 desligado: 3528cddc1fb88c4f742f21719acbebf8ae8aef235cf441febf24c62b1649daf4
+horário (UTC): 21:00:08
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contract_supplier_choice_base_segregation_and_concurrency' (29772) panicked at crates/application/src/auth/organizations/contracts_tests.rs:1317:10:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 224 filtered out; finished in 12.09s
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+## R7 025-fix I-1 (banco): escolha com origem devolvida não é aprovada
+arquivo: crates/persistence/migrations/0050_schedule_and_quotation_origin_review.sql
+trecho desligado: "    IF OLD.state = 'pending' AND NEW.state = 'approved' AND NOT canteiro.quotation_origin_intact(NEW.tenant_id, NEW.id) THEN"
+substituído por: '    IF false THEN'
+SHA-256 original e restaurado: e9d116d3ff22160a1f0391f3288d11a79bed7fdac8abd2a3ef74b1f0305ac9be
+SHA-256 desligado: 976dc19f163e4f790547c5efa03b2feb4eeb629837d1372eb020456f6de54a3c
+horário (UTC): 21:00:26
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::quotation_origin_returned_is_announced_and_blocks_the_choice' (30254) panicked at crates/application/src/auth/organizations/contract_stages_tests.rs:1246:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 224 filtered out; finished in 10.82s
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+## R8 025-fix I-1 (servidor): aprovação da escolha recusada com origem mudada
+arquivo: crates/application/src/auth/organizations/quotations.rs
+trecho desligado: '                if l.stale {\n                    return Err(scope_revised());\n                }\n                if l.origin_changed {\n                    return Err(origin_changed());\n                }\n                let p = l'
+substituído por: '                if l.stale {\n                    return Err(scope_revised());\n                }\n                let p = l'
+SHA-256 original e restaurado: fe9e0d2d3fc6f27b81ef86120a7e42a363eedf1e32eb3364e4d4d155c5a26e0b
+SHA-256 desligado: 49e98658d44bda8674f8be75c240623e7555086845d9243a1a447192bfcc2e18
+horário (UTC): 21:00:44
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::quotation_origin_returned_is_announced_and_blocks_the_choice' (30735) panicked at crates/application/src/auth/organizations/contract_stages_tests.rs:1229:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 224 filtered out; finished in 9.77s
+assertion `left == right` failed
+  left: "quotation_refused"
+ right: "quotation_origin_changed"
+
+## R9 025-fix I-1 (servidor): aviso na conferência antes de devolver origem de cotação
+arquivo: crates/application/src/auth/organizations/budgets/review.rs
+trecho desligado: '        notes.push(QUOTED_NOTE.into());'
+substituído por: '        let _ = QUOTED_NOTE;'
+SHA-256 original e restaurado: aa58e1dec29418df4b604462fa1f4f72e877f9ca103c56cf2c11610369ad0748
+SHA-256 desligado: df3c4943cff9472bc0643be44610ff8eea64686152f82b37b0c02e648869473b
+horário (UTC): 21:01:03
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::quotation_origin_returned_is_announced_and_blocks_the_choice' (31067) panicked at crates/application/src/auth/organizations/contract_stages_tests.rs:1180:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 224 filtered out; finished in 9.26s
+["Este orçamento ainda não tem regra de aprovação. O administrador a define em Permissões, na referência deste orçamento."]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+## R10 025-fix m1: hora de criação da cotação pelo relógio do banco
+arquivo: crates/persistence/migrations/0050_schedule_and_quotation_origin_review.sql
+trecho desligado: '    NEW.created_at := clock_timestamp();\n'
+substituído por: '\n'
+SHA-256 original e restaurado: e9d116d3ff22160a1f0391f3288d11a79bed7fdac8abd2a3ef74b1f0305ac9be
+SHA-256 desligado: 2731e3df9f3365bba0bf349e0d8209e1464c7a865a63044a469076c746c8000f
+horário (UTC): 21:01:19
+saída: 0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 224 filtered out; finished in 10.53s
+Fim: 2026-12-29T21:01:37Z
+
+## Repetição de R7 a R10
+R10 acima continuou passando: a divisão por zero do teste era constante e o banco a avaliava antes de ler a linha, então o teste não distinguia a hora gravada. O teste passou a usar uma divisão que depende da linha; R7 a R10 foram refeitas abaixo com o arquivo de testes final:
+e94abe7c8d9c4576d233e8ebeb080699e3ea195a1e7d0f38714b9eb385eedd4a  crates/application/src/auth/organizations/contract_stages_tests.rs
+Início: 2026-12-29T21:09:07Z
+
+## R7 025-fix I-1 (banco): escolha com origem devolvida não é aprovada
+arquivo: crates/persistence/migrations/0050_schedule_and_quotation_origin_review.sql
+trecho desligado: "    IF OLD.state = 'pending' AND NEW.state = 'approved' AND NOT canteiro.quotation_origin_intact(NEW.tenant_id, NEW.id) THEN"
+substituído por: '    IF false THEN'
+SHA-256 original e restaurado: e9d116d3ff22160a1f0391f3288d11a79bed7fdac8abd2a3ef74b1f0305ac9be
+SHA-256 desligado: 976dc19f163e4f790547c5efa03b2feb4eeb629837d1372eb020456f6de54a3c
+horário (UTC): 21:09:07
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::quotation_origin_returned_is_announced_and_blocks_the_choice' (1524) panicked at crates/application/src/auth/organizations/contract_stages_tests.rs:1248:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 224 filtered out; finished in 10.61s
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+## R8 025-fix I-1 (servidor): aprovação da escolha recusada com origem mudada
+arquivo: crates/application/src/auth/organizations/quotations.rs
+trecho desligado: '                if l.stale {\n                    return Err(scope_revised());\n                }\n                if l.origin_changed {\n                    return Err(origin_changed());\n                }\n                let p = l'
+substituído por: '                if l.stale {\n                    return Err(scope_revised());\n                }\n                let p = l'
+SHA-256 original e restaurado: fe9e0d2d3fc6f27b81ef86120a7e42a363eedf1e32eb3364e4d4d155c5a26e0b
+SHA-256 desligado: 49e98658d44bda8674f8be75c240623e7555086845d9243a1a447192bfcc2e18
+horário (UTC): 21:09:24
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::quotation_origin_returned_is_announced_and_blocks_the_choice' (2007) panicked at crates/application/src/auth/organizations/contract_stages_tests.rs:1231:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 224 filtered out; finished in 10.60s
+assertion `left == right` failed
+  left: "quotation_refused"
+ right: "quotation_origin_changed"
+
+## R9 025-fix I-1 (servidor): aviso na conferência antes de devolver origem de cotação
+arquivo: crates/application/src/auth/organizations/budgets/review.rs
+trecho desligado: '        notes.push(QUOTED_NOTE.into());'
+substituído por: '        let _ = QUOTED_NOTE;'
+SHA-256 original e restaurado: aa58e1dec29418df4b604462fa1f4f72e877f9ca103c56cf2c11610369ad0748
+SHA-256 desligado: df3c4943cff9472bc0643be44610ff8eea64686152f82b37b0c02e648869473b
+horário (UTC): 21:09:43
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::quotation_origin_returned_is_announced_and_blocks_the_choice' (2345) panicked at crates/application/src/auth/organizations/contract_stages_tests.rs:1182:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 224 filtered out; finished in 9.68s
+["Este orçamento ainda não tem regra de aprovação. O administrador a define em Permissões, na referência deste orçamento."]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+## R10 025-fix m1: hora de criação da cotação pelo relógio do banco
+arquivo: crates/persistence/migrations/0050_schedule_and_quotation_origin_review.sql
+trecho desligado: '    NEW.created_at := clock_timestamp();\n'
+substituído por: '\n'
+SHA-256 original e restaurado: e9d116d3ff22160a1f0391f3288d11a79bed7fdac8abd2a3ef74b1f0305ac9be
+SHA-256 desligado: 2731e3df9f3365bba0bf349e0d8209e1464c7a865a63044a469076c746c8000f
+horário (UTC): 21:10:00
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::quotation_origin_returned_is_announced_and_blocks_the_choice' (2819) panicked at crates/application/src/auth/organizations/contract_stages_tests.rs:1178:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 224 filtered out; finished in 8.95s
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+Fim: 2026-12-29T21:10:17Z
+
+## Repetição de R1, R3, R4 e R5
+O arquivo de testes do cronograma ganhou duas asserções de mensagem (revisão 026, m2 e m4) depois das rodadas acima; as provas que usam esse arquivo foram refeitas abaixo com ele final (as linhas de falha mudaram de lugar):
+fb32cb028d75740421b59d73420b23d9dc0e0d5123942293f5bf1a8c3bc33449  crates/application/src/auth/organizations/contract_schedules_tests.rs
+Início: 2026-12-29T21:16:20Z
+
+## R1 B-1 (banco): o valor do período livre é a parte do que sobra depois dos encerrados
+arquivo: crates/persistence/migrations/0050_schedule_and_quotation_origin_review.sql
+trecho desligado: '    IF s.number > 0 THEN\n        -- Os encerrados'
+substituído por: '    IF false THEN\n        -- Os encerrados'
+SHA-256 original e restaurado: e9d116d3ff22160a1f0391f3288d11a79bed7fdac8abd2a3ef74b1f0305ac9be
+SHA-256 desligado: 60ee7c46721ef9610b040b82abea1a917bd7482dca63ec06ada69e94ba1118c1
+horário (UTC): 21:16:20
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_schedule_frozen_value_residual_copy_and_definitive_versions' (6744) panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:1351:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 224 filtered out; finished in 10.17s
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+## R3 I-2: período residual copiado pela data de início
+arquivo: crates/persistence/migrations/0050_schedule_and_quotation_origin_review.sql
+trecho desligado: 'AND op.start_date = p.start_date) o ON true'
+substituído por: 'AND op.start_date = p.start_date AND op.end_date = p.end_date) o ON true'
+SHA-256 original e restaurado: e9d116d3ff22160a1f0391f3288d11a79bed7fdac8abd2a3ef74b1f0305ac9be
+SHA-256 desligado: 6fea6537c765b285dd964731c63b1ef34fbfca10320ebc8b1ce40bb42a64879e
+horário (UTC): 21:16:36
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_schedule_frozen_value_residual_copy_and_definitive_versions' (7178) panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:1427:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 224 filtered out; finished in 17.77s
+Reprogramação 1 aberta com 2 períodos até 07/02/2027. A distribuição da versão vigente foi copiada para os períodos que começam nas mesmas datas; os períodos encerrados até 08/01/2027 ficam como estavam. Depois da cópia, o grupo SG-01 Serviços preliminares não fecha 100%: distribua o que falta nos períodos livres. A versão vigente continua valendo até a aprovação.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+## R4 I-1 (P10 refeita): célula de versão aprovada ou descartada é definitiva
+arquivo: crates/persistence/migrations/0050_schedule_and_quotation_origin_review.sql
+trecho desligado: "    IF s.state IS DISTINCT FROM 'draft' THEN\n        PERFORM canteiro.contract_refuse('Versão aprovada ou descartada"
+substituído por: "    IF false THEN\n        PERFORM canteiro.contract_refuse('Versão aprovada ou descartada"
+SHA-256 original e restaurado: e9d116d3ff22160a1f0391f3288d11a79bed7fdac8abd2a3ef74b1f0305ac9be
+SHA-256 desligado: da662e4fb7bea95b09c308fd34896ecaea8c148887c781da7f53e01f1e14566f
+horário (UTC): 21:17:00
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_schedule_frozen_value_residual_copy_and_definitive_versions' (7619) panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:1255:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 224 filtered out; finished in 9.53s
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+## R5 m1 (P1 refeita): quem preparou ou distribuiu não aprova, só a cláusula dos envolvidos
+arquivo: crates/persistence/migrations/0049_contract_schedules.sql
+trecho desligado: 'OR actor = ANY(involved) OR holder = ANY(involved)\n'
+substituído por: '\n'
+SHA-256 original e restaurado: f4b5aa75495c31dfbf8966c8e1f63db395ea1fccb354c8c93a716e2372f1acf3
+SHA-256 desligado: f8b6e74f443e299dba720d948bbf885f2cb7a56cb83cf560def485dc9af26d50
+horário (UTC): 21:17:15
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_schedule_frozen_value_residual_copy_and_definitive_versions' (8050) panicked at crates/application/src/auth/organizations/contract_schedules_tests.rs:1289:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 224 filtered out; finished in 9.56s
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+Fim: 2026-12-29T21:17:30Z

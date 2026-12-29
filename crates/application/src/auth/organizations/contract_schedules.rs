@@ -156,10 +156,22 @@ impl Schedules {
             })
             .collect()
     }
+    /// Períodos encerrados até a vigência da reprogramação, na ordem dos períodos.
+    fn frozen_of(&self, id: Uuid) -> Vec<bool> {
+        let Some(r) = self.find(id) else {
+            return vec![];
+        };
+        let effective = (r.number > 0).then(|| civil(&r.effective_from)).flatten();
+        self.calendar(id)
+            .iter()
+            .map(|p| cs::frozen(r.number, p.end, effective))
+            .collect()
+    }
     /// Grupos da versão para as regras puras, com percentuais e valores na ordem dos
     /// períodos.
     fn domain_groups(&self, id: Uuid) -> Vec<cs::Group> {
         let periods = self.periods_of(id);
+        let frozen: Vec<bool> = self.frozen_of(id);
         self.groups_of(id)
             .iter()
             .map(|g| {
@@ -178,6 +190,7 @@ impl Schedules {
                         .iter()
                         .map(|c| c.map_or(ExactDecimal::ZERO, |c| dec(&c.amount)))
                         .collect(),
+                    frozen: frozen.clone(),
                 }
             })
             .collect()
@@ -449,7 +462,7 @@ impl Schedules {
         let open_blocker = if !manager {
             "Só gestor ativo do contrato abre versão de cronograma.".to_owned()
         } else if self.open().is_some() {
-            "Já há uma versão em preparação. Aprove ou descarte essa versão antes de abrir outra."
+            "Já há uma versão em preparação. Peça a aprovação a quem aprova alterações neste contrato ou descarte a versão antes de abrir outra."
                 .to_owned()
         } else {
             String::new()
@@ -564,6 +577,53 @@ pub(super) async fn approval_state(
     Ok(out)
 }
 
+/// Recalcula os valores por período de cada grupo da versão recém-aberta: os encerrados
+/// ficam com o valor copiado, e o que sobra do valor-base é repartido entre os livres
+/// (revisão 026, B-1). Devolve o número de grupos e os grupos que não fecham 100% depois
+/// da cópia (revisão 026, I-2).
+async fn recalculate(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    sc: &Schedules,
+    sid: Uuid,
+) -> Result<(usize, Vec<String>), AuthError> {
+    let periods = sc.periods_of(sid);
+    let groups = sc.domain_groups(sid);
+    let stored = sc.groups_of(sid);
+    let mut incomplete = Vec::new();
+    for (g, row) in groups.iter().zip(&stored) {
+        if !matches!(cs::closure(&g.percents), Ok(Closure::Closed)) {
+            incomplete.push(format!("o grupo {}", g.title));
+        }
+        let wanted = g.expected().map_err(schedule_rule)?;
+        for ((p, want), have) in periods.iter().zip(&wanted).zip(&g.amounts) {
+            if want == have {
+                continue;
+            }
+            let pct = sc
+                .cells
+                .get(&(row.id, p.id))
+                .map(|c| c.percent.clone())
+                .ok_or_else(AuthError::unavailable)?;
+            let amt = want.fixed_text(2).map_err(|_| AuthError::unavailable())?;
+            match tx
+                .contract_schedule_cell(tenant, row.id, p.id, &pct, &amt)
+                .await?
+            {
+                Saved::Done => {}
+                Saved::Refused => {
+                    return Err(conflict(
+                        "contract_schedule_cell_refused",
+                        "A versão não pôde ser aberta: o valor recalculado de um período não conferiu com a regra do banco. Nada foi gravado. Informe o suporte com o número do contrato.",
+                    ));
+                }
+                other => done(other)?,
+            }
+        }
+    }
+    Ok((stored.len(), incomplete))
+}
+
 impl AuthService {
     /// Atos do cronograma, com o contrato travado e a versão do contrato conferida por
     /// `contract_apply`.
@@ -605,7 +665,7 @@ impl AuthService {
                 if l.schedules.draft().is_some() {
                     return Err(conflict(
                         "contract_schedule_open",
-                        "Já há uma versão do cronograma em preparação. Aprove ou descarte essa versão antes de abrir outra. Nada foi gravado.",
+                        "Já há uma versão do cronograma em preparação. Peça a aprovação a quem aprova alterações neste contrato ou descarte a versão antes de abrir outra. Nada foi gravado.",
                     ));
                 }
                 if l.c.declared_value.as_deref().and_then(parse_money) != Some(total) {
@@ -713,6 +773,19 @@ impl AuthService {
                     ));
                 }
                 let periods = cs::periods(start, end, policy).map_err(schedule_rule)?;
+                // Revisão 026, m5: limite de grupos conferido antes, com causa verdadeira.
+                let codes: BTreeSet<&str> = l
+                    .services
+                    .items
+                    .iter()
+                    .map(|s| s.group_code.as_str())
+                    .collect();
+                if codes.len() > cs::MAX_GROUPS {
+                    return Err(conflict(
+                        "contract_schedule_groups_limit",
+                        &format!("{} Nada foi gravado.", cs::TOO_MANY_GROUPS),
+                    ));
+                }
                 opening.end_date = end.to_string();
                 opening.effective_from = effective.to_string();
                 let new_id = Uuid::new_v4();
@@ -734,12 +807,11 @@ impl AuthService {
                     }
                     other => done(other)?,
                 }
-                let groups = tx
-                    .contract_schedule_groups(tenant, contract)
-                    .await?
-                    .into_iter()
-                    .filter(|g| g.schedule_id == new_id)
-                    .count();
+                // Revisões 026, B-1 e I-2: o banco copiou percentual e valor da versão
+                // vigente; os valores dos períodos livres são recalculados aqui, na mesma
+                // operação, sobre o que sobra dos encerrados.
+                let fresh = Box::pin(load_schedules(tx, tenant, contract)).await?;
+                let (groups, incomplete) = recalculate(tx, tenant, &fresh, new_id).await?;
                 let instrument = opening
                     .document
                     .as_ref()
@@ -786,11 +858,19 @@ impl AuthService {
                     )
                 } else {
                     format!(
-                        "{} aberta com {} períodos até {}. A distribuição da versão vigente foi copiada para os períodos de mesmas datas; os períodos encerrados até {} ficam como estavam. A versão vigente continua valendo até a aprovação.",
+                        "{} aberta com {} períodos até {}. A distribuição da versão vigente foi copiada para os períodos que começam nas mesmas datas; os períodos encerrados até {} ficam como estavam. {}A versão vigente continua valendo até a aprovação.",
                         title_of(number),
                         periods.len(),
                         br_date(&end.to_string()),
-                        br_date(&effective.to_string())
+                        br_date(&effective.to_string()),
+                        if incomplete.is_empty() {
+                            String::new()
+                        } else {
+                            format!(
+                                "Depois da cópia, {} não fecha 100%: distribua o que falta nos períodos livres. ",
+                                incomplete.join(", ")
+                            )
+                        }
                     )
                 })
             }
@@ -886,11 +966,31 @@ impl AuthService {
                         closure.text()
                     )));
                 }
-                if wanted == stored {
-                    return Ok("Nada mudou na distribuição.".into());
-                }
+                // Revisão 026, B-1: o período encerrado fica com o valor gravado, e só o que
+                // sobra do valor-base é repartido entre os livres. Revisão 026, m3: os
+                // valores são recalculados mesmo quando os percentuais não mudam, para
+                // corrigir valores que não conferem.
                 let base = parse_money(&group.base_amount).ok_or_else(AuthError::unavailable)?;
-                let amounts = cs::amounts(base, &wanted).map_err(schedule_rule)?;
+                let stored_amounts: Vec<ExactDecimal> = periods
+                    .iter()
+                    .map(|p| {
+                        l.schedules
+                            .cells
+                            .get(&(gid, p.id))
+                            .map_or(ExactDecimal::ZERO, |c| dec(&c.amount))
+                    })
+                    .collect();
+                let kept: Vec<Option<ExactDecimal>> = stored_amounts
+                    .iter()
+                    .zip(&frozen)
+                    .map(|(v, f)| f.then_some(*v))
+                    .collect();
+                let amounts = cs::amounts_kept(base, &wanted, &kept).map_err(schedule_rule)?;
+                if wanted == stored && amounts == stored_amounts {
+                    return Ok(
+                        "Nada mudou na distribuição: percentuais e valores já conferem.".into(),
+                    );
+                }
                 // Primeiro a versão (quem grava passa a constar entre os editores), depois
                 // as células que mudaram.
                 match tx
@@ -933,8 +1033,8 @@ impl AuthService {
                         Saved::Done => changed += 1,
                         Saved::Refused => {
                             return Err(conflict(
-                                "contract_schedule_refused",
-                                "A distribuição foi recusada na conferência final do banco. Atualize a página. Nada foi gravado.",
+                                "contract_schedule_cell_refused",
+                                "A distribuição foi recusada na conferência final do banco: um valor por período não confere com a regra de repartição ou com o período encerrado. Nada foi gravado. Repetir a mesma distribuição não resolve; informe o suporte com o número da versão e o grupo.",
                             ));
                         }
                         other => done(other)?,

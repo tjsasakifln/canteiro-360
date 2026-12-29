@@ -1319,6 +1319,75 @@ async fn contract_supplier_choice_base_segregation_and_concurrency_body() {
     assert!(!f.qdetail(&d.b.buyer, &id).await.stale);
     let det = f.ct_detail(&d.mgr, &c).await;
     assert!(det.base_warning.is_empty(), "{}", det.base_warning);
+    // Revisão 025-fix, I-2: a recusa diz a saída que funciona (aprovar e então criar nova
+    // revisão a partir dela), a ficha não oferece a devolução, e criar nova revisão antes
+    // da aprovação é recusado com a mesma saída.
+    let Err(e) = f
+        .rx(
+            &d.b.d.first,
+            &d.b.d.budget,
+            ReviewStep::Return {
+                reason: "Revisão fictícia devolvida depois do contrato".into(),
+            },
+        )
+        .await
+    else {
+        panic!("a devolução devia ser recusada");
+    };
+    assert!(
+        e.message().contains("precisa antes ser aprovada")
+            && e.message().contains("crie uma nova revisão a partir dela")
+            && !e
+                .message()
+                .contains("para mudar o orçamento, crie uma nova revisão"),
+        "{}",
+        e.message()
+    );
+    assert!(
+        review_of(&rev)
+            .notes
+            .iter()
+            .any(|n| n.contains("precisa antes ser aprovada")),
+        "{:?}",
+        review_of(&rev).notes
+    );
+    let editor = &s.editor;
+    let ed = f.revision(editor, &d.b.d.budget).await;
+    let nr = ed.new_revision.as_deref().expect("quem edita vê a criação");
+    assert!(!nr.allowed);
+    assert!(
+        !nr.blocked_reason.contains("Aprove-a ou devolva-a")
+            && nr
+                .blocked_reason
+                .contains("Nova revisão só é criada depois que ela for aprovada"),
+        "{}",
+        nr.blocked_reason
+    );
+    let fx = &f;
+    let create = |source: RevisionDetail, hash: String| async move {
+        let f = fx;
+        let context = f.bctx(editor).await;
+        f.service
+            .budgets_execute(
+                &editor.token,
+                BudgetCommand::CreateRevision {
+                    context,
+                    source_revision_id: source.id.clone(),
+                    expected_version: source.version,
+                    mode: "duplicate".into(),
+                    edition_id: String::new(),
+                    reason: "Revisão fictícia depois do contrato formalizado".into(),
+                    preview_hash: hash,
+                },
+                Some(Uuid::new_v4()),
+                &none(),
+            )
+            .await
+    };
+    error(
+        create(ed.clone(), String::new()).await.map(|_| ()),
+        "revision_in_preparation",
+    );
     // Aprovada (sem voltar à conferência), a revisão de origem da escolha ligada não é
     // desaprovada: na aplicação e direto no banco.
     f.budget_policy(s, "100000", 1, true).await;
@@ -1361,6 +1430,18 @@ async fn contract_supplier_choice_base_segregation_and_concurrency_body() {
         .await
         .expect("o banco devia recusar");
     assert!(r.contains("sustenta contrato formalizado"), "{r}");
+    // Revisão 025-fix, I-2: percorre a saída anunciada; aprovada a origem, a nova revisão
+    // é criada a partir dela.
+    let approved = f.revision(editor, &d.b.d.budget).await;
+    let preview = create(approved.clone(), String::new())
+        .await
+        .unwrap()
+        .preview
+        .expect("prévia antes de criar");
+    let created = create(approved.clone(), preview.hash.clone())
+        .await
+        .unwrap();
+    assert!(created.preview.is_none(), "{:?}", created.message);
 
     // Duas inativações simultâneas de gestores diferentes: o contrato não fica sem gestor.
     let v = f.ct_detail(&d.mgr, &c).await.version;

@@ -142,7 +142,8 @@ impl K {
         }));
         later(move || focus(target));
     }
-    fn post(self, command: ContractCommand, clear: &'static str) {
+    fn post(self, command: ContractCommand, clear: impl Into<std::borrow::Cow<'static, str>>) {
+        let clear: std::borrow::Cow<'static, str> = clear.into();
         if self.busy.get_untracked() {
             return;
         }
@@ -170,7 +171,8 @@ impl K {
             match done {
                 Ok(r) => {
                     self.key.set_value(None);
-                    self.vals.update(|m| m.retain(|k, _| !k.starts_with(clear)));
+                    self.vals
+                        .update(|m| m.retain(|k, _| !k.starts_with(clear.as_ref())));
                     self.message.set(r.message.clone());
                     self.take_response(r);
                     later(|| focus("ct-feedback"));
@@ -183,7 +185,7 @@ impl K {
     fn act(
         self,
         make: impl FnOnce(ContractContext, String, i64) -> ContractCommand,
-        clear: &'static str,
+        clear: impl Into<std::borrow::Cow<'static, str>>,
     ) {
         let (Some(ctx), Some(d)) = (
             self.context(),
