@@ -16,7 +16,7 @@ use std::{
 };
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-pub struct Failure {
+pub(crate) struct Failure {
     pub code: String,
     pub message: String,
 }
@@ -28,7 +28,7 @@ fn unavailable() -> Failure {
     }
 }
 
-pub(super) fn later(action: impl FnOnce() + 'static) {
+pub(crate) fn later(action: impl FnOnce() + 'static) {
     #[cfg(feature = "hydrate")]
     request_animation_frame(action);
     #[cfg(not(feature = "hydrate"))]
@@ -742,7 +742,7 @@ fn dec(value: &str, kind: DecimalKind) -> String {
         .unwrap_or_else(|_| v.to_owned())
 }
 
-fn new_key() -> Option<String> {
+pub(crate) fn new_key() -> Option<String> {
     #[cfg(feature = "hydrate")]
     {
         web_sys::window()
@@ -755,7 +755,7 @@ fn new_key() -> Option<String> {
     }
 }
 
-async fn request<T: DeserializeOwned>(
+pub(crate) async fn request<T: DeserializeOwned>(
     path: &str,
     body: Option<String>,
     csrf: Option<&str>,

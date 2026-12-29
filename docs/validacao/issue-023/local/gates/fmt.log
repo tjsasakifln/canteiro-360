@@ -1,0 +1,3 @@
+# 2026-12-29T05:37:45Z
+$ cargo fmt --all --check
+rc=0

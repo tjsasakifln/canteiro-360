@@ -451,6 +451,27 @@ pub(crate) const ACTION_LABELS: &[(&str, &str)] = &[
     ("quotation_round_opened", "Nova rodada de cotação criada"),
     ("quotation_cancelled", "Cotação cancelada"),
     ("quotation_sheet_issued", "Planilha para proposta baixada"),
+    ("contract_created", "Contrato criado como rascunho"),
+    ("contract_draft_changed", "Rascunho do contrato alterado"),
+    ("contract_work_added", "Obra incluída no contrato"),
+    ("contract_work_removed", "Obra retirada do contrato"),
+    ("contract_manager_added", "Gestor do contrato indicado"),
+    (
+        "contract_manager_inactivated",
+        "Gestor do contrato inativado",
+    ),
+    ("contract_submitted", "Contrato enviado para formalização"),
+    ("contract_returned", "Contrato devolvido ao rascunho"),
+    ("contract_discarded", "Rascunho do contrato descartado"),
+    ("contract_formalized", "Contrato formalizado"),
+    (
+        "contract_status_recorded",
+        "Situação do contrato registrada",
+    ),
+    (
+        "contract_status_corrected",
+        "Evento de situação do contrato corrigido",
+    ),
 ];
 
 pub(crate) const FALLBACK_LABEL: &str = "Registro da empresa";
@@ -511,6 +532,7 @@ fn entity_label(entity: &str) -> &'static str {
         "budget_sheet_import" => "Lote de importação da planilha",
         "quotation_request" => "Cotação",
         "quotation_invitation" => "Convite de cotação",
+        "contract" => "Contrato",
         _ => "Registro",
     }
 }
@@ -708,6 +730,7 @@ fn field_label(key: &str) -> String {
         "motivo_revisao" => "Motivo da nova revisão".into(),
         "motivo_devolucao" => "Motivo da devolução".into(),
         "motivo_desaprovacao" => "Motivo da desaprovação".into(),
+        "justificativa_situacao" => "Justificativa do evento".into(),
         "resumo_conferencia" => "Resumo SHA-256 da conferência".into(),
         "resumo_aprovado" => "SHA-256 do resumo aprovado".into(),
         "aprovacoes_exigidas" => "Aprovações exigidas".into(),
@@ -744,6 +767,28 @@ fn field_label(key: &str) -> String {
         "convites" => "Convites copiados".into(),
         "fornecedor" => "Fornecedor".into(),
         "documento_de_proposta" => "Documento de proposta de fornecedor".into(),
+        "perspectiva" => "Perspectiva".into(),
+        "tipo_contrato" => "Tipo de contrato".into(),
+        "objeto" => "Objeto".into(),
+        "outra_parte" => "Outra parte".into(),
+        "vigencia" => "Vigência".into(),
+        "execucao" => "Execução prevista".into(),
+        "valor_informado" => "Valor informado".into(),
+        "valor_calculado" => "Valor calculado".into(),
+        "diferenca" => "Diferença".into(),
+        "reajuste" => "Reajuste".into(),
+        "politica_calendario" => "Política de calendário".into(),
+        "retencao" => "Retenção contratual".into(),
+        "instrumento" => "Instrumento assinado".into(),
+        "resumo_instrumento" => "SHA-256 do instrumento".into(),
+        "obra" => "Obra".into(),
+        "base" => "Base do valor".into(),
+        "valor_base" => "Valor da base".into(),
+        "data_eficaz" => "Data eficaz".into(),
+        "estado_instrumento" => "Estado do instrumento".into(),
+        "alcada" => "Alçada usada".into(),
+        "campos_alterados" => "Campos alterados".into(),
+        "pessoas_que_podem_formalizar" => "Pessoas que podem formalizar".into(),
         other => other.replace('_', " "),
     }
 }
@@ -1049,6 +1094,10 @@ fn review_role(action: &str) -> Option<&'static str> {
         }
         "quotation_sheet_issued" => Some("Quem conduz a cotação ou responde pelo fornecedor"),
         a if a.starts_with("quotation_") => Some("Quem conduz a cotação"),
+        // Issue 23 (decisão 0021): no contrato, a função no lugar do e-mail.
+        "contract_formalized" => Some("Quem formaliza o contrato"),
+        "contract_returned" => Some("Gestor do contrato ou quem formaliza"),
+        a if a.starts_with("contract_") => Some("Gestor do contrato"),
         _ => None,
     }
 }
@@ -1067,7 +1116,9 @@ const EMAIL_AUTHOR: &[&str] = &[
 /// Conferida na gravação de toda auditoria e por teste que percorre o código.
 pub(crate) fn classified(action: &str) -> bool {
     action_label(action) != FALLBACK_LABEL
-        && (!(action.starts_with("budget_") || action.starts_with("quotation_"))
+        && (!(action.starts_with("budget_")
+            || action.starts_with("quotation_")
+            || action.starts_with("contract_"))
             || manager_act(action)
             || review_role(action).is_some()
             || EMAIL_AUTHOR.contains(&action))
@@ -1081,6 +1132,7 @@ const FREE_TEXT_KEYS: &[&str] = &[
     "indice",
     "motivo_devolucao",
     "motivo_desaprovacao",
+    "justificativa_situacao",
 ];
 const REASON_MASK: &str = "Registrado; visível ao administrador";
 const FREE_TEXT_MASK: &str = "Registrado; visível ao administrador e a quem registrou";
@@ -1108,10 +1160,18 @@ fn changes(event: &StoredAuditEvent, reader: &Reader) -> Vec<ChangeView> {
     }
     // Revisão 018, I1 (decisão 0016, O16): quem não é administrador com segundo fator não
     // vê, no histórico do orçamento, o e-mail de quem foi indicado ou inativado como gestor.
-    if event.action.starts_with("budget_manager_") && !reader.full {
+    if (event.action.starts_with("budget_manager_")
+        || event.action.starts_with("contract_manager_"))
+        && !reader.full
+    {
         for side in [&mut before, &mut after] {
             if side.contains_key("gestor") {
-                side.insert("gestor".into(), Value::String(MANAGER_MASK.into()));
+                let mask = if event.action.starts_with("contract_") {
+                    "Gestor do contrato"
+                } else {
+                    MANAGER_MASK
+                };
+                side.insert("gestor".into(), Value::String(mask.into()));
             }
         }
     }
@@ -1137,7 +1197,7 @@ fn changes(event: &StoredAuditEvent, reader: &Reader) -> Vec<ChangeView> {
         }
     }
     // Revisão 022, I6: nenhum identificador interno nos eventos de cotação.
-    if event.action.starts_with("quotation_") {
+    if event.action.starts_with("quotation_") || event.action.starts_with("contract_") {
         for side in [&mut before, &mut after] {
             side.retain(|_, v| v.as_str().is_none_or(|t| Uuid::parse_str(t).is_err()));
         }
@@ -1187,7 +1247,7 @@ fn event_view(event: &StoredAuditEvent, reader: &Reader) -> AuditEventView {
             && !event.reason.is_empty()
         {
             REASON_MASK.into()
-        } else if event.action.starts_with("quotation_")
+        } else if (event.action.starts_with("quotation_") || event.action.starts_with("contract_"))
             && !reader.full
             && event.actor_id != Some(reader.actor)
             && !event.reason.is_empty()

@@ -23,6 +23,7 @@ pub mod auth;
 pub mod budgets;
 pub mod catalogs;
 pub mod compositions;
+pub mod contracts;
 pub mod documents;
 pub mod history;
 pub mod inbox;

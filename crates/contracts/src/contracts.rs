@@ -1,0 +1,416 @@
+//! Contratos privados (issue 23). Nenhum campo aqui concede autorização: o servidor
+//! revalida empresa, vínculo no contrato, ato, versão, estado, datas, valores, alçada e
+//! segregação. Dinheiro e percentual vão como texto decimal com ponto (`1234.56`); datas
+//! como `AAAA-MM-DD`.
+use crate::organizations::OrganizationSummary;
+use crate::parties::Choice;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ContractContext {
+    pub organization_id: String,
+    pub context_version: i64,
+}
+
+/// Capa do contrato como digitada. Campos vazios ficam em branco no rascunho; o envio
+/// para formalização exige o que a ficha lista como próximo ato.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CoverInput {
+    pub perspective: String,
+    pub kind: String,
+    pub regime: String,
+    pub object: String,
+    #[serde(default)]
+    pub external_reference: String,
+    #[serde(default)]
+    pub counterparty_id: String,
+    #[serde(default)]
+    pub proposal_date: String,
+    #[serde(default)]
+    pub signature_date: String,
+    #[serde(default)]
+    pub valid_from: String,
+    #[serde(default)]
+    pub valid_to: String,
+    #[serde(default)]
+    pub execution_start: String,
+    #[serde(default)]
+    pub term_quantity: String,
+    #[serde(default)]
+    pub term_unit: String,
+    #[serde(default)]
+    pub declared_value: String,
+    #[serde(default)]
+    pub readjust_kind: String,
+    #[serde(default)]
+    pub readjust_index: String,
+    #[serde(default)]
+    pub readjust_base_date: String,
+    #[serde(default)]
+    pub readjust_months: String,
+    #[serde(default)]
+    pub calendar_policy: String,
+    #[serde(default)]
+    pub retention_percent: String,
+    #[serde(default)]
+    pub retention_basis: String,
+    #[serde(default)]
+    pub maintenance_limit: String,
+    #[serde(default)]
+    pub deliverables: String,
+    #[serde(default)]
+    pub fee_percent: String,
+    #[serde(default)]
+    pub fee_base_contract_id: String,
+    #[serde(default)]
+    pub document_id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ContractCommand {
+    /// Abre o rascunho na referência de contrato já cadastrada.
+    Create {
+        context: ContractContext,
+        contract_id: String,
+        perspective: String,
+        kind: String,
+        regime: String,
+        object: String,
+    },
+    SaveCover {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        cover: Box<CoverInput>,
+    },
+    AddWork {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        work_id: String,
+        budget_id: String,
+        base_kind: String,
+        base_id: String,
+    },
+    RemoveWork {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        link_id: String,
+    },
+    AddManager {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        email: String,
+    },
+    /// Inativa um gestor; com `replacement`, indica o substituto na mesma operação.
+    RemoveManager {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        user_id: String,
+        #[serde(default)]
+        replacement: String,
+        reason: String,
+    },
+    Submit {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+    },
+    Return {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        reason: String,
+    },
+    Discard {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        reason: String,
+    },
+    Formalize {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+    },
+    /// Abre a pendência administrativa ou a encerra, voltando à situação anterior.
+    RecordStatus {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        target: String,
+        effective_on: String,
+        justification: String,
+    },
+    /// Corrige a data eficaz de um evento, preservando o original.
+    CorrectStatus {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        event_id: String,
+        effective_on: String,
+        justification: String,
+    },
+}
+
+impl ContractCommand {
+    pub fn context(&self) -> &ContractContext {
+        match self {
+            Self::Create { context, .. }
+            | Self::SaveCover { context, .. }
+            | Self::AddWork { context, .. }
+            | Self::RemoveWork { context, .. }
+            | Self::AddManager { context, .. }
+            | Self::RemoveManager { context, .. }
+            | Self::Submit { context, .. }
+            | Self::Return { context, .. }
+            | Self::Discard { context, .. }
+            | Self::Formalize { context, .. }
+            | Self::RecordStatus { context, .. }
+            | Self::CorrectStatus { context, .. } => context,
+        }
+    }
+    pub fn contract_id(&self) -> &str {
+        match self {
+            Self::Create { contract_id, .. }
+            | Self::SaveCover { contract_id, .. }
+            | Self::AddWork { contract_id, .. }
+            | Self::RemoveWork { contract_id, .. }
+            | Self::AddManager { contract_id, .. }
+            | Self::RemoveManager { contract_id, .. }
+            | Self::Submit { contract_id, .. }
+            | Self::Return { contract_id, .. }
+            | Self::Discard { contract_id, .. }
+            | Self::Formalize { contract_id, .. }
+            | Self::RecordStatus { contract_id, .. }
+            | Self::CorrectStatus { contract_id, .. } => contract_id,
+        }
+    }
+    pub fn expected_version(&self) -> Option<i64> {
+        match self {
+            Self::Create { .. } => None,
+            Self::SaveCover {
+                expected_version, ..
+            }
+            | Self::AddWork {
+                expected_version, ..
+            }
+            | Self::RemoveWork {
+                expected_version, ..
+            }
+            | Self::AddManager {
+                expected_version, ..
+            }
+            | Self::RemoveManager {
+                expected_version, ..
+            }
+            | Self::Submit {
+                expected_version, ..
+            }
+            | Self::Return {
+                expected_version, ..
+            }
+            | Self::Discard {
+                expected_version, ..
+            }
+            | Self::Formalize {
+                expected_version, ..
+            }
+            | Self::RecordStatus {
+                expected_version, ..
+            }
+            | Self::CorrectStatus {
+                expected_version, ..
+            } => Some(*expected_version),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ContractAbilities {
+    /// Gerir contrato vigente nesta referência.
+    pub manage: bool,
+    /// Gestor ativo, com Gerir contrato.
+    pub manager: bool,
+    /// Formalizar contrato vigente nesta referência.
+    pub formalize: bool,
+    /// Pode escolher a outra parte e ver os documentos do cadastro.
+    pub registry: bool,
+    /// Vê o documento completo de pessoa física.
+    pub personal_data: bool,
+    /// Segundo fator confirmado nesta sessão.
+    pub mfa: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ContractSummary {
+    pub id: String,
+    pub code: String,
+    pub object: String,
+    pub kind: String,
+    pub state: String,
+    pub state_label: String,
+    pub execution_label: String,
+    pub counterparty: String,
+    pub declared_value: String,
+}
+
+/// Parte do cadastro como a pessoa pode vê-la: documento e e-mail só com a consulta ao
+/// cadastro; CPF completo só com a capacidade de dados pessoais.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct PartyView {
+    pub id: String,
+    pub name: String,
+    pub document: Option<String>,
+    pub email: Option<String>,
+    pub roles: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct WorkView {
+    pub id: String,
+    pub work: String,
+    pub budget: String,
+    pub base_kind: String,
+    pub base_label: String,
+    pub amount: String,
+    pub amount_label: String,
+    /// A base continua aprovada, com o mesmo valor.
+    pub current: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct BaseOption {
+    pub work_id: String,
+    pub work: String,
+    pub budget_id: String,
+    pub budget: String,
+    pub base_kind: String,
+    pub base_id: String,
+    pub label: String,
+    pub amount: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ManagerView {
+    pub user_id: String,
+    /// E-mail só ao administrador com segundo fator e aos gestores; os demais veem a função.
+    pub label: String,
+    pub active: bool,
+    pub since: String,
+    pub until: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct StatusEventView {
+    pub id: String,
+    pub sequence: i32,
+    pub correction: bool,
+    pub from_label: String,
+    pub to_label: String,
+    pub effective_on: String,
+    pub justification: String,
+    pub author: String,
+    pub recorded_at: String,
+    /// Sequência do evento corrigido, quando for correção.
+    pub corrects: Option<i32>,
+    /// Data eficaz em vigor, considerando a correção mais recente.
+    pub effective_now: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ValuesView {
+    pub declared: String,
+    pub calculated: String,
+    pub difference: String,
+    pub consolidable: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct DocumentChoice {
+    pub id: String,
+    pub label: String,
+    pub signed: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ContractDetail {
+    pub id: String,
+    pub code: String,
+    pub version: i64,
+    pub state: String,
+    pub state_label: String,
+    pub execution_status: String,
+    pub execution_label: String,
+    /// Só o contrato formalizado autoriza executar, medir e faturar.
+    pub operable: bool,
+    pub cover: CoverInput,
+    pub perspective_label: String,
+    pub kind_label: String,
+    pub regime_label: String,
+    pub counterparty: Option<PartyView>,
+    pub execution_end: String,
+    pub term_days: String,
+    pub values: ValuesView,
+    pub works: Vec<WorkView>,
+    pub managers: Vec<ManagerView>,
+    pub events: Vec<StatusEventView>,
+    /// O que falta para formalizar, em ordem.
+    pub missing: Vec<String>,
+    pub next_step: String,
+    pub document_label: String,
+    pub return_reason: String,
+    pub discard_reason: String,
+    pub formalized_label: String,
+    pub created_label: String,
+    /// Situação a que a pendência administrativa aberta volta.
+    pub resume_label: String,
+    pub base_options: Vec<BaseOption>,
+    pub documents: Vec<DocumentChoice>,
+    pub fee_bases: Vec<Choice>,
+    pub can_edit: bool,
+    pub can_submit: bool,
+    pub can_return: bool,
+    pub can_discard: bool,
+    pub can_formalize: bool,
+    /// Motivo de quem tem Formalizar contrato não poder formalizar agora.
+    pub formalize_blocker: String,
+    pub can_record_status: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ContractState {
+    pub current_user_email: String,
+    pub organization: Option<OrganizationSummary>,
+    pub context_version: i64,
+    pub contracts: Vec<ContractSummary>,
+    /// Referências de contrato em que a pessoa gere e ainda não há contrato.
+    pub creatable: Vec<Choice>,
+    pub selected: Option<String>,
+    pub abilities: ContractAbilities,
+    pub detail: Option<ContractDetail>,
+    pub parties: Vec<PartyView>,
+    pub perspectives: Vec<Choice>,
+    pub kinds: Vec<Choice>,
+    pub regimes: Vec<Choice>,
+    pub term_units: Vec<Choice>,
+    pub readjust_kinds: Vec<Choice>,
+    pub calendar_policies: Vec<Choice>,
+    pub ruleset: String,
+    pub today: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ContractResponse {
+    pub state: ContractState,
+    pub csrf: String,
+    pub message: String,
+    pub replayed: bool,
+    pub subject: Option<String>,
+}

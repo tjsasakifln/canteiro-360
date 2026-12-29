@@ -35,6 +35,12 @@ pub(super) const BUDGET_VIA: [AccessAction; 3] = [
     AccessAction::ApproveBudget,
 ];
 
+/// Atos pelos quais quem gere ou formaliza um contrato participa dele (issue 23).
+pub(super) const CONTRACT_VIA: [AccessAction; 2] = [
+    AccessAction::ManageContract,
+    AccessAction::FormalizeContract,
+];
+
 /// Atos pelos quais quem conduz ou aprova uma cotação participa da escolha (issue 22).
 pub(super) const QUOTATION_VIA: [AccessAction; 2] = [
     AccessAction::ManageQuotation,
@@ -116,6 +122,7 @@ fn action_str(action: AccessAction) -> Option<&'static str> {
         AccessAction::ApproveTechnicalException => Some("approve_technical_exception"),
         AccessAction::ApproveBudget => Some("approve_budget"),
         AccessAction::ApproveSupplierSelection => Some("approve_supplier_selection"),
+        AccessAction::FormalizeContract => Some("formalize_contract"),
         _ => None,
     }
 }
@@ -125,6 +132,7 @@ fn action_parse(value: &str) -> Option<AccessAction> {
         "approve_technical_exception" => Some(AccessAction::ApproveTechnicalException),
         "approve_budget" => Some(AccessAction::ApproveBudget),
         "approve_supplier_selection" => Some(AccessAction::ApproveSupplierSelection),
+        "formalize_contract" => Some(AccessAction::FormalizeContract),
         _ => None,
     }
 }
@@ -506,6 +514,80 @@ pub(super) async fn selection_proposed(
     Ok(people.len())
 }
 
+/// Contrato enviado para formalização: quem tem Formalizar contrato na referência, com
+/// alçada para o valor, sem ter editado, gerido, enviado ou participado da escolha ligada
+/// e sem ligação por delegação com essas pessoas, recebe o item. O item não leva parte,
+/// valor nem documento. Devolve quantas pessoas podem formalizar.
+pub(super) async fn contract_submitted(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    contract: Uuid,
+    submitter: Uuid,
+    impeded: &[Uuid],
+    value: Money,
+    round: i64,
+) -> Result<usize, AuthError> {
+    let now = tx.now().await?;
+    let rights = access::rights(tx, tenant).await?;
+    let mut excluded: Vec<Uuid> = impeded.iter().copied().chain([submitter]).collect();
+    excluded.sort();
+    excluded.dedup();
+    let people: BTreeSet<Uuid> = rights
+        .holders_up_to(
+            contract,
+            AccessAction::FormalizeContract,
+            value,
+            &excluded,
+            &CONTRACT_VIA,
+            now,
+        )
+        .into_iter()
+        .collect();
+    excluded.truncate(50);
+    raise(
+        tx,
+        tenant,
+        &Duty {
+            duty_key: format!("contract:{contract}:{round}:formalize"),
+            event_key: format!("contract:{contract}:{round}:submitted"),
+            category: Category::Approval,
+            impact: Impact::High,
+            source_type: "contract",
+            source_id: contract,
+            scope_id: Some(contract),
+            required_action: Some(AccessAction::FormalizeContract),
+            excluded: &excluded,
+            admin_only: false,
+            due_on: None,
+        },
+        &people,
+        Some(submitter),
+    )
+    .await?;
+    Ok(people.len())
+}
+
+/// Contrato formalizado, devolvido ou descartado: encerra o item de formalização.
+pub(super) async fn contract_settled(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    contract: Uuid,
+    round: i64,
+    outcome: &str,
+    resolved: bool,
+    actor: Uuid,
+) -> Result<(), AuthError> {
+    settle(
+        tx,
+        tenant,
+        &format!("contract:{contract}:{round}:formalize"),
+        &format!("contract:{contract}:{round}:{outcome}"),
+        resolved,
+        Some(actor),
+    )
+    .await
+}
+
 /// Escolha decidida, anulada ou cotação cancelada: encerra o item de aprovação.
 pub(super) async fn selection_settled(
     tx: &mut AuthTransaction,
@@ -680,6 +762,7 @@ impl Gate {
                     "technical_exception" => &TECHNICAL_VIA,
                     "budget_revision" => &BUDGET_VIA,
                     "quotation_decision" => &QUOTATION_VIA,
+                    "contract" => &CONTRACT_VIA,
                     _ => &[],
                 };
                 self.rights
@@ -977,6 +1060,13 @@ async fn view(
             "Outra pessoa propôs a escolha de um fornecedor neste orçamento. Você tem Aprovar escolha de fornecedor nesta referência, com alçada para o total, e não propôs a escolha. Aprovar não cria contrato.".to_owned(),
             item.scope_id.map(|s| format!("/cotacoes?orcamento={s}")),
             "Abrir Cotações para conferir e decidir".to_owned(),
+        ),
+        ("contract", _) => (
+            "Contrato aguardando formalização".to_owned(),
+            scope.clone(),
+            "A gestão do contrato enviou o rascunho para formalização. Você tem Formalizar contrato nesta referência, com alçada para o valor, e não editou nem gere o contrato. Confira o instrumento assinado antes de formalizar.".to_owned(),
+            item.scope_id.map(|s| format!("/contratos?contrato={s}")),
+            "Abrir Contratos para conferir e formalizar".to_owned(),
         ),
         ("invitation", Category::Notice) => {
             let email = tx

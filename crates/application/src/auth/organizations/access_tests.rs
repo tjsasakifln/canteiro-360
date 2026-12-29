@@ -123,6 +123,8 @@ impl Fixture {
                                         | Action::ManageProject
                                         | Action::ManageQuotation
                                         | Action::ApproveSupplierSelection
+                                        | Action::ManageContract
+                                        | Action::FormalizeContract
                                 )
                         })
                         .collect(),

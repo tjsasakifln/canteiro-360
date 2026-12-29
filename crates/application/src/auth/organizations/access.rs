@@ -57,6 +57,9 @@ fn rule_error(error: rules::AccessError) -> AuthError {
         E::QuotationActionScope => invalid(
             "Conduzir cotação e Aprovar escolha de fornecedor só podem ser concedidos numa referência de orçamento.",
         ),
+        E::ContractActionScope => invalid(
+            "Gerir contrato só pode ser concedido ao gestor, e Formalizar contrato ao aprovador, numa referência de contrato.",
+        ),
         E::InvalidGrant => invalid(
             "Selecione os atos permitidos ao papel, sem repetição, e mantenha o direito de consulta.",
         ),
@@ -1872,6 +1875,80 @@ pub(super) async fn selection_authority(
                 return Ok(Authority::Granted((done.grant_id, version)));
             }
             Err(rules::AccessError::ConflictOfInterest) => mine = Authority::Conflict,
+            Err(rules::AccessError::ValueLimit) if !matches!(mine, Authority::Conflict) => {
+                mine = Authority::Limit
+            }
+            Err(_) => {}
+        }
+    }
+    Ok(mine)
+}
+
+/// Alçada para formalizar o contrato (issue 23; decisão 0021): vínculo vigente no contrato
+/// com Formalizar contrato, alçada para o valor informado e impedimento de quem editou,
+/// gere, enviou, propôs ou aprovou a escolha de fornecedor ligada, e de quem está ligado a
+/// essas pessoas por delegação nos atos do contrato. Uma formalização.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn formalize_authority(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    actor: Uuid,
+    scope: Uuid,
+    subject: (Uuid, i64),
+    proposer: Uuid,
+    involved: Vec<Uuid>,
+    amount: Money,
+    now: DateTime<Utc>,
+) -> Result<Authority, AuthError> {
+    let data = Snapshot::load(tx, tenant).await?;
+    let Ok(target) = data.scope(scope) else {
+        return Ok(Authority::Denied);
+    };
+    let impeded = involved.contains(&actor);
+    let mut conflicted = data.delegation_peers(
+        scope,
+        involved.clone(),
+        &[
+            AccessAction::ManageContract,
+            AccessAction::FormalizeContract,
+        ],
+    );
+    conflicted.extend(involved);
+    let context = rules::ApprovalContext {
+        proposal_id: subject.0,
+        scope: target,
+        action: AccessAction::FormalizeContract,
+        version: subject.1,
+        proposer_id: proposer,
+        impact: rules::MonetaryImpact::new(amount, zero()).map_err(rule_error)?,
+        rule: rules::ApprovalRule {
+            threshold: zero(),
+            approvals_above_threshold: 1,
+            segregate_proposer: true,
+        },
+        conflicted_users: conflicted,
+    };
+    let mut mine = if impeded {
+        Authority::Conflict
+    } else {
+        Authority::Denied
+    };
+    for right in data
+        .rights
+        .iter()
+        .filter(|g| g.user_id == actor && g.scope == target)
+    {
+        match rules::authorize_approval(&context, right, data.source(right), actor, now) {
+            Ok(done) if !impeded => {
+                let version = data
+                    .grants
+                    .iter()
+                    .find(|g| g.id == done.grant_id)
+                    .map(|g| g.version)
+                    .ok_or_else(AuthError::unavailable)?;
+                return Ok(Authority::Granted((done.grant_id, version)));
+            }
+            Ok(_) | Err(rules::AccessError::ConflictOfInterest) => mine = Authority::Conflict,
             Err(rules::AccessError::ValueLimit) if !matches!(mine, Authority::Conflict) => {
                 mine = Authority::Limit
             }

@@ -12,6 +12,7 @@ pub mod calendar;
 pub mod catalog;
 pub mod composition;
 pub mod concurrency;
+pub mod contract;
 pub mod decimal;
 pub mod documents;
 pub mod notifications;

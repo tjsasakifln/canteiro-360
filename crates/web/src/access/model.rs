@@ -324,6 +324,13 @@ impl Access {
             .into_iter()
             .any(|s| s.id == id && s.kind == ScopeKind::Budget)
     }
+    /// A referência escolhida é um contrato.
+    pub fn selected_is_contract(self) -> bool {
+        let id = self.draft.get().selected_scope;
+        self.scopes()
+            .into_iter()
+            .any(|s| s.id == id && s.kind == ScopeKind::Contract)
+    }
     /// A referência escolhida é um projeto.
     pub fn selected_is_project(self) -> bool {
         let id = self.draft.get().selected_scope;
@@ -623,6 +630,15 @@ impl Access {
                 !matches!(
                     a,
                     AccessAction::ManageQuotation | AccessAction::ApproveSupplierSelection
+                )
+            });
+        }
+        // Atos de contrato só são concedidos num contrato (issue 23).
+        if !self.selected_is_contract() {
+            d.grant_actions.retain(|a| {
+                !matches!(
+                    a,
+                    AccessAction::ManageContract | AccessAction::FormalizeContract
                 )
             });
         }

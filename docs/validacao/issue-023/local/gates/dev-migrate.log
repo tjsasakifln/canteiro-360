@@ -1,0 +1,10 @@
+# Conferência da migração no banco de desenvolvimento (2026-12-29T05:37:53Z)
+commit base: 9617915e3ace2965fbc968564d0cd022fa6ecb47
+$ psql -U canteiro_development_migrator -Atc "SELECT current_user, rolsuper, rolbypassrls ..."
+canteiro_development_migrator|f|f
+$ psql ... -c "SELECT version, success, encode(checksum, hex) FROM _sqlx_migrations WHERE version >= 41"
+41|t|9265f3f1840fb522b15601758634793009de1894fed8db4220b47443e93fe249871db037045b19edd2fb381e5e02e04e
+42|t|e4eac443b096fe786a1faa569a875b354aa359b7bad6df3f5e100982c2df6003fecf4b8a7b15c10c695fe0a7fe208ae8
+sha384 do arquivo 0042: e4eac443b096fe786a1faa569a875b354aa359b7bad6df3f5e100982c2df6003fecf4b8a7b15c10c695fe0a7fe208ae8
+sha256 do arquivo 0042: eb403c839004b7afe60a26b6027e23eeda00f37a504344dcebf12422cb5e9006
+PostgreSQL local: 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)

@@ -1,0 +1,11 @@
+H01: toda ação de contrato classificada no histórico
+arquivo: crates/application/src/auth/organizations/history.rs
+desligado: '    ("contract_formalized", "Contrato formalizado"),\n'
+virou: ''
+
+comando: cargo test --locked -q -p canteiro-application --lib history::unit
+rc=101
+auth::organizations::history::unit::every_audited_action_in_the_code_is_classified --- FAILED
+thread 'auth::organizations::history::unit::every_audited_action_in_the_code_is_classified' (488) panicked at crates/application/src/auth/organizations/history.rs:2158:9:
+test result: FAILED. 10 passed; 1 failed; 0 ignored; 0 measured; 195 filtered out; finished in 0.01s
+error: test failed, to rerun pass `-p canteiro-application --lib`

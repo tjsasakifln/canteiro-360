@@ -261,3 +261,6 @@ async fn quotations_http_requires_csrf_and_key_and_answers_the_same_outside_acce
         buyer_sheet.text
     );
 }
+
+#[path = "contracts.rs"]
+mod contracts;

@@ -6,6 +6,7 @@ mod calculations;
 mod catalogs;
 mod compositions;
 pub mod config;
+mod contracts;
 mod documents;
 pub mod error;
 mod forms;
@@ -50,6 +51,7 @@ pub fn router(config: &Config) -> Router {
         .merge(projects::routes())
         .merge(technical::routes())
         .merge(quotations::routes())
+        .merge(contracts::routes())
         .merge(catalogs::routes())
         .merge(budgets::routes())
         .merge(compositions::routes())

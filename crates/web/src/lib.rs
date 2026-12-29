@@ -18,6 +18,7 @@ mod budgets;
 mod calculations;
 mod catalogs;
 mod compositions;
+mod contracts;
 mod documents;
 pub mod form_components;
 mod history;
@@ -93,7 +94,7 @@ pub fn App() -> impl IntoView {
                         <span class="brand-symbol" aria-hidden="true">"C"</span>
                         <span>"Canteiro "<strong>"360"</strong></span>
                     </a>
-                    <nav class="site-account-nav" aria-label="Conta"><a class="account-link" href="/pendencias">"Pendências"</a><a class="account-link" href="/organizacoes">"Empresas"</a><a class="account-link" href="/permissoes">"Permissões"</a><a class="account-link" href="/documentos">"Documentos"</a><a class="account-link" href="/cadastros">"Cadastros"</a><a class="account-link" href="/carteira">"Carteira"</a><a class="account-link" href="/projetos">"Projetos"</a><a class="account-link" href="/obrigacoes-tecnicas">"Obrigações técnicas"</a><a class="account-link" href="/catalogos">"Catálogos"</a><a class="account-link" href="/composicoes">"Composições"</a><a class="account-link" href="/orcamentos">"Orçamentos"</a><a class="account-link" href="/cotacoes">"Cotações"</a><a class="account-link" href="/historico">"Histórico"</a><a class="account-link" href="/acesso">"Entrar"</a><span class="environment-label">"Em desenvolvimento"</span></nav>
+                    <nav class="site-account-nav" aria-label="Conta"><a class="account-link" href="/pendencias">"Pendências"</a><a class="account-link" href="/organizacoes">"Empresas"</a><a class="account-link" href="/permissoes">"Permissões"</a><a class="account-link" href="/documentos">"Documentos"</a><a class="account-link" href="/cadastros">"Cadastros"</a><a class="account-link" href="/carteira">"Carteira"</a><a class="account-link" href="/projetos">"Projetos"</a><a class="account-link" href="/obrigacoes-tecnicas">"Obrigações técnicas"</a><a class="account-link" href="/catalogos">"Catálogos"</a><a class="account-link" href="/composicoes">"Composições"</a><a class="account-link" href="/orcamentos">"Orçamentos"</a><a class="account-link" href="/cotacoes">"Cotações"</a><a class="account-link" href="/contratos">"Contratos"</a><a class="account-link" href="/historico">"Histórico"</a><a class="account-link" href="/acesso">"Entrar"</a><span class="environment-label">"Em desenvolvimento"</span></nav>
                 </div>
             </header>
             <main id="conteudo" class="page-width main-content" tabindex="-1">
@@ -114,6 +115,7 @@ pub fn App() -> impl IntoView {
                     <Route path=path!("/composicoes") view=compositions::CompositionsPage/>
                     <Route path=path!("/orcamentos") view=budgets::BudgetsPage/>
                     <Route path=path!("/cotacoes") view=quotations::QuotationsPage/>
+                    <Route path=path!("/contratos") view=contracts::ContractsPage/>
                     <Route path=path!("/fornecedor/cotacoes") view=quotations::SupplierQuotationsPage/>
                     <Route path=path!("/conferencia") view=calculations::CalculationPage/>
                     // Resolve the page on the server before emitting its HTML.

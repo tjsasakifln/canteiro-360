@@ -1,0 +1,12 @@
+# 2026-12-29T06:32:14Z (depois de gerar o verificador separado; ele fica fora do orçamento)
+$ ... cargo test --locked -p canteiro-e2e --test calculations -- --ignored --nocapture
+    Finished `test` profile [unoptimized] target(s) in 0.15s
+     Running tests/calculations.rs (target/debug/deps/calculations-83975e00028fc05a)
+
+running 2 tests
+test independent_vectors_match_native_and_real_browser_wasm ... ok
+test previews_are_readable_keyboard_operable_and_preserve_invalid_input ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.01s
+
+rc=0

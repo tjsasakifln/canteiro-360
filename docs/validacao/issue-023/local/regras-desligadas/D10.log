@@ -1,0 +1,13 @@
+D10: leitura do contrato só com Consultar na referência (banco)
+arquivo: crates/persistence/migrations/0042_contracts.sql
+desligado: "CREATE POLICY contract_reader ON canteiro.contracts AS RESTRICTIVE FOR SELECT\n    USING (canteiro.owner_context() OR canteiro.budget_grant(id, 'view'));"
+virou: 'CREATE POLICY contract_reader ON canteiro.contracts AS RESTRICTIVE FOR SELECT\n    USING (true);'
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contract_draft_values_formalization_segregation_and_status_follow_the_rules --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contract_draft_values_formalization_segregation_and_status_follow_the_rules' (28931) panicked at crates/application/src/auth/organizations/contracts_tests.rs:510:5:
+  left: 1
+ right: 0
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 204 filtered out; finished in 20.10s
+error: test failed, to rerun pass `-p canteiro-application --lib`

@@ -18,6 +18,7 @@ mod budgets;
 mod catalog_import;
 mod catalogs;
 mod compositions;
+mod contracts;
 mod documents;
 pub(crate) mod history;
 mod inbox;
@@ -29,6 +30,7 @@ mod technical;
 pub use budgets::{BudgetQuery, BudgetSheetWorker, SheetExportFile, SheetReadSummary};
 pub use catalogs::CatalogQuery;
 pub use compositions::CompositionQuery;
+pub use contracts::ContractQuery;
 pub use documents::{
     DocumentWorker, DownloadFile, LINK_SECONDS, MAX_OPEN_UPLOADS, ReceiveOutcome, ReceiveStart,
     ReceiveTicket, SCAN_ATTEMPTS, ScanSummary, Settled, SettledUpload, UPLOAD_SECONDS,

@@ -1,0 +1,17 @@
+Regras desligadas uma de cada vez (issue 23), 2026-12-29T05:33:22.926132+00:00
+sha256 25e99fdc1cfee2c9eb9ab5c2efb13928c8f58891a3e8f873c69aa4d619f04d47  crates/application/src/auth/organizations/contracts_tests.rs
+sha256 515ef3990bfc7a115d581f4eb1ac903c8ea73cd15f66d90762e4c25ce829065b  crates/application/src/auth/organizations/history.rs
+D01 FALHOU (esperado) rc=[101] criar contrato exige Gerir contrato na referência (banco)
+D02 FALHOU (esperado) rc=[101] só gestor ativo altera o rascunho (banco)
+D03 FALHOU (esperado) rc=[101] formalizar exige o ato, alçada e segregação (banco)
+D04 FALHOU (esperado) rc=[101] contrato formalizado não é editado (banco)
+D05 FALHOU (esperado) rc=[101] situação muda só por evento do gestor (banco)
+D06 FALHOU (esperado) rc=[101] gestor indicado precisa ter Gerir contrato (banco)
+D07 FALHOU (esperado) rc=[101] contrato não fica sem gestor (banco)
+D08 FALHOU (esperado) rc=[101] obras e bases só mudam no rascunho (banco)
+D10 FALHOU (esperado) rc=[101] leitura do contrato só com Consultar na referência (banco)
+A01 FALHOU (esperado) rc=[101] formalizar exige segundo fator (aplicação)
+A02 FALHOU (esperado) rc=[101] e-mail da outra parte só para quem consulta o cadastro (aplicação)
+A03 FALHOU (esperado) rc=[101] e-mail de gestores só para gestores, administrador com 2FA ou a própria pessoa (aplicação)
+A04 FALHOU (esperado) rc=[101] outra parte só escolhida por quem consulta o cadastro (aplicação)
+H01 FALHOU (esperado) rc=[101] toda ação de contrato classificada no histórico

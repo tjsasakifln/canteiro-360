@@ -1,7 +1,7 @@
 //! Cotações privadas e seleção de fornecedores (issue 22). A tela mostra somente o que o
 //! servidor liberou: quem conduz vê as propostas depois do encerramento, quem responde por
 //! fornecedor vê só o próprio convite. Cada ato é conferido de novo no servidor.
-mod model;
+pub(crate) mod model;
 mod views;
 
 use leptos::prelude::*;
@@ -91,7 +91,7 @@ pub fn SupplierQuotationsPage() -> impl IntoView {
     page(true)
 }
 
-pub(super) fn focus(id: &str) {
+pub(crate) fn focus(id: &str) {
     #[cfg(feature = "hydrate")]
     {
         use wasm_bindgen::JsCast;

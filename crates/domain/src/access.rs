@@ -84,6 +84,7 @@ impl AccessRole {
                     | A::EditWork
                     | A::ManageProject
                     | A::ManageTechnical
+                    | A::ManageContract
             ),
             Self::Budgeter => matches!(
                 action,
@@ -115,6 +116,7 @@ impl AccessRole {
                     | A::AuthorizePayment
                     | A::ApproveTechnicalException
                     | A::ApproveSupplierSelection
+                    | A::FormalizeContract
             ),
             Self::Finance => matches!(action, A::RecordPayment | A::AttachDocument),
             Self::Supplier => matches!(action, A::RecordExecution | A::ProposeChange),
@@ -147,10 +149,14 @@ pub enum AccessAction {
     ManageQuotation,
     /// Issue 22: aprovar a escolha de fornecedor com alçada (decisão 0020, pendente).
     ApproveSupplierSelection,
+    /// Issue 23: preparar e gerir o contrato na referência de contrato (decisão 0021, pendente).
+    ManageContract,
+    /// Issue 23: formalizar o contrato com alçada (decisão 0021, pendente).
+    FormalizeContract,
 }
 
 impl AccessAction {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::View,
         Self::EditBudget,
         Self::ReviewBudget,
@@ -169,6 +175,8 @@ impl AccessAction {
         Self::ApproveTechnicalException,
         Self::ManageQuotation,
         Self::ApproveSupplierSelection,
+        Self::ManageContract,
+        Self::FormalizeContract,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -191,6 +199,8 @@ impl AccessAction {
             Self::ApproveTechnicalException => "approve_technical_exception",
             Self::ManageQuotation => "manage_quotation",
             Self::ApproveSupplierSelection => "approve_supplier_selection",
+            Self::ManageContract => "manage_contract",
+            Self::FormalizeContract => "formalize_contract",
         }
     }
 
@@ -214,6 +224,8 @@ impl AccessAction {
             Self::ApproveTechnicalException => "Aprovar exceção técnica",
             Self::ManageQuotation => "Conduzir cotação",
             Self::ApproveSupplierSelection => "Aprovar escolha de fornecedor",
+            Self::ManageContract => "Gerir contrato",
+            Self::FormalizeContract => "Formalizar contrato",
         }
     }
 
@@ -226,6 +238,7 @@ impl AccessAction {
                 | Self::TechnicalAccept
                 | Self::ApproveTechnicalException
                 | Self::ApproveSupplierSelection
+                | Self::FormalizeContract
         )
     }
 }
@@ -304,6 +317,8 @@ pub enum AccessError {
         "Conduzir cotação e Aprovar escolha de fornecedor só podem ser concedidos num orçamento."
     )]
     QuotationActionScope,
+    #[error("Gerir contrato e Formalizar contrato só podem ser concedidos num contrato.")]
+    ContractActionScope,
     #[error("Este ato não foi concedido ao vínculo.")]
     ActionNotGranted,
     #[error("O valor da operação ultrapassa a alçada concedida.")]
@@ -474,6 +489,13 @@ pub fn validate_grant(grant: &AccessGrant) -> Result<(), AccessError> {
         && grant.scope.kind != ScopeKind::Budget
     {
         return Err(AccessError::QuotationActionScope);
+    }
+    // Contrato existe só na referência de contrato (issue 23).
+    if (distinct.contains(&AccessAction::ManageContract)
+        || distinct.contains(&AccessAction::FormalizeContract))
+        && grant.scope.kind != ScopeKind::Contract
+    {
+        return Err(AccessError::ContractActionScope);
     }
     if let Some(source) = grant.source_grant_id {
         valid_id(source)?;

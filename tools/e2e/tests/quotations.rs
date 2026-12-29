@@ -992,3 +992,6 @@ async fn on_sheet(
     .await?;
     Ok(())
 }
+
+#[path = "quotations/contracts.rs"]
+mod contracts;

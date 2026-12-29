@@ -8,6 +8,7 @@ pub mod budget_sheets;
 pub mod budgets;
 pub mod catalogs;
 pub mod compositions;
+pub mod contracts;
 pub mod documents;
 mod error;
 pub mod history;

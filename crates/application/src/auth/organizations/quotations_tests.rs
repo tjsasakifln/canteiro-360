@@ -1710,3 +1710,6 @@ async fn review_022_seal_withdrawals_segregation_and_supplier_conditions() {
     let _ = id;
     f.close().await;
 }
+
+#[path = "contracts_tests.rs"]
+mod contracts_tests;

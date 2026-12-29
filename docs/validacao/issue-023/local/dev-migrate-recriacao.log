@@ -1,0 +1,13 @@
+# Recriação do banco de desenvolvimento local (dados fictícios) e migração pelo papel de migração (2026-12-29T04:31:58Z)
+motivo: a 0042 mudou depois de aplicada a este banco local; nada publicado.
+$ psql -h 127.0.0.1 -U canteiro_test_admin -d postgres -c "DROP DATABASE canteiro_development WITH (FORCE)"
+DROP DATABASE
+$ psql -h 127.0.0.1 -U canteiro_test_admin -d postgres -c "CREATE DATABASE canteiro_development OWNER canteiro_development_migrator"
+CREATE DATABASE
+REVOKE
+GRANT
+$ psql -U canteiro_development_migrator -Atc "SELECT current_user, rolsuper, rolbypassrls ..."
+canteiro_development_migrator|f|f
+$ CANTEIRO_ENV=development ... cargo run --locked -p canteiro-persistence --bin canteiro-db -- migrate
+Migrações verificadas e usuário de execução conferido.
+rc=0

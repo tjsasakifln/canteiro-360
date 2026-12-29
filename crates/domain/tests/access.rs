@@ -192,6 +192,30 @@ fn wire_names_remain_stable_and_distinguish_technical_and_financial_roles() {
         quote.scope.kind = ScopeKind::Budget;
         assert_eq!(validate_grant(&quote), Ok(()));
     }
+    // Issue 23: Gerir contrato só para gestor e Formalizar contrato só para aprovador, e os
+    // dois só num contrato.
+    for role in Role::ALL {
+        assert_eq!(role.permits(Action::ManageContract), role == Role::Manager);
+        assert_eq!(
+            role.permits(Action::FormalizeContract),
+            role == Role::Approver
+        );
+    }
+    for (role, action) in [
+        (Role::Manager, Action::ManageContract),
+        (Role::Approver, Action::FormalizeContract),
+    ] {
+        let mut deal = grant(94, 20, role);
+        deal.actions = vec![Action::View, action];
+        for kind in [ScopeKind::Budget, ScopeKind::Work, ScopeKind::Project] {
+            deal.scope.kind = kind;
+            assert_eq!(validate_grant(&deal), Err(AccessError::ContractActionScope));
+        }
+        deal.scope.kind = ScopeKind::Contract;
+        assert_eq!(validate_grant(&deal), Ok(()));
+    }
+    assert!(Action::FormalizeContract.is_approval());
+    assert!(!Action::ManageContract.is_approval());
     for role in [Role::Support, Role::Viewer, Role::Client] {
         for action in Action::ALL {
             assert_eq!(role.permits(action), action == Action::View);

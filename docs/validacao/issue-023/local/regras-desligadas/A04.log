@@ -1,0 +1,13 @@
+A04: outra parte só escolhida por quem consulta o cadastro (aplicação)
+arquivo: crates/application/src/auth/organizations/contracts.rs
+desligado: '            if !registry {\n                return Err(registry_denied());'
+virou: '            if false {\n                return Err(registry_denied());'
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contract_supplier_choice_base_segregation_and_concurrency --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contract_supplier_choice_base_segregation_and_concurrency' (32468) panicked at crates/application/src/auth/organizations/contracts_tests.rs:1142:5:
+  left: "invalid_input"
+ right: "contract_registry_denied"
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 204 filtered out; finished in 20.54s
+error: test failed, to rerun pass `-p canteiro-application --lib`

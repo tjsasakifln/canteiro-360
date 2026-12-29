@@ -1,0 +1,11 @@
+A02: e-mail da outra parte só para quem consulta o cadastro (aplicação)
+arquivo: crates/application/src/auth/organizations/contracts.rs
+desligado: 'email: if caps.view { p.email.clone() } else { None },'
+virou: 'email: if true { p.email.clone() } else { None },'
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contract_draft_values_formalization_segregation_and_status_follow_the_rules --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contract_draft_values_formalization_segregation_and_status_follow_the_rules' (30688) panicked at crates/application/src/auth/organizations/contracts_tests.rs:690:5:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 204 filtered out; finished in 19.71s
+error: test failed, to rerun pass `-p canteiro-application --lib`
