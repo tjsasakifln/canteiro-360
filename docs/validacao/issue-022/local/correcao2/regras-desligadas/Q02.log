@@ -1,0 +1,12 @@
+Q02: quem registrou proposta está envolvido (banco, I-2)
+arquivo: crates/persistence/migrations/0043_contract_quotation_review.sql
+sha256 do arquivo desligado: 4782558d7188fe0577c8b2de2356a8dc1a08b19f21748dc288db30a77686d434
+desligado: "        UNION SELECT r.submitted_by FROM canteiro.quotation_receipts(p_request) r WHERE r.source = 'buyer'\n"
+virou: ''
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::quotation_review_fixes_close_promotion_registrar_and_scope --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::quotation_review_fixes_close_promotion_registrar_and_scope' (10374) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:773:5:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 35.41s
+error: test failed, to rerun pass `-p canteiro-application --lib`

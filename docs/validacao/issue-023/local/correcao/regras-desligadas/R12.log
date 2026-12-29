@@ -1,0 +1,12 @@
+R12: limite de 99.999 códigos por ano (banco, I7)
+arquivo: crates/persistence/migrations/0043_contract_quotation_review.sql
+sha256 do arquivo desligado: c40e8fdce43c4b55bb978cb086eb6f6b4f26392385a32a1a541531b45dfefdcf
+desligado: '            WHERE canteiro.contract_sequences.last < 99999'
+virou: '            WHERE true'
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_admin_designates_manager_sequence_rolls_over_and_other_company_stays_out --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_admin_designates_manager_sequence_rolls_over_and_other_company_stays_out' (2675) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:600:5:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 36.92s
+error: test failed, to rerun pass `-p canteiro-application --lib`

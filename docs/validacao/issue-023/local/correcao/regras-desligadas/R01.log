@@ -1,0 +1,14 @@
+R01: opções de base só para gestor do contrato (banco, I1)
+arquivo: crates/persistence/migrations/0043_contract_quotation_review.sql
+sha256 do arquivo desligado: 3e99b332469806a6274374218b9433d7789e2d20c64f04c08e8efba75796ccd8
+desligado: '      AND canteiro.contract_manager(p_contract)'
+virou: '      AND true'
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_database_functions_answer_only_to_who_has_a_link --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_database_functions_answer_only_to_who_has_a_link' (23787) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:162:13:
+  left: 1
+ right: 0
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 37.16s
+error: test failed, to rerun pass `-p canteiro-application --lib`

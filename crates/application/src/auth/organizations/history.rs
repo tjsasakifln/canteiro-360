@@ -457,6 +457,10 @@ pub(crate) const ACTION_LABELS: &[(&str, &str)] = &[
     ("contract_work_removed", "Obra retirada do contrato"),
     ("contract_manager_added", "Gestor do contrato indicado"),
     (
+        "contract_manager_designated",
+        "Gestor do contrato indicado pelo administrador",
+    ),
+    (
         "contract_manager_inactivated",
         "Gestor do contrato inativado",
     ),
@@ -851,6 +855,9 @@ pub(crate) struct Reader {
     actor: Uuid,
     /// E-mails dos membros, para mostrar a quem foi encaminhado sem o identificador interno.
     emails: BTreeMap<Uuid, String>,
+    /// Contratos em que a pessoa gere ou formaliza: nelas lê justificativas e motivos do
+    /// contrato, como na ficha (revisão 023, M1).
+    contract_roles: BTreeSet<Uuid>,
 }
 
 impl Reader {
@@ -893,13 +900,38 @@ impl Reader {
             .into_iter()
             .map(|m| (m.user_id, m.email))
             .collect();
+        let contract_roles = if full {
+            BTreeSet::new()
+        } else {
+            let now = tx.now().await?;
+            access::scopes_with_any(
+                tx,
+                tenant,
+                actor,
+                &[
+                    AccessAction::ManageContract,
+                    AccessAction::FormalizeContract,
+                ],
+                now,
+            )
+            .await?
+        };
         Ok(Self {
             full,
             contracts,
             technical,
             actor,
             emails,
+            contract_roles,
         })
+    }
+
+    /// Quem gere ou formaliza o contrato do evento lê as justificativas dele.
+    fn contract_party(&self, event: &StoredAuditEvent) -> bool {
+        event.action.starts_with("contract_")
+            && event
+                .scope_id
+                .is_some_and(|s| self.contract_roles.contains(&s))
     }
 
     /// Quem encaminhou ou recebeu um item da caixa de pendências.
@@ -1097,6 +1129,8 @@ fn review_role(action: &str) -> Option<&'static str> {
         // Issue 23 (decisão 0021): no contrato, a função no lugar do e-mail.
         "contract_formalized" => Some("Quem formaliza o contrato"),
         "contract_returned" => Some("Gestor do contrato ou quem formaliza"),
+        // Revisão 023, I4: sem gestor efetivo, o administrador indica o sucessor.
+        "contract_manager_designated" => Some("Administrador da empresa"),
         a if a.starts_with("contract_") => Some("Gestor do contrato"),
         _ => None,
     }
@@ -1179,7 +1213,7 @@ fn changes(event: &StoredAuditEvent, reader: &Reader) -> Vec<ChangeView> {
     // revisões e das atualizações de preço, só para o administrador com segundo fator e
     // para quem registrou.
     let outsider = !reader.full && event.actor_id != Some(reader.actor);
-    if outsider {
+    if outsider && !reader.contract_party(event) {
         for side in [&mut before, &mut after] {
             for key in FREE_TEXT_KEYS {
                 if side.contains_key(*key) {
@@ -1250,6 +1284,7 @@ fn event_view(event: &StoredAuditEvent, reader: &Reader) -> AuditEventView {
         } else if (event.action.starts_with("quotation_") || event.action.starts_with("contract_"))
             && !reader.full
             && event.actor_id != Some(reader.actor)
+            && !reader.contract_party(event)
             && !event.reason.is_empty()
         {
             // Motivos de cotação (declínio, retirada, rodada, recusa, cancelamento) são texto
@@ -2096,8 +2131,10 @@ mod unit {
     }
 
     /// Ações gravadas pelo código: as que aparecem como literal logo depois de
-    /// `AuditDraft::new(`, `audit(` ou `.action = ` nos arquivos que não são de teste.
-    /// As escolhidas em tempo de execução ficam cobertas pela conferência na gravação.
+    /// `AuditDraft::new(`, `audit(` ou `.action = ` nos arquivos que não são de teste, e os
+    /// literais de `audit(if ...)` e `audit(match ...)` no primeiro argumento. Ação montada
+    /// de outra forma (variável, função) não é levantada aqui e fica coberta só pela
+    /// conferência na gravação.
     fn audited_in_code() -> BTreeSet<String> {
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
             for entry in std::fs::read_dir(dir).unwrap() {
@@ -2122,14 +2159,48 @@ mod unit {
             for marker in ["AuditDraft::new(", "audit(", ".action = "] {
                 for (at, _) in text.match_indices(marker) {
                     let rest = text[at + marker.len()..].trim_start();
+                    let literal = |action: &str| {
+                        action.contains('_')
+                            && action.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+                    };
                     if let Some(body) = rest.strip_prefix('"')
                         && let Some(end) = body.find('"')
                     {
                         let action = &body[..end];
-                        if action.contains('_')
-                            && action.chars().all(|c| c.is_ascii_lowercase() || c == '_')
-                        {
+                        if literal(action) {
                             found.insert(action.to_owned());
+                        }
+                    } else if marker == "audit("
+                        && (rest.starts_with("if ") || rest.starts_with("match "))
+                    {
+                        // Ação escolhida por `if` ou `match` dentro da chamada: todos os
+                        // literais do primeiro argumento (revisão 023, m).
+                        // Só o primeiro argumento: os seguintes são entidade e chaves.
+                        let (mut depth, mut braces) = (1usize, 0usize);
+                        let mut end = rest.len();
+                        for (i, c) in rest.char_indices() {
+                            match c {
+                                '(' => depth += 1,
+                                '{' => braces += 1,
+                                '}' => braces = braces.saturating_sub(1),
+                                ',' if depth == 1 && braces == 0 => {
+                                    end = i;
+                                    break;
+                                }
+                                ')' => {
+                                    depth -= 1;
+                                    if depth == 0 {
+                                        end = i;
+                                        break;
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        for (n, part) in rest[..end].split('"').enumerate() {
+                            if n % 2 == 1 && literal(part) {
+                                found.insert(part.to_owned());
+                            }
                         }
                     }
                 }
@@ -2149,6 +2220,7 @@ mod unit {
             "quotation_declined",
             "quotation_selection_approved",
             "budget_revision_finalized",
+            "contract_manager_designated",
         ] {
             assert!(found.contains(action), "levantamento não achou {action}");
         }

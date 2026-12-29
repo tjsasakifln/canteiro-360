@@ -812,7 +812,7 @@ impl AuthService {
                         .await?
                 {
                     return Err(invalid(
-                        "Esta pessoa responde por um fornecedor numa cotação em andamento e não vira administradora. Retire o convite dela ou aguarde o fim da cotação.",
+                        "Esta pessoa responde por um fornecedor numa cotação aberta para propostas e não vira administradora agora. A restrição termina quando o recebimento de propostas é encerrado, quando a cotação é cancelada ou quando o convite dela é retirado ou declinado.",
                     ));
                 }
                 let expiry = deadline(valid_until.as_deref(), new_role, tx.now().await?)?;

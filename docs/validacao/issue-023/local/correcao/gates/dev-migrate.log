@@ -1,0 +1,20 @@
+# Recriação do banco de desenvolvimento local (dados fictícios) e migração pelo papel de migração (2026-12-29T08:07:30Z)
+motivo: a 0043 e a 0044 mudaram depois de aplicadas a este banco local durante a correção; nada publicado.
+$ psql -h 127.0.0.1 -U canteiro_test_admin -d postgres -c "DROP DATABASE canteiro_development WITH (FORCE)"
+DROP DATABASE
+$ psql -h 127.0.0.1 -U canteiro_test_admin -d postgres -c "CREATE DATABASE canteiro_development OWNER canteiro_development_migrator"
+CREATE DATABASE
+$ psql -h 127.0.0.1 -U canteiro_test_admin -d postgres -c "REVOKE ALL ON DATABASE canteiro_development FROM PUBLIC"
+REVOKE
+$ psql -h 127.0.0.1 -U canteiro_development_migrator -d canteiro_development -Atc "SELECT current_user, r.rolsuper, r.rolbypassrls FROM pg_roles r WHERE r.rolname = current_user"
+canteiro_development_migrator|f|f
+$ CANTEIRO_ENV=development CANTEIRO_DATABASE_URL=postgres://canteiro_development_runtime@127.0.0.1:5432/canteiro_development CANTEIRO_MIGRATION_DATABASE_URL=postgres://canteiro_development_migrator@127.0.0.1:5432/canteiro_development cargo run --locked -p canteiro-persistence --bin canteiro-db -- migrate
+Migrações verificadas e usuário de execução conferido.
+rc=0
+$ psql ... -Atc "SELECT version, success, encode(checksum, 'hex') FROM _sqlx_migrations WHERE version >= 42"
+42|t|e4eac443b096fe786a1faa569a875b354aa359b7bad6df3f5e100982c2df6003fecf4b8a7b15c10c695fe0a7fe208ae8
+43|t|c0fc4ffa19b593708f791e34d9054b1e82abe7c729a2ece942b19027b74fae8f692710f1e81f506c9644657f0bf0e0fe
+44|t|25a01717ea24d0d191f3fd3b02f5ed2340b6750d30ceab22bda8d68558775ae97e7e7470de689c71b944a50bb78991f8
+sha384 do arquivo 0043_contract_quotation_review: c0fc4ffa19b593708f791e34d9054b1e82abe7c729a2ece942b19027b74fae8f692710f1e81f506c9644657f0bf0e0fe
+sha384 do arquivo 0044_quotation_scope_signature: 25a01717ea24d0d191f3fd3b02f5ed2340b6750d30ceab22bda8d68558775ae97e7e7470de689c71b944a50bb78991f8
+PostgreSQL local: 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)

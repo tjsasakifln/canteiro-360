@@ -1,0 +1,13 @@
+R09: quem registrou a assinatura não formaliza (banco, M2)
+arquivo: crates/persistence/migrations/0043_contract_quotation_review.sql
+sha256 do arquivo desligado: 294328310167f9e669c87066aa2c960820c1919fbb1f6a76b8bc9f94b1ab2eed
+desligado: '                || canteiro.contract_signers(NEW.tenant_id, NEW.id)\n'
+virou: ''
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_formalization_refuses_each_condition_alone_in_the_database --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_formalization_refuses_each_condition_alone_in_the_database' (32188) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:331:5:
+o banco devia recusar
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 38.69s
+error: test failed, to rerun pass `-p canteiro-application --lib`

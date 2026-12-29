@@ -1,0 +1,14 @@
+R03: pessoas da escolha só para quem gere ou formaliza (banco, I1)
+arquivo: crates/persistence/migrations/0043_contract_quotation_review.sql
+sha256 do arquivo desligado: d71522228e00a9726bbc5e4c8b554ecd2716e36e86994eefb590996929e84fcf
+desligado: '    WHERE canteiro.contract_actor_on(p_tenant, p_contract)'
+virou: '    WHERE true'
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_tests::contract_supplier_choice
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contract_supplier_choice_base_segregation_and_concurrency --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contract_supplier_choice_base_segregation_and_concurrency' (25929) panicked at crates/application/src/auth/organizations/contracts_tests.rs:1203:9:
+  left: 2
+ right: 0
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 209 filtered out; finished in 10.72s
+error: test failed, to rerun pass `-p canteiro-application --lib`

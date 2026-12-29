@@ -97,6 +97,25 @@ pub const PDF_UPLOADS_PER_COMPANY_HOUR: i64 = 120;
 pub const PDF_UPLOADS_PER_PERSON_EVERYWHERE_HOUR: i64 = 60;
 
 /// Espera antes da volta `failures` (a partir de 1) depois de falha do servidor.
+/// Envio de documento de proposta de fornecedor: o histórico esconde título e arquivo em
+/// todos os eventos do envio, não só no aceito (revisão 022-fix, m3).
+async fn proposal_upload(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    upload: &StoredUpload,
+) -> Result<bool, AuthError> {
+    if upload.category.as_deref() == Some("proposta") {
+        return Ok(true);
+    }
+    match upload.document_id {
+        Some(d) => Ok(tx
+            .document(tenant, d, false)
+            .await?
+            .is_some_and(|x| x.category == "proposta")),
+        None => Ok(false),
+    }
+}
+
 fn server_retry_seconds(failures: i32) -> i32 {
     let exponent = failures.saturating_sub(1).clamp(0, 4) as u32;
     SERVER_RETRY_SECONDS.saturating_mul(3_i32.pow(exponent))
@@ -716,12 +735,14 @@ async fn settle(
                 } else {
                     "document_quarantined"
                 };
+                let proposal = proposal_upload(tx, tenant, upload).await?;
                 audit(
                     tx,
                     tenant,
                     decider,
                     AuditDraft::new(action, UPLOAD, Some(upload.id))
                         .scope(Some(upload.scope_id))
+                        .after_if(proposal, "documento_de_proposta", true)
                         .after("arquivo", upload.original_name.clone())
                         .after("hash", rules::hex(&received.sha256))
                         .after("motivo", why.reason())
@@ -769,12 +790,14 @@ async fn settle(
                     {
                         return Err(not_waiting());
                     }
+                    let proposal = proposal_upload(tx, tenant, upload).await?;
                     audit(
                         tx,
                         tenant,
                         decider,
                         AuditDraft::new("document_quarantined", UPLOAD, Some(upload.id))
                             .scope(Some(upload.scope_id))
+                            .after_if(proposal, "documento_de_proposta", true)
                             .after("arquivo", upload.original_name.clone())
                             .after("hash", rules::hex(&received.sha256))
                             .after("tentativas", attempts),
@@ -874,12 +897,14 @@ async fn settle(
         {
             return Err(not_waiting());
         }
+        let proposal = proposal_upload(tx, tenant, upload).await?;
         let sequence = audit(
             tx,
             tenant,
             decider,
             AuditDraft::new("document_upload_rejected", UPLOAD, Some(upload.id))
                 .scope(Some(upload.scope_id))
+                .after_if(proposal, "documento_de_proposta", true)
                 .after("arquivo", upload.original_name.clone())
                 .after("hash", rules::hex(&received.sha256))
                 .after("motivo", rejection.message()),
@@ -2015,6 +2040,7 @@ impl AuthService {
                     let message = match decision {
                         ConflictDecision::Abandon => {
                             tx.document_upload_abandon(tenant, upload.id).await?;
+                            let proposal = proposal_upload(&mut tx, tenant, &upload).await?;
                             protection::record(
                                 &mut tx,
                                 tenant,
@@ -2025,6 +2051,7 @@ impl AuthService {
                                     Some(upload.id),
                                 )
                                 .scope(Some(upload.scope_id))
+                                .after_if(proposal, "documento_de_proposta", true)
                                 .after("arquivo", upload.original_name.clone()),
                             )
                             .await?;
@@ -2190,12 +2217,14 @@ impl AuthService {
                     {
                         return Err(not_held());
                     }
+                    let proposal = proposal_upload(&mut tx, tenant, &upload).await?;
                     protection::record(
                         &mut tx,
                         tenant,
                         actor.id,
                         AuditDraft::new("document_upload_abandoned", UPLOAD, Some(upload.id))
                             .scope(Some(upload.scope_id))
+                            .after_if(proposal, "documento_de_proposta", true)
                             .after("arquivo", upload.original_name.clone())
                             .after("motivo", "descartado pela pessoa com a inspeção suspensa"),
                     )
@@ -3084,12 +3113,14 @@ impl DocumentWorker {
         {
             return Ok(None);
         }
+        let proposal = proposal_upload(&mut tx, tenant, &upload).await?;
         let sequence = audit(
             &mut tx,
             tenant,
             Decider::Job,
             AuditDraft::new("document_inspection_expired", UPLOAD, Some(upload_id))
                 .scope(Some(upload.scope_id))
+                .after_if(proposal, "documento_de_proposta", true)
                 .after("arquivo", upload.original_name.clone())
                 .after(
                     "hash",

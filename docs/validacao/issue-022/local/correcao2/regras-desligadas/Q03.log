@@ -1,0 +1,12 @@
+Q03: restrição de promoção termina no encerramento (banco, I-3)
+arquivo: crates/persistence/migrations/0043_contract_quotation_review.sql
+sha256 do arquivo desligado: 7f077c776c9a43c4ffd472517307278933dbb4334f2bfa8c25b4c61eb55d2753
+desligado: "          AND i.state = 'invited' AND q.state IN ('draft','open'))"
+virou: "          AND i.state = 'invited' AND q.state IN ('draft','open','closed'))"
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::quotation_review_fixes_close_promotion_registrar_and_scope --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::quotation_review_fixes_close_promotion_registrar_and_scope' (11498) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:719:6:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 34.62s
+error: test failed, to rerun pass `-p canteiro-application --lib`

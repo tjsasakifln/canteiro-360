@@ -1,0 +1,13 @@
+R10: base de contrato formalizado não é desfeita (banco, I3)
+arquivo: crates/persistence/migrations/0043_contract_quotation_review.sql
+sha256 do arquivo desligado: 1c4c9875a3b58fcf1f9ca74bf161ef33e8061179f7ddcc916ad110134efe3ba7
+desligado: "WHERE w.tenant_id = NEW.tenant_id AND w.base_id = base AND c.state = 'formalized') THEN"
+virou: "WHERE w.tenant_id = NEW.tenant_id AND w.base_id = base AND c.state = 'formalized' AND false) THEN"
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_formalization_refuses_each_condition_alone_in_the_database --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_formalization_refuses_each_condition_alone_in_the_database' (21651) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:413:5:
+error returned from database: O ato se refere a uma versão antiga da revisão. at line 3897
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 36.26s
+error: test failed, to rerun pass `-p canteiro-application --lib`

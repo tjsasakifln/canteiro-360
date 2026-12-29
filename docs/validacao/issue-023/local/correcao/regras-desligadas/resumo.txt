@@ -1,0 +1,43 @@
+Regras desligadas uma de cada vez, 2026-12-29T09:25:26.549095+00:00
+sha256 final 9c13f616101a10fa87d7bc5e4ab9031d211f923be9b62047ace2916fe47ddada  crates/application/src/auth/organizations/contracts_review_tests.rs
+sha256 final e7dbe861a21a1acc05fb0e32cd81aa8befb3e8ea89bee96074727029494aab7b  crates/application/src/auth/organizations/contracts_tests.rs
+sha256 final fd0b09c5e44d84d991ddeefc306ae036dde1b7e3d649669b44eeb4510a9846e0  crates/application/src/auth/organizations/quotations_tests.rs
+sha256 final d378605b7c5b9fe0e1b67065550269cc33aab2f291e2f03090bbcfbbbf319f19  crates/application/src/auth/organizations/budgets/review.rs
+sha256 final b587fa6a2f30c47d70c4b0ddef009167d0285296835aa7068142b8caa4ed4bcb  crates/application/src/auth/organizations/contracts.rs
+sha256 final 76616bbb75c32e5cd38449ec355b4edb6e1fe0accd193f7ed487b478f17e2c74  crates/application/src/auth/organizations/history.rs
+sha256 final df3348672008d3445f519bd6c03f29143bb26ea11e663b274c3988371d22852d  crates/persistence/migrations/0043_contract_quotation_review.sql
+sha256 final 50248f780137cff12b82cd028a6c0f85e3b1c5e05d769a3f2e1963f13bbb05a6  crates/persistence/src/migration.rs
+R01 desligado sha256 3e99b332469806a6274374218b9433d7789e2d20c64f04c08e8efba75796ccd8  crates/persistence/migrations/0043_contract_quotation_review.sql
+R02 desligado sha256 d896386ffba74663dcca936cc2b9e075833aa2bff0a4376c4d88bda21e9aca93  crates/persistence/migrations/0043_contract_quotation_review.sql
+R03 desligado sha256 d71522228e00a9726bbc5e4c8b554ecd2716e36e86994eefb590996929e84fcf  crates/persistence/migrations/0043_contract_quotation_review.sql
+R04 desligado sha256 6bbb71b038c49c806b644591630ca235266c998b9c1370ba033138d56ef575fa  crates/persistence/migrations/0043_contract_quotation_review.sql
+R05 desligado sha256 a820ca8b7dc0671da6ff52c399227a7e445698d03f72c804ef0d65f17ebe9386  crates/persistence/src/migration.rs [INVÁLIDA nesta rodada: o arquivo desligado quebrou a migração e os testes caíram na preparação; caso corrigido no script e refeito, ver resumo-R05-R10.txt e R05.log]
+R06 desligado sha256 15b9f3a700a96d15139494d9c930b54a8d0a42490bdebf530ae3d65af6974625  crates/persistence/migrations/0043_contract_quotation_review.sql
+R07 desligado sha256 c86eb8d27e680d6000bc24d94688eac7f6ce2ca99544252cefd03e4d16cba404  crates/persistence/migrations/0043_contract_quotation_review.sql
+R08 desligado sha256 00a4469d8c386da82ca11438cf07342d5f12ffc3bdee5b9086e98598ecc7c993  crates/persistence/migrations/0043_contract_quotation_review.sql
+R09 desligado sha256 294328310167f9e669c87066aa2c960820c1919fbb1f6a76b8bc9f94b1ab2eed  crates/persistence/migrations/0043_contract_quotation_review.sql
+R10 desligado sha256 f872caec1875766d6e0450795a683a6a733407989269d50dc0c5150687b5acd1  crates/persistence/migrations/0043_contract_quotation_review.sql [INVÁLIDA nesta rodada: o arquivo desligado quebrou a migração e os testes caíram na preparação; caso corrigido no script e refeito, ver resumo-R05-R10.txt e R10.log]
+R11 desligado sha256 ecb3944e7b91cb0ce5a2923b4bba259321a524f69552aa5050b3bd048f8e10a7  crates/application/src/auth/organizations/budgets/review.rs
+R12 desligado sha256 c40e8fdce43c4b55bb978cb086eb6f6b4f26392385a32a1a541531b45dfefdcf  crates/persistence/migrations/0043_contract_quotation_review.sql
+R13 desligado sha256 1e95bd2397373f6dd3c8453fd943873fc7f6fc3b1495d8a554792be2f3f0d819  crates/application/src/auth/organizations/contracts.rs
+R14 desligado sha256 142291ffc17d8d9596c96bd3d079f28894a62ded24ae2cd0db12ec6e0e5d927f  crates/application/src/auth/organizations/contracts.rs
+R15 desligado sha256 bc3438ea0f5cb9852902bf268de16e0c8fb66c190b09d8e5cc584291911d2698  crates/application/src/auth/organizations/history.rs
+R16 desligado sha256 a474f1575f4b652661f85ed54d1d95ac3beca188d4e707a61ec79808ebeeb674  crates/application/src/auth/organizations/contracts.rs
+R17 desligado sha256 d862a1e23605aa2b9830554e449436ce7e13f2cdca55da4ae85516c60f49b6cb  crates/persistence/migrations/0043_contract_quotation_review.sql
+R01 FALHOU (esperado) rc=[101] opções de base só para gestor do contrato (banco, I1)
+R02 FALHOU (esperado) rc=[101] conferência do contrato só para quem tem vínculo (banco, I1)
+R03 FALHOU (esperado) rc=[101] pessoas da escolha só para quem gere ou formaliza (banco, I1)
+R04 FALHOU (esperado) rc=[101] contrato operável só responde a quem tem vínculo (banco, I1)
+R05 FALHOU (esperado) rc=[101] funções internas sem execução pelo papel de execução (I1) [INVÁLIDA nesta rodada: o arquivo desligado quebrou a migração e os testes caíram na preparação; caso corrigido no script e refeito, ver resumo-R05-R10.txt e R05.log]
+R06 FALHOU (esperado) rc=[101] alçada do vínculo e da origem (banco, I2 e M5)
+R07 FALHOU (esperado) rc=[101] quem participou não formaliza (banco, I2)
+R08 FALHOU (esperado) rc=[101] ligação por delegação impede formalizar (banco, I2)
+R09 FALHOU (esperado) rc=[101] quem registrou a assinatura não formaliza (banco, M2)
+R10 FALHOU (esperado) rc=[101] base de contrato formalizado não é desfeita (banco, I3) [INVÁLIDA nesta rodada: o arquivo desligado quebrou a migração e os testes caíram na preparação; caso corrigido no script e refeito, ver resumo-R05-R10.txt e R10.log]
+R11 FALHOU (esperado) rc=[101] desaprovação recusada antes do ato (aplicação, I3)
+R12 FALHOU (esperado) rc=[101] limite de 99.999 códigos por ano (banco, I7)
+R13 FALHOU (esperado) rc=[101] administrador só indica gestor sem gestor efetivo (aplicação, I4)
+R14 FALHOU (esperado) rc=[101] motivos só para quem gere ou formaliza na ficha (aplicação, M1)
+R15 FALHOU (esperado) rc=[101] motivos de contrato para quem gere ou formaliza no histórico (aplicação, M1)
+R16 FALHOU (esperado) rc=[101] teto do valor com mensagem própria (aplicação, M3)
+R17 FALHOU (esperado) rc=[101] motivo da devolução e autoria do envio fixos no rascunho (banco, M4)

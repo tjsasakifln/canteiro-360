@@ -1,0 +1,12 @@
+R13: administrador só indica gestor sem gestor efetivo (aplicação, I4)
+arquivo: crates/application/src/auth/organizations/contracts.rs
+sha256 do arquivo desligado: 1e95bd2397373f6dd3c8453fd943873fc7f6fc3b1495d8a554792be2f3f0d819
+desligado: '        can_add_manager: add_manager && instrument != InstrumentState::Discarded,'
+virou: '        can_add_manager: true,'
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_admin_designates_manager_sequence_rolls_over_and_other_company_stays_out --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_admin_designates_manager_sequence_rolls_over_and_other_company_stays_out' (3843) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:516:5:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 37.95s
+error: test failed, to rerun pass `-p canteiro-application --lib`

@@ -131,8 +131,9 @@ impl AuthTransaction {
     }
 
     /// Quem alterou a revisão, registrado pelo banco: planilha, cronograma e autoria da
-    /// revisão, e cabeçalho e responsabilidade técnica do orçamento desde que a revisão
-    /// existe (mesma função que o banco usa no impedimento).
+    /// revisão, e cabeçalho e responsabilidade técnica do orçamento desde a última
+    /// aprovação anterior da variação (migração 0041; mesma função que o banco usa no
+    /// impedimento).
     pub async fn budget_revision_editors(
         &mut self,
         tenant: Uuid,

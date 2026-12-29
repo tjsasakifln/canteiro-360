@@ -2,8 +2,10 @@
 //! código, vê a recusa da execução fora da vigência com os campos mantidos, grava a capa
 //! com a outra parte do cadastro e vê o que falta para enviar; quem só consulta vê o
 //! contrato sem documento nem e-mail da outra parte e sem formulários. Capturas a 360 e
-//! 1280 px.
+//! 1280 px. Desde a revisão 023 (I6), a gravação da capa também é feita só pelo teclado,
+//! com o foco levado à mensagem e os campos mantidos.
 use super::*;
+use crate::support::ENTER;
 
 async fn cready(browser: &Browser) -> TestResult {
     browser.wait("return document.querySelector('[data-contract-ready]')?.dataset.contractReady==='true'&&document.querySelector('[data-contract-busy]')?.dataset.contractBusy==='false';", WAIT).await
@@ -210,6 +212,32 @@ async fn contracts_work_in_the_browser() -> TestResult {
         page.contains("22.333.444/0001-81"),
         "o gestor com consulta ao cadastro vê o documento"
     );
+    // Revisão 023, I6: só pelo teclado. Tab até gravar, Enter, o foco vai para a mensagem
+    // com o motivo e os campos ficam como estavam.
+    put(&browser, "#ct-f-execution_start", &cdate(-35)).await?;
+    browser
+        .execute("document.getElementById('ct-f-object').focus();")
+        .await?;
+    browser.tab_to("#ct-f-save").await?;
+    browser.key(ENTER).await?;
+    cready(&browser).await?;
+    let said = cfeedback(&browser).await?;
+    assert!(said.contains("antes do início da vigência"), "{said}");
+    browser
+        .wait("return document.activeElement?.id==='ct-feedback';", WAIT)
+        .await?;
+    assert_eq!(
+        browser
+            .execute("return [document.getElementById('ct-f-execution_start').value, document.getElementById('ct-f-declared').value];")
+            .await?,
+        json!([cdate(-35), "1.000,00"])
+    );
+    put(&browser, "#ct-f-execution_start", &cdate(-20)).await?;
+    browser.tab_to("#ct-f-save").await?;
+    browser.key(ENTER).await?;
+    cready(&browser).await?;
+    let said = cfeedback(&browser).await?;
+    assert!(!said.contains("Nada foi gravado"), "{said}");
     for width in [360, 1280] {
         clayout(&browser, &h, "rascunho", width).await?;
     }

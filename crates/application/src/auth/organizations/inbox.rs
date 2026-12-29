@@ -543,6 +543,16 @@ pub(super) async fn contract_submitted(
         )
         .into_iter()
         .collect();
+    // Revisão 023, M10: quem não consulta o contrato não abriria a pendência.
+    let mut people = people;
+    for p in people.clone() {
+        if !access::actions_on(tx, tenant, p, contract, now)
+            .await?
+            .contains(&AccessAction::View)
+        {
+            people.remove(&p);
+        }
+    }
     excluded.truncate(50);
     raise(
         tx,

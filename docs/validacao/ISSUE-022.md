@@ -135,7 +135,7 @@ Revisão independente da entrega (achados B1, I1 a I7, M1 a M6), guardada fora d
 | I3 segregação parcial | **Corrigido.** Não decide quem criou a cotação, equalizou, confirmou a comparação ou propôs, nem quem está ligado a uma dessas pessoas por delegação; aplicação e banco usam a mesma função. Testes: aplicação (orçamentista com vínculo próprio de aprovador equaliza e tenta aprovar) e banco (quem criou e confirmou não aprova a escolha proposta por outra pessoa; outro aprovador aprova). Provas A10, E09. |
 | I4 modelo de fornecedor como membro | **Mantido como provisório até a issue 58 e registrado na decisão 0020 (C4) como pendente de confirmação.** As condições são conferidas em cada leitura e ato do fornecedor, na aplicação e no banco. Enquanto responde numa cotação viva, o banco recusa promoção a administrador, gestão do orçamento e permissão de cadastros (23514); a aplicação recusa com motivo a mudança de papel e a permissão de cadastros. Provas E05 a E08, A12. A prova E08 falhou pela regra anterior que exige vínculo de edição do gestor, que quem responde não pode ter (prova D03); a regra nova é redundante com ela e fica como defesa em profundidade. |
 | I5 fornecedor não envia documentos | **Não implementado; lacuna explícita** na decisão 0020 (C19) e abaixo. A entrega da issue 22 **não está completa** neste ponto. |
-| I6 histórico | **Corrigido** junto com I-A da issue 21: todas as ações gravadas pelo código têm rótulo; as de cotação, autor pela função, motivos ocultos a quem não registrou, método e critérios traduzidos, fornecedor pelo nome, serviço pelo código e nenhum identificador interno. A gravação da trilha confere, nos testes, que a ação está classificada, e o teste `every_audited_action_in_the_code_is_classified` percorre o código-fonte e falha quando surge ação sem classificação. Provas H01, H02. |
+| I6 histórico | **Corrigido** junto com I-A da issue 21: todas as ações gravadas pelo código têm rótulo; as de cotação, autor pela função, motivos ocultos a quem não registrou, método e critérios traduzidos, fornecedor pelo nome, serviço pelo código e nenhum identificador interno. A gravação da trilha confere, nos testes, que a ação está classificada, e o teste `every_audited_action_in_the_code_is_classified` percorre o código-fonte e falha quando surge ação sem classificação (ressalva da revisão 022-fix, m2: o teste lê o literal logo depois de `AuditDraft::new(`, `audit(` ou `.action = `, e os literais do primeiro argumento de `audit(if ...)` e `audit(match ...)`; ação escolhida antes, em variável ou tupla, não é levantada por ele e fica coberta só pela conferência na gravação, nos caminhos que algum teste exercita). Provas H01, H02. |
 | I7 escolha aprovada anulada sozinha | **Corrigido, regra pendente de confirmação** (decisão 0020, C14): com escolha aprovada e o escopo igual, a nova rodada é recusada na aplicação; o banco só anula escolha aprovada com o escopo revisto. Prova A11. A linha do banco não tem teste de banco próprio (limite registrado). |
 | M1 lista com "Em análise" | **Corrigido:** a lista mostra a situação da escolha. Teste de aplicação; a captura `quotations-aprovada` mostra "Escolha aprovada, pronta para contrato" na lista (o ensaio de navegador não confere o texto). |
 | M2 uma aprovação fixa | **Registrado** em [permissões](../permissoes-alcadas.md) e na decisão 0020 (C12): a regra de aprovação configurada não se aplica a este ato. |
@@ -194,6 +194,50 @@ Registros em [correcao/gates](issue-022/local/correcao/gates/) ([resumo](issue-0
 
 Limpeza do limite de tentativas antes do HTTP e do navegador: 54 e 320 linhas ([rate-limits.log](issue-022/local/correcao/gates/rate-limits.log)). Capturas da rodada em [correcao/capturas](issue-022/local/correcao/capturas/), abertas e conferidas (`quotations-aprovada` em 360 e 1280 px com o rótulo novo na lista; as demais sem mudança visível além de datas e endereços fictícios gerados no ensaio).
 
+## Correção 2: revisão da correção (29/12/2026)
+
+Segunda revisão independente, sobre a correção acima (achados I-1 a I-4 e m1 a m7), guardada fora do repositório. Testado: ramo `claude/charming-curie-n1nhbt` a partir do commit `b011b20` (issue 23 já integrada). As mudanças de banco estão nas migrações novas 0043 (junto com a correção da issue 23) e 0044; nenhuma migração anterior foi alterada. Por isso a correção das duas issues vai num só commit.
+
+| Achado | O que recebeu |
+|---|---|
+| I-1 proposta registrada encerra antes do prazo | **Corrigido.** No banco (`quotation_unanswered`) só conta como resposta a proposta enviada pelo próprio convidado (`source = 'supplier'`) ou o declínio; proposta registrada por quem conduz e convite retirado depois da abertura deixam o encerramento antecipado recusado. A aplicação diz isso na recusa. Teste `buyer_records_a_received_proposal` (aplicação) e `quotation_review_fixes_close_promotion_registrar_and_scope` (banco). Prova Q01. |
+| I-2 quem registrou a proposta aprova a escolha | **Corrigido.** `quotation_involved` inclui quem registrou proposta recebida (`submitted_by` das propostas `source = 'buyer'`); aplicação e banco usam a mesma função. Teste: a pessoa que registrou não decide. Prova Q02. Quem retirou convite do concorrente não foi incluído (a revisão deixou ao produto); fica registrado como limite. |
+| I-3 restrição que não termina | **Corrigido.** `quotation_responder_live` vale só com o convite ativo (`invited`) e a cotação em preparação ou aberta; termina no encerramento do recebimento, no cancelamento, na retirada ou no declínio. As três mensagens (promoção, cadastros, catálogo) dizem o motivo e quando termina, sem oferecer saída que não existe. Teste: promoção recusada com a cotação aberta e aceita depois do encerramento. Prova Q03. As mensagens de cadastros e de catálogo mudaram de texto sem teste próprio (mesma função do banco). Decisão 0020, C20. |
+| I-4 nova rodada sem mudança anula a escolha aprovada | **Corrigido.** A comparação por `scope_hash` não servia, porque ele inclui os identificadores dos serviços e muda numa revisão copiada sem alteração. A 0044 cria `quotation_scope_signature` (código, unidade, quantidade e descrição dos serviços da cotação) e o gatilho só anula escolha aprovada quando a assinatura da revisão da nova rodada difere da fotografia da cotação; a aplicação recusa antes, com a mesma conta. Teste: revisão duplicada sem mudança, nova rodada recusada (aplicação) e anulação direta recusada (banco); com a descrição de um serviço mudada, a nova rodada anula. Provas Q04 e Q05. |
+| m1 datas livres | **Corrigido.** O gatilho grava `opened_at` e `closed_at` com o relógio do banco nas transições e recusa qualquer outra mudança. Teste por instrução direta; prova Q06. |
+| m2 teste do código e afirmações | **Melhorado e ressalvado.** O teste agora também lê os literais do primeiro argumento de `audit(if ...)` e `audit(match ...)` (e confere que acha `contract_manager_designated`); ação escolhida antes, em variável ou tupla, continua fora dele. A ressalva entrou nesta validação, em [ISSUE-021](ISSUE-021.md) e na decisão 0019 (A13). |
+| m3 nome do arquivo de proposta em outros eventos | **Corrigido para eventos novos.** A marca `documento_de_proposta` entra em todos os eventos de envio e de documento da categoria (seis pontos de gravação a mais). Eventos gravados antes desta correção continuam sem a marca; o administrador com verificação em duas etapas continua vendo os títulos (decisão 0020, C7). |
+| m4 lacre com pessoa vazia | **Registrado como limite** na decisão 0020 (C7). |
+| m5 prova E05 parcial | **Registrado** na decisão 0020 (C7): a prova cobre a política de convites. |
+| m6 afirmações desatualizadas | **Corrigidas:** comentário de `budget_revision_editors`, [permissões](../permissoes-alcadas.md) (lacre e fim da restrição) e nota no resumo da prova E08. |
+| m7 recusas sem trava própria | **Registrado como limite** (abaixo); pela aplicação as travas já se ordenam. |
+
+Achado durante a correção: a nova rodada com um convidado que tinha virado administrador abortava a transação inteira (o banco recusava o convite copiado e a transação ficava inválida; a pessoa lia "indisponível"). A cópia de cada convite passou a usar ponto de salvamento: o convite recusado é pulado e a nova rodada segue. Teste no fim de `quotation_review_fixes_close_promotion_registrar_and_scope`; prova Q07.
+
+### Regras desligadas da correção 2
+
+Script e saídas em [correcao2/regras-desligadas](issue-022/local/correcao2/regras-desligadas/) ([resumo](issue-022/local/correcao2/regras-desligadas/resumo.txt), com o SHA-256 de cada arquivo desligado e dos arquivos finais de teste e de código). Cada regra desligada sozinha, testes rodados, arquivo restaurado por cópia.
+
+As 7 provas falharam com a regra desligada, cada uma pela asserção da regra.
+
+Arquivos finais de teste (SHA-256): `contracts_review_tests.rs` `9c13f616101a10fa87d7bc5e4ab9031d211f923be9b62047ace2916fe47ddada`, `contracts_tests.rs` `e7dbe861a21a1acc05fb0e32cd81aa8befb3e8ea89bee96074727029494aab7b`, `quotations_tests.rs` `fd0b09c5e44d84d991ddeefc306ae036dde1b7e3d649669b44eeb4510a9846e0`; os SHA-256 de cada arquivo desligado e dos arquivos de código finais estão no resumo.
+
+| ID | Regra desligada |
+|---|---|
+| Q01 | proposta registrada não conta como resposta (banco, I-1) |
+| Q02 | quem registrou proposta está envolvido (banco, I-2) |
+| Q03 | restrição de promoção termina no encerramento (banco, I-3) |
+| Q04 | nova rodada sem mudança de conteúdo não anula a escolha (aplicação, I-4) |
+| Q05 | anulação no banco só com conteúdo diferente (banco, I-4) |
+| Q06 | datas de abertura e encerramento só pelo banco (banco, m1) |
+| Q07 | convite recusado na nova rodada não aborta a transação (persistência) |
+
+### Gates da correção 2
+
+Os gates são os mesmos da correção da issue 23, no mesmo commit; ver [ISSUE-023](ISSUE-023.md), "Gates da correção".
+
 ## Limites que ficam
 
 Ver a decisão 0020, "Limites que ficam". Em especial: o fornecedor não anexa documentos à proposta (I5, C19), o modelo de fornecedor como membro é provisório até a issue 58 (C4), e uma aprovação basta para a escolha (C12).
+
+Da correção 2: quem retirou convite do concorrente durante o prazo não fica impedido de aprovar (I-2, a decidir pelo produto); as recusas do banco para quem responde por fornecedor não travam a linha da pessoa, e duas transações diretas (promover e convidar) podem passar juntas, com efeito contido porque a aptidão é conferida em cada leitura (m7); a assinatura de escopo compara código, unidade, quantidade e descrição, e mudança só de preço de referência da revisão não conta como escopo revisto.

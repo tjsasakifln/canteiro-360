@@ -66,23 +66,19 @@ impl Fixture {
         .await
     }
     /// O que os módulos de execução e faturamento consultarão no banco.
-    async fn ct_operable(&self, tenant: &str, contract: &str) -> bool {
-        let mut tx = self.admin.begin().await.unwrap();
-        sqlx::query("SELECT set_config('canteiro.tenant_id',$1,true)")
-            .bind(tenant)
-            .execute(&mut *tx)
-            .await
-            .unwrap();
+    /// Pergunta ao banco, pelo papel de execução e como `actor`, se o contrato autoriza
+    /// executar. Desde a revisão 023 (I1) a função só responde a quem tem vínculo nele.
+    async fn ct_operable(&self, tenant: &str, actor: &Person, contract: &str) -> bool {
+        let mut tx = Box::pin(self.ct_runtime(tenant, actor)).await;
         let v: bool = sqlx::query_scalar("SELECT canteiro.contract_operable($1::uuid,$2::uuid)")
             .bind(tenant)
             .bind(contract)
             .fetch_one(&mut *tx)
             .await
             .unwrap();
-        tx.rollback().await.unwrap();
+        let _ = tx.rollback().await;
         v
     }
-    /// Transação com o papel de execução em nome de `actor`, sem passar pela aplicação.
     async fn ct_runtime(
         &self,
         tenant: &str,
@@ -577,7 +573,7 @@ async fn contract_draft_values_formalization_segregation_and_status_follow_the_r
         .await;
     let r = refused(f.ct_statement(&t, &d.reader, &format!("INSERT INTO canteiro.contracts(tenant_id,id,perspective,kind,regime,object,created_by,updated_by) VALUES('{t}','{other_contract}','revenue','construction','unit_price','Objeto direto','{0}','{0}')", d.reader.id)).await);
     assert!(r.starts_with("42501"), "{r}");
-    assert!(!f.ct_operable(&s.company, &c).await);
+    assert!(!f.ct_operable(&s.company, &d.mgr, &c).await);
 
     // Execução fora da vigência e outra parte com papel errado são recusadas.
     let mut bad = f.ready_cover(&d, "100").await;
@@ -815,7 +811,9 @@ async fn contract_draft_values_formalization_segregation_and_status_follow_the_r
     );
     assert!(det.operable);
     assert_eq!(f.bcount(&inbox(&d.formal)).await, 0);
-    assert!(f.ct_operable(&s.company, &c).await);
+    assert!(f.ct_operable(&s.company, &d.mgr, &c).await);
+    // Quem não tem vínculo no contrato recebe falso, não o estado real (revisão 023, I1).
+    assert!(!f.ct_operable(&s.company, &s.viewer, &c).await);
     error(
         f.ct_save(&d.mgr, &c, f.ready_cover(&d, &option.amount).await)
             .await,
@@ -1193,6 +1191,22 @@ async fn contract_supplier_choice_base_segregation_and_concurrency_body() {
     f.ct_save(&d.mgr, &c, cover).await.unwrap();
     assert!(f.ct_detail(&d.mgr, &c).await.missing.is_empty());
     f.ct_simple(&d.mgr, &c, submit).await.unwrap();
+    // Revisão 023, I1: quem propôs e aprovou a escolha ligada só é revelado, pelo papel de
+    // execução, a quem gere ou formaliza o contrato.
+    let people = format!(
+        "SELECT count(*) FROM unnest(canteiro.contract_choice_people('{}','{c}'))",
+        s.company
+    );
+    assert!(f.ct_seen(&s.company, &d.mgr, &people).await >= 2);
+    assert!(f.ct_seen(&s.company, &d.formal, &people).await >= 2);
+    for who in [&d.reader, &s.viewer] {
+        assert_eq!(
+            f.ct_seen(&s.company, who, &people).await,
+            0,
+            "{}",
+            who.email
+        );
+    }
     // Quem aprovou a escolha não formaliza.
     f.grant_on(
         s,
@@ -1255,3 +1269,6 @@ async fn contract_supplier_choice_base_segregation_and_concurrency_body() {
     assert_eq!(f.bcount(&format!("SELECT count(*) FROM canteiro.contract_managers WHERE contract_id='{c}' AND inactivated_at IS NULL")).await, 1);
     f.close().await;
 }
+
+#[path = "contracts_review_tests.rs"]
+mod contracts_review_tests;

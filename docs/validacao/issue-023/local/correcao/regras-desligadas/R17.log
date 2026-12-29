@@ -1,0 +1,13 @@
+R17: motivo da devolução e autoria do envio fixos no rascunho (banco, M4)
+arquivo: crates/persistence/migrations/0043_contract_quotation_review.sql
+sha256 do arquivo desligado: d862a1e23605aa2b9830554e449436ce7e13f2cdca55da4ae85516c60f49b6cb
+desligado: "PERFORM canteiro.contract_refuse('Motivo da devolução e autoria"
+virou: "PERFORM length('Motivo da devolução e autoria"
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_formalization_refuses_each_condition_alone_in_the_database --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_formalization_refuses_each_condition_alone_in_the_database' (8304) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:372:5:
+o banco devia recusar
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 37.12s
+error: test failed, to rerun pass `-p canteiro-application --lib`

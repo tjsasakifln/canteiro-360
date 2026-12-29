@@ -310,6 +310,24 @@ impl AuthTransaction {
     }
 
     /// Resumo do escopo vigente da revisão (o mesmo do banco).
+    /// Conteúdo do escopo da cotação sem os identificadores dos serviços: o retrato gravado
+    /// (`revision` nulo) ou os serviços de mesmo código da revisão (revisão 022-fix, I-4).
+    pub async fn quotation_scope_signature(
+        &mut self,
+        tenant: Uuid,
+        request: Uuid,
+        revision: Option<Uuid>,
+    ) -> Result<String, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT canteiro.quotation_scope_signature($1,$2,$3)")
+                .bind(tenant)
+                .bind(request)
+                .bind(revision)
+                .fetch_one(&mut *self.tx)
+                .await?,
+        )
+    }
+
     pub async fn quotation_scope_hash(
         &mut self,
         tenant: Uuid,
@@ -547,9 +565,21 @@ impl AuthTransaction {
         responder: Uuid,
         actor: Uuid,
     ) -> Result<Saved, AuthStoreError> {
-        saved(sqlx::query("INSERT INTO canteiro.quotation_invitations(tenant_id,id,request_id,budget_id,supplier_party_id,responder_id,created_by,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$7)")
+        // Ponto de salvamento: a nova rodada pula o convite recusado (por exemplo, de quem
+        // virou administrador) sem abortar a transação inteira.
+        sqlx::query("SAVEPOINT quotation_invitation")
+            .execute(&mut *self.tx)
+            .await?;
+        let result = saved(sqlx::query("INSERT INTO canteiro.quotation_invitations(tenant_id,id,request_id,budget_id,supplier_party_id,responder_id,created_by,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$7)")
             .bind(tenant).bind(id).bind(request).bind(budget).bind(supplier).bind(responder).bind(actor)
-            .execute(&mut *self.tx).await)
+            .execute(&mut *self.tx).await)?;
+        let end = if result == Saved::Done {
+            "RELEASE SAVEPOINT quotation_invitation"
+        } else {
+            "ROLLBACK TO SAVEPOINT quotation_invitation"
+        };
+        sqlx::query(end).execute(&mut *self.tx).await?;
+        Ok(result)
     }
 
     pub async fn quotation_invitation_state(

@@ -1,0 +1,12 @@
+Q01: proposta registrada não conta como resposta (banco, I-1)
+arquivo: crates/persistence/migrations/0043_contract_quotation_review.sql
+sha256 do arquivo desligado: 8a969a2911073498dd4cd225ec5ff8dd24754cf65286ee74a85ece5187997e5e
+desligado: "                      AND x.source = 'supplier'))"
+virou: '                      ))'
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 quotations_tests::buyer_records_a_received_proposal
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::buyer_records_a_received_proposal_only_with_a_proposal_document --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::buyer_records_a_received_proposal_only_with_a_proposal_document' (9234) panicked at crates/application/src/auth/organizations/quotations_tests.rs:1243:10:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 209 filtered out; finished in 8.26s
+error: test failed, to rerun pass `-p canteiro-application --lib`

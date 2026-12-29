@@ -1227,6 +1227,28 @@ async fn buyer_records_a_received_proposal_only_with_a_proposal_document() {
     )
     .await
     .unwrap();
+    // Revisão 022-fix, I-1: proposta registrada por quem conduz não conta como resposta do
+    // convidado; antes do prazo, o recebimento não se encerra.
+    let v = f.qdetail(&b.buyer, &id).await.version;
+    let early = f
+        .qx(
+            &b.buyer,
+            QuotationCommand::Close {
+                context: f.qctx(&b.buyer).await,
+                request_id: id.clone(),
+                expected_version: v,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(early.code(), "deadline_running");
+    assert!(
+        early.message().contains("proposta registrada"),
+        "{}",
+        early.message()
+    );
+    // Prazo vencido (ajustado direto no teste): o encerramento segue.
+    f.sql(&format!("UPDATE canteiro.quotation_requests SET deadline_at = clock_timestamp() - interval '1 minute' WHERE id='{id}'")).await;
     f.close_request(&b, &id).await;
     let det = f.qdetail(&b.buyer, &id).await;
     let recorded = det.invitations.iter().find(|i| i.id == inv).unwrap();

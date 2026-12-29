@@ -873,6 +873,10 @@ pub(super) async fn view(
             .collect();
         if let Err(e) = review_rules::unapprove_allowed(r.sequence, &others) {
             notes.push(e.to_string());
+        } else if tx.contract_base_locked(reach.tenant, b.id, r.id).await? {
+            notes.push(
+                "Esta revisão é a base de valor de um contrato formalizado e não é desaprovada. A mudança do contrato segue por aditivo.".into(),
+            );
         } else if !actor.mfa {
             notes.push(
                 "Para desaprovar, ative a verificação em duas etapas na página de acesso.".into(),
@@ -1211,6 +1215,14 @@ pub(super) async fn act(
         ReviewStep::Unapprove { .. } => ReviewAction::Unapprove,
     };
     let to = review_rules::transition(state, r.contract_linked, action).map_err(review_error)?;
+    // Revisão 023, I3: revisão que sustenta contrato formalizado não é desaprovada (o banco
+    // repete e espera a formalização em curso).
+    if action == ReviewAction::Unapprove && tx.contract_base_locked(tenant, b.id, r.id).await? {
+        return Err(conflict(
+            "revision_in_contract",
+            "Esta revisão é a base de valor de um contrato formalizado e não é desaprovada. A mudança do contrato segue por aditivo, em etapa própria. Nada foi gravado.",
+        ));
+    }
     // Trava o que a conferência lê e carrega depois da trava.
     tx.budget_review_lock(tenant, b.id).await?;
     let b = tx

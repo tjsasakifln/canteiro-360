@@ -1,0 +1,5 @@
+$ cargo clippy --locked -p canteiro-web --no-default-features --features hydrate --target wasm32-unknown-unknown -- -D warnings
+    Checking canteiro-contracts v0.1.0 (/home/user/canteiro-360/crates/contracts)
+    Checking canteiro-web v0.1.0 (/home/user/canteiro-360/crates/web)
+    Finished `dev` profile [unoptimized] target(s) in 7.63s
+rc=0

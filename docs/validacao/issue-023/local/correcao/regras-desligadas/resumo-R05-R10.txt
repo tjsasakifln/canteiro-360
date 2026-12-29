@@ -1,0 +1,13 @@
+Regras desligadas uma de cada vez, 2026-12-29T09:37:01.435892+00:00
+sha256 final 9c13f616101a10fa87d7bc5e4ab9031d211f923be9b62047ace2916fe47ddada  crates/application/src/auth/organizations/contracts_review_tests.rs
+sha256 final e7dbe861a21a1acc05fb0e32cd81aa8befb3e8ea89bee96074727029494aab7b  crates/application/src/auth/organizations/contracts_tests.rs
+sha256 final fd0b09c5e44d84d991ddeefc306ae036dde1b7e3d649669b44eeb4510a9846e0  crates/application/src/auth/organizations/quotations_tests.rs
+sha256 final d378605b7c5b9fe0e1b67065550269cc33aab2f291e2f03090bbcfbbbf319f19  crates/application/src/auth/organizations/budgets/review.rs
+sha256 final b587fa6a2f30c47d70c4b0ddef009167d0285296835aa7068142b8caa4ed4bcb  crates/application/src/auth/organizations/contracts.rs
+sha256 final 76616bbb75c32e5cd38449ec355b4edb6e1fe0accd193f7ed487b478f17e2c74  crates/application/src/auth/organizations/history.rs
+sha256 final df3348672008d3445f519bd6c03f29143bb26ea11e663b274c3988371d22852d  crates/persistence/migrations/0043_contract_quotation_review.sql
+sha256 final 50248f780137cff12b82cd028a6c0f85e3b1c5e05d769a3f2e1963f13bbb05a6  crates/persistence/src/migration.rs
+R05 desligado sha256 b77ba6f5dbec9e071780728e2284278f605140ecb631971b6f579061b0f8abe4  crates/persistence/src/migration.rs
+R10 desligado sha256 1c4c9875a3b58fcf1f9ca74bf161ef33e8061179f7ddcc916ad110134efe3ba7  crates/persistence/migrations/0043_contract_quotation_review.sql
+R05 FALHOU (esperado) rc=[101] funções internas sem execução pelo papel de execução (I1)
+R10 FALHOU (esperado) rc=[101] base de contrato formalizado não é desfeita (banco, I3)

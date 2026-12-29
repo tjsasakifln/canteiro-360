@@ -1,0 +1,13 @@
+Q05: anulação no banco só com conteúdo diferente (banco, I-4)
+arquivo: crates/persistence/migrations/0044_quotation_scope_signature.sql
+sha256 do arquivo desligado: 4effa1cafe673eba24e02d88ba101cb7144455ac564eea0c0004c2a3e64aa4da
+desligado: '                              AND canteiro.quotation_scope_signature(q.tenant_id, q.id, n.revision_id)\n                                  <> canteiro.quotation_scope_signature(q.tenant_id, q.id, NULL)'
+virou: ''
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::quotation_review_fixes_close_promotion_registrar_and_scope --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::quotation_review_fixes_close_promotion_registrar_and_scope' (13817) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:898:5:
+o banco devia recusar
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 37.44s
+error: test failed, to rerun pass `-p canteiro-application --lib`

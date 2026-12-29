@@ -1,0 +1,14 @@
+R02: conferência do contrato só para quem tem vínculo (banco, I1)
+arquivo: crates/persistence/migrations/0043_contract_quotation_review.sql
+sha256 do arquivo desligado: d896386ffba74663dcca936cc2b9e075833aa2bff0a4376c4d88bda21e9aca93
+desligado: '    SELECT s.ok AND canteiro.contract_ready(p_tenant, p_contract), s.ok AND canteiro.contract_bases_current(p_tenant, p_contract),\n        s.ok AND EXISTS'
+virou: '    SELECT canteiro.contract_ready(p_tenant, p_contract), canteiro.contract_bases_current(p_tenant, p_contract),\n        EXISTS'
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_database_functions_answer_only_to_who_has_a_link --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_database_functions_answer_only_to_who_has_a_link' (24904) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:162:13:
+  left: 1
+ right: 0
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 37.14s
+error: test failed, to rerun pass `-p canteiro-application --lib`

@@ -1,0 +1,12 @@
+Q07: convite recusado na nova rodada não aborta a transação (persistência)
+arquivo: crates/persistence/src/quotations.rs
+sha256 do arquivo desligado: b89e85fb51efbfbc420c51bec872d409dd11af5c69c219c488425b9e8a807641
+desligado: '        let end = if result == Saved::Done {'
+virou: '        let end = if true {'
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::quotation_review_fixes_close_promotion_registrar_and_scope --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::quotation_review_fixes_close_promotion_registrar_and_scope' (16098) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:923:10:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 37.52s
+error: test failed, to rerun pass `-p canteiro-application --lib`

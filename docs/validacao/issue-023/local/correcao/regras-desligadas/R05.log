@@ -1,0 +1,13 @@
+R05: funções internas sem execução pelo papel de execução (I1)
+arquivo: crates/persistence/src/migration.rs
+sha256 do arquivo desligado: b77ba6f5dbec9e071780728e2284278f605140ecb631971b6f579061b0f8abe4
+desligado: 'canteiro.contract_choices_fit(uuid, uuid, text, uuid) FROM {role};'
+virou: 'canteiro.contract_choices_fit(uuid, uuid, text, uuid) FROM {role}; GRANT EXECUTE ON FUNCTION canteiro.contract_refuse(text), canteiro.contract_manager(uuid), canteiro.contract_base_amount(uuid, text, uuid, uuid, uuid) TO {role};'
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_database_functions_answer_only_to_who_has_a_link --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_database_functions_answer_only_to_who_has_a_link' (20330) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:189:9:
+o banco devia recusar
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 37.85s
+error: test failed, to rerun pass `-p canteiro-application --lib`

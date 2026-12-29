@@ -1,0 +1,12 @@
+R15: motivos de contrato para quem gere ou formaliza no histórico (aplicação, M1)
+arquivo: crates/application/src/auth/organizations/history.rs
+sha256 do arquivo desligado: bc3438ea0f5cb9852902bf268de16e0c8fb66c190b09d8e5cc584291911d2698
+desligado: '        event.action.starts_with("contract_")\n            && event'
+virou: '        false\n            && event'
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_formalization_refuses_each_condition_alone_in_the_database --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_formalization_refuses_each_condition_alone_in_the_database' (6104) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:370:5:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 38.41s
+error: test failed, to rerun pass `-p canteiro-application --lib`

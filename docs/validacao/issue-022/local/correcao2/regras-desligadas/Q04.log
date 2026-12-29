@@ -1,0 +1,14 @@
+Q04: nova rodada sem mudança de conteúdo não anula a escolha (aplicação, I-4)
+arquivo: crates/application/src/auth/organizations/quotations.rs
+sha256 do arquivo desligado: 3284c1d28ae0e836d6111ff63eeba1b842a99ab9c7658797fdf0bdb30fc16ea5
+desligado: '                if approved.is_some()\n                    && tx\n                        .quotation_scope_signature'
+virou: '                if false\n                    && tx\n                        .quotation_scope_signature'
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::quotation_review_fixes_close_promotion_registrar_and_scope --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::quotation_review_fixes_close_promotion_registrar_and_scope' (12650) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:885:5:
+  left: "quotation_refused"
+ right: "approved_selection"
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 37.48s
+error: test failed, to rerun pass `-p canteiro-application --lib`

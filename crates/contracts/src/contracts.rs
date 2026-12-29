@@ -382,6 +382,11 @@ pub struct ContractDetail {
     /// Motivo de quem tem Formalizar contrato não poder formalizar agora.
     pub formalize_blocker: String,
     pub can_record_status: bool,
+    /// Gestor ativo, ou administrador com verificação em duas etapas quando não resta
+    /// gestor com Gerir contrato vigente.
+    pub can_add_manager: bool,
+    /// Aviso quando a base de valor de um contrato formalizado deixou de valer.
+    pub base_warning: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

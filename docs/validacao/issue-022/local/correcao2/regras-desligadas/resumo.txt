@@ -1,0 +1,22 @@
+Regras desligadas uma de cada vez, 2026-12-29T09:29:57.142256+00:00
+sha256 final 9c13f616101a10fa87d7bc5e4ab9031d211f923be9b62047ace2916fe47ddada  crates/application/src/auth/organizations/contracts_review_tests.rs
+sha256 final e7dbe861a21a1acc05fb0e32cd81aa8befb3e8ea89bee96074727029494aab7b  crates/application/src/auth/organizations/contracts_tests.rs
+sha256 final fd0b09c5e44d84d991ddeefc306ae036dde1b7e3d649669b44eeb4510a9846e0  crates/application/src/auth/organizations/quotations_tests.rs
+sha256 final 2807902fe0749e85d9d7740fb42ab21183faa750151f146f9f50156ba5c23284  crates/application/src/auth/organizations/quotations.rs
+sha256 final df3348672008d3445f519bd6c03f29143bb26ea11e663b274c3988371d22852d  crates/persistence/migrations/0043_contract_quotation_review.sql
+sha256 final 16f4e8bc763f8fd31fc258957e7e1e355e5974dd5b45cc1e01073d99094dd918  crates/persistence/migrations/0044_quotation_scope_signature.sql
+sha256 final c5248e8298cebd715f4166fbae73bc99705d7a91298998f96937409c24520b87  crates/persistence/src/quotations.rs
+Q01 desligado sha256 8a969a2911073498dd4cd225ec5ff8dd24754cf65286ee74a85ece5187997e5e  crates/persistence/migrations/0043_contract_quotation_review.sql
+Q02 desligado sha256 4782558d7188fe0577c8b2de2356a8dc1a08b19f21748dc288db30a77686d434  crates/persistence/migrations/0043_contract_quotation_review.sql
+Q03 desligado sha256 7f077c776c9a43c4ffd472517307278933dbb4334f2bfa8c25b4c61eb55d2753  crates/persistence/migrations/0043_contract_quotation_review.sql
+Q04 desligado sha256 3284c1d28ae0e836d6111ff63eeba1b842a99ab9c7658797fdf0bdb30fc16ea5  crates/application/src/auth/organizations/quotations.rs
+Q05 desligado sha256 4effa1cafe673eba24e02d88ba101cb7144455ac564eea0c0004c2a3e64aa4da  crates/persistence/migrations/0044_quotation_scope_signature.sql
+Q06 desligado sha256 55941817562e054cf19304225e963bd25d05b6b90765df022a3fb4b10a54a3a4  crates/persistence/migrations/0043_contract_quotation_review.sql
+Q07 desligado sha256 b89e85fb51efbfbc420c51bec872d409dd11af5c69c219c488425b9e8a807641  crates/persistence/src/quotations.rs
+Q01 FALHOU (esperado) rc=[101] proposta registrada não conta como resposta (banco, I-1)
+Q02 FALHOU (esperado) rc=[101] quem registrou proposta está envolvido (banco, I-2)
+Q03 FALHOU (esperado) rc=[101] restrição de promoção termina no encerramento (banco, I-3)
+Q04 FALHOU (esperado) rc=[101] nova rodada sem mudança de conteúdo não anula a escolha (aplicação, I-4)
+Q05 FALHOU (esperado) rc=[101] anulação no banco só com conteúdo diferente (banco, I-4)
+Q06 FALHOU (esperado) rc=[101] datas de abertura e encerramento só pelo banco (banco, m1)
+Q07 FALHOU (esperado) rc=[101] convite recusado na nova rodada não aborta a transação (persistência)

@@ -1851,13 +1851,14 @@ impl AuthService {
                 }
                 let now = tx.now().await?;
                 // Convite retirado depois da abertura conta como sem resposta: retirar não
-                // encurta o prazo de quem ainda não enviou (revisão 022, I1).
+                // encurta o prazo de quem ainda não enviou (revisão 022, I1). Proposta
+                // registrada por quem conduz também não conta (revisão 022-fix, I-1).
                 if l.request.deadline_at.is_some_and(|d| now < d)
                     && tx.quotation_unanswered(tenant, request).await?
                 {
                     return Err(conflict(
                         "deadline_running",
-                        "O prazo ainda corre e há convidado sem proposta (convite retirado depois da abertura também conta). Espere o prazo ou peça que enviem ou declinem. Nada foi gravado.",
+                        "O prazo ainda corre e há convidado que não enviou pelo sistema nem declinou (convite retirado depois da abertura e proposta registrada por quem conduz também contam). Espere o prazo ou peça que enviem ou declinem. Nada foi gravado.",
                     ));
                 }
                 done(
@@ -2381,12 +2382,25 @@ impl AuthService {
                         "Nova rodada parte de cotação aberta ou em análise. Nada foi gravado.",
                     ));
                 }
+                let approved = l.decisions.iter().find(|d| d.state == "approved");
+                let same_scope = || {
+                    conflict(
+                        "approved_selection",
+                        "Há escolha aprovada e o escopo da revisão não mudou. A nova rodada só anula a escolha aprovada quando parte de revisão com serviços ou quantidades diferentes; para seguir, revise o orçamento ou registre outra cotação depois da contratação. Nada foi gravado.",
+                    )
+                };
                 // Escolha aprovada só cai pela nova rodada quando o escopo foi revisto; sem isso,
                 // quem conduz não desfaz sozinho a decisão do aprovador (revisão 022, I7).
-                if !l.stale && l.decisions.iter().any(|d| d.state == "approved") {
+                if !l.stale && approved.is_some() {
+                    return Err(same_scope());
+                }
+                // Revisão 023, I3: escolha que sustenta contrato formalizado não é anulada.
+                if let Some(d) = approved
+                    && tx.contract_base_locked(tenant, budget, d.id).await?
+                {
                     return Err(conflict(
-                        "approved_selection",
-                        "Há escolha aprovada e o escopo da revisão não mudou. A nova rodada só anula a escolha aprovada quando o escopo é revisto; para seguir, revise o orçamento ou registre outra cotação depois da contratação. Nada foi gravado.",
+                        "selection_in_contract",
+                        "A escolha aprovada sustenta contrato formalizado e não é anulada por nova rodada. A mudança de escopo do contrato segue por aditivo, em etapa própria. Nada foi gravado.",
                     ));
                 }
                 if l.request.round >= rules::MAX_ROUNDS {
@@ -2413,6 +2427,16 @@ impl AuthService {
                 }
                 let new = Uuid::new_v4();
                 let hash = tx.quotation_scope_hash(tenant, revision.id).await?;
+                // Revisão 022-fix, I-4: duplicar a revisão sem mudança não conta como escopo
+                // revisto, nem com papel duplo de gestor do orçamento.
+                if approved.is_some()
+                    && tx
+                        .quotation_scope_signature(tenant, request, Some(revision.id))
+                        .await?
+                        == tx.quotation_scope_signature(tenant, request, None).await?
+                {
+                    return Err(same_scope());
+                }
                 done(
                     tx.quotation_insert(
                         tenant,

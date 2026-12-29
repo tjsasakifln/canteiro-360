@@ -1,0 +1,14 @@
+R11: desaprovação recusada antes do ato (aplicação, I3)
+arquivo: crates/application/src/auth/organizations/budgets/review.rs
+sha256 do arquivo desligado: ecb3944e7b91cb0ce5a2923b4bba259321a524f69552aa5050b3bd048f8e10a7
+desligado: '    if action == ReviewAction::Unapprove && tx.contract_base_locked(tenant, b.id, r.id).await? {'
+virou: '    if false && action == ReviewAction::Unapprove && tx.contract_base_locked(tenant, b.id, r.id).await? {'
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_formalization_refuses_each_condition_alone_in_the_database --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_formalization_refuses_each_condition_alone_in_the_database' (1723) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:398:5:
+  left: "budget_refused"
+ right: "revision_in_contract"
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 37.05s
+error: test failed, to rerun pass `-p canteiro-application --lib`

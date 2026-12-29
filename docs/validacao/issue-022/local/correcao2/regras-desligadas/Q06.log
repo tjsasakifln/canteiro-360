@@ -1,0 +1,13 @@
+Q06: datas de abertura e encerramento só pelo banco (banco, m1)
+arquivo: crates/persistence/migrations/0043_contract_quotation_review.sql
+sha256 do arquivo desligado: 55941817562e054cf19304225e963bd25d05b6b90765df022a3fb4b10a54a3a4
+desligado: "        PERFORM canteiro.quotation_refuse('Abertura e encerramento só são gravados"
+virou: "        PERFORM length('Abertura e encerramento só são gravados"
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::quotation_review_fixes_close_promotion_registrar_and_scope --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::quotation_review_fixes_close_promotion_registrar_and_scope' (14961) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:643:5:
+o banco devia recusar
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 34.71s
+error: test failed, to rerun pass `-p canteiro-application --lib`

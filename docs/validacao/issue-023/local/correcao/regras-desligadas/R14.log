@@ -1,0 +1,12 @@
+R14: motivos só para quem gere ou formaliza na ficha (aplicação, M1)
+arquivo: crates/application/src/auth/organizations/contracts.rs
+sha256 do arquivo desligado: 142291ffc17d8d9596c96bd3d079f28894a62ded24ae2cd0db12ec6e0e5d927f
+desligado: '    let see_reasons = full || me.manage || me.formalize;'
+virou: '    let see_reasons = true;'
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_formalization_refuses_each_condition_alone_in_the_database --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_formalization_refuses_each_condition_alone_in_the_database' (5075) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:364:5:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 37.97s
+error: test failed, to rerun pass `-p canteiro-application --lib`

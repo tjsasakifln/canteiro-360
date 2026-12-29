@@ -195,6 +195,13 @@ fn opt_money(value: &str, message: &str) -> Result<Option<String>, AuthError> {
     if v.is_empty() {
         return Ok(None);
     }
+    // Teto do valor (revisão 023, M3): até 18 dígitos antes da vírgula, como no banco.
+    let whole = v.split(['.', ',']).next().unwrap_or_default();
+    if whole.chars().all(|c| c.is_ascii_digit()) && whole.trim_start_matches('0').len() > 18 {
+        return Err(input(
+            "O valor passa do limite aceito (até 18 dígitos antes dos centavos). Confira as casas digitadas.",
+        ));
+    }
     match v.parse::<Money>() {
         Ok(m) if !m.value().is_negative() && !m.value().is_zero() => {
             Ok(Some(m.value().fixed_text(2).map_err(|_| input(message))?))
@@ -302,6 +309,39 @@ async fn can(
         manager,
         formalize: acts.contains(&AccessAction::FormalizeContract),
     })
+}
+
+/// Quem propôs ou aprovou a escolha ligada e quem registrou a assinatura do instrumento
+/// (revisão 023, M2). O banco só responde a quem gere ou formaliza o contrato.
+async fn participants(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    contract: Uuid,
+) -> Result<Vec<Uuid>, AuthError> {
+    let mut people = tx.contract_choice_people(tenant, contract).await?;
+    people.extend(tx.contract_signers(tenant, contract).await?);
+    Ok(people)
+}
+
+const REASON_HIDDEN: &str =
+    "Registrado; visível a quem gere ou formaliza o contrato e ao administrador";
+
+/// Resta gestor ativo com Gerir contrato vigente (revisão 023, I4).
+async fn effective_manager(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    l: &Loaded,
+) -> Result<bool, AuthError> {
+    let now = tx.now().await?;
+    for m in l.managers.iter().filter(|m| m.inactivated_at.is_none()) {
+        if access::actions_on(tx, tenant, m.user_id, l.c.id, now)
+            .await?
+            .contains(&AccessAction::ManageContract)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Tudo o que a ficha e os atos usam do contrato.
@@ -606,18 +646,23 @@ async fn contract_state(
         .into_iter()
         .filter(|c| reach.contains(&c.id))
         .collect();
-    let mut names: BTreeMap<Uuid, String> = BTreeMap::new();
-    for c in &stored {
-        let name = match c.counterparty_id {
-            Some(p) => tx
-                .contract_party(tenant, p)
-                .await?
-                .map(|p| p.name)
-                .unwrap_or_default(),
-            None => String::new(),
-        };
-        names.insert(c.id, name);
-    }
+    // Uma consulta para os nomes das outras partes (revisão 023, M8).
+    let party_ids: Vec<Uuid> = stored.iter().filter_map(|c| c.counterparty_id).collect();
+    let party_names: BTreeMap<Uuid, String> = tx
+        .contract_party_names(tenant, &party_ids)
+        .await?
+        .into_iter()
+        .collect();
+    let names: BTreeMap<Uuid, String> = stored
+        .iter()
+        .map(|c| {
+            let name = c
+                .counterparty_id
+                .and_then(|p| party_names.get(&p).cloned())
+                .unwrap_or_default();
+            (c.id, name)
+        })
+        .collect();
     state.contracts = stored
         .iter()
         .map(|c| ContractSummary {
@@ -643,7 +688,13 @@ async fn contract_state(
     let now = tx.now().await?;
     let managed =
         access::scopes_with_any(tx, tenant, actor.id, &[AccessAction::ManageContract], now).await?;
-    let existing: BTreeSet<Uuid> = stored.iter().map(|c| c.id).collect();
+    // Sem o limite da lista: referência com contrato não reaparece como abrível (M9).
+    let managed_ids: Vec<Uuid> = managed.iter().copied().collect();
+    let existing: BTreeSet<Uuid> = tx
+        .contract_ids_among(tenant, &managed_ids)
+        .await?
+        .into_iter()
+        .collect();
     state.creatable = tx
         .access_scopes(tenant)
         .await?
@@ -683,7 +734,11 @@ async fn contract_state(
     let values = l.values();
     let missing = l.missing();
     let editors = tx.contract_editors(tenant, contract).await?;
-    let choice_people = tx.contract_choice_people(tenant, contract).await?;
+    let choice_people = if me.formalize && instrument == InstrumentState::Submitted {
+        participants(tx, tenant, contract).await?
+    } else {
+        vec![]
+    };
     let mut blocker = String::new();
     let mut can_formalize = false;
     if me.formalize && instrument == InstrumentState::Submitted {
@@ -710,7 +765,7 @@ async fn contract_state(
             {
                 access::Authority::Granted(_) => can_formalize = true,
                 access::Authority::Conflict => {
-                    blocker = "Você editou, gere ou enviou este contrato, participou da escolha de fornecedor ligada ou tem ligação por delegação com essas pessoas. Outra pessoa com Formalizar contrato precisa formalizar.".into()
+                    blocker = "Você editou, gere ou enviou este contrato, participou da escolha de fornecedor ligada, registrou a assinatura do instrumento ou tem ligação por delegação com essas pessoas. Outra pessoa com Formalizar contrato precisa formalizar.".into()
                 }
                 access::Authority::Limit => {
                     blocker = "Sua alçada não cobre o valor deste contrato.".into()
@@ -734,18 +789,13 @@ async fn contract_state(
             .into_iter()
             .collect();
         let perspective = perspective_of(&l.c);
+        // O banco devolve só as bases que o gestor pode usar: revisão de orçamento que
+        // consulta ou edita, escolha de cotação que conduz ou aprova (revisão 023, I1 e M8).
         for o in tx.contract_base_options(tenant, contract).await? {
             let kind = BaseKind::parse(&o.base_kind).unwrap_or(BaseKind::BudgetRevision);
-            let acts = access::actions_on(tx, tenant, actor.id, o.budget_id, now).await?;
             let usable = match kind {
-                BaseKind::BudgetRevision => {
-                    acts.contains(&AccessAction::View) || acts.contains(&AccessAction::EditBudget)
-                }
-                BaseKind::SupplierChoice => {
-                    perspective == Perspective::Expense
-                        && (acts.contains(&AccessAction::ManageQuotation)
-                            || acts.contains(&AccessAction::ApproveSupplierSelection))
-                }
+                BaseKind::BudgetRevision => true,
+                BaseKind::SupplierChoice => perspective == Perspective::Expense,
             };
             if !usable || l.works.iter().any(|w| w.work_id == o.work_id) {
                 continue;
@@ -831,8 +881,24 @@ async fn contract_state(
             .unwrap_or_else(|| "Documento fora do seu acesso ou retirado".into()),
         _ => "Nenhum instrumento escolhido".into(),
     };
+    // Justificativas e motivos: quem gere ou formaliza o contrato, o administrador com
+    // segundo fator e quem registrou, como no histórico (revisão 023, M1).
+    let see_reasons = full || me.manage || me.formalize;
+    let reason_text = |text: &str, author: Option<Uuid>| {
+        if text.is_empty() || see_reasons || author == Some(actor.id) {
+            text.to_owned()
+        } else {
+            REASON_HIDDEN.to_owned()
+        }
+    };
+    let add_manager = me.manager || (full && !effective_manager(tx, tenant, &l).await?);
     let status = status_of(&l.c);
     let c = &l.c;
+    let base_warning = if instrument == InstrumentState::Formalized && !l.bases_current {
+        "Uma base de valor deste contrato deixou de valer no orçamento ou na cotação. O contrato continua formalizado com os valores fotografados; a mudança segue por aditivo, em etapa própria.".to_owned()
+    } else {
+        String::new()
+    };
     let next_step = match instrument {
         InstrumentState::Draft if missing.is_empty() => {
             "Pronto para enviar à formalização.".to_owned()
@@ -923,7 +989,7 @@ async fn contract_state(
                 from_label: status_label(&e.from_state),
                 to_label: status_label(&e.to_state),
                 effective_on: br_date(&e.effective_on),
-                justification: e.justification.clone(),
+                justification: reason_text(&e.justification, Some(e.actor_id)),
                 author: manager_label(
                     e.actor_id,
                     emails
@@ -943,8 +1009,8 @@ async fn contract_state(
         },
         next_step,
         document_label,
-        return_reason: c.return_reason.clone().unwrap_or_default(),
-        discard_reason: c.discard_reason.clone().unwrap_or_default(),
+        return_reason: reason_text(c.return_reason.as_deref().unwrap_or_default(), None),
+        discard_reason: reason_text(c.discard_reason.as_deref().unwrap_or_default(), None),
         formalized_label: match (c.formalized_at, c.formalized_by) {
             (Some(at), Some(by)) => format!(
                 "Formalizado em {} por {}",
@@ -999,6 +1065,8 @@ async fn contract_state(
         can_formalize,
         formalize_blocker: blocker,
         can_record_status: me.manager && instrument == InstrumentState::Formalized,
+        can_add_manager: add_manager && instrument != InstrumentState::Discarded,
+        base_warning,
     });
     Ok(state)
 }
@@ -1528,10 +1596,23 @@ impl AuthService {
                 object,
                 ..ContractCover::default()
             };
+            // Revisão 023, I7: o limite anual do código com motivo e saída próprios.
+            let full_year = || {
+                conflict(
+                    "contract_sequence_full",
+                    "A empresa já abriu 99.999 contratos neste ano, o limite do código CT-NNNNN/AAAA. O próximo contrato só pode ser aberto no ano seguinte; fale com o suporte se precisar antes. Nada foi gravado.",
+                )
+            };
+            if tx.contract_sequence_full(tenant).await? {
+                return Err(full_year());
+            }
             match tx
                 .contract_insert(tenant, contract, &cover, actor.id)
                 .await?
             {
+                Saved::Refused if tx.contract_sequence_full(tenant).await? => {
+                    return Err(full_year());
+                }
                 Saved::Duplicate => {
                     return Err(conflict(
                         "contract_exists",
@@ -1777,19 +1858,7 @@ impl AuthService {
                     return Err(refused());
                 }
                 let me = can(tx, tenant, actor.id, contract).await?;
-                let effective = {
-                    let now = tx.now().await?;
-                    let mut any = false;
-                    for m in l.managers.iter().filter(|m| m.inactivated_at.is_none()) {
-                        if access::actions_on(tx, tenant, m.user_id, contract, now)
-                            .await?
-                            .contains(&AccessAction::ManageContract)
-                        {
-                            any = true;
-                        }
-                    }
-                    any
-                };
+                let effective = effective_manager(tx, tenant, &l).await?;
                 if !me.manager && !(full && !effective) {
                     return Err(forbidden(
                         "contract_manager_denied",
@@ -1827,7 +1896,13 @@ impl AuthService {
                     tx,
                     tenant,
                     actor.id,
-                    audit("contract_manager_added").after("gestor", email.to_lowercase()),
+                    // O administrador que indica o sucessor aparece pela própria função.
+                    audit(if me.manager {
+                        "contract_manager_added"
+                    } else {
+                        "contract_manager_designated"
+                    })
+                    .after("gestor", email.to_lowercase()),
                 )
                 .await?;
                 Ok(format!(
@@ -1942,7 +2017,7 @@ impl AuthService {
                     .await?,
                 )?;
                 let editors = tx.contract_editors(tenant, contract).await?;
-                let choice_people = tx.contract_choice_people(tenant, contract).await?;
+                let choice_people = participants(tx, tenant, contract).await?;
                 let value =
                     l.c.declared_value
                         .as_deref()
@@ -2089,7 +2164,7 @@ impl AuthService {
                         .and_then(parse_money)
                         .ok_or_else(AuthError::unavailable)?;
                 let editors = tx.contract_editors(tenant, contract).await?;
-                let choice_people = tx.contract_choice_people(tenant, contract).await?;
+                let choice_people = participants(tx, tenant, contract).await?;
                 let now = tx.now().await?;
                 let (grant, grant_version) = match access::formalize_authority(
                     tx,
@@ -2108,7 +2183,7 @@ impl AuthService {
                     access::Authority::Conflict => {
                         return Err(conflict(
                             "contract_conflict",
-                            "Quem editou, gere ou enviou o contrato, quem propôs ou aprovou a escolha de fornecedor ligada e quem está ligado a essas pessoas por delegação não formalizam. Peça a outra pessoa com Formalizar contrato. Nada foi gravado.",
+                            "Quem editou, gere ou enviou o contrato, quem propôs ou aprovou a escolha de fornecedor ligada, quem registrou a assinatura do instrumento e quem está ligado a essas pessoas por delegação não formalizam. Peça a outra pessoa com Formalizar contrato. Nada foi gravado.",
                         ));
                     }
                     access::Authority::Limit => {

@@ -1,0 +1,13 @@
+R06: alçada do vínculo e da origem (banco, I2 e M5)
+arquivo: crates/persistence/migrations/0043_contract_quotation_review.sql
+sha256 do arquivo desligado: 15b9f3a700a96d15139494d9c930b54a8d0a42490bdebf530ae3d65af6974625
+desligado: "PERFORM canteiro.contract_refuse('A alçada do vínculo usado"
+virou: "PERFORM length('A alçada do vínculo usado"
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_formalization_refuses_each_condition_alone_in_the_database --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_formalization_refuses_each_condition_alone_in_the_database' (28737) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:215:5:
+o banco devia recusar
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 35.53s
+error: test failed, to rerun pass `-p canteiro-application --lib`

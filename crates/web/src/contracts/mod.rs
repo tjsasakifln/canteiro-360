@@ -587,7 +587,8 @@ fn works(d: &ContractDetail) -> AnyView {
 
 fn managers(s: &ContractState, d: &ContractDetail) -> AnyView {
     let k = k();
-    let can = s.abilities.manager || (s.abilities.manage && d.managers.iter().all(|m| !m.active));
+    let can = d.can_add_manager;
+    let remove_can = s.abilities.manager;
     let rows = d
         .managers
         .iter()
@@ -643,6 +644,8 @@ fn managers(s: &ContractState, d: &ContractDetail) -> AnyView {
             <div hidden=!can class="form-grid">
                 {input("ct-m-email", "E-mail de quem passa a gerir", "email", String::new())}
                 <div class="form-actions">{button("ct-m-add", "Incluir gestor", false, add)}</div>
+            </div>
+            <div hidden=!remove_can class="form-grid">
                 {select("ct-m-who", "Gestor que deixa a função", active, String::new())}
                 {input("ct-m-replacement", "E-mail do substituto (se for o último)", "email", String::new())}
                 {input("ct-m-reason", "Motivo", "text", String::new())}
@@ -797,6 +800,7 @@ fn detail(s: &ContractState, d: &ContractDetail) -> AnyView {
             <h2 id="ct-detail-heading" tabindex="-1">{format!("Contrato {}", d.code)}</h2>
             <p class="status-line">{format!("{}. Situação: {}.", d.state_label, d.execution_label)}{if d.operable { " Pode ser usado nas próximas etapas." } else { " Ainda não autoriza execução, medição nem faturamento." }}</p>
             <p>{d.next_step.clone()}</p>
+            <p id="ct-base-warning" class="ct-warning" role="note" hidden=d.base_warning.is_empty()>{d.base_warning.clone()}</p>
             <p hidden=d.return_reason.is_empty()>{format!("Devolvido ao rascunho: {}", d.return_reason)}</p>
             <p hidden=d.discard_reason.is_empty()>{format!("Descartado: {}", d.discard_reason)}</p>
             <div class="permission-notice" hidden=!has_missing><h3>"O que falta para enviar"</h3>

@@ -1,0 +1,13 @@
+R07: quem participou não formaliza (banco, I2)
+arquivo: crates/persistence/migrations/0043_contract_quotation_review.sql
+sha256 do arquivo desligado: c86eb8d27e680d6000bc24d94688eac7f6ce2ca99544252cefd03e4d16cba404
+desligado: "PERFORM canteiro.contract_refuse('Quem editou, gere ou enviou o contrato, propôs"
+virou: "PERFORM length('Quem editou, gere ou enviou o contrato, propôs"
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_formalization_refuses_each_condition_alone_in_the_database --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_formalization_refuses_each_condition_alone_in_the_database' (29868) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:231:5:
+o banco devia recusar
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 36.75s
+error: test failed, to rerun pass `-p canteiro-application --lib`

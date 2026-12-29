@@ -464,8 +464,88 @@ impl AuthTransaction {
         tenant: Uuid,
         contract: Uuid,
     ) -> Result<(bool, bool, bool), AuthStoreError> {
-        Ok(sqlx::query_as("SELECT canteiro.contract_ready($1,$2), canteiro.contract_bases_current($1,$2), canteiro.contract_operable($1,$2)")
-            .bind(tenant).bind(contract).fetch_one(&mut *self.tx).await?)
+        Ok(sqlx::query_as(
+            "SELECT ready, bases_current, operable FROM canteiro.contract_checks($1,$2)",
+        )
+        .bind(tenant)
+        .bind(contract)
+        .fetch_one(&mut *self.tx)
+        .await?)
+    }
+
+    /// Quem registrou assinatura na versão escolhida do instrumento (só para quem gere ou
+    /// formaliza o contrato; revisão 023, M2).
+    pub async fn contract_signers(
+        &mut self,
+        tenant: Uuid,
+        contract: Uuid,
+    ) -> Result<Vec<Uuid>, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT canteiro.contract_signers($1,$2)")
+                .bind(tenant)
+                .bind(contract)
+                .fetch_one(&mut *self.tx)
+                .await?,
+        )
+    }
+
+    /// A base (revisão aprovada ou escolha aprovada) sustenta contrato formalizado
+    /// (revisão 023, I3); responde a quem aprova o orçamento ou conduz a cotação.
+    pub async fn contract_base_locked(
+        &mut self,
+        tenant: Uuid,
+        budget: Uuid,
+        base: Uuid,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT canteiro.contract_base_locked($1,$2,$3)")
+                .bind(tenant)
+                .bind(budget)
+                .bind(base)
+                .fetch_one(&mut *self.tx)
+                .await?,
+        )
+    }
+
+    /// A empresa chegou ao último código do ano (revisão 023, I7).
+    pub async fn contract_sequence_full(&mut self, tenant: Uuid) -> Result<bool, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT canteiro.contract_sequence_full($1)")
+                .bind(tenant)
+                .fetch_one(&mut *self.tx)
+                .await?,
+        )
+    }
+
+    /// Referências, entre as indicadas, que já têm contrato legível pela pessoa, sem o
+    /// limite da lista (revisão 023, M9).
+    pub async fn contract_ids_among(
+        &mut self,
+        tenant: Uuid,
+        ids: &[Uuid],
+    ) -> Result<Vec<Uuid>, AuthStoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT id FROM canteiro.contracts WHERE tenant_id=$1 AND id = ANY($2)",
+        )
+        .bind(tenant)
+        .bind(ids)
+        .fetch_all(&mut *self.tx)
+        .await?)
+    }
+
+    /// Nomes das outras partes, numa consulta (revisão 023, M8).
+    pub async fn contract_party_names(
+        &mut self,
+        tenant: Uuid,
+        ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, String)>, AuthStoreError> {
+        Ok(sqlx::query_as(
+            "SELECT id, name FROM canteiro.parties WHERE tenant_id=$1 AND id = ANY($2)",
+        )
+        .bind(tenant)
+        .bind(ids)
+        .fetch_all(&mut *self.tx)
+        .await?)
     }
 
     pub async fn contract_today(&mut self) -> Result<String, AuthStoreError> {

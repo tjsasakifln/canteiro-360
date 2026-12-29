@@ -1,0 +1,12 @@
+R16: teto do valor com mensagem própria (aplicação, M3)
+arquivo: crates/application/src/auth/organizations/contracts.rs
+sha256 do arquivo desligado: a474f1575f4b652661f85ed54d1d95ac3beca188d4e707a61ec79808ebeeb674
+desligado: "    if whole.chars().all(|c| c.is_ascii_digit()) && whole.trim_start_matches('0').len() > 18 {"
+virou: '    if false {'
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 contracts_review_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_admin_designates_manager_sequence_rolls_over_and_other_company_stays_out --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_admin_designates_manager_sequence_rolls_over_and_other_company_stays_out' (6907) panicked at crates/application/src/auth/organizations/contracts_review_tests.rs:621:5:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 206 filtered out; finished in 38.79s
+error: test failed, to rerun pass `-p canteiro-application --lib`
