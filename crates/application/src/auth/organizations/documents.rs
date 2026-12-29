@@ -931,6 +931,13 @@ async fn settle(
         return Err(AuthError::unavailable());
     }
     let version_id = Uuid::new_v4();
+    // Documento de proposta de fornecedor: o histórico esconde título e arquivo de quem não
+    // é administrador com segundo fator nem autor (revisão 022, M6).
+    let proposal_doc = target
+        .as_ref()
+        .map(|d| d.category.as_str())
+        .or(upload.category.as_deref())
+        == Some("proposta");
     let (document_id, number, previous, title) = match target {
         Some(doc) => {
             let number = doc.current_number + 1;
@@ -993,6 +1000,7 @@ async fn settle(
             .versions(previous, previous.map_or(1, |v| v + 1))
             .scope(Some(upload.scope_id))
             .after("titulo", title)
+            .after_if(proposal_doc, "documento_de_proposta", true)
             .after("numero_versao", number)
             .after("arquivo", upload.original_name.clone())
             .after("hash", rules::hex(&received.sha256))
@@ -1916,6 +1924,12 @@ impl AuthService {
                         actor.id,
                         AuditDraft::new("document_upload_started", UPLOAD, Some(upload))
                             .scope(Some(scope))
+                            .after_if(
+                                category == Some(DocumentCategory::Proposta)
+                                    || target.as_ref().is_some_and(|d| d.category == "proposta"),
+                                "documento_de_proposta",
+                                true,
+                            )
                             .after("arquivo", name.as_str())
                             .after(
                                 "tamanho",

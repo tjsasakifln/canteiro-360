@@ -1,0 +1,11 @@
+E06: quem responde não vira administrador (banco)
+arquivo: crates/persistence/migrations/0041_quotation_seal_review.sql
+desligado: "        IF NEW.role = 'administrator' AND OLD.role IS DISTINCT FROM 'administrator'"
+virou: '        IF FALSE'
+
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored quotations
+rc=101
+database_tests::technical::catalogs::compositions::budgets::reviews::quotations::seal_holds_until_closing_and_supplier_conditions_hold_on_every_read --- FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::quotations::seal_holds_until_closing_and_supplier_conditions_hold_on_every_read' (31081) panicked at crates/persistence/src/quotations_database_tests.rs:1463:14:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 106 filtered out; finished in 2.14s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

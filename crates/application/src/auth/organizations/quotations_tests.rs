@@ -272,6 +272,11 @@ impl Fixture {
         p: ProposalInput,
     ) -> Result<SupplierResponse, AuthError> {
         let state = self.sstate(who).await;
+        assert!(
+            !state.invitations.is_empty(),
+            "{} sem convite visível",
+            who.email
+        );
         let inv = state.invitations[0].invitation_id.clone();
         // As linhas usam o código do serviço; aqui vira o item da cotação.
         let mut p = p;
@@ -1227,4 +1232,481 @@ async fn buyer_records_a_received_proposal_only_with_a_proposal_document() {
     let recorded = det.invitations.iter().find(|i| i.id == inv).unwrap();
     assert_eq!(recorded.proposals[0].documents.len(), 1);
     assert_eq!(recorded.proposals[0].documents[0].value, doc);
+}
+
+impl Fixture {
+    /// Cotação nova aberta com os dois convites, a partir da mesma revisão.
+    async fn reopened(&self, b: &Bench, title: &str) -> String {
+        let created = self
+            .qx(
+                &b.buyer,
+                QuotationCommand::Create {
+                    context: self.qctx(&b.buyer).await,
+                    budget_id: b.d.budget.clone(),
+                    revision_id: b.revision.clone(),
+                    title: title.into(),
+                    criteria: String::new(),
+                    requested_days: String::new(),
+                    hide_internal_prices: true,
+                    item_ids: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        let id = created.subject.unwrap();
+        for (party, who) in [(&b.p1, &b.r1), (&b.p2, &b.r2)] {
+            let v = self.qdetail(&b.buyer, &id).await.version;
+            self.qx(
+                &b.buyer,
+                QuotationCommand::Invite {
+                    context: self.qctx(&b.buyer).await,
+                    request_id: id.clone(),
+                    expected_version: v,
+                    supplier_id: party.clone(),
+                    responder_email: who.email.clone(),
+                },
+            )
+            .await
+            .unwrap();
+        }
+        let v = self.qdetail(&b.buyer, &id).await.version;
+        self.qx(
+            &b.buyer,
+            QuotationCommand::Open {
+                context: self.qctx(&b.buyer).await,
+                request_id: id.clone(),
+                expected_version: v,
+                deadline: when(2),
+            },
+        )
+        .await
+        .unwrap();
+        id
+    }
+    fn assert_sealed(d: &RequestDetail) {
+        assert!(d.comparison.is_none(), "{}", d.state);
+        assert!(
+            d.invitations.iter().all(|i| i.proposals.iter().all(|p| {
+                p.lines.is_empty()
+                    && p.computed_total.is_empty()
+                    && p.valid_until.is_empty()
+                    && p.payment_terms.is_empty()
+                    && p.documents.is_empty()
+            })),
+            "{}",
+            d.state
+        );
+    }
+}
+
+/// Revisão 022: lacre até o encerramento efetivo também em rodada substituída ou cancelada
+/// (B1), proposta de convite declinado ou retirado fora do quadro (I1), registro por quem
+/// conduz limitado (I2), segregação ampliada (I3), aptidão do fornecedor em cada leitura e
+/// ato (I4), nova rodada sem anular escolha aprovada com o escopo igual (I7), rótulo da
+/// lista (M1) e limite da validade (M3).
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn review_022_seal_withdrawals_segregation_and_supplier_conditions() {
+    let f = Fixture::new(10).await;
+    let b = f.bench("qt4").await;
+    let s = &b.d.s;
+    let full = |a: &str, b2: &str| {
+        proposal(
+            vec![
+                ("SRV-1", LineStatus::Quoted, a),
+                ("SRV-2", LineStatus::Quoted, b2),
+            ],
+            30,
+        )
+    };
+
+    // B1: nova rodada com a cotação aberta não abre o conteúdo da rodada anterior.
+    let id = f.reopened(&b, "Cotação fictícia lacrada").await;
+    f.qsubmit(&b.r1, 0, full("100", "9")).await.unwrap();
+    f.qsubmit(&b.r2, 0, full("90", "8")).await.unwrap();
+    let det = f.qdetail(&b.buyer, &id).await;
+    Fixture::assert_sealed(&det);
+    let round = f
+        .qx(
+            &b.buyer,
+            QuotationCommand::NewRound {
+                context: f.qctx(&b.buyer).await,
+                request_id: id.clone(),
+                expected_version: det.version,
+                revision_id: b.revision.clone(),
+                reason: "Rodada nova antes do prazo".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let next = round.subject.unwrap();
+    for who in [&b.buyer, &b.chooser] {
+        let old = f.qdetail(who, &id).await;
+        assert_eq!(old.state, "superseded");
+        Fixture::assert_sealed(&old);
+        assert!(old.invitations.iter().all(|i| i.current_number == 1));
+    }
+    // Cancelar com a cotação aberta também mantém o lacre.
+    let v = f.qdetail(&b.buyer, &next).await.version;
+    f.qx(
+        &b.buyer,
+        QuotationCommand::Open {
+            context: f.qctx(&b.buyer).await,
+            request_id: next.clone(),
+            expected_version: v,
+            deadline: when(2),
+        },
+    )
+    .await
+    .unwrap();
+    f.qsubmit(&b.r1, 0, full("101", "9")).await.unwrap();
+    let v = f.qdetail(&b.buyer, &next).await.version;
+    f.qx(
+        &b.buyer,
+        QuotationCommand::Cancel {
+            context: f.qctx(&b.buyer).await,
+            request_id: next.clone(),
+            expected_version: v,
+            reason: "Cancelada antes do prazo".into(),
+        },
+    )
+    .await
+    .unwrap();
+    for who in [&b.buyer, &b.chooser] {
+        let old = f.qdetail(who, &next).await;
+        assert_eq!(old.state, "cancelled");
+        Fixture::assert_sealed(&old);
+    }
+    // O fornecedor continua vendo a própria proposta.
+    assert!(
+        f.sstate(&b.r1)
+            .await
+            .invitations
+            .iter()
+            .any(|i| i.proposals.iter().any(|p| !p.lines.is_empty()))
+    );
+
+    // I1 e I2: B envia e depois declina; quem conduz não substitui a proposta de A.
+    let id = f.reopened(&b, "Cotação fictícia com declínio").await;
+    f.qsubmit(&b.r1, 0, full("100", "9")).await.unwrap();
+    f.qsubmit(
+        &b.r2,
+        0,
+        proposal(
+            vec![
+                ("SRV-1", LineStatus::Quoted, "50"),
+                ("SRV-2", LineStatus::Omitted, ""),
+            ],
+            30,
+        ),
+    )
+    .await
+    .unwrap();
+    let det = f.qdetail(&b.buyer, &id).await;
+    let inv_a = det
+        .invitations
+        .iter()
+        .find(|i| i.supplier == "Fornecedor Fictício Um")
+        .unwrap()
+        .clone();
+    error(
+        f.qx(
+            &b.buyer,
+            QuotationCommand::Record {
+                context: f.qctx(&b.buyer).await,
+                request_id: id.clone(),
+                expected_version: det.version,
+                invitation_id: inv_a.id.clone(),
+                expected_number: 1,
+                proposal: full("1", "1"),
+                document_ids: vec![Uuid::new_v4().to_string()],
+            },
+        )
+        .await,
+        "supplier_proposal",
+    );
+    // M3: validade acima do limite do banco recebe mensagem própria.
+    let mut far = full("1", "1");
+    far.valid_until = "3000-01-01".into();
+    let refused = f.qsubmit(&b.r1, 1, far).await.unwrap_err();
+    assert!(refused.to_string().contains("31/12/2999"), "{refused}");
+    let mine = f.sstate(&b.r2).await;
+    let inv_b = mine.invitations[0].clone();
+    f.sx(
+        &b.r2,
+        SupplierCommand::Decline {
+            context: f.qctx(&b.r2).await,
+            invitation_id: inv_b.invitation_id.clone(),
+            expected_version: inv_b.version,
+            reason: "Sem equipe no período pedido".into(),
+        },
+    )
+    .await
+    .unwrap();
+    f.close_request(&b, &id).await;
+    let det = f.qdetail(&b.buyer, &id).await;
+    let cmp = det.comparison.clone().unwrap();
+    assert_eq!(cmp.columns.len(), 1, "proposta de quem declinou fica fora");
+    assert_eq!(cmp.columns[0].supplier, "Fornecedor Fictício Um");
+
+    // I1: convite retirado depois da abertura não encurta o prazo.
+    let id = f.reopened(&b, "Cotação fictícia com retirada").await;
+    f.qsubmit(&b.r1, 0, full("100", "9")).await.unwrap();
+    let det = f.qdetail(&b.buyer, &id).await;
+    let inv_b = det
+        .invitations
+        .iter()
+        .find(|i| i.supplier == "Fornecedor Fictício Dois")
+        .unwrap()
+        .clone();
+    f.qx(
+        &b.buyer,
+        QuotationCommand::Withdraw {
+            context: f.qctx(&b.buyer).await,
+            request_id: id.clone(),
+            expected_version: det.version,
+            invitation_id: inv_b.id.clone(),
+            invitation_version: inv_b.version,
+            reason: "Fornecedor fora da região".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let v = f.qdetail(&b.buyer, &id).await.version;
+    error(
+        f.qx(
+            &b.buyer,
+            QuotationCommand::Close {
+                context: f.qctx(&b.buyer).await,
+                request_id: id.clone(),
+                expected_version: v,
+            },
+        )
+        .await,
+        "deadline_running",
+    );
+    // I2: depois do prazo, quem conduz não registra proposta.
+    f.sql(&format!(
+        "UPDATE canteiro.quotation_requests SET deadline_at=clock_timestamp()-interval '1 minute' WHERE id='{id}'"
+    ))
+    .await;
+    let det = f.qdetail(&b.buyer, &id).await;
+    error(
+        f.qx(
+            &b.buyer,
+            QuotationCommand::Record {
+                context: f.qctx(&b.buyer).await,
+                request_id: id.clone(),
+                expected_version: det.version,
+                invitation_id: det.invitations[0].id.clone(),
+                expected_number: det.invitations[0].current_number,
+                proposal: full("1", "1"),
+                document_ids: vec![Uuid::new_v4().to_string()],
+            },
+        )
+        .await,
+        "deadline_passed",
+    );
+
+    // I3: quem equalizou, mesmo com vínculo de aprovador, não decide.
+    let dual = f.person("qt4-duplo", true).await;
+    f.join_access_company(&s.admin, &dual, &s.company).await;
+    f.quote_grant(s, &dual, Role::Budgeter, Action::ManageQuotation, "0")
+        .await;
+    f.quote_grant(
+        s,
+        &dual,
+        Role::Approver,
+        Action::ApproveSupplierSelection,
+        "100000",
+    )
+    .await;
+    let id = f.reopened(&b, "Cotação fictícia segregada").await;
+    f.qsubmit(&b.r1, 0, full("100", "9")).await.unwrap();
+    f.qsubmit(
+        &b.r2,
+        0,
+        proposal(
+            vec![
+                ("SRV-1", LineStatus::Quoted, "50"),
+                ("SRV-2", LineStatus::Omitted, ""),
+            ],
+            30,
+        ),
+    )
+    .await
+    .unwrap();
+    f.close_request(&b, &id).await;
+    let det = f.qdetail(&dual, &id).await;
+    let cmp = det.comparison.clone().unwrap();
+    let col_b = cmp
+        .columns
+        .iter()
+        .find(|c| c.supplier == "Fornecedor Fictício Dois")
+        .unwrap()
+        .clone();
+    f.qx(
+        &dual,
+        QuotationCommand::Equalize {
+            context: f.qctx(&dual).await,
+            request_id: id.clone(),
+            expected_version: det.version,
+            proposal_id: col_b.proposal_id.clone(),
+            item_id: det
+                .items
+                .iter()
+                .find(|i| i.code == "SRV-2")
+                .unwrap()
+                .id
+                .clone(),
+            method: EqualizationMethod::Manual,
+            amount: "0.00".into(),
+            reason: "Item fictício sem custo para B".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let det = f.qdetail(&b.buyer, &id).await;
+    let cmp = det.comparison.clone().unwrap();
+    f.qx(
+        &b.buyer,
+        QuotationCommand::Confirm {
+            context: f.qctx(&b.buyer).await,
+            request_id: id.clone(),
+            expected_version: det.version,
+            comparison_hash: cmp.hash.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let det = f.qdetail(&b.buyer, &id).await;
+    f.qx(
+        &b.buyer,
+        QuotationCommand::Propose {
+            context: f.qctx(&b.buyer).await,
+            request_id: id.clone(),
+            expected_version: det.version,
+            comparison_hash: cmp.hash.clone(),
+            proposal_id: col_b.proposal_id.clone(),
+            criteria: vec![Criterion::Price],
+            reasons: "Menor total equalizado".into(),
+            not_lowest_reason: String::new(),
+            single_reason: String::new(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(f.bcount(&format!("SELECT count(*) FROM canteiro.inbox_items WHERE recipient_id='{}' AND source_type='quotation_decision'", dual.id)).await, 0);
+    let det = f.qdetail(&b.chooser, &id).await;
+    let dec = det.decisions[0].clone();
+    let decide = |ctx: QuotationContext| QuotationCommand::Decide {
+        context: ctx,
+        request_id: id.clone(),
+        decision_id: dec.id.clone(),
+        expected_version: dec.version,
+        approve: true,
+        reason: String::new(),
+        comparison_hash: cmp.hash.clone(),
+    };
+    error(
+        f.qx(&dual, decide(f.qctx(&dual).await)).await,
+        "selection_conflict",
+    );
+    f.qx(&b.chooser, decide(f.qctx(&b.chooser).await))
+        .await
+        .unwrap();
+    // M1: a lista mostra a escolha aprovada.
+    let list = f
+        .qstate(&b.buyer, Some(&b.d.budget), None)
+        .await
+        .unwrap()
+        .requests;
+    assert_eq!(
+        list.iter().find(|r| r.id == id).unwrap().state_label,
+        "Escolha aprovada, pronta para contrato"
+    );
+    // I7: com o escopo igual, a nova rodada não anula a escolha aprovada.
+    let det = f.qdetail(&b.buyer, &id).await;
+    error(
+        f.qx(
+            &b.buyer,
+            QuotationCommand::NewRound {
+                context: f.qctx(&b.buyer).await,
+                request_id: id.clone(),
+                expected_version: det.version,
+                revision_id: b.revision.clone(),
+                reason: "Quero outra rodada sem mudar nada".into(),
+            },
+        )
+        .await,
+        "approved_selection",
+    );
+    assert_eq!(
+        f.qdetail(&b.buyer, &id).await.decisions[0].state,
+        "approved"
+    );
+
+    // I4: quem responde perde a aptidão (permissão de cadastros gravada por fora): deixa
+    // de ver a cotação e não age, na aplicação e no banco.
+    let id = f.reopened(&b, "Cotação fictícia de aptidão").await;
+    let inv = f.sstate(&b.r1).await.invitations[0].invitation_id.clone();
+    // Pela aplicação, a concessão é recusada com o motivo e o caminho.
+    let scope = f.current_scope(&s.admin).await;
+    let refused = f
+        .service
+        .parties_execute(
+            &s.admin.token,
+            canteiro_contracts::parties::PartyCommand::SetCapability {
+                context: canteiro_contracts::parties::PartiesContext {
+                    organization_id: scope.organization_id.clone(),
+                    context_version: scope.context_version,
+                },
+                user_id: b.r1.id.to_string(),
+                capability: canteiro_domain::parties::Capability::PartiesView,
+                granted: true,
+                reason: "Concessão fictícia indevida".into(),
+            },
+            Some(Uuid::new_v4()),
+            &crate::auth::organizations::parties::PartiesQuery::default(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("responde por um fornecedor"),
+        "{refused}"
+    );
+    f.sql(&format!("INSERT INTO canteiro.organization_capabilities(tenant_id,user_id,capability,reason,granted_by) VALUES('{}','{}','parties_view','Concessão fictícia indevida','{}')", s.company, b.r1.id, s.admin.id)).await;
+    assert!(
+        f.sstate(&b.r1)
+            .await
+            .invitations
+            .iter()
+            .all(|i| i.invitation_id != inv)
+    );
+    error(
+        f.sx(
+            &b.r1,
+            SupplierCommand::Submit {
+                context: f.qctx(&b.r1).await,
+                invitation_id: inv.clone(),
+                expected_number: 0,
+                proposal: full("1", "1"),
+            },
+        )
+        .await,
+        "quotation_not_found",
+    );
+    assert_eq!(
+        f.bcount(&format!(
+            "SELECT count(*) FROM canteiro.quotation_proposals WHERE invitation_id='{inv}'"
+        ))
+        .await,
+        0
+    );
+    error(
+        f.service.quotation_sheet(&b.r1.token, &inv, true).await,
+        "quotation_not_found",
+    );
+    let _ = id;
+    f.close().await;
 }

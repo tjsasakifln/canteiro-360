@@ -1,0 +1,13 @@
+A11: nova rodada não anula escolha aprovada com o escopo igual (aplicação)
+arquivo: crates/application/src/auth/organizations/quotations.rs
+desligado: '                if !l.stale && l.decisions.iter().any(|d| d.state == "approved") {'
+virou: '                if false && !l.stale && l.decisions.iter().any(|d| d.state == "approved") {'
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 quotations_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::review_022_seal_withdrawals_segregation_and_supplier_conditions --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::review_022_seal_withdrawals_segregation_and_supplier_conditions' (5589) panicked at crates/application/src/auth/organizations/quotations_tests.rs:1630:5:
+  left: "quotation_refused"
+ right: "approved_selection"
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 200 filtered out; finished in 42.15s
+error: test failed, to rerun pass `-p canteiro-application --lib`

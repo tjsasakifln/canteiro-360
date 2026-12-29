@@ -1,0 +1,13 @@
+E09: quem criou, equalizou ou confirmou não decide (banco)
+arquivo: crates/persistence/migrations/0041_quotation_seal_review.sql
+desligado: '        involved := canteiro.quotation_involved(NEW.tenant_id, q.id, OLD.proposed_by);'
+virou: '        involved := ARRAY[OLD.proposed_by];'
+
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored quotations
+rc=101
+database_tests::technical::catalogs::compositions::budgets::reviews::quotations::two_decisions_racing_for_the_same_quotation_keep_one --- FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::quotations::two_decisions_racing_for_the_same_quotation_keep_one' (32586) panicked at crates/persistence/src/quotations_database_tests.rs:1268:5:
+  left: None
+ right: Some("42501")
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 106 filtered out; finished in 2.01s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

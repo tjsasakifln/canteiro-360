@@ -1,0 +1,17 @@
+E01: lacre das propostas até o encerramento (banco)
+arquivo: crates/persistence/migrations/0041_quotation_seal_review.sql
+desligado: '           OR submitted_by = canteiro.quotation_actor() OR canteiro.quotation_unsealed(tenant_id, request_id));'
+virou: '           OR true);'
+
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored quotations
+rc=101
+database_tests::technical::catalogs::compositions::budgets::reviews::quotations::seal_holds_until_closing_and_supplier_conditions_hold_on_every_read --- FAILED
+database_tests::technical::catalogs::compositions::budgets::reviews::quotations::quotations_keep_suppliers_apart_and_decisions_segregated_against_direct_sql --- FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::quotations::seal_holds_until_closing_and_supplier_conditions_hold_on_every_read' (28607) panicked at crates/persistence/src/quotations_database_tests.rs:1387:17:
+  left: 1
+ right: 0
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::quotations::quotations_keep_suppliers_apart_and_decisions_segregated_against_direct_sql' (28606) panicked at crates/persistence/src/quotations_database_tests.rs:718:13:
+  left: 2
+ right: 0
+test result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 106 filtered out; finished in 1.84s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

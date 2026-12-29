@@ -1,0 +1,13 @@
+E08: quem responde não vira gestor do orçamento (banco)
+arquivo: crates/persistence/migrations/0041_quotation_seal_review.sql
+desligado: '        IF NEW.inactivated_at IS NULL AND canteiro.quotation_responder_on(NEW.tenant_id, NEW.budget_id, NEW.user_id) THEN'
+virou: '        IF FALSE THEN'
+
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored quotations
+rc=101
+database_tests::technical::catalogs::compositions::budgets::reviews::quotations::seal_holds_until_closing_and_supplier_conditions_hold_on_every_read --- FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::quotations::seal_holds_until_closing_and_supplier_conditions_hold_on_every_read' (32091) panicked at crates/persistence/src/quotations_database_tests.rs:1466:9:
+  left: (Some("23514"), "O gestor precisa de vínculo de edição vigente neste orçamento.")
+ right: (Some("23514"), "Esta pessoa responde por um fornecedor numa cotação deste orçamento e não vira gestora dele.")
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 106 filtered out; finished in 2.05s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

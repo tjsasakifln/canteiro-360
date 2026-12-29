@@ -267,7 +267,21 @@ async fn assert_clean_pool(database: &Database) -> i32 {
 #[tokio::test]
 #[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
 async fn blank_database_migrates_reproducibly_and_runtime_has_no_ddl_privileges() {
-    let fixture = Fixture::ready().await;
+    let fixture = Fixture::new().await;
+    // Revisão 021-fix, m6: as migrações rodam pelo papel migrador, que não é superusuário
+    // nem contorna RLS, num banco recém-criado.
+    let (migrator_super, migrator_bypass, tables): (bool, bool, i64) = sqlx::query_as(
+        "SELECT r.rolsuper, r.rolbypassrls,          (SELECT count(*) FROM pg_tables WHERE schemaname = 'canteiro')          FROM pg_roles r WHERE r.rolname = $1",
+    )
+    .bind(&fixture.owner_role)
+    .fetch_one(&fixture.admin)
+    .await
+    .unwrap();
+    assert!(
+        !migrator_super && !migrator_bypass,
+        "migrador sem privilégio amplo"
+    );
+    assert_eq!(tables, 0, "banco novo");
     migrate(
         &fixture.migrator,
         &fixture.runtime,
@@ -284,7 +298,7 @@ async fn blank_database_migrates_reproducibly_and_runtime_has_no_ddl_privileges(
         versions,
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-            25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40
+            25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41
         ]
     );
     let database = fixture.database(limits()).await;

@@ -1,0 +1,13 @@
+A06: lacre na leitura de quem conduz e de quem aprova (aplicação)
+arquivo: crates/application/src/auth/organizations/quotations.rs
+desligado: '    let sealed = buyer && request.closed_at.is_none();'
+virou: '    let sealed = false && buyer && request.closed_at.is_none();'
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 quotations_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::quotation_compares_with_alerts_keeps_suppliers_apart_and_segregates_the_choice --- FAILED
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::review_022_seal_withdrawals_segregation_and_supplier_conditions --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::quotation_compares_with_alerts_keeps_suppliers_apart_and_segregates_the_choice' (1022) panicked at crates/application/src/auth/organizations/quotations_tests.rs:530:5:
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::review_022_seal_withdrawals_segregation_and_supplier_conditions' (1092) panicked at crates/application/src/auth/organizations/quotations_tests.rs:1287:9:
+test result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 200 filtered out; finished in 31.06s
+error: test failed, to rerun pass `-p canteiro-application --lib`

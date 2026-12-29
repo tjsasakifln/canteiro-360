@@ -19,7 +19,7 @@ Entregas:
 | Critério | Verificação |
 |---|---|
 | Proposta que omite item não aparece como menor equivalente sem alerta | Domínio `omitted_item_never_ranks_as_lowest_without_explicit_equalization`. Aplicação `quotation_compares_with_alerts_keeps_suppliers_apart_and_segregates_the_choice`: B cota 360,00 omitindo SRV-2 e A cota 427,00 completa; B fica fora da classificação com o alerta de item não cotado e A é o menor comparável; equalizado pelo maior preço cotado, B passa a 387,00 e entra na classificação. Navegador: o quadro mostra "Fora da classificação", "Não classificada" e o alerta "Item não cotado" para o fornecedor com menor total cotado (captura `quotations-quadro`). Prova A01. |
-| Fornecedor A não acessa valores ou documentos de B | Banco `quotations_keep_suppliers_apart_and_decisions_segregated_against_direct_sql`, com o papel de execução e a pessoa da transação de cada fornecedor: nada da proposta, linhas, convite, eventos da trilha e chaves de operação do concorrente; retirar a proposta do outro não alcança linha; preço de referência oculto. `proposal_documents_are_hidden_from_everyone_outside_the_quotation`: documento, versão, assinatura e envio da categoria proposta fora do alcance de quem não tem vínculo no orçamento. Aplicação: convite de outro, convite inexistente e identificador inválido recebem a mesma resposta (`quotation_not_found`); planilha de outra cotação recusada; documento de proposta registrado por quem conduz não aparece a nenhum dos dois fornecedores. HTTP: a mesma resposta 404 para tudo fora do acesso. Provas D04 a D08, D15, A02. |
+| Fornecedor A não acessa valores ou documentos de B | Banco `quotations_keep_suppliers_apart_and_decisions_segregated_against_direct_sql`, com o papel de execução e a pessoa da transação de cada fornecedor: nada da proposta, linhas, convite, eventos da trilha e chaves de operação do concorrente; retirar a proposta do outro não alcança linha; preço de referência oculto. `proposal_documents_are_hidden_from_everyone_outside_the_quotation`: documento, versão, assinatura e envio da categoria proposta fora do alcance de quem não tem vínculo no orçamento. Aplicação: convite de outro, convite inexistente e identificador inválido recebem a mesma resposta (`quotation_not_found`); planilha de outra cotação recusada; documento de proposta registrado por quem conduz não aparece a nenhum dos dois fornecedores. HTTP: a mesma resposta 404 para tudo fora do acesso. Provas D04 a D08, D15, A02. **Documentos:** verificado só para documentos registrados por quem conduz; o fornecedor não envia documentos nesta etapa (lacuna I5, decisão 0020 C19). |
 | Nova revisão de escopo invalida a comparação antiga até reconfirmação | Aplicação: revisão devolvida e alterada depois da escolha aprovada; confirmar e propor recebem `scope_revised`, a escolha deixa de estar pronta, e a nova rodada copia convites e guarda a anterior como substituída. Banco: aprovar com o escopo revisto recusado (42501). Prova D14. |
 | Escolha aprovada registra motivos e não formaliza contrato sem ato próprio | Aplicação: critérios e motivos guardados, motivo próprio para quem não é o menor e para proposta única, "pronta para formalizar o contrato" sem contrato criado. Navegador: a escolha aprovada mostra critérios, motivos e "O contrato exige ato próprio e não foi criado" (captura `quotations-aprovada`). |
 | ORC23: planilha para proposta deriva dos serviços da revisão | Aplicação: a planilha XLSX tem os serviços da fotografia da revisão; com o preço de referência oculto, nenhuma parte do arquivo (células, metadados) contém o preço; visível, contém. As duas propostas usam os mesmos identificadores de item. |
@@ -112,16 +112,88 @@ Em [capturas](issue-022/local/capturas/), geradas por `quotations_work_in_the_br
 - `quotations-quadro`: quadro comparativo com a proposta que omite item fora da classificação, o alerta, as sugestões e a equalização.
 - `quotations-aprovada`: escolha aprovada com critérios, motivos e o aviso de que o contrato exige ato próprio.
 
-Sem rolagem horizontal da página (conferido pelo teste); em 360 px as tabelas rolam dentro do próprio quadro, como nas issues anteriores. Observado: a lista de cotações mostra a situação da solicitação ("Em análise") mesmo com a escolha aprovada; o detalhe mostra a escolha.
+Sem rolagem horizontal da página (conferido pelo teste); em 360 px as tabelas rolam dentro do próprio quadro, como nas issues anteriores. Observado na entrega: a lista de cotações mostrava a situação da solicitação ("Em análise") mesmo com a escolha aprovada; corrigido na correção abaixo (M1).
 
 ## Não verificado
 
 - Fornecedor externo sem conta na empresa e aviso ao fornecedor: fora desta etapa (decisão 0020).
+- Documentos enviados pelo próprio fornecedor com a proposta: não implementados (lacuna I5, decisão 0020 C19).
 - Navegador sem nova rodada, equalização manual, registro de proposta por quem conduz e cancelamento; cobertos na aplicação e no banco.
 - Desempenho com muitos serviços e muitos convidados não foi medido.
 - Leitor de tela real não foi usado.
 - Aprovação comercial: nada aqui substitui o aceite do responsável pelo produto. As escolhas da decisão 0020 seguem pendentes de confirmação.
 
+## Correção da revisão independente (29/12/2026)
+
+Revisão independente da entrega (achados B1, I1 a I7, M1 a M6), guardada fora do repositório. Testado: ramo `claude/charming-curie-n1nhbt` a partir do commit `286f932` ([base-commit.txt](issue-022/local/correcao/gates/base-commit.txt)); o commit da correção é o que contém esta seção. Migração nova `0041_quotation_seal_review.sql`; nenhuma migração anterior foi editada. A mesma migração e o mesmo commit corrigem a revisão da correção da issue 21 ([ISSUE-021.md](ISSUE-021.md)), porque o histórico e a lista de autores são comuns às duas.
+
+| Achado | O que recebeu |
+|---|---|
+| B1 lacre cai por Nova rodada ou Cancelar | **Corrigido.** O lacre passou a depender da data de encerramento gravada, não da situação: rodada substituída ou cancelada antes de encerrar fica lacrada para sempre para quem conduz e para quem aprova. Na aplicação, a leitura de quem conduz e de quem aprova, antes do encerramento, recebe só o recebimento (número, versão, situação, quem enviou). No banco, políticas restritivas em propostas, linhas, documentos ligados e documentos e envios da categoria proposta; as datas de abertura e encerramento só são gravadas nas transições próprias. Testes: aplicação `review_022_seal_withdrawals_segregation_and_supplier_conditions` (Nova rodada e Cancelar com a cotação aberta, depois leitura pelos dois); banco `seal_holds_until_closing_and_supplier_conditions_hold_on_every_read` (cancelada e substituída sem encerrar, encerramento forjado recusado) e o bloco de lacre de `quotations_keep_suppliers_apart...`; documento de proposta lacrado para quem aprova em `proposal_documents_are_hidden...`. Provas E01 a E03, A06. |
+| I1 proposta de convite retirado ou declinado no quadro | **Corrigido.** A proposta vigente só conta com o convite ativo, no quadro, na equalização e na escolha (aplicação e banco). O encerramento antecipado conta convite retirado depois da abertura como sem resposta, conferido no banco sem abrir o lacre. Provas A07, E04. |
+| I2 registro depois do prazo e sobre proposta do fornecedor | **Corrigido.** Toda proposta entra só antes do prazo (banco); quem conduz não registra sobre proposta vigente do fornecedor nem sobre a registrada por outra pessoa (aplicação e banco). Provas A08, A09. A linha do banco que recusa registro de quem conduz depois do prazo não tem teste de banco próprio (a aplicação recusa antes); limite registrado na decisão 0020. |
+| I3 segregação parcial | **Corrigido.** Não decide quem criou a cotação, equalizou, confirmou a comparação ou propôs, nem quem está ligado a uma dessas pessoas por delegação; aplicação e banco usam a mesma função. Testes: aplicação (orçamentista com vínculo próprio de aprovador equaliza e tenta aprovar) e banco (quem criou e confirmou não aprova a escolha proposta por outra pessoa; outro aprovador aprova). Provas A10, E09. |
+| I4 modelo de fornecedor como membro | **Mantido como provisório até a issue 58 e registrado na decisão 0020 (C4) como pendente de confirmação.** As condições são conferidas em cada leitura e ato do fornecedor, na aplicação e no banco. Enquanto responde numa cotação viva, o banco recusa promoção a administrador, gestão do orçamento e permissão de cadastros (23514); a aplicação recusa com motivo a mudança de papel e a permissão de cadastros. Provas E05 a E08, A12. A prova E08 falhou pela regra anterior que exige vínculo de edição do gestor, que quem responde não pode ter (prova D03); a regra nova é redundante com ela e fica como defesa em profundidade. |
+| I5 fornecedor não envia documentos | **Não implementado; lacuna explícita** na decisão 0020 (C19) e abaixo. A entrega da issue 22 **não está completa** neste ponto. |
+| I6 histórico | **Corrigido** junto com I-A da issue 21: todas as ações gravadas pelo código têm rótulo; as de cotação, autor pela função, motivos ocultos a quem não registrou, método e critérios traduzidos, fornecedor pelo nome, serviço pelo código e nenhum identificador interno. A gravação da trilha confere, nos testes, que a ação está classificada, e o teste `every_audited_action_in_the_code_is_classified` percorre o código-fonte e falha quando surge ação sem classificação. Provas H01, H02. |
+| I7 escolha aprovada anulada sozinha | **Corrigido, regra pendente de confirmação** (decisão 0020, C14): com escolha aprovada e o escopo igual, a nova rodada é recusada na aplicação; o banco só anula escolha aprovada com o escopo revisto. Prova A11. A linha do banco não tem teste de banco próprio (limite registrado). |
+| M1 lista com "Em análise" | **Corrigido:** a lista mostra a situação da escolha. Teste de aplicação; a captura `quotations-aprovada` mostra "Escolha aprovada, pronta para contrato" na lista (o ensaio de navegador não confere o texto). |
+| M2 uma aprovação fixa | **Registrado** em [permissões](../permissoes-alcadas.md) e na decisão 0020 (C12): a regra de aprovação configurada não se aplica a este ato. |
+| M3 validade acima de 2999 | **Corrigido** com mensagem própria; teste de aplicação. |
+| M4 textos da decisão e do guia | **Corrigidos** na decisão 0020 e em [cotações](../cotacoes.md). |
+| M5 evidência da recriação | A recriação antiga não pode ser refeita; a migração desta correção foi aplicada ao banco de desenvolvimento com o registro completo: comandos, `current_user` do migrador, `rolsuper` e `rolbypassrls` falsos, versão anterior e soma gravada igual à do arquivo ([dev-migrate.log](issue-022/local/correcao/gates/dev-migrate.log)). |
+| M6 títulos de documentos de proposta no histórico | **Corrigido:** título e arquivo ocultos a quem não enviou, salvo administrador com verificação em duas etapas; teste `proposal_document_titles_are_masked`. |
+
+### Regras desligadas da correção
+
+Script e saídas em [correcao/regras-desligadas](issue-022/local/correcao/regras-desligadas/); cada regra desligada sozinha, testes rodados, arquivo restaurado por cópia com data nova. As 18 provas falharam; a E08 falhou pela regra anterior, como explicado acima. SHA-256 das versões finais dos testes ([resumo](issue-022/local/correcao/regras-desligadas/resumo.txt)):
+
+- `crates/persistence/src/quotations_database_tests.rs`: `7fcd371cdf9595177df912fd1283cca1f3598a9ea86b56b07ca538e4c0a7b918`
+- `crates/application/src/auth/organizations/quotations_tests.rs`: `eb1b3669078d5bb089de0104e1c30aee058ef021b7ae554323c04d2f2dbd0adb`
+- `crates/application/src/auth/organizations/history.rs` (código e testes do histórico): `03ad7cb8eec7e3ca0cc05be358bc79abcc13a29f11af636b521c6ad5a4e22198`
+
+| ID | Regra desligada |
+|---|---|
+| E01 | Lacre das propostas até o encerramento (banco) |
+| E02 | Lacre dos documentos de proposta (banco) |
+| E03 | Encerramento só na transição de aberta para em análise (banco) |
+| E04 | Encerramento antecipado só com todos respondidos (banco) |
+| E05 | Fornecedor apto em cada leitura do convite (banco) |
+| E06 | Quem responde não vira administrador (banco) |
+| E07 | Quem responde não recebe permissão de cadastros (banco) |
+| E08 | Quem responde não vira gestor do orçamento (banco; redundante com D03) |
+| E09 | Quem criou, equalizou ou confirmou não decide (banco) |
+| A06 | Lacre na leitura de quem conduz e de quem aprova (aplicação) |
+| A07 | Proposta de convite declinado ou retirado fora do quadro (aplicação) |
+| A08 | Registro por quem conduz só antes do prazo (aplicação) |
+| A09 | Quem conduz não substitui proposta do fornecedor (aplicação) |
+| A10 | Quem criou, equalizou ou confirmou não decide (aplicação) |
+| A11 | Nova rodada não anula escolha aprovada com o escopo igual (aplicação) |
+| A12 | Permissão de cadastros recusada com motivo a quem responde (aplicação) |
+| H01 | Toda ação de cotação classificada no histórico |
+| H02 | Motivo de cotação oculto a quem não registrou |
+
+Sem prova própria, por serem repetição de regra provada: a conferência de aptidão do fornecedor na aplicação (a do banco é E05) e a recusa de permissão de cadastros no catálogo (mesma linha de A12 em outro serviço, sem teste próprio).
+
+### Gates da correção
+
+Registros em [correcao/gates](issue-022/local/correcao/gates/) ([resumo](issue-022/local/correcao/gates/resumo.txt)), rodada completa no estado final do código, com o comando e as variáveis da integração contínua no navegador. Depois da rodada só mudaram documentos de validação; formatação e `cargo xtask check` foram repetidos sobre eles.
+
+| Gate | Resultado |
+|---|---|
+| Migração do banco de desenvolvimento pelo papel de migração | rc=0; 0041 aplicada, migrador sem superusuário nem contorno de RLS, soma SHA-384 gravada igual à do arquivo ([dev-migrate.log](issue-022/local/correcao/gates/dev-migrate.log)) |
+| `cargo fmt --check`, `cargo xtask check` | rc=0 |
+| clippy SSR e WASM | rc=0 |
+| Testes nativos (`cargo test --workspace`) | 424 passaram, 0 falharam, 283 ignorados |
+| Persistência (`--ignored`) | 106 passaram (eram 105) |
+| Aplicação (`--ignored --test-threads=1`) | 130 passaram (eram 128) |
+| HTTP | 22 passaram |
+| `cargo xtask build` e `cargo xtask budget`, depois da última mudança de interface | rc=0; WASM 963.038 de 1.048.576 B em Brotli, JS 9.290, CSS 16.608 (iguais à entrega: a mudança de interface é texto vindo do servidor) |
+| Navegador, todos os arquivos de `tools/e2e/tests` | rc=0: access 1, auth 1, browser 2, budgets 3, calculations 2, catalogs 1, compositions 1, documents 1, forms 3, history 1, inbox 1, organizations 1, parties 1, portfolio 1, projects 1, prototype 1, quotations 1, technical 1 |
+| `cargo deny --locked check` | rc=1 só pelos avisos conhecidos: serde_json (três), url (um), chrono e chrono-tz sem manutenção |
+
+Limpeza do limite de tentativas antes do HTTP e do navegador: 54 e 320 linhas ([rate-limits.log](issue-022/local/correcao/gates/rate-limits.log)). Capturas da rodada em [correcao/capturas](issue-022/local/correcao/capturas/), abertas e conferidas (`quotations-aprovada` em 360 e 1280 px com o rótulo novo na lista; as demais sem mudança visível além de datas e endereços fictícios gerados no ensaio).
+
 ## Limites que ficam
 
-Ver a decisão 0020, "Limites que ficam".
+Ver a decisão 0020, "Limites que ficam". Em especial: o fornecedor não anexa documentos à proposta (I5, C19), o modelo de fornecedor como membro é provisório até a issue 58 (C4), e uma aprovação basta para a escolha (C12).

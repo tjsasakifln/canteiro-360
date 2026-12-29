@@ -213,6 +213,7 @@ fn request_state(q: &StoredQuotation) -> RequestState {
 
 /// Fatos lidos da solicitação para tela, quadro e atos.
 struct Loaded {
+    sealed: bool,
     request: StoredQuotation,
     items: Vec<StoredQuotationItem>,
     prices: BTreeMap<Uuid, UnitPrice>,
@@ -225,12 +226,18 @@ struct Loaded {
     stale: bool,
 }
 
+/// `buyer`: leitura de quem conduz ou aprova. Antes do encerramento efetivo do recebimento
+/// (também em rodada substituída ou cancelada sem encerrar) as propostas ficam lacradas:
+/// só quem enviou, a versão e quando, sem linhas nem documentos (revisão 022, B1). O banco
+/// repete o lacre por linha.
 async fn load(
     tx: &mut AuthTransaction,
     tenant: Uuid,
     request: StoredQuotation,
+    buyer: bool,
 ) -> Result<Loaded, AuthError> {
     let id = request.id;
+    let sealed = buyer && request.closed_at.is_none();
     let items = tx.quotation_items(tenant, id).await?;
     let prices = tx
         .quotation_item_prices(tenant, id)
@@ -239,13 +246,20 @@ async fn load(
         .map(|(i, p)| Ok((i, p.parse().map_err(|_| AuthError::unavailable())?)))
         .collect::<Result<_, AuthError>>()?;
     let invitations = tx.quotation_invitations(tenant, id).await?;
-    let proposals = tx.quotation_proposals(tenant, id).await?;
-    let lines = tx.quotation_lines(tenant, id).await?;
-    let documents = tx.quotation_proposal_documents(tenant, id).await?;
+    let (proposals, lines, documents) = if sealed {
+        (tx.quotation_receipts(tenant, id).await?, vec![], vec![])
+    } else {
+        (
+            tx.quotation_proposals(tenant, id).await?,
+            tx.quotation_lines(tenant, id).await?,
+            tx.quotation_proposal_documents(tenant, id).await?,
+        )
+    };
     let equalizations = tx.quotation_equalizations(tenant, id).await?;
     let decisions = tx.quotation_decisions(tenant, id).await?;
     let stale = tx.quotation_stale(tenant, id).await?;
     Ok(Loaded {
+        sealed,
         request,
         items,
         prices,
@@ -275,10 +289,17 @@ impl Loaded {
             })
             .collect()
     }
+    /// Propostas vigentes de convites ativos: convite declinado ou retirado sai do quadro e
+    /// da escolha (revisão 022, I1).
     fn current(&self) -> Vec<&StoredProposal> {
         self.proposals
             .iter()
-            .filter(|p| p.state == "submitted")
+            .filter(|p| {
+                p.state == "submitted"
+                    && self
+                        .invitation(p.invitation_id)
+                        .is_some_and(|i| i.state == "invited")
+            })
             .collect()
     }
     fn lines_of(&self, proposal: Uuid) -> Result<Vec<rules::Line>, AuthError> {
@@ -405,6 +426,23 @@ async fn registry(
         .filter_map(|c| Capability::parse(c))
         .collect();
     Ok(Capabilities::resolve(&granted, administrator, actor.mfa).view)
+}
+
+/// Quem responde por fornecedor só lê e age enquanto for membro sem administração, sem
+/// vínculo nem gestão no orçamento e sem permissão de cadastros (revisão 022, I4; modelo
+/// provisório até o portal externo da issue 58). O banco repete a condição em cada leitura.
+async fn supplier_eligible(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    own: &StoredMember,
+    budget: Uuid,
+) -> Result<bool, AuthError> {
+    Ok(own.role == "member"
+        && tx.party_capabilities(tenant, own.user_id).await?.is_empty()
+        && !tx.quotation_has_grant(tenant, own.user_id, budget).await?
+        && !tx
+            .quotation_budget_manager(tenant, budget, own.user_id)
+            .await?)
 }
 
 /// Orçamentos em que a pessoa conduz ou aprova cotações.
@@ -581,7 +619,7 @@ fn detail(
     let q = &l.request;
     let state = request_state(q);
     // O conteúdo das propostas aparece a quem conduz ou aprova só depois do encerramento.
-    let sealed = matches!(state, RequestState::Draft | RequestState::Open);
+    let sealed = l.sealed;
     let items: Vec<ItemView> = l
         .items
         .iter()
@@ -1003,12 +1041,25 @@ async fn quotation_state(
     for q in &list {
         let stale = tx.quotation_stale(tenant, q.id).await?;
         let s = request_state(q);
+        // A lista mostra o próximo ato: escolha pendente ou aprovada aparece no lugar de
+        // "Em análise" (revisão 022, M1).
+        let decisions = tx.quotation_decisions(tenant, q.id).await?;
+        let label = match decisions
+            .iter()
+            .find(|d| d.state == "pending" || d.state == "approved")
+            .map(|d| d.state.as_str())
+        {
+            Some("pending") => "Escolha aguardando aprovação",
+            Some(_) if stale => "Escolha aprovada; o escopo mudou",
+            Some(_) => "Escolha aprovada, pronta para contrato",
+            None => s.label(),
+        };
         state.requests.push(RequestSummary {
             id: q.id.to_string(),
             title: q.title.clone(),
             round: q.round,
             state: q.state.clone(),
-            state_label: s.label().into(),
+            state_label: label.into(),
             deadline_label: deadline_label(q.deadline_at),
             stale,
         });
@@ -1024,7 +1075,7 @@ async fn quotation_state(
         } else {
             vec![]
         };
-        let loaded = load(tx, tenant, q).await?;
+        let loaded = load(tx, tenant, q, true).await?;
         state.detail = Some(detail(&loaded, label, today, documents)?);
     }
     Ok(state)
@@ -1096,6 +1147,12 @@ fn typed(
     if valid_until < today {
         return Err(self::input(
             "A validade da proposta não pode ser anterior a hoje.",
+        ));
+    }
+    // Mesmo limite do banco (revisão 022, M3).
+    if valid_until > CivilDate::from_str("2999-12-31").map_err(|_| AuthError::unavailable())? {
+        return Err(self::input(
+            "A validade da proposta vai no máximo até 31/12/2999. Confira a data digitada.",
         ));
     }
     let execution_days = days(
@@ -1457,9 +1514,9 @@ impl AuthService {
                 actor.id,
                 audit("quotation_created", id)
                     .versions(None, 1)
-                    .after("revisao", revision.id.to_string())
+                    .after("revisao", revision.sequence.to_string())
                     .after("itens", count.to_string())
-                    .after("precos_internos_ocultos", hide_internal_prices.to_string()),
+                    .after("precos_internos_ocultos", *hide_internal_prices),
             )
             .await?;
             return Ok((
@@ -1519,7 +1576,7 @@ impl AuthService {
         }
         let state = request_state(&q);
         let version = q.version;
-        let l = load(tx, tenant, q).await?;
+        let l = load(tx, tenant, q, true).await?;
         let draft_only = || {
             conflict(
                 "quotation_state",
@@ -1568,7 +1625,7 @@ impl AuthService {
                     actor.id,
                     audit("quotation_draft_changed", request)
                         .versions(Some(version), version + 1)
-                        .after("precos_internos_ocultos", hide_internal_prices.to_string()),
+                        .after("precos_internos_ocultos", *hide_internal_prices),
                 )
                 .await?;
                 Ok(("Dados da cotação atualizados.".into(), request))
@@ -1642,9 +1699,7 @@ impl AuthService {
                     tx,
                     tenant,
                     actor.id,
-                    audit("quotation_invited", request)
-                        .after("convite", invitation.to_string())
-                        .after("fornecedor", supplier.id.to_string()),
+                    audit("quotation_invited", request).after("fornecedor", supplier.name.clone()),
                 )
                 .await?;
                 Ok((
@@ -1693,7 +1748,7 @@ impl AuthService {
                     tenant,
                     actor.id,
                     audit("quotation_invitation_withdrawn", request)
-                        .after("convite", inv.id.to_string())
+                        .after("fornecedor", inv.supplier_name.clone())
                         .reason(&reason),
                 )
                 .await?;
@@ -1795,17 +1850,14 @@ impl AuthService {
                     ));
                 }
                 let now = tx.now().await?;
-                let pending = l
-                    .invitations
-                    .iter()
-                    .filter(|i| {
-                        i.state == "invited" && !l.current().iter().any(|p| p.invitation_id == i.id)
-                    })
-                    .count();
-                if l.request.deadline_at.is_some_and(|d| now < d) && pending > 0 {
+                // Convite retirado depois da abertura conta como sem resposta: retirar não
+                // encurta o prazo de quem ainda não enviou (revisão 022, I1).
+                if l.request.deadline_at.is_some_and(|d| now < d)
+                    && tx.quotation_unanswered(tenant, request).await?
+                {
                     return Err(conflict(
                         "deadline_running",
-                        "O prazo ainda corre e há convidado sem proposta. Espere o prazo ou peça que enviem ou declinem. Nada foi gravado.",
+                        "O prazo ainda corre e há convidado sem proposta (convite retirado depois da abertura também conta). Espere o prazo ou peça que enviem ou declinem. Nada foi gravado.",
                     ));
                 }
                 done(
@@ -1830,16 +1882,42 @@ impl AuthService {
                 document_ids,
                 ..
             } => {
+                let now_before_record = tx.now().await?;
                 if state != RequestState::Open {
                     return Err(conflict(
                         "quotation_state",
                         "Propostas só são registradas com a cotação aberta. Nada foi gravado.",
                     ));
                 }
+                if l.request
+                    .deadline_at
+                    .is_some_and(|d| d <= now_before_record)
+                {
+                    return Err(conflict(
+                        "deadline_passed",
+                        "O prazo de envio terminou. Proposta recebida depois do prazo não entra no quadro; prorrogue o prazo para todos se quiser recebê-la. Nada foi gravado.",
+                    ));
+                }
                 let inv = l
                     .invitation(id(invitation_id)?)
                     .filter(|i| i.state == "invited")
                     .ok_or_else(unavailable)?;
+                let vigente = l
+                    .proposals
+                    .iter()
+                    .find(|p| p.invitation_id == inv.id && p.state == "submitted");
+                if vigente.is_some_and(|p| p.source == "supplier") {
+                    return Err(conflict(
+                        "supplier_proposal",
+                        "Este fornecedor já enviou proposta pelo sistema. Quem conduz não a substitui; o próprio fornecedor envia nova versão ou retira a atual antes do prazo. Nada foi gravado.",
+                    ));
+                }
+                if vigente.is_some_and(|p| p.submitted_by != actor.id) {
+                    return Err(conflict(
+                        "sealed_record",
+                        "A proposta vigente deste convite foi registrada por outra pessoa e está lacrada até o encerramento. Peça a quem a registrou que registre a nova versão. Nada foi gravado.",
+                    ));
+                }
                 let current = l
                     .proposals
                     .iter()
@@ -1866,14 +1944,14 @@ impl AuthService {
                 }
                 let docs: Vec<Uuid> = docs.into_iter().collect();
                 let t = typed(&l.domain_items()?, proposal, today)?;
-                let (pid, number) =
+                let (_, number) =
                     save_proposal(tx, tenant, &l, inv, &t, "buyer", &docs, actor.id).await?;
                 protection::record(
                     tx,
                     tenant,
                     actor.id,
                     audit("quotation_proposal_recorded", request)
-                        .after("proposta", pid.to_string())
+                        .after("fornecedor", inv.supplier_name.clone())
                         .after("numero", number.to_string())
                         .after("documentos", docs.len().to_string()),
                 )
@@ -1964,8 +2042,15 @@ impl AuthService {
                     tenant,
                     actor.id,
                     audit("quotation_equalized", request)
-                        .after("proposta", p.id.to_string())
-                        .after("item", item.to_string())
+                        .after("fornecedor", l.supplier_of(p))
+                        .after(
+                            "item",
+                            l.items
+                                .iter()
+                                .find(|i| i.id == item)
+                                .map(|i| i.code.clone())
+                                .unwrap_or_default(),
+                        )
                         .after("metodo", method.as_str()),
                 )
                 .await?;
@@ -2096,14 +2181,12 @@ impl AuthService {
                     ));
                 }
                 done(saved)?;
+                // A pendência vai só a quem pode decidir: sem quem criou, equalizou ou
+                // confirmou (revisão 022, I3).
+                let mut impeded = l.responders();
+                impeded.extend(tx.quotation_involved(tenant, request, actor.id).await?);
                 let people = inbox::selection_proposed(
-                    tx,
-                    tenant,
-                    budget,
-                    decision,
-                    actor.id,
-                    &l.responders(),
-                    total,
+                    tx, tenant, budget, decision, actor.id, &impeded, total,
                 )
                 .await?;
                 protection::record(
@@ -2111,10 +2194,16 @@ impl AuthService {
                     tenant,
                     actor.id,
                     audit("quotation_selection_proposed", request)
-                        .after("decisao", decision.to_string())
-                        .after("proposta", pid.to_string())
-                        .after("criterios", crit_text.join(","))
-                        .after("total", total_text.clone()),
+                        .after(
+                            "fornecedor",
+                            l.proposals
+                                .iter()
+                                .find(|p| p.id == pid)
+                                .map(|p| l.supplier_of(p))
+                                .unwrap_or_default(),
+                        )
+                        .after("criterios_escolha", crit_text.join(","))
+                        .after("total_escolhido", total_text.clone()),
                 )
                 .await?;
                 let who = if people == 0 {
@@ -2154,8 +2243,20 @@ impl AuthService {
                 }
                 let now = tx.now().await?;
                 let amount = money(&d.amount)?;
+                let decided_supplier = l
+                    .proposals
+                    .iter()
+                    .find(|p| p.id == d.proposal_id)
+                    .map(|p| l.supplier_of(p))
+                    .unwrap_or_default();
+                // Quem criou a cotação, equalizou, confirmou a comparação ou propôs não decide,
+                // nem quem está ligado a eles por delegação (revisão 022, I3; mesma função do
+                // banco). Quem responde por fornecedor também não.
+                let acted = tx
+                    .quotation_involved(tenant, request, d.proposed_by)
+                    .await?;
                 let mut involved = l.responders();
-                involved.push(d.proposed_by);
+                involved.extend(acted.iter().copied());
                 if !*approve {
                     let reason = line_text(
                         reason,
@@ -2163,13 +2264,12 @@ impl AuthService {
                         500,
                         "Explique a recusa com 10 a 500 caracteres, numa linha.",
                     )?;
-                    if actor.id == d.proposed_by
-                        || l.responders().contains(&actor.id)
+                    if involved.contains(&actor.id)
                         || access::delegation_linked(
                             tx,
                             tenant,
                             budget,
-                            vec![d.proposed_by],
+                            acted.clone(),
                             &inbox::QUOTATION_VIA,
                         )
                         .await?
@@ -2177,7 +2277,7 @@ impl AuthService {
                     {
                         return Err(conflict(
                             "selection_conflict",
-                            "Quem propôs a escolha, ou está ligado a quem propôs por delegação, não decide. Nada foi gravado.",
+                            "Quem criou a cotação, equalizou, confirmou a comparação ou propôs a escolha, e quem está ligado a essas pessoas por delegação, não decide. Peça a outro aprovador. Nada foi gravado.",
                         ));
                     }
                     done(
@@ -2198,7 +2298,7 @@ impl AuthService {
                         tenant,
                         actor.id,
                         audit("quotation_selection_rejected", request)
-                            .after("decisao", d.id.to_string())
+                            .after("fornecedor", decided_supplier.clone())
                             .reason(&reason),
                     )
                     .await?;
@@ -2235,7 +2335,7 @@ impl AuthService {
                     access::Authority::Conflict => {
                         return Err(conflict(
                             "selection_conflict",
-                            "Quem propôs a escolha, quem responde por fornecedor nesta cotação e quem está ligado a eles por delegação não aprovam. Nada foi gravado.",
+                            "Quem criou a cotação, equalizou, confirmou a comparação ou propôs a escolha, quem responde por fornecedor nesta cotação e quem está ligado a essas pessoas por delegação não aprovam. Peça a outro aprovador. Nada foi gravado.",
                         ));
                     }
                     access::Authority::Limit => {
@@ -2264,9 +2364,8 @@ impl AuthService {
                     tenant,
                     actor.id,
                     audit("quotation_selection_approved", request)
-                        .after("decisao", d.id.to_string())
-                        .after("vinculo", grant.0.to_string())
-                        .after("total", amount.to_string()),
+                        .after("fornecedor", decided_supplier.clone())
+                        .after("total_escolhido", amount.to_string()),
                 )
                 .await?;
                 Ok(("Escolha aprovada. A proposta está pronta para formalizar o contrato, que exige o seu próprio ato.".into(), request))
@@ -2280,6 +2379,14 @@ impl AuthService {
                     return Err(conflict(
                         "quotation_state",
                         "Nova rodada parte de cotação aberta ou em análise. Nada foi gravado.",
+                    ));
+                }
+                // Escolha aprovada só cai pela nova rodada quando o escopo foi revisto; sem isso,
+                // quem conduz não desfaz sozinho a decisão do aprovador (revisão 022, I7).
+                if !l.stale && l.decisions.iter().any(|d| d.state == "approved") {
+                    return Err(conflict(
+                        "approved_selection",
+                        "Há escolha aprovada e o escopo da revisão não mudou. A nova rodada só anula a escolha aprovada quando o escopo é revisto; para seguir, revise o orçamento ou registre outra cotação depois da contratação. Nada foi gravado.",
                     ));
                 }
                 if l.request.round >= rules::MAX_ROUNDS {
@@ -2406,8 +2513,8 @@ impl AuthService {
                     actor.id,
                     audit("quotation_round_opened", new)
                         .versions(None, 1)
-                        .after("rodada_anterior", request.to_string())
-                        .after("revisao", revision.id.to_string())
+                        .after("rodada_anterior", l.request.round.to_string())
+                        .after("revisao", revision.sequence.to_string())
                         .after("convites", invited.to_string())
                         .reason(&reason),
                 )
@@ -2546,7 +2653,8 @@ impl AuthService {
         let fail = if supplier { not_found } else { unavailable };
         let tenant = selection.tenant_id.ok_or_else(fail)?;
         tx.org_set_tenant(tenant).await?;
-        tx.org_member(tenant, actor.id)
+        let member = tx
+            .org_member(tenant, actor.id)
             .await?
             .filter(|m| m.effective)
             .ok_or_else(fail)?;
@@ -2570,7 +2678,9 @@ impl AuthService {
             .ok_or_else(fail)?;
         let state = request_state(&q);
         let (hide, who) = if let Some(inv) = &own {
-            if state == RequestState::Draft {
+            if state == RequestState::Draft
+                || !supplier_eligible(&mut tx, tenant, &member, q.budget_id).await?
+            {
                 return Err(fail());
             }
             (true, inv.supplier_name.clone())
@@ -2666,7 +2776,7 @@ impl AuthService {
         let draft = AuditDraft::new("quotation_sheet_issued", ENTITY, Some(q.id))
             .scope(Some(q.budget_id))
             .after("itens", items.len().to_string())
-            .after("precos_de_referencia", show_prices.to_string());
+            .after("precos_de_referencia", show_prices);
         protection::record(&mut tx, tenant, actor.id, draft).await?;
         tx.commit().await?;
         Ok(QuotationSheetFile {
@@ -2709,7 +2819,8 @@ impl AuthService {
         if !tx.org_lock_shared(tenant).await? {
             return Err(denied());
         }
-        tx.org_member(tenant, actor.id)
+        let own = tx
+            .org_member(tenant, actor.id)
             .await?
             .filter(|m| m.effective)
             .ok_or_else(not_found)?;
@@ -2725,7 +2836,9 @@ impl AuthService {
             .quotation_request(tenant, inv.request_id, false)
             .await?
             .ok_or_else(not_found)?;
-        if request_state(&q) == RequestState::Draft {
+        if request_state(&q) == RequestState::Draft
+            || !supplier_eligible(&mut tx, tenant, &own, q.budget_id).await?
+        {
             return Err(not_found());
         }
         let act = supplier_act(&command);
@@ -2755,7 +2868,7 @@ impl AuthService {
             )
         };
         let today = date(&tx.quotation_today().await?)?;
-        let l = load(&mut tx, tenant, q).await?;
+        let l = load(&mut tx, tenant, q, false).await?;
         let mine: Vec<&StoredProposal> = l
             .proposals
             .iter()
@@ -2925,11 +3038,14 @@ async fn supplier_state(
         let Some(q) = tx.quotation_request(tenant, inv.request_id, false).await? else {
             continue;
         };
+        if !supplier_eligible(tx, tenant, &own, q.budget_id).await? {
+            continue;
+        }
         let rs = request_state(&q);
         let open = rs == RequestState::Open
             && q.deadline_at.is_some_and(|d| now < d)
             && inv.state == "invited";
-        let l = load(tx, tenant, q).await?;
+        let l = load(tx, tenant, q, false).await?;
         let mine: Vec<&StoredProposal> = l
             .proposals
             .iter()

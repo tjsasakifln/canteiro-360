@@ -107,166 +107,359 @@ fn author(event: &StoredAuditEvent) -> String {
     }
 }
 
+/// Rótulo de cada ação gravada na trilha. Ação nova sem entrada aqui faz falhar o teste
+/// que percorre as ações do código e a conferência na gravação (revisões 021-fix I-A, 022 I6).
+pub(crate) const ACTION_LABELS: &[(&str, &str)] = &[
+    ("organization_created", "Empresa criada"),
+    ("organization_renamed", "Nome da empresa alterado"),
+    ("organization_selected", "Empresa selecionada"),
+    (
+        "organization_selection_cleared",
+        "Seleção de empresa encerrada",
+    ),
+    ("invitation_created", "Convite criado"),
+    ("invitation_revoked", "Convite revogado"),
+    ("invitation_accepted", "Convite aceito"),
+    ("access_code_rotated", "Código de acesso trocado"),
+    ("access_requested", "Acesso solicitado"),
+    ("access_decided", "Pedido de acesso decidido"),
+    ("member_changed", "Vínculo alterado"),
+    ("member_removed", "Vínculo encerrado"),
+    ("members_exported", "Lista de membros exportada"),
+    (
+        "access_scope_created",
+        "Obra, contrato ou orçamento cadastrado",
+    ),
+    ("access_grant_created", "Acesso concedido"),
+    ("access_delegated", "Acesso delegado"),
+    ("access_revoked", "Acesso revogado"),
+    ("access_policy_changed", "Regra de alçada alterada"),
+    ("authority_requested", "Pedido de alçada registrado"),
+    ("authority_revised", "Pedido de alçada revisado"),
+    ("authority_decided", "Decisão de alçada registrada"),
+    ("communication_failed", "Comunicação não entregue"),
+    (
+        "communication_cancelled",
+        "Aviso cancelado porque a pendência já não valia",
+    ),
+    ("communication_retried", "Comunicação reenviada"),
+    ("history_exported", "Histórico exportado"),
+    ("document_upload_started", "Envio de documento iniciado"),
+    ("document_quarantined", "Arquivo mantido em quarentena"),
+    (
+        "document_inspection_held",
+        "Inspeção de arquivo suspensa por falha do servidor",
+    ),
+    (
+        "document_inspection_resumed",
+        "Inspeção de arquivo retomada",
+    ),
+    (
+        "document_inspection_expired",
+        "Envio encerrado sem inspeção ao fim da suspensão",
+    ),
+    (
+        "document_upload_conflict",
+        "Envio em conflito com versão mais nova",
+    ),
+    (
+        "document_upload_rejected",
+        "Arquivo recusado na verificação",
+    ),
+    ("document_upload_abandoned", "Envio de documento descartado"),
+    (
+        "document_version_accepted",
+        "Versão de documento registrada",
+    ),
+    (
+        "document_signature_recorded",
+        "Assinatura externa registrada",
+    ),
+    ("document_withdrawn", "Documento retirado"),
+    ("document_downloaded", "Documento baixado"),
+    ("document_previewed", "Prévia de imagem aberta"),
+    (
+        "document_integrity_failed",
+        "Arquivo divergente do registro bloqueado",
+    ),
+    ("party_created", "Cliente ou fornecedor cadastrado"),
+    (
+        "party_updated",
+        "Cadastro de cliente ou fornecedor alterado",
+    ),
+    ("party_inactivated", "Cadastro inativado"),
+    ("party_reactivated", "Cadastro reativado"),
+    ("party_contact_added", "Contato acrescentado"),
+    ("party_contact_changed", "Situação de contato alterada"),
+    ("bank_account_created", "Conta bancária registrada"),
+    ("bank_account_revised", "Conta bancária alterada"),
+    ("professional_created", "Profissional cadastrado"),
+    ("professional_updated", "Profissional alterado"),
+    (
+        "professional_status_changed",
+        "Situação de profissional alterada",
+    ),
+    ("professional_designated", "Profissional designado"),
+    ("professional_designation_ended", "Designação encerrada"),
+    (
+        "party_capability_granted",
+        "Permissão de cadastro concedida",
+    ),
+    ("party_capability_revoked", "Permissão de cadastro retirada"),
+    ("parties_imported", "Cadastros importados"),
+    ("parties_exported", "Cadastros exportados"),
+    ("party_cpf_checked", "CPF conferido"),
+    ("bank_accounts_viewed", "Números de conta consultados"),
+    ("cost_center_created", "Centro de custo cadastrado"),
+    ("enterprise_created", "Empreendimento cadastrado"),
+    ("enterprise_updated", "Empreendimento alterado"),
+    ("asset_created", "Ativo cadastrado"),
+    ("asset_updated", "Ativo alterado"),
+    ("work_created", "Obra cadastrada na carteira"),
+    ("work_updated", "Cadastro da obra alterado"),
+    ("work_segments_saved", "Trechos da obra gravados"),
+    ("work_allocation_saved", "Rateio por município gravado"),
+    ("work_linked", "Vínculo da obra gravado"),
+    ("work_link_ended", "Vínculo da obra encerrado"),
+    ("work_external_id_added", "Identificação externa gravada"),
+    ("work_external_id_ended", "Identificação externa encerrada"),
+    ("project_created", "Projeto cadastrado"),
+    ("project_updated", "Cadastro do projeto alterado"),
+    ("project_scope_draft_opened", "Rascunho de escopo aberto"),
+    ("project_scope_draft_saved", "Rascunho de escopo gravado"),
+    (
+        "project_scope_draft_discarded",
+        "Rascunho de escopo descartado",
+    ),
+    ("project_scope_approved", "Revisão de escopo aprovada"),
+    ("project_execution_started", "Execução do projeto iniciada"),
+    ("project_closed", "Projeto encerrado"),
+    (
+        "project_deliverable_progress",
+        "Andamento de entrega registrado",
+    ),
+    ("project_deliverable_accepted", "Entrega aceita"),
+    ("project_deliverable_returned", "Entrega devolvida"),
+    ("project_stakeholder_added", "Parte interessada incluída"),
+    ("project_stakeholder_updated", "Parte interessada alterada"),
+    ("project_stakeholder_removed", "Parte interessada retirada"),
+    ("project_decision_recorded", "Decisão do projeto registrada"),
+    ("technical_record_created", "Documento técnico cadastrado"),
+    (
+        "technical_record_document",
+        "Documento vinculado ao registro técnico",
+    ),
+    ("technical_record_ended", "Registro técnico encerrado"),
+    (
+        "technical_record_invalidated",
+        "Registro técnico invalidado",
+    ),
+    (
+        "technical_record_checked",
+        "Consulta ao conselho registrada",
+    ),
+    ("technical_records_related", "Registros técnicos ligados"),
+    ("technical_designation_created", "Atuação técnica designada"),
+    ("technical_designation_ended", "Atuação técnica encerrada"),
+    ("technical_obligation_defined", "Exigência técnica definida"),
+    ("technical_obligation_retired", "Exigência técnica retirada"),
+    ("technical_exception_requested", "Exceção técnica pedida"),
+    ("technical_exception_approved", "Exceção técnica aprovada"),
+    ("technical_exception_rejected", "Exceção técnica recusada"),
+    ("technical_exception_revoked", "Exceção técnica revogada"),
+    ("inbox_forwarded", "Pendência encaminhada"),
+    ("inbox_muted", "Lembretes de pendência silenciados"),
+    ("inbox_unmuted", "Lembretes de pendência retomados"),
+    ("inbox_dismissed", "Aviso marcado como lido"),
+    (
+        "inbox_withdrawn",
+        "Pendência retirada por mudança de acesso",
+    ),
+    ("inbox_preference_changed", "Preferência de avisos alterada"),
+    (
+        "catalog_capability_granted",
+        "Permissão de catálogo concedida",
+    ),
+    (
+        "catalog_capability_revoked",
+        "Permissão de catálogo retirada",
+    ),
+    ("catalog_created", "Catálogo de custos cadastrado"),
+    ("catalog_updated", "Catálogo de custos alterado"),
+    ("catalog_edition_created", "Edição de catálogo criada"),
+    ("catalog_import_checked", "Arquivo de catálogo conferido"),
+    (
+        "catalog_import_discarded",
+        "Importação de catálogo descartada",
+    ),
+    (
+        "catalog_conversion_registered",
+        "Conversão de unidade registrada",
+    ),
+    (
+        "catalog_edition_published",
+        "Edição de catálogo disponibilizada",
+    ),
+    (
+        "catalog_edition_withdrawn",
+        "Edição de catálogo retirada de novas escolhas",
+    ),
+    ("composition_created", "Composição cadastrada"),
+    ("composition_draft_saved", "Rascunho de composição salvo"),
+    (
+        "composition_revision_derived",
+        "Nova revisão de composição em rascunho",
+    ),
+    ("composition_published", "Revisão de composição publicada"),
+    ("composition_archived", "Composição arquivada"),
+    (
+        "pricing_set_created",
+        "Conjunto de parâmetros de preço cadastrado",
+    ),
+    ("pricing_set_saved", "Rascunho de parâmetros de preço salvo"),
+    (
+        "pricing_set_derived",
+        "Nova revisão de parâmetros de preço em rascunho",
+    ),
+    (
+        "pricing_set_published",
+        "Revisão de parâmetros de preço publicada",
+    ),
+    (
+        "budget_service_group_created",
+        "Grupo de serviço cadastrado",
+    ),
+    ("budget_created", "Orçamento criado"),
+    ("budget_header_updated", "Cabeçalho do orçamento alterado"),
+    ("budget_manager_added", "Gestor do orçamento incluído"),
+    (
+        "budget_manager_inactivated",
+        "Gestor do orçamento inativado",
+    ),
+    ("budget_variation_created", "Variação do orçamento criada"),
+    ("budget_edit_opened", "Edição da planilha reservada"),
+    (
+        "budget_edit_taken_over",
+        "Edição da planilha retomada após reserva vencida",
+    ),
+    ("budget_edit_released", "Edição da planilha concluída"),
+    ("budget_sheet_changed", "Planilha do orçamento alterada"),
+    ("budget_items_deleted", "Serviços excluídos da planilha"),
+    (
+        "budget_revision_created",
+        "Nova revisão do orçamento criada",
+    ),
+    (
+        "budget_revision_finalized",
+        "Conferência da revisão do orçamento finalizada",
+    ),
+    (
+        "budget_revision_returned",
+        "Revisão do orçamento devolvida para ajuste",
+    ),
+    (
+        "budget_revision_approval_signed",
+        "Aprovação da revisão do orçamento registrada",
+    ),
+    ("budget_revision_approved", "Revisão do orçamento aprovada"),
+    (
+        "budget_revision_unapproved",
+        "Revisão do orçamento desaprovada",
+    ),
+    (
+        "budget_sheet_prices_updated",
+        "Preços da planilha atualizados por fator ou índice",
+    ),
+    ("budget_undone", "Alteração da planilha desfeita"),
+    ("budget_schedule_set", "Cronograma orçamentário definido"),
+    (
+        "budget_schedule_percents",
+        "Percentuais do cronograma alterados",
+    ),
+    ("budget_schedule_linearized", "Cronograma linearizado"),
+    ("budget_schedule_zeroed", "Cronograma zerado"),
+    (
+        "budget_sheet_import_queued",
+        "Planilha enviada para importação",
+    ),
+    (
+        "budget_sheet_import_mapped",
+        "Colunas da importação ajustadas",
+    ),
+    (
+        "budget_sheet_import_rows_excluded",
+        "Linhas excluídas da importação",
+    ),
+    (
+        "budget_sheet_import_rows_restored",
+        "Linhas devolvidas à importação",
+    ),
+    (
+        "budget_sheet_import_discarded",
+        "Lote de importação descartado",
+    ),
+    ("budget_sheet_imported", "Planilha importada"),
+    ("budget_sheet_exported", "Planilha exportada"),
+    (
+        "budget_sheet_import_report_downloaded",
+        "Relatório da prévia da importação baixado",
+    ),
+    (
+        "budget_revision_unapproval_signed",
+        "Desaprovação da revisão do orçamento pedida ou confirmada",
+    ),
+    ("quotation_created", "Cotação criada"),
+    ("quotation_draft_changed", "Cotação em preparação alterada"),
+    ("quotation_invited", "Fornecedor convidado para a cotação"),
+    (
+        "quotation_invitation_withdrawn",
+        "Convite de cotação retirado",
+    ),
+    ("quotation_opened", "Cotação aberta para propostas"),
+    ("quotation_extended", "Prazo da cotação prorrogado"),
+    ("quotation_closed", "Recebimento de propostas encerrado"),
+    (
+        "quotation_proposal_recorded",
+        "Proposta recebida registrada por quem conduz",
+    ),
+    (
+        "quotation_proposal_submitted",
+        "Proposta enviada pelo fornecedor",
+    ),
+    (
+        "quotation_proposal_withdrawn",
+        "Proposta retirada pelo fornecedor",
+    ),
+    ("quotation_declined", "Fornecedor declinou do convite"),
+    ("quotation_equalized", "Item da proposta equalizado"),
+    (
+        "quotation_comparison_confirmed",
+        "Comparação das propostas confirmada",
+    ),
+    (
+        "quotation_selection_proposed",
+        "Escolha de fornecedor proposta",
+    ),
+    (
+        "quotation_selection_approved",
+        "Escolha de fornecedor aprovada",
+    ),
+    (
+        "quotation_selection_rejected",
+        "Escolha de fornecedor recusada",
+    ),
+    ("quotation_round_opened", "Nova rodada de cotação criada"),
+    ("quotation_cancelled", "Cotação cancelada"),
+    ("quotation_sheet_issued", "Planilha para proposta baixada"),
+];
+
+pub(crate) const FALLBACK_LABEL: &str = "Registro da empresa";
+
 pub(crate) fn action_label(action: &str) -> &'static str {
-    match action {
-        "organization_created" => "Empresa criada",
-        "organization_renamed" => "Nome da empresa alterado",
-        "organization_selected" => "Empresa selecionada",
-        "organization_selection_cleared" => "Seleção de empresa encerrada",
-        "invitation_created" => "Convite criado",
-        "invitation_revoked" => "Convite revogado",
-        "invitation_accepted" => "Convite aceito",
-        "access_code_rotated" => "Código de acesso trocado",
-        "access_requested" => "Acesso solicitado",
-        "access_decided" => "Pedido de acesso decidido",
-        "member_changed" => "Vínculo alterado",
-        "member_removed" => "Vínculo encerrado",
-        "members_exported" => "Lista de membros exportada",
-        "access_scope_created" => "Obra, contrato ou orçamento cadastrado",
-        "access_grant_created" => "Acesso concedido",
-        "access_delegated" => "Acesso delegado",
-        "access_revoked" => "Acesso revogado",
-        "access_policy_changed" => "Regra de alçada alterada",
-        "authority_requested" => "Pedido de alçada registrado",
-        "authority_revised" => "Pedido de alçada revisado",
-        "authority_decided" => "Decisão de alçada registrada",
-        "communication_failed" => "Comunicação não entregue",
-        "communication_cancelled" => "Aviso cancelado porque a pendência já não valia",
-        "communication_retried" => "Comunicação reenviada",
-        "history_exported" => "Histórico exportado",
-        "document_upload_started" => "Envio de documento iniciado",
-        "document_quarantined" => "Arquivo mantido em quarentena",
-        "document_inspection_held" => "Inspeção de arquivo suspensa por falha do servidor",
-        "document_inspection_resumed" => "Inspeção de arquivo retomada",
-        "document_inspection_expired" => "Envio encerrado sem inspeção ao fim da suspensão",
-        "document_upload_conflict" => "Envio em conflito com versão mais nova",
-        "document_upload_rejected" => "Arquivo recusado na verificação",
-        "document_upload_abandoned" => "Envio de documento descartado",
-        "document_version_accepted" => "Versão de documento registrada",
-        "document_signature_recorded" => "Assinatura externa registrada",
-        "document_withdrawn" => "Documento retirado",
-        "document_downloaded" => "Documento baixado",
-        "document_previewed" => "Prévia de imagem aberta",
-        "document_integrity_failed" => "Arquivo divergente do registro bloqueado",
-        "party_created" => "Cliente ou fornecedor cadastrado",
-        "party_updated" => "Cadastro de cliente ou fornecedor alterado",
-        "party_inactivated" => "Cadastro inativado",
-        "party_reactivated" => "Cadastro reativado",
-        "party_contact_added" => "Contato acrescentado",
-        "party_contact_changed" => "Situação de contato alterada",
-        "bank_account_created" => "Conta bancária registrada",
-        "bank_account_revised" => "Conta bancária alterada",
-        "professional_created" => "Profissional cadastrado",
-        "professional_updated" => "Profissional alterado",
-        "professional_status_changed" => "Situação de profissional alterada",
-        "professional_designated" => "Profissional designado",
-        "professional_designation_ended" => "Designação encerrada",
-        "party_capability_granted" => "Permissão de cadastro concedida",
-        "party_capability_revoked" => "Permissão de cadastro retirada",
-        "parties_imported" => "Cadastros importados",
-        "parties_exported" => "Cadastros exportados",
-        "party_cpf_checked" => "CPF conferido",
-        "bank_accounts_viewed" => "Números de conta consultados",
-        "cost_center_created" => "Centro de custo cadastrado",
-        "enterprise_created" => "Empreendimento cadastrado",
-        "enterprise_updated" => "Empreendimento alterado",
-        "asset_created" => "Ativo cadastrado",
-        "asset_updated" => "Ativo alterado",
-        "work_created" => "Obra cadastrada na carteira",
-        "work_updated" => "Cadastro da obra alterado",
-        "work_segments_saved" => "Trechos da obra gravados",
-        "work_allocation_saved" => "Rateio por município gravado",
-        "work_linked" => "Vínculo da obra gravado",
-        "work_link_ended" => "Vínculo da obra encerrado",
-        "work_external_id_added" => "Identificação externa gravada",
-        "work_external_id_ended" => "Identificação externa encerrada",
-        "project_created" => "Projeto cadastrado",
-        "project_updated" => "Cadastro do projeto alterado",
-        "project_scope_draft_opened" => "Rascunho de escopo aberto",
-        "project_scope_draft_saved" => "Rascunho de escopo gravado",
-        "project_scope_draft_discarded" => "Rascunho de escopo descartado",
-        "project_scope_approved" => "Revisão de escopo aprovada",
-        "project_execution_started" => "Execução do projeto iniciada",
-        "project_closed" => "Projeto encerrado",
-        "project_deliverable_progress" => "Andamento de entrega registrado",
-        "project_deliverable_accepted" => "Entrega aceita",
-        "project_deliverable_returned" => "Entrega devolvida",
-        "project_stakeholder_added" => "Parte interessada incluída",
-        "project_stakeholder_updated" => "Parte interessada alterada",
-        "project_stakeholder_removed" => "Parte interessada retirada",
-        "project_decision_recorded" => "Decisão do projeto registrada",
-        "technical_record_created" => "Documento técnico cadastrado",
-        "technical_record_document" => "Documento vinculado ao registro técnico",
-        "technical_record_ended" => "Registro técnico encerrado",
-        "technical_record_invalidated" => "Registro técnico invalidado",
-        "technical_record_checked" => "Consulta ao conselho registrada",
-        "technical_records_related" => "Registros técnicos ligados",
-        "technical_designation_created" => "Atuação técnica designada",
-        "technical_designation_ended" => "Atuação técnica encerrada",
-        "technical_obligation_defined" => "Exigência técnica definida",
-        "technical_obligation_retired" => "Exigência técnica retirada",
-        "technical_exception_requested" => "Exceção técnica pedida",
-        "technical_exception_approved" => "Exceção técnica aprovada",
-        "technical_exception_rejected" => "Exceção técnica recusada",
-        "technical_exception_revoked" => "Exceção técnica revogada",
-        "inbox_forwarded" => "Pendência encaminhada",
-        "inbox_muted" => "Lembretes de pendência silenciados",
-        "inbox_unmuted" => "Lembretes de pendência retomados",
-        "inbox_dismissed" => "Aviso marcado como lido",
-        "inbox_withdrawn" => "Pendência retirada por mudança de acesso",
-        "inbox_preference_changed" => "Preferência de avisos alterada",
-        "catalog_capability_granted" => "Permissão de catálogo concedida",
-        "catalog_capability_revoked" => "Permissão de catálogo retirada",
-        "catalog_created" => "Catálogo de custos cadastrado",
-        "catalog_updated" => "Catálogo de custos alterado",
-        "catalog_edition_created" => "Edição de catálogo criada",
-        "catalog_import_checked" => "Arquivo de catálogo conferido",
-        "catalog_import_discarded" => "Importação de catálogo descartada",
-        "catalog_conversion_registered" => "Conversão de unidade registrada",
-        "catalog_edition_published" => "Edição de catálogo disponibilizada",
-        "catalog_edition_withdrawn" => "Edição de catálogo retirada de novas escolhas",
-        "composition_created" => "Composição cadastrada",
-        "composition_draft_saved" => "Rascunho de composição salvo",
-        "composition_revision_derived" => "Nova revisão de composição em rascunho",
-        "composition_published" => "Revisão de composição publicada",
-        "composition_archived" => "Composição arquivada",
-        "pricing_set_created" => "Conjunto de parâmetros de preço cadastrado",
-        "pricing_set_saved" => "Rascunho de parâmetros de preço salvo",
-        "pricing_set_derived" => "Nova revisão de parâmetros de preço em rascunho",
-        "pricing_set_published" => "Revisão de parâmetros de preço publicada",
-        "budget_service_group_created" => "Grupo de serviço cadastrado",
-        "budget_created" => "Orçamento criado",
-        "budget_header_updated" => "Cabeçalho do orçamento alterado",
-        "budget_manager_added" => "Gestor do orçamento incluído",
-        "budget_manager_inactivated" => "Gestor do orçamento inativado",
-        "budget_variation_created" => "Variação do orçamento criada",
-        "budget_edit_opened" => "Edição da planilha reservada",
-        "budget_edit_taken_over" => "Edição da planilha retomada após reserva vencida",
-        "budget_edit_released" => "Edição da planilha concluída",
-        "budget_sheet_changed" => "Planilha do orçamento alterada",
-        "budget_items_deleted" => "Serviços excluídos da planilha",
-        "budget_revision_created" => "Nova revisão do orçamento criada",
-        "budget_revision_finalized" => "Conferência da revisão do orçamento finalizada",
-        "budget_revision_returned" => "Revisão do orçamento devolvida para ajuste",
-        "budget_revision_approval_signed" => "Aprovação da revisão do orçamento registrada",
-        "budget_revision_approved" => "Revisão do orçamento aprovada",
-        "budget_revision_unapproved" => "Revisão do orçamento desaprovada",
-        "budget_sheet_prices_updated" => "Preços da planilha atualizados por fator ou índice",
-        "budget_undone" => "Alteração da planilha desfeita",
-        "budget_schedule_set" => "Cronograma orçamentário definido",
-        "budget_schedule_percents" => "Percentuais do cronograma alterados",
-        "budget_schedule_linearized" => "Cronograma linearizado",
-        "budget_schedule_zeroed" => "Cronograma zerado",
-        "budget_sheet_import_queued" => "Planilha enviada para importação",
-        "budget_sheet_import_mapped" => "Colunas da importação ajustadas",
-        "budget_sheet_import_rows_excluded" => "Linhas excluídas da importação",
-        "budget_sheet_import_rows_restored" => "Linhas devolvidas à importação",
-        "budget_sheet_import_discarded" => "Lote de importação descartado",
-        "budget_sheet_imported" => "Planilha importada",
-        "budget_sheet_exported" => "Planilha exportada",
-        "budget_sheet_import_report_downloaded" => "Relatório da prévia da importação baixado",
-        _ => "Registro da empresa",
-    }
+    ACTION_LABELS
+        .iter()
+        .find(|(a, _)| *a == action)
+        .map_or(FALLBACK_LABEL, |(_, l)| l)
 }
 
 fn entity_label(entity: &str) -> &'static str {
@@ -316,6 +509,8 @@ fn entity_label(entity: &str) -> &'static str {
         "budget_revision" => "Revisão do orçamento",
         "budget_service_group" => "Grupo de serviço",
         "budget_sheet_import" => "Lote de importação da planilha",
+        "quotation_request" => "Cotação",
+        "quotation_invitation" => "Convite de cotação",
         _ => "Registro",
     }
 }
@@ -534,6 +729,21 @@ fn field_label(key: &str) -> String {
         "total_linhas_antes" => "Total das linhas antes".into(),
         "total_linhas_depois" => "Total das linhas depois".into(),
         "acumulado" => "Sobre preço já atualizado nesta revisão".into(),
+        "confirmacoes_exigidas" => "Confirmações exigidas".into(),
+        "precos_internos_ocultos" => "Preço de referência oculto aos fornecedores".into(),
+        "precos_de_referencia" => "Preço de referência na planilha".into(),
+        "prazo" => "Prazo de envio".into(),
+        "propostas" => "Propostas vigentes".into(),
+        "documentos" => "Documentos anexados".into(),
+        "metodo" => "Método de equalização".into(),
+        "resumo_quadro" => "Resumo SHA-256 do quadro confirmado".into(),
+        "comparaveis" => "Propostas comparáveis".into(),
+        "criterios_escolha" => "Critérios da escolha".into(),
+        "total_escolhido" => "Total equalizado escolhido".into(),
+        "rodada_anterior" => "Rodada anterior".into(),
+        "convites" => "Convites copiados".into(),
+        "fornecedor" => "Fornecedor".into(),
+        "documento_de_proposta" => "Documento de proposta de fornecedor".into(),
         other => other.replace('_', " "),
     }
 }
@@ -766,7 +976,18 @@ fn field_value(key: &str, value: Option<&Value>, contract_link: bool, reader: &R
         "calendario" => {
             canteiro_domain::budget::SchedulePolicy::parse(t).map(|v| v.label().to_owned())
         }
+        "metodo" => {
+            canteiro_domain::quotation::EqualizationMethod::parse(t).map(|v| v.label().to_owned())
+        }
+        "criterios_escolha" => Some(
+            t.split(',')
+                .filter_map(canteiro_domain::quotation::Criterion::parse)
+                .map(|c| c.label())
+                .collect::<Vec<_>>()
+                .join(", "),
+        ),
         "total"
+        | "total_escolhido"
         | "total_linha"
         | "acrescimo"
         | "reducao"
@@ -802,7 +1023,12 @@ fn manager_act(action: &str) -> bool {
         .any(|p| action.starts_with(p))
         || matches!(
             action,
-            "budget_items_deleted" | "budget_undone" | "budget_revision_created"
+            "budget_items_deleted"
+                | "budget_undone"
+                | "budget_revision_created"
+                // Revisão 021-fix, I-B: o cabeçalho entra na aprovação; quem o altera
+                // aparece pela função, como na planilha.
+                | "budget_header_updated"
         )
 }
 /// Função de quem age na conferência e na aprovação da revisão (issue 21).
@@ -812,10 +1038,50 @@ fn review_role(action: &str) -> Option<&'static str> {
         "budget_revision_returned" => Some("Conferente ou aprovador do orçamento"),
         "budget_revision_approval_signed"
         | "budget_revision_approved"
+        | "budget_revision_unapproval_signed"
         | "budget_revision_unapproved" => Some("Aprovador do orçamento"),
+        // Revisão 022, I6: na cotação, a função no lugar do e-mail.
+        "quotation_proposal_submitted" | "quotation_proposal_withdrawn" | "quotation_declined" => {
+            Some("Quem responde pelo fornecedor")
+        }
+        "quotation_selection_approved" | "quotation_selection_rejected" => {
+            Some("Aprovador da escolha de fornecedor")
+        }
+        "quotation_sheet_issued" => Some("Quem conduz a cotação ou responde pelo fornecedor"),
+        a if a.starts_with("quotation_") => Some("Quem conduz a cotação"),
         _ => None,
     }
 }
+
+/// Ações de orçamento em que o e-mail do autor continua visível a quem lê o orçamento,
+/// como antes (cadastro do orçamento, grupos, gestores e variações; decisão 0016).
+const EMAIL_AUTHOR: &[&str] = &[
+    "budget_created",
+    "budget_service_group_created",
+    "budget_manager_added",
+    "budget_manager_inactivated",
+    "budget_variation_created",
+];
+
+/// A ação tem rótulo e, nas famílias de orçamento e cotação, regra de autoria decidida.
+/// Conferida na gravação de toda auditoria e por teste que percorre o código.
+pub(crate) fn classified(action: &str) -> bool {
+    action_label(action) != FALLBACK_LABEL
+        && (!(action.starts_with("budget_") || action.starts_with("quotation_"))
+            || manager_act(action)
+            || review_role(action).is_some()
+            || EMAIL_AUTHOR.contains(&action))
+}
+
+/// Campos de texto livre: só o administrador com segundo fator e quem registrou leem
+/// (decisão 0018, R13; revisões 020 M2, 021-fix I-A). Vale para qualquer ação que os grave.
+const FREE_TEXT_KEYS: &[&str] = &[
+    "motivo_revisao",
+    "motivo_atualizacao",
+    "indice",
+    "motivo_devolucao",
+    "motivo_desaprovacao",
+];
 const REASON_MASK: &str = "Registrado; visível ao administrador";
 const FREE_TEXT_MASK: &str = "Registrado; visível ao administrador e a quem registrou";
 
@@ -852,27 +1118,28 @@ fn changes(event: &StoredAuditEvent, reader: &Reader) -> Vec<ChangeView> {
     // Revisão 020, M2 (decisão 0018, R13): motivo e nome do índice, textos livres das
     // revisões e das atualizações de preço, só para o administrador com segundo fator e
     // para quem registrou.
-    if matches!(
-        event.action.as_str(),
-        "budget_revision_created"
-            | "budget_sheet_prices_updated"
-            | "budget_revision_returned"
-            | "budget_revision_unapproved"
-    ) && !reader.full
-        && event.actor_id != Some(reader.actor)
-    {
+    let outsider = !reader.full && event.actor_id != Some(reader.actor);
+    if outsider {
         for side in [&mut before, &mut after] {
-            for key in [
-                "motivo_revisao",
-                "motivo_atualizacao",
-                "indice",
-                "motivo_devolucao",
-                "motivo_desaprovacao",
-            ] {
-                if side.contains_key(key) {
-                    side.insert(key.into(), Value::String(FREE_TEXT_MASK.into()));
+            for key in FREE_TEXT_KEYS {
+                if side.contains_key(*key) {
+                    side.insert((*key).into(), Value::String(FREE_TEXT_MASK.into()));
                 }
             }
+        }
+    }
+    // Revisão 022, M6: título e arquivo de documento de proposta de fornecedor.
+    if outsider && after.get("documento_de_proposta") == Some(&Value::Bool(true)) {
+        for key in ["titulo", "arquivo"] {
+            if after.contains_key(key) {
+                after.insert(key.into(), Value::String(FREE_TEXT_MASK.into()));
+            }
+        }
+    }
+    // Revisão 022, I6: nenhum identificador interno nos eventos de cotação.
+    if event.action.starts_with("quotation_") {
+        for side in [&mut before, &mut after] {
+            side.retain(|_, v| v.as_str().is_none_or(|t| Uuid::parse_str(t).is_err()));
         }
     }
     let contract_link = [&before, &after]
@@ -920,6 +1187,14 @@ fn event_view(event: &StoredAuditEvent, reader: &Reader) -> AuditEventView {
             && !event.reason.is_empty()
         {
             REASON_MASK.into()
+        } else if event.action.starts_with("quotation_")
+            && !reader.full
+            && event.actor_id != Some(reader.actor)
+            && !event.reason.is_empty()
+        {
+            // Motivos de cotação (declínio, retirada, rodada, recusa, cancelamento) são texto
+            // livre (revisão 022, I6).
+            FREE_TEXT_MASK.into()
         } else {
             event.reason.clone()
         },
@@ -1758,5 +2033,222 @@ mod unit {
             let text = serde_json::to_string(&admin.changes).unwrap();
             assert!(text.contains("Pedido de Fulano"), "{action}: {text}");
         }
+    }
+
+    /// Ações gravadas pelo código: as que aparecem como literal logo depois de
+    /// `AuditDraft::new(`, `audit(` ou `.action = ` nos arquivos que não são de teste.
+    /// As escolhidas em tempo de execução ficam cobertas pela conferência na gravação.
+    fn audited_in_code() -> BTreeSet<String> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs")
+                    && !path.to_string_lossy().contains("test")
+                {
+                    out.push(path);
+                }
+            }
+        }
+        let mut files = vec![];
+        walk(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        let mut found = BTreeSet::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for marker in ["AuditDraft::new(", "audit(", ".action = "] {
+                for (at, _) in text.match_indices(marker) {
+                    let rest = text[at + marker.len()..].trim_start();
+                    if let Some(body) = rest.strip_prefix('"')
+                        && let Some(end) = body.find('"')
+                    {
+                        let action = &body[..end];
+                        if action.contains('_')
+                            && action.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+                        {
+                            found.insert(action.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// Revisões 021-fix I-A e 022 I6: toda ação auditada do código tem rótulo e, nas
+    /// famílias de orçamento e cotação, regra de autoria; falha quando surge ação nova sem
+    /// classificação.
+    #[test]
+    fn every_audited_action_in_the_code_is_classified() {
+        let found = audited_in_code();
+        assert!(found.len() > 100, "{}", found.len());
+        for action in [
+            "quotation_declined",
+            "quotation_selection_approved",
+            "budget_revision_finalized",
+        ] {
+            assert!(found.contains(action), "levantamento não achou {action}");
+        }
+        let missing: Vec<&String> = found
+            .iter()
+            .filter(|a| a.as_str() != "x_y" && !classified(a))
+            .collect();
+        assert!(missing.is_empty(), "ações sem classificação: {missing:?}");
+        for (action, label) in ACTION_LABELS {
+            assert!(classified(action), "{action}");
+            assert!(!label.is_empty() && !label.contains('_'), "{action}");
+        }
+        assert!(!classified("quotation_nova_acao"));
+        assert!(!classified("budget_nova_acao"));
+    }
+
+    fn quotation_event(action: &str, author: Uuid, reason: &str, after: &str) -> StoredAuditEvent {
+        StoredAuditEvent {
+            sequence: 9,
+            id: Uuid::nil(),
+            recorded_at: Utc::now(),
+            occurred_at: Utc::now(),
+            actor_id: Some(author),
+            actor_email: Some("fornecedor@exemplo.test".into()),
+            origin: "web".into(),
+            scope_id: None,
+            entity_type: "quotation_request".into(),
+            entity_id: None,
+            entity_version: Some(2),
+            previous_version: Some(1),
+            action: action.into(),
+            reason: reason.into(),
+            before: None,
+            after: Some(after.into()),
+            hash: vec![0xcd; 32],
+        }
+    }
+
+    /// Revisão 022, I6: eventos de cotação com rótulo, função no lugar do e-mail, motivo
+    /// oculto a quem não registrou e nenhum identificador interno ou código.
+    #[test]
+    fn quotation_events_are_labeled_and_masked() {
+        let author = Uuid::from_u128(11);
+        let after = r#"{"convite":"3f2a0e8e-6c1b-4f0e-9d3a-2b1c0d9e8f7a","fornecedor":"Fornecedor Fictício B","metodo":"highest_quoted","criterios_escolha":"price,deadline","total_escolhido":"1234.5","precos_internos_ocultos":true,"resumo_quadro":"ab"}"#;
+        for (action, role) in [
+            ("quotation_declined", "Quem responde pelo fornecedor"),
+            (
+                "quotation_proposal_submitted",
+                "Quem responde pelo fornecedor",
+            ),
+            (
+                "quotation_selection_approved",
+                "Aprovador da escolha de fornecedor",
+            ),
+            (
+                "quotation_selection_rejected",
+                "Aprovador da escolha de fornecedor",
+            ),
+            ("quotation_cancelled", "Quem conduz a cotação"),
+            ("quotation_equalized", "Quem conduz a cotação"),
+        ] {
+            let event = quotation_event(action, author, "Sem equipe por causa de Fulano", after);
+            let view = event_view(&event, &Reader::default());
+            assert_ne!(view.action_label, FALLBACK_LABEL, "{action}");
+            assert_eq!(view.entity_label, "Cotação", "{action}");
+            assert_eq!(view.author, role, "{action}");
+            assert_eq!(view.reason, FREE_TEXT_MASK, "{action}");
+            let text = serde_json::to_string(&view.changes).unwrap();
+            for hidden in [
+                "fornecedor@",
+                "3f2a0e8e",
+                "highest_quoted",
+                "price,deadline",
+                "_",
+            ] {
+                let labels: String = view.changes.iter().map(|c| c.label.clone()).collect();
+                assert!(
+                    !labels.contains(hidden) || hidden != "_",
+                    "{action}: {labels}"
+                );
+                if hidden != "_" {
+                    assert!(!text.contains(hidden), "{action}: {hidden} em {text}");
+                }
+            }
+            assert!(
+                text.contains("Maior preço cotado") || text.contains("Maior"),
+                "{text}"
+            );
+            assert!(text.contains("Preço"), "{text}");
+            assert!(text.contains("R$ 1.234,50"), "{text}");
+            assert!(text.contains("Fornecedor Fictício B"), "{text}");
+            let own = event_view(
+                &event,
+                &Reader {
+                    actor: author,
+                    ..Reader::default()
+                },
+            );
+            assert_eq!(own.reason, "Sem equipe por causa de Fulano");
+            assert_eq!(own.author, "fornecedor@exemplo.test");
+            let admin = event_view(
+                &event,
+                &Reader {
+                    full: true,
+                    ..Reader::default()
+                },
+            );
+            assert_eq!(admin.reason, "Sem equipe por causa de Fulano");
+        }
+    }
+
+    /// Revisão 021-fix, I-A: a confirmação de desaprovação segue a regra das demais.
+    #[test]
+    fn unapproval_signature_hides_email_and_reason() {
+        let author = Uuid::from_u128(12);
+        let mut event = quotation_event(
+            "budget_revision_unapproval_signed",
+            author,
+            "",
+            r#"{"motivo_desaprovacao":"Erro apontado por Fulano","confirmacoes_exigidas":2}"#,
+        );
+        event.entity_type = "budget_revision".into();
+        let view = event_view(&event, &Reader::default());
+        assert_eq!(
+            view.action_label,
+            "Desaprovação da revisão do orçamento pedida ou confirmada"
+        );
+        assert_eq!(view.author, "Aprovador do orçamento");
+        let text = serde_json::to_string(&view.changes).unwrap();
+        assert!(!text.contains("Fulano"), "{text}");
+        assert!(text.contains("Confirmações exigidas"), "{text}");
+    }
+
+    /// Revisão 022, M6: título e arquivo de documento de proposta ficam ocultos.
+    #[test]
+    fn proposal_document_titles_are_masked() {
+        let author = Uuid::from_u128(13);
+        let mut event = quotation_event(
+            "document_upload_started",
+            author,
+            "",
+            r#"{"titulo":"Proposta Fornecedor B R$ 1,2 mi","arquivo":"b.pdf","documento_de_proposta":true}"#,
+        );
+        event.entity_type = "document_upload".into();
+        let text = serde_json::to_string(&event_view(&event, &Reader::default()).changes).unwrap();
+        assert!(
+            !text.contains("1,2 mi") && !text.contains("b.pdf"),
+            "{text}"
+        );
+        let own = event_view(
+            &event,
+            &Reader {
+                actor: author,
+                ..Reader::default()
+            },
+        );
+        assert!(
+            serde_json::to_string(&own.changes)
+                .unwrap()
+                .contains("1,2 mi")
+        );
     }
 }

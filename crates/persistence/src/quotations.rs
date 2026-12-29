@@ -337,6 +337,67 @@ impl AuthTransaction {
             .await?)
     }
 
+    /// Propostas lacradas (antes do encerramento): só quem enviou, a versão e quando, sem
+    /// conteúdo (revisão 022, B1). O banco só devolve a quem conduz ou aprova.
+    pub async fn quotation_receipts(
+        &mut self,
+        tenant: Uuid,
+        request: Uuid,
+    ) -> Result<Vec<StoredProposal>, AuthStoreError> {
+        Ok(sqlx::query_as("SELECT r.id,r.invitation_id,$2::uuid AS request_id,r.number,r.source,r.state,''::text AS valid_until,0::integer AS execution_days,''::text AS payment_terms,''::text AS exclusions,NULL::text AS declared_total,'0'::text AS computed_total,r.submitted_by,r.submitted_at FROM canteiro.quotation_receipts($2) r WHERE $1::uuid IS NOT NULL")
+            .bind(tenant)
+            .bind(request)
+            .fetch_all(&mut *self.tx)
+            .await?)
+    }
+
+    /// Há convidado sem resposta, contando convite retirado depois da abertura (I1).
+    pub async fn quotation_unanswered(
+        &mut self,
+        tenant: Uuid,
+        request: Uuid,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT canteiro.quotation_unanswered($1,$2)")
+                .bind(tenant)
+                .bind(request)
+                .fetch_one(&mut *self.tx)
+                .await?,
+        )
+    }
+
+    /// Pessoa que responde por fornecedor em cotação viva (revisão 022, I4).
+    pub async fn quotation_responder_live(
+        &mut self,
+        tenant: Uuid,
+        user: Uuid,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT canteiro.quotation_responder_live($1,$2)")
+                .bind(tenant)
+                .bind(user)
+                .fetch_one(&mut *self.tx)
+                .await?,
+        )
+    }
+
+    /// Quem criou a cotação, equalizou, confirmou a comparação ou propôs a escolha (I3).
+    pub async fn quotation_involved(
+        &mut self,
+        tenant: Uuid,
+        request: Uuid,
+        proposer: Uuid,
+    ) -> Result<Vec<Uuid>, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT unnest(canteiro.quotation_involved($1,$2,$3))")
+                .bind(tenant)
+                .bind(request)
+                .bind(proposer)
+                .fetch_all(&mut *self.tx)
+                .await?,
+        )
+    }
+
     /// Data de hoje no fuso de São Paulo, pelo relógio do banco.
     pub async fn quotation_today(&mut self) -> Result<String, AuthStoreError> {
         Ok(

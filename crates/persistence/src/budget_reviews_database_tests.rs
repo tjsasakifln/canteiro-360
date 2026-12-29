@@ -981,6 +981,18 @@ async fn segregation_snapshot_and_unapproval_hold_against_direct_sql() {
     let noted: i64 = sqlx::query_scalar("SELECT count(*) FROM canteiro.budget_scope_editors WHERE budget_id=$1 AND user_id=$2 AND section='header'")
         .bind(b).bind(r.second).fetch_one(&fixture.admin).await.unwrap();
     assert_eq!(noted, 1, "cabeçalho registrado");
+    // Revisão 021-fix, m5: quem não lê o orçamento não lê quem alterou o cabeçalho.
+    let outsider = member(&fixture, t, "sem-vinculo-orcamento").await;
+    for (who, expected) in [(outsider, 0), (r.second, 1)] {
+        let mut tx = scoped(&store, t, who).await;
+        let seen: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM canteiro.budget_scope_editors WHERE budget_id='{b}' AND section='header'"
+        )))
+        .fetch_one(&mut *tx.tx)
+        .await
+        .unwrap();
+        assert_eq!(seen, expected, "{who}");
+    }
     // O papel de execução não grava nem apaga a lista.
     let mut tx = scoped(&store, t, r.second).await;
     for sql in [
@@ -1336,7 +1348,39 @@ async fn segregation_snapshot_and_unapproval_hold_against_direct_sql() {
     drop(tx);
     // M1: outra revisão da variação em preparação impede desaprovar esta.
     let copy = Uuid::new_v4();
-    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; INSERT INTO canteiro.budget_revisions SELECT (jsonb_populate_record(NULL::canteiro.budget_revisions, to_jsonb(x) || jsonb_build_object('id','{copy}','sequence',2,'state','in_review','version',1,'source_revision_id',x.id,'creation_mode','duplicate','creation_reason','Revisão fictícia de ensaio'))).* FROM canteiro.budget_revisions x WHERE x.id='{}'; COMMIT", r.revision)).await;
+    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; INSERT INTO canteiro.budget_revisions SELECT (jsonb_populate_record(NULL::canteiro.budget_revisions, to_jsonb(x) || jsonb_build_object('id','{copy}','sequence',2,'state','in_review','version',1,'source_revision_id',x.id,'creation_mode','duplicate','creation_reason','Revisão fictícia de ensaio','created_at',clock_timestamp()))).* FROM canteiro.budget_revisions x WHERE x.id='{}'; COMMIT", r.revision)).await;
+    // Revisão 021-fix, I-B: o cabeçalho conta desde a aprovação anterior à revisão, não
+    // desde a criação dela. A troca anterior à aprovação da revisão 1 já foi aprovada por
+    // outros; a troca entre essa aprovação e a criação da revisão 2 conta.
+    let author = |rev: Uuid| {
+        format!(
+            "SELECT '{}'::uuid = ANY(canteiro.budget_revision_authors('{t}','{b}','{rev}'))",
+            r.second
+        )
+    };
+    let is_author = |sql: String| {
+        let admin = fixture.admin.clone();
+        async move {
+            sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(sql))
+                .fetch_one(&admin)
+                .await
+                .unwrap()
+        }
+    };
+    assert!(!is_author(author(copy)).await, "troca já aprovada");
+    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.budget_scope_editors SET last_at=(SELECT max(created_at) FROM canteiro.budget_review_acts WHERE revision_id='{}' AND action='approve')+interval '1 millisecond' WHERE budget_id='{b}' AND user_id='{}' AND section='header'; COMMIT", r.revision, r.second)).await;
+    let created_after: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT s.last_at < x.created_at FROM canteiro.budget_scope_editors s, canteiro.budget_revisions x WHERE s.budget_id='{b}' AND s.user_id='{}' AND s.section='header' AND x.id='{copy}'",
+        r.second
+    )))
+    .fetch_one(&fixture.admin)
+    .await
+    .unwrap();
+    assert!(created_after, "a troca é anterior à criação da revisão 2");
+    assert!(
+        is_author(author(copy)).await,
+        "troca entre aprovação e criação"
+    );
     let mut tx = scoped(&store, t, third).await;
     assert_eq!(
         refusal(&mut tx, &confirm(third, third_grant, "unapprove_sign"))
@@ -1356,6 +1400,17 @@ async fn segregation_snapshot_and_unapproval_hold_against_direct_sql() {
     );
     drop(tx);
     admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; DELETE FROM canteiro.budget_revisions WHERE id='{copy}'; COMMIT")).await;
+    // Revisão 021-fix, m7: membro inativo não confirma a desaprovação.
+    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.organization_members SET active=false WHERE tenant_id='{t}' AND user_id='{third}'; COMMIT")).await;
+    let mut tx = scoped(&store, t, third).await;
+    assert!(
+        refusal(&mut tx, &confirm(third, third_grant, "unapprove_sign"))
+            .await
+            .is_some(),
+        "membro inativo"
+    );
+    drop(tx);
+    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.organization_members SET active=true WHERE tenant_id='{t}' AND user_id='{third}'; COMMIT")).await;
     // Segunda pessoa independente confirma e a revisão volta para conferência.
     let mut tx = scoped(&store, t, third).await;
     run(&mut tx, &confirm(third, third_grant, "unapprove_sign")).await;

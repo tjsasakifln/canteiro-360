@@ -1,0 +1,15 @@
+H03: confirmação de desaprovação classificada e mascarada no histórico
+arquivo: crates/application/src/auth/organizations/history.rs
+desligado: '    (\n        "budget_revision_unapproval_signed",'
+virou: '    (\n        "budget_revision_unapproval_signed_x",'
+
+comando: cargo test --locked -q -p canteiro-application --lib history::unit
+rc=101
+auth::organizations::history::unit::unapproval_signature_hides_email_and_reason --- FAILED
+auth::organizations::history::unit::every_audited_action_in_the_code_is_classified --- FAILED
+thread 'auth::organizations::history::unit::unapproval_signature_hides_email_and_reason' (12910) panicked at crates/application/src/auth/organizations/history.rs:2215:9:
+  left: "Registro da empresa"
+ right: "Desaprovação da revisão do orçamento pedida ou confirmada"
+thread 'auth::organizations::history::unit::every_audited_action_in_the_code_is_classified' (12903) panicked at crates/application/src/auth/organizations/history.rs:2099:9:
+test result: FAILED. 9 passed; 2 failed; 0 ignored; 0 measured; 193 filtered out; finished in 0.01s
+error: test failed, to rerun pass `-p canteiro-application --lib`

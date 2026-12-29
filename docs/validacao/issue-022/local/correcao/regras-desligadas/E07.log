@@ -1,0 +1,11 @@
+E07: quem responde não recebe permissão de cadastros (banco)
+arquivo: crates/persistence/migrations/0041_quotation_seal_review.sql
+desligado: "    ELSIF NEW.revoked_at IS NULL AND (TG_OP = 'INSERT' OR OLD.revoked_at IS NOT NULL)"
+virou: '    ELSIF FALSE'
+
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored quotations
+rc=101
+database_tests::technical::catalogs::compositions::budgets::reviews::quotations::seal_holds_until_closing_and_supplier_conditions_hold_on_every_read --- FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::quotations::seal_holds_until_closing_and_supplier_conditions_hold_on_every_read' (31577) panicked at crates/persistence/src/quotations_database_tests.rs:1463:14:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 106 filtered out; finished in 2.10s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

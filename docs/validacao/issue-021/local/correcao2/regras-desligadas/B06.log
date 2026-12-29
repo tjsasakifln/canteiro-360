@@ -1,0 +1,13 @@
+B06: lista de autores do cabeçalho só para quem lê o orçamento (banco)
+arquivo: crates/persistence/migrations/0041_quotation_seal_review.sql
+desligado: '    USING (canteiro.owner_context() OR (tenant_id, budget_id) IN (SELECT b.tenant_id, b.id FROM canteiro.budgets b));'
+virou: '    USING (true);'
+
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored segregation_snapshot
+rc=101
+database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql --- FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::segregation_snapshot_and_unapproval_hold_against_direct_sql' (12443) panicked at crates/persistence/src/budget_reviews_database_tests.rs:994:9:
+  left: 1
+ right: 0
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.78s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

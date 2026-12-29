@@ -1,0 +1,15 @@
+H01: toda ação de cotação classificada no histórico
+arquivo: crates/application/src/auth/organizations/history.rs
+desligado: '    ("quotation_declined", "Fornecedor declinou do convite"),\n'
+virou: ''
+
+comando: cargo test --locked -q -p canteiro-application --lib history::unit
+rc=101
+auth::organizations::history::unit::quotation_events_are_labeled_and_masked --- FAILED
+auth::organizations::history::unit::every_audited_action_in_the_code_is_classified --- FAILED
+thread 'auth::organizations::history::unit::quotation_events_are_labeled_and_masked' (7041) panicked at crates/application/src/auth/organizations/history.rs:2154:13:
+  left: "Registro da empresa"
+ right: "Registro da empresa"
+thread 'auth::organizations::history::unit::every_audited_action_in_the_code_is_classified' (7037) panicked at crates/application/src/auth/organizations/history.rs:2098:9:
+test result: FAILED. 9 passed; 2 failed; 0 ignored; 0 measured; 193 filtered out; finished in 0.01s
+error: test failed, to rerun pass `-p canteiro-application --lib`

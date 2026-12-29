@@ -705,11 +705,28 @@ async fn quotations_keep_suppliers_apart_and_decisions_segregated_against_direct
     drop(tx);
     admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.quotation_requests SET hide_internal_prices=true WHERE id='{q}'; COMMIT")).await;
 
-    // Quem conduz e quem aprova leem tudo, inclusive o evento do fornecedor.
+    // Lacre (revisão 022, B1): antes do encerramento, quem conduz e quem aprova não leem
+    // propostas, linhas nem documentos ligados; veem só quem enviou e a versão. O evento do
+    // fornecedor continua legível.
     for actor in [d.buyer, d.chooser] {
         let mut tx = scoped(&store, t, actor).await;
+        for table in [
+            "quotation_proposals",
+            "quotation_proposal_lines",
+            "quotation_proposal_documents",
+        ] {
+            assert_eq!(
+                count(&mut tx, &format!("SELECT count(*) FROM canteiro.{table}")).await,
+                0,
+                "{table}"
+            );
+        }
         assert_eq!(
-            count(&mut tx, "SELECT count(*) FROM canteiro.quotation_proposals").await,
+            count(
+                &mut tx,
+                &format!("SELECT count(*) FROM canteiro.quotation_receipts('{q}')")
+            )
+            .await,
             2
         );
         assert_eq!(
@@ -1003,8 +1020,10 @@ async fn proposal_documents_are_hidden_from_everyone_outside_the_quotation() {
         (p.viewer, 1),
         (p.editor, 1),
         (d.s1, 1),
+        // Lacre: documento de proposta sem ligação com cotação encerrada só para quem o
+        // enviou (revisão 022, B1).
         (d.buyer, 2),
-        (d.chooser, 2),
+        (d.chooser, 1),
     ] {
         let mut tx = scoped(&store, t, actor).await;
         assert_eq!(
@@ -1214,5 +1233,274 @@ async fn two_decisions_racing_for_the_same_quotation_keep_one() {
     assert_eq!(racing.await.unwrap().as_deref(), Some("23505"));
     let live: i64 = sqlx::query_scalar("SELECT count(*) FROM canteiro.quotation_decisions WHERE request_id=$1 AND state IN ('pending','approved')").bind(q).fetch_one(&fixture.admin).await.unwrap();
     assert_eq!(live, 1);
+    // Revisão 022, I3: quem criou a cotação e confirmou a comparação não aprova a escolha
+    // proposta por outra pessoa, mesmo com vínculo próprio e alçada; quem não fez nada
+    // disso aprova.
+    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.quotation_decisions SET proposed_by='{second_buyer}' WHERE request_id='{q}' AND state='pending'; COMMIT")).await;
+    let dec: Uuid = sqlx::query_scalar(
+        "SELECT id FROM canteiro.quotation_decisions WHERE request_id=$1 AND state='pending'",
+    )
+    .bind(q)
+    .fetch_one(&fixture.admin)
+    .await
+    .unwrap();
+    let own_grant = Uuid::new_v4();
+    admin_sql(
+        &fixture,
+        &role_grant(
+            t,
+            own_grant,
+            b,
+            d.buyer,
+            "approver",
+            "'view','approve_supplier_selection'",
+            "1000",
+            p.owner,
+        ),
+    )
+    .await;
+    let approve = |actor: Uuid, grant: Uuid| {
+        format!(
+            "UPDATE canteiro.quotation_decisions SET state='approved',decision_grant_id='{grant}',decision_grant_version=1,decided_by='{actor}',version=version+1 WHERE id='{dec}' AND version=1"
+        )
+    };
+    let mut tx = scoped(&store, t, d.buyer).await;
+    assert_eq!(
+        code(refusal(&mut tx, &approve(d.buyer, own_grant)).await).as_deref(),
+        Some("42501"),
+        "quem criou e confirmou não aprova"
+    );
+    drop(tx);
+    let mut tx = scoped(&store, t, d.chooser).await;
+    run(&mut tx, &approve(d.chooser, d.chooser_grant)).await;
+    tx.commit().await.unwrap();
     fixture.cleanup().await;
+}
+
+/// Revisão 022 no banco: o lacre vale até o encerramento efetivo, também em cotação
+/// cancelada ou substituída antes dele (B1); encerramento não é forjado fora da transição
+/// (B1); quem responde por fornecedor não vira administrador, gestor do orçamento nem
+/// recebe permissão de cadastros, e perde a leitura se ganhar algo disso por fora (I4).
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn seal_holds_until_closing_and_supplier_conditions_hold_on_every_read() {
+    let fixture = Fixture::ready().await;
+    let database = fixture.database(limits()).await;
+    let store = AuthStore::new(database.clone());
+    let p = plant(&fixture, &store, "Cotacao D").await;
+    let d = desk(&fixture, &store, &p).await;
+    let t = d.t;
+    let hash = scope_hash(&fixture, &d).await;
+    let q = Uuid::new_v4();
+    let (i1, i2, v1, a1) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    let mut tx = scoped(&store, t, d.buyer).await;
+    run(&mut tx, &request_sql(&p, &d, q, &hash, d.buyer)).await;
+    for sql in [
+        item_sql(
+            &p,
+            &d,
+            q,
+            i1,
+            d.srv1,
+            1,
+            "SRV-1",
+            "Serviço fictício",
+            "m²",
+            "2",
+            "10",
+        ),
+        item_sql(
+            &p,
+            &d,
+            q,
+            i2,
+            d.srv2,
+            2,
+            "SRV-2",
+            "Outro serviço fictício",
+            "un",
+            "3",
+            "5",
+        ),
+        invite_sql(&p, &d, q, v1, d.p1, d.s1, d.buyer),
+        invite_sql(&p, &d, q, Uuid::new_v4(), d.p2, d.s2, d.buyer),
+        change_sql(
+            &d,
+            q,
+            "state='open',deadline_at=clock_timestamp()+interval '2 days',opened_at=clock_timestamp()",
+            1,
+            d.buyer,
+        ),
+    ] {
+        run(&mut tx, &sql).await;
+    }
+    tx.commit().await.unwrap();
+    let mut tx = scoped(&store, t, d.s1).await;
+    run(
+        &mut tx,
+        &proposal_sql(
+            &p,
+            &d,
+            q,
+            v1,
+            a1,
+            1,
+            "supplier",
+            "35.00",
+            &[(i1, "quoted", "10", "20.00"), (i2, "quoted", "5", "15.00")],
+            d.s1,
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+
+    // Quem conduz não grava encerramento sem encerrar nem encerra antes do prazo com convite
+    // sem resposta.
+    let mut tx = scoped(&store, t, d.buyer).await;
+    for set in [
+        "closed_at=clock_timestamp()",
+        "state='closed',closed_at=clock_timestamp()",
+    ] {
+        assert_eq!(
+            code(refusal(&mut tx, &change_sql(&d, q, set, 2, d.buyer)).await).as_deref(),
+            Some("42501"),
+            "{set}"
+        );
+    }
+    drop(tx);
+
+    // Cancelada ou substituída antes do encerramento: continua lacrada para quem conduz e
+    // para quem aprova; o fornecedor lê a própria proposta.
+    for (state, extra) in [
+        ("cancelled", ",cancel_reason='Cancelada antes do prazo'"),
+        ("superseded", ",cancel_reason=NULL"),
+    ] {
+        admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.quotation_requests SET state='{state}'{extra} WHERE id='{q}'; COMMIT")).await;
+        for actor in [d.buyer, d.chooser] {
+            let mut tx = scoped(&store, t, actor).await;
+            for table in ["quotation_proposals", "quotation_proposal_lines"] {
+                assert_eq!(
+                    count(&mut tx, &format!("SELECT count(*) FROM canteiro.{table}")).await,
+                    0,
+                    "{state} {table}"
+                );
+            }
+            assert_eq!(
+                count(
+                    &mut tx,
+                    &format!("SELECT count(*) FROM canteiro.quotation_receipts('{q}')")
+                )
+                .await,
+                1,
+                "{state}"
+            );
+        }
+        let mut tx = scoped(&store, t, d.s1).await;
+        assert_eq!(
+            count(
+                &mut tx,
+                "SELECT count(*) FROM canteiro.quotation_proposal_lines"
+            )
+            .await,
+            2
+        );
+    }
+    // Só o encerramento efetivo abre.
+    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.quotation_requests SET state='closed',closed_at=clock_timestamp() WHERE id='{q}'; COMMIT")).await;
+    let mut tx = scoped(&store, t, d.buyer).await;
+    assert_eq!(
+        count(
+            &mut tx,
+            "SELECT count(*) FROM canteiro.quotation_proposal_lines"
+        )
+        .await,
+        2
+    );
+    drop(tx);
+    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; UPDATE canteiro.quotation_requests SET state='open',closed_at=NULL WHERE id='{q}'; COMMIT")).await;
+
+    // I4: promoções recusadas no banco.
+    for (sql, expected) in [
+        (
+            format!(
+                "UPDATE canteiro.organization_members SET role='administrator' WHERE tenant_id='{t}' AND user_id='{}'",
+                d.s1
+            ),
+            "Esta pessoa responde por um fornecedor numa cotação em andamento e não vira administradora.",
+        ),
+        (
+            format!(
+                "INSERT INTO canteiro.organization_capabilities(tenant_id,user_id,capability,reason,granted_by) VALUES('{t}','{}','parties_view','Concessão fictícia indevida','{}')",
+                d.s1, p.owner
+            ),
+            "Esta pessoa responde por um fornecedor numa cotação em andamento e não recebe permissão de cadastros.",
+        ),
+        (
+            format!(
+                "INSERT INTO canteiro.budget_managers(tenant_id,budget_id,user_id,added_by) VALUES('{t}','{}','{}','{}')",
+                p.budget, d.s1, p.owner
+            ),
+            "Esta pessoa responde por um fornecedor numa cotação deste orçamento e não vira gestora dele.",
+        ),
+    ] {
+        // Na empresa e em nome do administrador, como a aplicação grava; as demais regras
+        // aceitariam a mudança, e só a regra de quem responde a recusa.
+        let mut admin = fixture.admin.begin().await.unwrap();
+        sqlx::query("SELECT set_config('canteiro.tenant_id', $1, true), set_config('canteiro.actor_id', $2, true)")
+            .bind(t.to_string())
+            .bind(p.owner.to_string())
+            .execute(&mut *admin)
+            .await
+            .unwrap();
+        let found = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.clone()))
+            .execute(&mut *admin)
+            .await
+            .expect_err(&sql);
+        drop(admin);
+        let db = found.as_database_error().unwrap();
+        assert_eq!(
+            (db.code().as_deref(), db.message()),
+            (Some("23514"), expected),
+            "{sql}"
+        );
+    }
+    // Permissão gravada por fora do gatilho: o fornecedor deixa de ler e de agir.
+    admin_sql(&fixture, &format!("BEGIN; SET LOCAL session_replication_role = replica; INSERT INTO canteiro.organization_capabilities(tenant_id,user_id,capability,reason,granted_by) VALUES('{t}','{}','parties_view','Concessão fictícia indevida','{}'); COMMIT", d.s1, p.owner)).await;
+    let mut tx = scoped(&store, t, d.s1).await;
+    for table in [
+        "quotation_requests",
+        "quotation_invitations",
+        "quotation_items",
+        "quotation_proposals",
+    ] {
+        assert_eq!(
+            count(&mut tx, &format!("SELECT count(*) FROM canteiro.{table}")).await,
+            0,
+            "{table}"
+        );
+    }
+    assert_eq!(
+        code(
+            refusal(
+                &mut tx,
+                &format!("UPDATE canteiro.quotation_proposals SET state='withdrawn',state_by='{}' WHERE id='{a1}'", d.s1)
+            )
+            .await
+        ),
+        None,
+        "sem ver, a retirada não alcança linha"
+    );
+    drop(tx);
+    let state: String =
+        sqlx::query_scalar("SELECT state FROM canteiro.quotation_proposals WHERE id=$1")
+            .bind(a1)
+            .fetch_one(&fixture.admin)
+            .await
+            .unwrap();
+    assert_eq!(state, "submitted");
 }

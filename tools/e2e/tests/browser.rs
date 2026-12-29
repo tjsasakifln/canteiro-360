@@ -973,7 +973,10 @@ fn assert_without_admin_url(groups: &[u32]) -> TestResult {
             .filter(|(_, _, group)| groups.contains(group))
             .map(|(pid, _, _)| *pid)
             .collect();
-        // Descendentes, mesmo fora dos grupos.
+        // Descendentes, mesmo fora dos grupos. Limite (revisão 021-fix, m9): processo que
+        // se separa por bifurcação dupla passa a ter como pai o processo 1 ou um
+        // subreaper e não entra nesta conferência; a garantia principal é o `env_remove`
+        // na origem, que nenhum descendente desfaz.
         loop {
             let before = chosen.len();
             for (pid, parent, _) in &seen {

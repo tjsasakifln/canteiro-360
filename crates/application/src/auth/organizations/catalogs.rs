@@ -1476,6 +1476,11 @@ impl AuthService {
                     .await?
                     .filter(|m| m.effective)
                     .ok_or_else(denied)?;
+                if *granted && tx.quotation_responder_live(tenant, user).await? {
+                    return Err(input(
+                        "Esta pessoa responde por um fornecedor numa cotação em andamento e não recebe permissão de cadastros. Retire o convite dela ou aguarde o fim da cotação.",
+                    ));
+                }
                 let version = if *granted {
                     Some(
                         tx.party_capability_grant(

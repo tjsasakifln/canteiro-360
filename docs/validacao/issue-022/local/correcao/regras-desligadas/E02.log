@@ -1,0 +1,13 @@
+E02: lacre dos documentos de proposta (banco)
+arquivo: crates/persistence/migrations/0041_quotation_seal_review.sql
+desligado: '           OR created_by = canteiro.quotation_actor() OR canteiro.quotation_document_unsealed(tenant_id, id));'
+virou: '           OR true);'
+
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored quotations
+rc=101
+database_tests::technical::catalogs::compositions::budgets::reviews::quotations::proposal_documents_are_hidden_from_everyone_outside_the_quotation --- FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::quotations::proposal_documents_are_hidden_from_everyone_outside_the_quotation' (29100) panicked at crates/persistence/src/quotations_database_tests.rs:1029:9:
+  left: 2
+ right: 1
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 106 filtered out; finished in 2.28s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

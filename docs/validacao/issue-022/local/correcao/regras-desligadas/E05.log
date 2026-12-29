@@ -1,0 +1,13 @@
+E05: fornecedor apto em cada leitura do convite (banco)
+arquivo: crates/persistence/migrations/0041_quotation_seal_review.sql
+desligado: "           OR (responder_id = canteiro.quotation_actor() AND state <> 'withdrawn' AND canteiro.quotation_supplier_ok(budget_id)));"
+virou: "           OR (responder_id = canteiro.quotation_actor() AND state <> 'withdrawn'));"
+
+comando: cargo test --locked -q -p canteiro-persistence -- --ignored quotations
+rc=101
+database_tests::technical::catalogs::compositions::budgets::reviews::quotations::seal_holds_until_closing_and_supplier_conditions_hold_on_every_read --- FAILED
+thread 'database_tests::technical::catalogs::compositions::budgets::reviews::quotations::seal_holds_until_closing_and_supplier_conditions_hold_on_every_read' (30587) panicked at crates/persistence/src/quotations_database_tests.rs:1481:9:
+  left: 1
+ right: 0
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 106 filtered out; finished in 1.99s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`

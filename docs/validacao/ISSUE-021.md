@@ -142,6 +142,40 @@ Registros em [correcao/gates](issue-021/local/correcao/gates/) (rodada final, co
 
 A rodada 1 parou em `budgets.rs`: o e-mail fictício do conferente passava de 64 caracteres antes da arroba, e depois o conferente não via o botão porque o gestor ainda tinha a reserva de edição. O ensaio passou a usar um rótulo curto e o gestor conclui a edição pelo teclado antes do conferente abrir a revisão (o produto já pedia isso: "Outra pessoa está editando a planilha. Finalize depois que a edição terminar."). Depois disso a rodada inteira foi refeita do início.
 
+## Segunda correção (revisão da correção, 29/12/2026)
+
+Revisão independente da correção (achados I-A, I-B e m1 a m9), guardada fora do repositório. Testado: ramo `claude/charming-curie-n1nhbt` a partir do commit `286f932`, no mesmo commit que corrige a revisão da issue 22 ([ISSUE-022.md](ISSUE-022.md), "Correção da revisão independente"), com a migração nova `0041_quotation_seal_review.sql`, comum às duas; nenhuma migração anterior foi editada.
+
+| Achado | O que recebeu |
+|---|---|
+| I-A confirmação de desaprovação no histórico | **Corrigido.** Rótulo "Desaprovação da revisão do orçamento pedida ou confirmada", "Aprovador do orçamento" no lugar do e-mail, motivo oculto a quem não registrou, rótulo de "Confirmações exigidas". Para que não se repita: o rótulo virou tabela, toda ação gravada pelo código precisa estar nela (a gravação da trilha confere nos testes) e o teste `every_audited_action_in_the_code_is_classified` percorre o código-fonte e falha quando surge ação sem classificação; três ações de orçamento sem regra de autoria apareceram assim: criação do orçamento e de grupo de serviços continuam com o e-mail, como antes (decisão 0016), e a alteração do cabeçalho passou a mostrar a função, como a planilha. Teste `unapproval_signature_hides_email_and_reason`. Prova H03. |
+| I-B cabeçalho alterado antes da criação da revisão | **Corrigido.** A mudança de cabeçalho ou de responsabilidade técnica conta desde a última aprovação de outra revisão do orçamento anterior à criação da revisão (decisão 0019, A7). Testes: aplicação `header_change_between_approval_and_new_revision_counts_as_authorship` (troca do responsável entre a aprovação da revisão 1 e a criação da 2: quem trocou não finaliza nem aprova a 2, outro aprovador aprova) e banco em `segregation_snapshot_and_unapproval_hold_against_direct_sql` (troca anterior à aprovação não conta; troca entre aprovação e criação conta). Prova B05, que falha no banco e na aplicação. |
+| m1 mensagem ao delegado de quem confirmou | **Não corrigido; registrado** como limite na decisão 0019 (a regra está certa, a mensagem não). |
+| m2 pedido de confirmação que não vence | **Registrado** como limite na decisão 0019. |
+| m3 segregação da desaprovação pela regra atual | **Registrado** como limite na decisão 0019. |
+| m4 formatos da fotografia | **Registrado** como limite na decisão 0019. |
+| m5 lista de autores legível por toda a empresa | **Corrigido:** política restritiva `budget_reader`; teste de banco com pessoa sem vínculo. Prova B06. |
+| m6 migração pelo papel migrador | **Corrigido no teste:** `blank_database_migrates_reproducibly_and_runtime_has_no_ddl_privileges` passou a partir de banco vazio e confere que o papel dono que aplica as migrações não é superusuário nem contorna RLS. O teste não carrega dados de orçamento antes das migrações (a carga da 0039 continua conferida só pela aplicação no banco de desenvolvimento). A 0041 foi aplicada ao banco de desenvolvimento pelo papel de migração ([registro](issue-022/local/correcao/gates/dev-migrate.log)). |
+| m7 desaprovação com membro inativo | **Corrigido em parte:** teste de banco com confirmação de membro inativado recusada. Sem teste de duas confirmações simultâneas nem de confirmação de aprovação anterior. |
+| m8 frases de `persistencia.md` | **Corrigidas.** |
+| m9 processo reparentado | **Registrado** no comentário do teste e em [desenvolvimento](../desenvolvimento.md). |
+
+### Regras desligadas da segunda correção
+
+Script (cópia do usado na issue 22) e saídas em [correcao2/regras-desligadas](issue-021/local/correcao2/regras-desligadas/); restauração por cópia com data nova. As 3 provas falharam como deveriam. SHA-256 das versões finais ([resumo](issue-021/local/correcao2/regras-desligadas/resumo.txt)):
+
+- `crates/persistence/src/budget_reviews_database_tests.rs`: `c97dd6710a96a22de410082c855e1f8dbb898590f5ac1a8c64143f65bd5aa186`
+- `crates/application/src/auth/organizations/budget_reviews_tests.rs`: `9b8a98e8ee38b24ed3a9faa8eabd85f35a091701d6a4197e8229b5c96b234103`
+- `crates/application/src/auth/organizations/history.rs`: `03ad7cb8eec7e3ca0cc05be358bc79abcc13a29f11af636b521c6ad5a4e22198`
+
+| ID | Regra desligada |
+|---|---|
+| B05 | Cabeçalho conta desde a aprovação anterior, não desde a criação (banco; falha no banco e na aplicação) |
+| B06 | Lista de autores do cabeçalho só para quem lê o orçamento (banco) |
+| H03 | Confirmação de desaprovação classificada e mascarada no histórico |
+
+Os gates desta correção são os da correção da issue 22, no mesmo commit ([ISSUE-022.md](ISSUE-022.md), "Gates da correção").
+
 ## Gates
 
 Ver [gates/resumo.txt](issue-021/local/gates/resumo.txt) e os registros na mesma pasta. Rodada completa com o mesmo comando e as mesmas variáveis da integração contínua, sem a conexão de superusuário no navegador.

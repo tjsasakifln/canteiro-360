@@ -148,6 +148,7 @@ pub async fn migrate(
         GRANT UPDATE (superseded_by, superseded_at) ON canteiro.quotation_equalizations TO {role}; \
         GRANT UPDATE (state, decided_by, decided_at, decision_reason, decision_grant_id, decision_grant_version, version) ON canteiro.quotation_decisions TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.quotation_reader(uuid), canteiro.quotation_today(), canteiro.quotation_scope_hash(uuid, uuid), canteiro.quotation_actor(), canteiro.quotation_responder(uuid), canteiro.quotation_own_invitation(uuid), canteiro.quotation_manager(uuid, uuid), canteiro.quotation_stale(uuid, uuid), canteiro.quotation_authority(uuid, uuid, bigint, uuid, uuid, numeric), canteiro.quotation_refuse(text), canteiro.quotation_equalized_total(uuid, uuid), canteiro.quotation_responder_on(uuid, uuid, uuid) TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.quotation_unsealed(uuid, uuid), canteiro.quotation_supplier_ok(uuid), canteiro.quotation_receipts(uuid), canteiro.quotation_next_number(uuid, uuid), canteiro.quotation_supplier_current(uuid, uuid), canteiro.quotation_unanswered(uuid, uuid), canteiro.quotation_involved(uuid, uuid, uuid), canteiro.quotation_document_unsealed(uuid, uuid), canteiro.quotation_responder_live(uuid, uuid) TO {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \

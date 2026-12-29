@@ -1,0 +1,38 @@
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/access.rs (target/debug/deps/access-b49077f561fdab0d)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 46.76s
+     Running tests/auth.rs (target/debug/deps/auth-22555260dd4c5ab5)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.86s
+     Running tests/browser.rs (target/debug/deps/browser-80c7956b2e54a753)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 248.97s
+     Running tests/budgets.rs (target/debug/deps/budgets-7cd1e6140e76b1e1)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 74.64s
+     Running tests/calculations.rs (target/debug/deps/calculations-83975e00028fc05a)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.11s
+     Running tests/catalogs.rs (target/debug/deps/catalogs-0fd94edecab9a139)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.88s
+     Running tests/compositions.rs (target/debug/deps/compositions-868f9048fbcb4fd1)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 46.55s
+     Running tests/documents.rs (target/debug/deps/documents-c2ecc3bc13014716)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.05s
+     Running tests/forms.rs (target/debug/deps/forms-eed5e3687a72dfa0)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 48.32s
+     Running tests/history.rs (target/debug/deps/history-482b07387ab77059)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 58.17s
+     Running tests/inbox.rs (target/debug/deps/inbox-60eb48aa5d76d82c)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 55.92s
+     Running tests/organizations.rs (target/debug/deps/organizations-263f41785770b343)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 38.08s
+     Running tests/parties.rs (target/debug/deps/parties-6111a452174e313a)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.07s
+     Running tests/portfolio.rs (target/debug/deps/portfolio-7c7a7897132714f3)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.37s
+     Running tests/projects.rs (target/debug/deps/projects-02687aec31171b36)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 46.73s
+     Running tests/prototype.rs (target/debug/deps/prototype-f10e66f9f63df0a3)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 19.53s
+     Running tests/quotations.rs (target/debug/deps/quotations-ea206b4dc646c390)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 65.63s
+     Running tests/technical.rs (target/debug/deps/technical-cb55272f1167983b)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.35s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

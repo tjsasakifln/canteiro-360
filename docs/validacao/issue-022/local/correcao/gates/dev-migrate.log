@@ -1,0 +1,14 @@
+# Migração do banco de desenvolvimento pelo papel de migração (2026-12-29T02:26:06Z)
+commit base: 286f9325e2998ab964cc6c9bbe84febd6d45f265
+$ psql -h 127.0.0.1 -U canteiro_development_migrator -d canteiro_development -Atc 'SELECT current_user, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user'
+canteiro_development_migrator|f|f
+$ psql ... -c 'SELECT max(version) FROM _sqlx_migrations WHERE success' (antes)
+40
+$ CANTEIRO_ENV=development CANTEIRO_DATABASE_URL=postgres://canteiro_development_runtime@127.0.0.1:5432/canteiro_development CANTEIRO_MIGRATION_DATABASE_URL=postgres://canteiro_development_migrator@127.0.0.1:5432/canteiro_development cargo run --locked -p canteiro-persistence --bin canteiro-db -- migrate
+Migrações verificadas e usuário de execução conferido.
+rc=0
+$ psql ... -c 'SELECT version, success, encode(checksum, hex) FROM _sqlx_migrations WHERE version >= 40'
+40|t|f59a97f91b88792da2500c2f8d959c5507fe000f200260f52ede596eb546e2452be69578250a467e3f75ba4743a52ece
+41|t|9265f3f1840fb522b15601758634793009de1894fed8db4220b47443e93fe249871db037045b19edd2fb381e5e02e04e
+sha384 do arquivo 0041: 9265f3f1840fb522b15601758634793009de1894fed8db4220b47443e93fe249871db037045b19edd2fb381e5e02e04e
+sha256 do arquivo 0041: 7543409b500b1e1af41246b6f8ae317fcf8d5ca8d77e69b98d5ac43f78ae7019

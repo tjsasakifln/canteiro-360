@@ -1,0 +1,22 @@
+Regras desligadas uma de cada vez (issue22), 2026-12-29T02:52:46.559031+00:00
+sha256 7fcd371cdf9595177df912fd1283cca1f3598a9ea86b56b07ca538e4c0a7b918  crates/persistence/src/quotations_database_tests.rs
+sha256 eb1b3669078d5bb089de0104e1c30aee058ef021b7ae554323c04d2f2dbd0adb  crates/application/src/auth/organizations/quotations_tests.rs
+sha256 03ad7cb8eec7e3ca0cc05be358bc79abcc13a29f11af636b521c6ad5a4e22198  crates/application/src/auth/organizations/history.rs
+E01 FALHOU (esperado) rc=[101] lacre das propostas até o encerramento (banco)
+E02 FALHOU (esperado) rc=[101] lacre dos documentos de proposta (banco)
+E03 FALHOU (esperado) rc=[101] encerramento só na transição de aberta para em análise (banco)
+E04 FALHOU (esperado) rc=[101] encerramento antecipado só com todos respondidos (banco)
+E05 FALHOU (esperado) rc=[101] fornecedor apto em cada leitura do convite (banco)
+E06 FALHOU (esperado) rc=[101] quem responde não vira administrador (banco)
+E07 FALHOU (esperado) rc=[101] quem responde não recebe permissão de cadastros (banco)
+E08 FALHOU (esperado) rc=[101] quem responde não vira gestor do orçamento (banco)
+E09 FALHOU (esperado) rc=[101] quem criou, equalizou ou confirmou não decide (banco)
+A06 FALHOU (esperado) rc=[101] lacre na leitura de quem conduz e de quem aprova (aplicação)
+A07 FALHOU (esperado) rc=[101] proposta de convite declinado ou retirado fora do quadro (aplicação)
+A08 FALHOU (esperado) rc=[101] registro por quem conduz só antes do prazo (aplicação)
+A09 FALHOU (esperado) rc=[101] quem conduz não substitui proposta do fornecedor (aplicação)
+A10 FALHOU (esperado) rc=[101] quem criou, equalizou ou confirmou não decide (aplicação)
+A11 FALHOU (esperado) rc=[101] nova rodada não anula escolha aprovada com o escopo igual (aplicação)
+A12 FALHOU (esperado) rc=[101] permissão de cadastros recusada com motivo a quem responde (aplicação)
+H01 FALHOU (esperado) rc=[101] toda ação de cotação classificada no histórico
+H02 FALHOU (esperado) rc=[101] motivo de cotação oculto a quem não registrou

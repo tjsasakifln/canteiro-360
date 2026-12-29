@@ -1,0 +1,7 @@
+Regras desligadas uma de cada vez (issue21), 2026-12-29T02:36:05.795814+00:00
+sha256 c97dd6710a96a22de410082c855e1f8dbb898590f5ac1a8c64143f65bd5aa186  crates/persistence/src/budget_reviews_database_tests.rs
+sha256 9b8a98e8ee38b24ed3a9faa8eabd85f35a091701d6a4197e8229b5c96b234103  crates/application/src/auth/organizations/budget_reviews_tests.rs
+sha256 03ad7cb8eec7e3ca0cc05be358bc79abcc13a29f11af636b521c6ad5a4e22198  crates/application/src/auth/organizations/history.rs
+B05 FALHOU (esperado) rc=[101, 101] cabeçalho conta desde a aprovação anterior, não desde a criação (banco e aplicação)
+B06 FALHOU (esperado) rc=[101] lista de autores do cabeçalho só para quem lê o orçamento (banco)
+H03 FALHOU (esperado) rc=[101] confirmação de desaprovação classificada e mascarada no histórico

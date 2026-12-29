@@ -76,6 +76,47 @@ impl Fixture {
         };
         (rev, step)
     }
+    /// Passo com o resumo de uma revisão escolhida.
+    async fn seen_rev(
+        &self,
+        p: &Person,
+        budget: &str,
+        revision: &str,
+        approve: bool,
+    ) -> (RevisionDetail, ReviewStep) {
+        let rev = self
+            .bstate(
+                p,
+                &BudgetQuery {
+                    budget: Some(budget.into()),
+                    revision: Some(revision.into()),
+                    ..BudgetQuery::default()
+                },
+            )
+            .await
+            .unwrap()
+            .budget
+            .unwrap()
+            .revision
+            .unwrap();
+        let r = review_of(&rev);
+        let (review_hash, sections) = (
+            r.hash.clone(),
+            r.sections.iter().map(|s| s.hash.clone()).collect(),
+        );
+        let step = if approve {
+            ReviewStep::Approve {
+                review_hash,
+                sections,
+            }
+        } else {
+            ReviewStep::Finalize {
+                review_hash,
+                sections,
+            }
+        };
+        (rev, step)
+    }
     async fn budget_policy(&self, s: &Shop, threshold: &str, approvals: u8, segregate: bool) {
         let current = self
             .access(&s.admin)
@@ -1081,6 +1122,155 @@ async fn header_authors_unapproval_quorum_and_latest_revision_follow_the_rules()
     let blocked = f.rx_at(&third, &old, unapprove()).await.unwrap_err();
     assert_eq!(blocked.code(), "unapprove_blocked");
     assert!(blocked.to_string().contains("revisão 2"), "{blocked}");
+    f.close().await;
+}
+
+/// Revisão 021-fix, I-B: quem troca o responsável técnico depois da aprovação da revisão 1
+/// e antes da criação da revisão 2 conta como autor da revisão 2.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn header_change_between_approval_and_new_revision_counts_as_authorship() {
+    let f = Fixture::new(10).await;
+    let d = f.review_desk("rv4").await;
+    let s = &d.s;
+    f.fix_quantity(&d, "4").await;
+    f.budget_policy(s, "100000", 1, true).await;
+    let pro = f
+        .engineer(
+            &s.admin,
+            "Engenheira Fictícia Alves",
+            Council::Crea,
+            "SC445566",
+        )
+        .await;
+    f.set_responsible(s, &d.budget, Some(&pro)).await;
+    let (_, step) = f.seen(&s.second, &d.budget, false).await;
+    f.rx(&s.second, &d.budget, step).await.unwrap();
+    let (_, approve) = f.seen(&d.first, &d.budget, true).await;
+    f.rx(&d.first, &d.budget, approve).await.unwrap();
+    let approved = f.revision(&s.editor, &d.budget).await;
+    assert_eq!(approved.state, "Aprovada");
+    // G: aprovador que também é gestor; troca o responsável sem revisão em preparação.
+    let g = &d.second;
+    f.give_access(&s.admin, g, &s.scope, Role::Budgeter, "0", false)
+        .await;
+    let context = f.bctx(&s.admin).await;
+    f.bx(
+        &s.admin,
+        BudgetCommand::AddManager {
+            context,
+            budget_id: d.budget.clone(),
+            user_email: g.email.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let other = f
+        .engineer(
+            &s.admin,
+            "Engenheiro Fictício Costa",
+            Council::Crea,
+            "SC778899",
+        )
+        .await;
+    let b = f.bstate(g, &open(&d.budget)).await.unwrap().budget.unwrap();
+    let context = f.bctx(g).await;
+    f.bx(
+        g,
+        BudgetCommand::UpdateHeader {
+            context,
+            budget_id: d.budget.clone(),
+            expected_version: b.version,
+            title: b.title.clone(),
+            nature: b.nature.clone(),
+            technical_professional_id: Some(other.clone()),
+        },
+    )
+    .await
+    .unwrap();
+    // Outra pessoa cria a revisão 2 por duplicação, sem tocar no cabeçalho.
+    let mut hash = String::new();
+    let mut created = None;
+    for _ in 0..2 {
+        let context = f.bctx(&s.editor).await;
+        let out = f
+            .service
+            .budgets_execute(
+                &s.editor.token,
+                BudgetCommand::CreateRevision {
+                    context,
+                    source_revision_id: approved.id.clone(),
+                    expected_version: approved.version,
+                    mode: "duplicate".into(),
+                    edition_id: String::new(),
+                    reason: "Revisão fictícia depois da troca do responsável".into(),
+                    preview_hash: hash.clone(),
+                },
+                Some(Uuid::new_v4()),
+                &none(),
+            )
+            .await
+            .unwrap();
+        if let Some(p) = out.preview {
+            hash = p.hash.clone();
+        } else {
+            created = out.subject;
+        }
+    }
+    let rev2_id = created.expect("revisão 2 criada");
+    let rev2 = f
+        .bstate(
+            &s.editor,
+            &BudgetQuery {
+                budget: Some(d.budget.clone()),
+                revision: Some(rev2_id.clone()),
+                ..BudgetQuery::default()
+            },
+        )
+        .await
+        .unwrap()
+        .budget
+        .unwrap()
+        .revision
+        .unwrap();
+    assert_ne!(rev2.id, approved.id);
+    // Quem cria a revisão recebe a edição; libera sem alterar nada.
+    let lease = rev2
+        .allocation
+        .as_ref()
+        .and_then(|a| a.lease_id.clone())
+        .expect("edição de quem criou");
+    let context = f.bctx(&s.editor).await;
+    f.bx(
+        &s.editor,
+        BudgetCommand::ReleaseEdit {
+            context,
+            revision_id: rev2_id.clone(),
+            lease_id: lease,
+        },
+    )
+    .await
+    .unwrap();
+    // G não finaliza nem aprova a revisão 2; o conferente finaliza e outro aprovador aprova.
+    let (rev, step) = f.seen_rev(g, &d.budget, &rev2_id, false).await;
+    assert!(!review_of(&rev).can_finalize);
+    error(f.rx_at(g, &rev, step).await, "review_conflict");
+    let (rev, step) = f.seen_rev(&s.second, &d.budget, &rev2_id, false).await;
+    f.rx_at(&s.second, &rev, step).await.unwrap();
+    let (rev, approve) = f.seen_rev(g, &d.budget, &rev2_id, true).await;
+    assert!(!review_of(&rev).can_approve);
+    error(f.rx_at(g, &rev, approve).await, "approval_conflict");
+    assert_eq!(
+        f.bcount(&format!(
+            "SELECT count(*) FROM canteiro.budget_review_acts WHERE revision_id='{rev2_id}' AND action='approve'"
+        ))
+        .await,
+        0
+    );
+    let (rev, approve) = f.seen_rev(&d.first, &d.budget, &rev2_id, true).await;
+    f.rx_at(&d.first, &rev, approve).await.unwrap();
+    let (rev, _) = f.seen_rev(&s.viewer, &d.budget, &rev2_id, true).await;
+    assert_eq!(rev.state, "Aprovada");
     f.close().await;
 }
 

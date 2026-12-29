@@ -19,7 +19,7 @@ mod catalog_import;
 mod catalogs;
 mod compositions;
 mod documents;
-mod history;
+pub(crate) mod history;
 mod inbox;
 mod parties;
 mod portfolio;
@@ -801,6 +801,16 @@ impl AuthService {
                 {
                     return Err(invalid(
                         "A pessoa deve ativar a verificação em duas etapas antes de receber a administração.",
+                    ));
+                }
+                if new_role == OrganizationRole::Administrator
+                    && target.role != "administrator"
+                    && tx
+                        .quotation_responder_live(org.tenant_id, target_id)
+                        .await?
+                {
+                    return Err(invalid(
+                        "Esta pessoa responde por um fornecedor numa cotação em andamento e não vira administradora. Retire o convite dela ou aguarde o fim da cotação.",
                     ));
                 }
                 let expiry = deadline(valid_until.as_deref(), new_role, tx.now().await?)?;

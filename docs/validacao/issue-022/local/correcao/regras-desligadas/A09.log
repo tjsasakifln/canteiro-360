@@ -1,0 +1,13 @@
+A09: quem conduz não substitui proposta do fornecedor (aplicação)
+arquivo: crates/application/src/auth/organizations/quotations.rs
+desligado: '                if vigente.is_some_and(|p| p.source == "supplier") {'
+virou: '                if false && vigente.is_some_and(|p| p.source == "supplier") {'
+
+comando: cargo test --locked -q -p canteiro-application -- --ignored --test-threads=1 quotations_tests
+rc=101
+auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::review_022_seal_withdrawals_segregation_and_supplier_conditions --- FAILED
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::review_022_seal_withdrawals_segregation_and_supplier_conditions' (3757) panicked at crates/application/src/auth/organizations/quotations_tests.rs:1412:5:
+  left: "sealed_record"
+ right: "supplier_proposal"
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 200 filtered out; finished in 36.21s
+error: test failed, to rerun pass `-p canteiro-application --lib`

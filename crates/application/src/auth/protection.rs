@@ -245,6 +245,14 @@ impl AuditDraft {
         self.after.insert(key.into(), value.into());
         self
     }
+    /// Campo gravado só quando a condição vale.
+    pub(crate) fn after_if(self, condition: bool, key: &str, value: impl Into<Value>) -> Self {
+        if condition {
+            self.after(key, value)
+        } else {
+            self
+        }
+    }
     /// Converte o detalhe legado `chave:valor;chave:valor` em campos estruturados.
     pub(crate) fn detail(mut self, detail: &str) -> Self {
         for part in detail.split(';').filter(|p| !p.is_empty()) {
@@ -288,6 +296,14 @@ async fn append(
     origin: AuditOrigin,
     draft: AuditDraft,
 ) -> Result<i64, AuthError> {
+    // Ação nova precisa de rótulo e de regra de autoria no histórico antes de ser gravada
+    // (revisões 021-fix I-A e 022 I6): o erro aparece no primeiro teste que a grava.
+    debug_assert!(
+        super::organizations::history::classified(draft.action)
+            || (cfg!(test) && draft.action == "x_y"),
+        "ação auditada sem classificação no histórico: {}",
+        draft.action
+    );
     let before = draft
         .before
         .map(|v| serde_json::to_string(&Value::Object(v)))
