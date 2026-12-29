@@ -167,7 +167,7 @@ Script, registro e resumo em [correcao/regras-desligadas](issue-024/local/correc
 
 ### Gates da correção
 
-Registros em [correcao/gates](issue-024/local/correcao/gates/), numa só execução do roteiro depois da última mudança de código (12:38Z a 13:29Z); os 14 registros trazem o mesmo resumo SHA-256 dos arquivos de código tocados. Chaves lidas de arquivos fora do repositório.
+Registros em [correcao/gates](issue-024/local/correcao/gates/), numa só execução do roteiro depois da última mudança de código (12:36Z a 13:29Z); os 14 registros trazem o mesmo resumo SHA-256 dos arquivos de código tocados. Chaves lidas de arquivos fora do repositório.
 
 | Gate | Resultado |
 |---|---|
