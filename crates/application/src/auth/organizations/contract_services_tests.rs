@@ -523,6 +523,8 @@ async fn contract_services_database_refuses_direct_changes_and_strangers_body() 
             "UPDATE canteiro.contract_services SET unit_price=1, line_total=4 WHERE id='{item}'"
         ),
         format!("UPDATE canteiro.contract_services SET quantity=9 WHERE id='{item}'"),
+        // Revisão 024, m2: a unidade também não muda.
+        format!("UPDATE canteiro.contract_services SET unit='m' WHERE id='{item}'"),
         format!("DELETE FROM canteiro.contract_services WHERE id='{item}'"),
     ] {
         refused_with(f.ct_statement(&t, &d.mgr, &sql).await, "42501");
@@ -567,7 +569,11 @@ async fn contract_services_database_refuses_direct_changes_and_strangers_body() 
         inc(a, 50),
         entry(a, "incidence", "NULL", &format!("'{a}'"))
     );
-    assert!(f.ct_statement(&t, &d.mgr, &own).await.is_some());
+    // Revisão 024, m2: a autoinclusão é recusada pela restrição própria.
+    refused_with(
+        f.ct_statement(&t, &d.mgr, &own).await,
+        "não inclui nem exclui a si mesma",
+    );
     // Controle: a mesma incidência, coerente e sem ciclo, é aceita pelo banco.
     let fine = format!(
         "{}{}{}",
@@ -576,6 +582,18 @@ async fn contract_services_database_refuses_direct_changes_and_strangers_body() 
         share(a)
     );
     assert!(f.ct_direct(&t, &d.mgr, &fine).await.is_none());
+    // Revisão 024, m1: o banco limita o contrato a 20 incidências (aqui, 20 gravadas
+    // direto no teste; a 21ª é recusada pelo papel de execução).
+    let many: String = (0..20).map(|i| inc(Uuid::new_v4(), 60 + i)).collect();
+    f.sql(&many).await;
+    refused_with(
+        f.ct_statement(&t, &d.mgr, &inc(Uuid::new_v4(), 90)).await,
+        "limite de 20 incidências",
+    );
+    f.sql(&format!(
+        "DELETE FROM canteiro.contract_services WHERE contract_id='{c}' AND kind='incidence' AND position BETWEEN 60 AND 79"
+    ))
+    .await;
 
     // Duas gravações simultâneas na mesma versão: só uma entra, a outra pede atualizar.
     let v = f.ct_detail(&d.mgr, &c).await.version;
@@ -664,3 +682,7 @@ async fn contract_services_database_refuses_direct_changes_and_strangers_body() 
     f.ct_simple(&d.formal, &c2, formalize).await.unwrap();
     f.close().await;
 }
+
+// Revisões 023-fix e 024: correções dos serviços contratados.
+#[path = "contract_services_review_tests.rs"]
+mod contract_services_review_tests;

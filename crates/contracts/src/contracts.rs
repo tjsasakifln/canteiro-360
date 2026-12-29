@@ -499,6 +499,9 @@ pub struct WorkServices {
     pub base: String,
     pub reconciled: bool,
     pub participation: String,
+    /// A participação desta obra recebeu o resíduo do arredondamento (cálculos 10).
+    #[serde(default)]
+    pub participation_residual: bool,
     pub dimensions: Vec<DimensionView>,
     pub items: Vec<ServiceView>,
 }
@@ -544,6 +547,9 @@ pub struct ShareView {
     pub work: String,
     pub percent: String,
     pub amount: String,
+    /// Esta parcela recebeu o centavo que sobrou do rateio (cálculos 10).
+    #[serde(default)]
+    pub residual: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

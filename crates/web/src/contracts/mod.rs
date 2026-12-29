@@ -569,7 +569,7 @@ fn works(d: &ContractDetail) -> AnyView {
     view! {
         <section class="parties-part" aria-labelledby="ct-works-heading">
             <h3 id="ct-works-heading">"Obras e valor"</h3>
-            <p>"O valor calculado é a soma das bases ligadas: revisão de orçamento aprovada ou escolha de fornecedor aprovada. O valor informado precisa ser igual; não há tolerância."</p>
+            <p>"O valor calculado é a soma dos serviços contratados: os itens copiados das bases ligadas (revisão de orçamento aprovada ou escolha de fornecedor aprovada) mais as incidências percentuais. O valor informado precisa ser igual; não há tolerância."</p>
             <div class="tc-table-wrap"><table class="tc-table"><caption class="visually-hidden">"Obras do contrato"</caption>
                 <thead><tr><th scope="col">"Obra"</th><th scope="col">"Orçamento"</th><th scope="col">"Base"</th><th scope="col">"Valor da base"</th><th scope="col">"Situação da base"</th><th scope="col">"Ação"</th></tr></thead>
                 <tbody>{rows}</tbody></table></div>

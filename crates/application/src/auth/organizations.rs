@@ -805,14 +805,17 @@ impl AuthService {
                         "A pessoa deve ativar a verificação em duas etapas antes de receber a administração.",
                     ));
                 }
+                // Revisão 023-fix, I-B: como administradora, leria os preços internos do
+                // orçamento que a cotação esconde dos fornecedores; a restrição vale até a
+                // cotação ser cancelada ou substituída (decisão 0020, C20).
                 if new_role == OrganizationRole::Administrator
                     && target.role != "administrator"
                     && tx
-                        .quotation_responder_live(org.tenant_id, target_id)
+                        .quotation_responder_admin_block(org.tenant_id, target_id)
                         .await?
                 {
                     return Err(invalid(
-                        "Esta pessoa responde por um fornecedor numa cotação aberta para propostas e não vira administradora agora. A restrição termina quando o recebimento de propostas é encerrado, quando a cotação é cancelada ou quando o convite dela é retirado ou declinado.",
+                        "Esta pessoa respondeu por um fornecedor numa cotação que ainda vale e não vira administradora: como administradora, leria os preços internos do orçamento que a cotação esconde dos fornecedores. A restrição termina quando a cotação é cancelada ou substituída por nova rodada, ou quando o convite dela é retirado antes do encerramento. Nada foi gravado.",
                     ));
                 }
                 let expiry = deadline(valid_until.as_deref(), new_role, tx.now().await?)?;

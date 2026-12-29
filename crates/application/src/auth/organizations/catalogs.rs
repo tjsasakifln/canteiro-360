@@ -1478,7 +1478,7 @@ impl AuthService {
                     .ok_or_else(denied)?;
                 if *granted && tx.quotation_responder_live(tenant, user).await? {
                     return Err(input(
-                        "Esta pessoa responde por um fornecedor numa cotação aberta para propostas e não recebe permissão de cadastros agora. A restrição termina quando o recebimento de propostas é encerrado, quando a cotação é cancelada ou quando o convite dela é retirado ou declinado.",
+                        "Esta pessoa responde por um fornecedor numa cotação em preparação ou aberta para propostas e não recebe permissão de cadastros agora. A restrição termina quando o recebimento de propostas é encerrado, quando a cotação é cancelada ou quando o convite dela é retirado ou declinado; se a cotação ainda está em preparação, retire o convite ou cancele a cotação.",
                     ));
                 }
                 let version = if *granted {

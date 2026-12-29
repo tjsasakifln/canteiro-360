@@ -1214,15 +1214,18 @@ pub(super) async fn act(
         ReviewStep::Approve { .. } => ReviewAction::Approve,
         ReviewStep::Unapprove { .. } => ReviewAction::Unapprove,
     };
-    let to = review_rules::transition(state, r.contract_linked, action).map_err(review_error)?;
-    // Revisão 023, I3: revisão que sustenta contrato formalizado não é desaprovada (o banco
-    // repete e espera a formalização em curso).
+    // Revisão 023, I3: revisão que sustenta contrato formalizado, como base ou como origem
+    // da cotação da escolha ligada (revisão 023-fix, I-A), não é desaprovada; o banco repete
+    // e espera a formalização em curso. Conferida antes da regra da situação, para dizer a
+    // saída (aditivo) também quando a revisão já está marcada como vinculada (revisão 024,
+    // m3).
     if action == ReviewAction::Unapprove && tx.contract_base_locked(tenant, b.id, r.id).await? {
         return Err(conflict(
             "revision_in_contract",
-            "Esta revisão é a base de valor de um contrato formalizado e não é desaprovada. A mudança do contrato segue por aditivo, em etapa própria. Nada foi gravado.",
+            "Esta revisão sustenta um contrato formalizado (como base de valor ou como origem da cotação da escolha ligada) e não é desaprovada. A mudança do contrato segue por aditivo, em etapa própria. Nada foi gravado.",
         ));
     }
+    let to = review_rules::transition(state, r.contract_linked, action).map_err(review_error)?;
     // Trava o que a conferência lê e carrega depois da trava.
     tx.budget_review_lock(tenant, b.id).await?;
     let b = tx

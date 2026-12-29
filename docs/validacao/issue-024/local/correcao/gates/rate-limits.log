@@ -1,0 +1,6 @@
+# início 2026-12-29T12:59:07Z
+# arquivos tocados: resumo SHA-256 0035e072779f7079d7c07020abeaca140b7a5fdb1687cb39765132d660b7d8da (lista em arquivos-sha256.txt, resumo 0035e072779f7079d7c07020abeaca140b7a5fdb1687cb39765132d660b7d8da)
+$ psql -h 127.0.0.1 -U canteiro_test_admin -d canteiro_development -c 'DELETE FROM canteiro_auth.rate_limits;'
+DELETE 831
+rc=0
+# fim 2026-12-29T12:59:07Z

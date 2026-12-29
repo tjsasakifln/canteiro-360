@@ -1,0 +1,8 @@
+# início 2026-12-29T13:13:24Z
+# arquivos tocados: resumo SHA-256 0035e072779f7079d7c07020abeaca140b7a5fdb1687cb39765132d660b7d8da (lista em arquivos-sha256.txt, resumo 0035e072779f7079d7c07020abeaca140b7a5fdb1687cb39765132d660b7d8da)
+$ rm -rf target/site/pkg/verification && cargo xtask budget
+    Finished `dev` profile [unoptimized] target(s) in 0.09s
+     Running `target/debug/xtask budget`
+Orçamento inicial (.br servido + inline bruto): WASM 1001568/1048576 B, JS 9266/81920 B, CSS 16678/61440 B.
+rc=0
+# fim 2026-12-29T13:13:25Z

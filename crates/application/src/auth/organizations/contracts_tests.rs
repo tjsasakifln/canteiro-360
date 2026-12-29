@@ -1276,6 +1276,65 @@ async fn contract_supplier_choice_base_segregation_and_concurrency_body() {
         "{x:?} {y:?}"
     );
     assert_eq!(f.ct_detail(&d.formal, &c).await.state, "formalized");
+    // Revisão 023-fix, I-A: a cotação da escolha ligada fica obsoleta (aqui, a revisão de
+    // origem é devolvida para conferência), e a base do contrato formalizado continua
+    // valendo: os valores estão fotografados.
+    f.rx(
+        &d.b.d.first,
+        &d.b.d.budget,
+        ReviewStep::Return {
+            reason: "Revisão fictícia devolvida depois do contrato".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(f.qdetail(&d.b.buyer, &id).await.stale);
+    let det = f.ct_detail(&d.mgr, &c).await;
+    assert!(det.base_warning.is_empty(), "{}", det.base_warning);
+    // Conferida e aprovada de novo, a revisão de origem da escolha ligada não é
+    // desaprovada: na aplicação e direto no banco.
+    let (_, step) = f.seen(&d.b.d.s.second, &d.b.d.budget, false).await;
+    f.rx(&d.b.d.s.second, &d.b.d.budget, step).await.unwrap();
+    f.budget_policy(s, "100000", 1, true).await;
+    Box::pin(f.approve_revision(&d.b)).await;
+    error(
+        f.rx(
+            &d.b.d.first,
+            &d.b.d.budget,
+            ReviewStep::Unapprove {
+                reason: "Tentativa fictícia de desaprovar a origem".into(),
+            },
+        )
+        .await,
+        "revision_in_contract",
+    );
+    let unapprove = format!(
+        "INSERT INTO canteiro.budget_review_acts(tenant_id,id,budget_id,revision_id,action,revision_version,reason,actor_id) VALUES('{0}','{1}','{2}','{3}','unapprove',1,'Tentativa direta de desaprovar','{4}')",
+        s.company,
+        Uuid::new_v4(),
+        d.b.d.budget,
+        d.b.revision,
+        d.b.d.first.id
+    );
+    let r = f
+        .ct_statement(&s.company, &d.b.d.first, &unapprove)
+        .await
+        .expect("o banco devia recusar");
+    assert!(r.contains("sustenta contrato formalizado"), "{r}");
+    // Revisão 023-fix, m9: a escolha que sustenta o contrato formalizado não é anulada
+    // por instrução direta, pelo papel de execução.
+    let r = f
+        .ct_statement(
+            &s.company,
+            &d.b.buyer,
+            &format!(
+                "UPDATE canteiro.quotation_decisions SET state='invalidated', decision_reason='Anulação direta de teste', decision_grant_id=NULL, decision_grant_version=NULL, decided_by='{}', version=version+1 WHERE id='{}'",
+                d.b.buyer.id, dec.id
+            ),
+        )
+        .await
+        .expect("o banco devia recusar");
+    assert!(r.contains("sustenta contrato formalizado"), "{r}");
 
     // Duas inativações simultâneas de gestores diferentes: o contrato não fica sem gestor.
     let v = f.ct_detail(&d.mgr, &c).await.version;

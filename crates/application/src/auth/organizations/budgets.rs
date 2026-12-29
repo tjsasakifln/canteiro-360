@@ -95,7 +95,7 @@ fn edit_required() -> AuthError {
 fn locked() -> AuthError {
     conflict(
         "revision_locked",
-        "Esta revisão não está em conferência ou já está vinculada a contrato e não pode ser alterada. Para mudar escopo ou preço, será preciso uma nova revisão. Nada foi gravado.",
+        "Esta revisão não está em conferência (finalizada, aprovada ou vinculada a contrato) e não pode ser alterada. Para mudar escopo ou preço, crie uma nova revisão desta variação; se ela sustenta contrato formalizado, a mudança do contrato segue por aditivo. Nada foi gravado.",
     )
 }
 fn version_conflict() -> AuthError {

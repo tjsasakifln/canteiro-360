@@ -1431,7 +1431,7 @@ async fn seal_holds_until_closing_and_supplier_conditions_hold_on_every_read() {
                 "UPDATE canteiro.organization_members SET role='administrator' WHERE tenant_id='{t}' AND user_id='{}'",
                 d.s1
             ),
-            "Esta pessoa responde por um fornecedor numa cotação em andamento e não vira administradora.",
+            "Esta pessoa respondeu por um fornecedor numa cotação que ainda vale e não vira administradora.",
         ),
         (
             format!(

@@ -157,7 +157,7 @@ impl Services {
             let sum = svc::sum(mine.iter().filter_map(|s| parse_money(&s.line_total)));
             if sum.ok() != parse_money(&w.base_amount) {
                 out.push(format!(
-                    "Os itens da obra {} não somam o valor da base ({}): a proposta tem item não cotado ou equalizado. Escolha outra base ou abra nova rodada de cotação.",
+                    "Os itens da obra {} não somam o valor da base ({}). Retire a obra e inclua de novo; se a base é escolha de fornecedor com item não cotado, use a revisão aprovada do orçamento.",
                     w.work_name,
                     money_label(&w.base_amount)
                 ));
@@ -167,7 +167,7 @@ impl Services {
         let (price, unit, origin) = (count(|i| i.price), count(|i| i.unit), count(|i| i.origin));
         if price > 0 {
             out.push(format!(
-                "{price} item(ns) sem preço: a proposta escolhida não cotou. Escolha outra base ou abra nova rodada de cotação."
+                "{price} item(ns) sem preço: a proposta escolhida não cotou. Retire a obra e use a revisão aprovada do orçamento como base."
             ));
         }
         if unit > 0 {
@@ -177,7 +177,7 @@ impl Services {
         }
         if origin > 0 {
             out.push(format!(
-                "{origin} item(ns) com preço digitado no orçamento, sem justificativa de origem. Justifique em Serviços contratados."
+                "{origin} item(ns) com preço digitado ou alterado no orçamento (fora do catálogo), sem justificativa de origem. Justifique em Serviços contratados."
             ));
         }
         let rules = self.rules();
@@ -225,6 +225,7 @@ impl Services {
         works: &[StoredContractWork],
         editable: bool,
         instrument: InstrumentState,
+        see_note: &dyn Fn(Option<Uuid>) -> bool,
     ) -> ServicesView {
         let budget_of: BTreeMap<Uuid, &str> = works
             .iter()
@@ -274,6 +275,10 @@ impl Services {
                         .and_then(|a| a.parts.iter().find(|p| p.id == w.id.to_string()))
                         .map(|p| pct_label(&p.value.fixed_text(2).unwrap_or_default()))
                         .unwrap_or_default(),
+                    participation_residual: shown
+                        .as_ref()
+                        .and_then(|a| a.parts.iter().find(|p| p.id == w.id.to_string()))
+                        .is_some_and(|p| p.received_residual),
                     dimensions: self
                         .dimensions
                         .iter()
@@ -286,7 +291,9 @@ impl Services {
                     items: self
                         .priced()
                         .filter(|s| s.contract_work_id == Some(w.id))
-                        .map(|s| service_view(s, budget_of.get(&w.id).copied().unwrap_or("")))
+                        .map(|s| {
+                            service_view(s, budget_of.get(&w.id).copied().unwrap_or(""), see_note)
+                        })
                         .collect(),
                 })
                 .collect(),
@@ -418,6 +425,10 @@ impl Services {
                         .and_then(|a| a.parts.iter().find(|x| &x.id == w))
                         .map(|x| money_label(&x.value.to_string()))
                         .unwrap_or_default(),
+                    residual: amounts
+                        .as_ref()
+                        .and_then(|a| a.parts.iter().find(|x| &x.id == w))
+                        .is_some_and(|x| x.received_residual),
                 })
                 .collect(),
             issues,
@@ -434,10 +445,15 @@ fn item_issues(s: &StoredService) -> ItemIssues {
     )
 }
 
-fn service_view(s: &StoredService, budget: &str) -> ServiceView {
+fn service_view(
+    s: &StoredService,
+    budget: &str,
+    see_note: &dyn Fn(Option<Uuid>) -> bool,
+) -> ServiceView {
+    // Revisão 024, B1: preço de catálogo alterado ou reajustado conta como digitado.
     let price_origin = match s.source_origin.as_deref() {
         Some("catalog") => "preço do catálogo de custos",
-        Some("manual") => "preço digitado no orçamento",
+        Some("manual") => "preço digitado ou alterado no orçamento",
         _ => "preço da proposta",
     };
     let n = s.source_number.unwrap_or_default();
@@ -460,7 +476,12 @@ fn service_view(s: &StoredService, budget: &str) -> ServiceView {
         total: money_label(&s.line_total),
         price_date: s.price_date.as_deref().map(br_date).unwrap_or_default(),
         origin,
-        note: s.origin_note.clone().unwrap_or_default(),
+        // Revisão 024, I1: a justificativa segue a regra dos motivos da capa.
+        note: match &s.origin_note {
+            Some(n) if see_note(s.origin_noted_by) => n.clone(),
+            Some(_) => super::REASON_HIDDEN.to_owned(),
+            None => String::new(),
+        },
         issues: item_issues(s)
             .labels()
             .into_iter()
@@ -650,7 +671,7 @@ impl AuthService {
                     note,
                     10,
                     500,
-                    "Justificativa da origem: de 10 a 500 caracteres, numa linha. Diga de onde vem o preço digitado (cotação avulsa, composição própria, contrato anterior).",
+                    "Justificativa da origem: de 10 a 500 caracteres, numa linha. Diga de onde vem o preço digitado ou alterado (cotação avulsa, composição própria, contrato anterior).",
                 )?;
                 if service_ids.is_empty() || service_ids.len() > 2000 {
                     return Err(input("Escolha de 1 a 2.000 itens para justificar."));
@@ -668,7 +689,7 @@ impl AuthService {
                         .ok_or_else(|| {
                             conflict(
                                 "contract_service_missing",
-                                "Um dos itens não está mais no rascunho ou não tem preço digitado. Atualize a página. Nada foi gravado.",
+                                "Um dos itens não está mais no rascunho ou não tem preço digitado ou alterado. Atualize a página. Nada foi gravado.",
                             )
                         })?;
                     targets.push(item);

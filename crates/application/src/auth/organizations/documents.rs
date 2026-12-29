@@ -853,12 +853,16 @@ async fn settle(
                 {
                     return Err(not_waiting());
                 }
+                // Revisão 023-fix, m5: o título do documento de proposta também é marcado.
+                let proposal =
+                    doc.category == "proposta" || proposal_upload(tx, tenant, upload).await?;
                 audit(
                     tx,
                     tenant,
                     decider,
                     AuditDraft::new("document_upload_conflict", UPLOAD, Some(upload.id))
                         .scope(Some(upload.scope_id))
+                        .after_if(proposal, "documento_de_proposta", true)
                         .after("documento", doc.title.clone())
                         .after("versao_esperada", expected)
                         .after("versao_atual", doc.version),
@@ -2357,6 +2361,7 @@ impl AuthService {
                         actor.id,
                         AuditDraft::new("document_signature_recorded", SIGNATURE, Some(signature))
                             .scope(Some(doc.scope_id))
+                            .after_if(doc.category == "proposta", "documento_de_proposta", true)
                             .after("documento", doc.title.clone())
                             .after("numero_versao", version.number)
                             .after("hash", rules::hex(&version.sha256))

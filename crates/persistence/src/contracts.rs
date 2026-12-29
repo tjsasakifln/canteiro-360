@@ -489,6 +489,22 @@ impl AuthTransaction {
         )
     }
 
+    /// A escolha tem preço da proposta em todos os itens cotados (revisão 024, I3); responde
+    /// a quem conduz ou aprova a cotação.
+    pub async fn contract_choice_complete(
+        &mut self,
+        tenant: Uuid,
+        decision: Uuid,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT canteiro.contract_choice_complete($1,$2)")
+                .bind(tenant)
+                .bind(decision)
+                .fetch_one(&mut *self.tx)
+                .await?,
+        )
+    }
+
     /// A base (revisão aprovada ou escolha aprovada) sustenta contrato formalizado
     /// (revisão 023, I3); responde a quem aprova o orçamento ou conduz a cotação.
     pub async fn contract_base_locked(

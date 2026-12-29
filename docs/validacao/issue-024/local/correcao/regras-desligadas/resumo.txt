@@ -1,0 +1,62 @@
+Provas de regra desligada da correção das revisões 023-fix e 024 (2026-12-29T12:37:07Z).
+15 provas (K01 a K15); todas falharam com a regra desligada, cada uma na asserção da regra (linha do pânico no registro.txt); arquivo restaurado por cópia e SHA-256 conferido igual ao original.
+
+K01 | B1: catálogo só com o preço de referência em toda a cadeia (banco) | desligado sha256=6e57860f3f4776eaa418acef81ce070cfadac5351934c64a136d83853b570272 | saída=101
+K02 | Competência da edição lida pela fotografia (banco) | desligado sha256=90978ade5495d86766daac9bdd59a743b4ad954c9bfc81113db910fea072cbe3 | saída=101
+K03 | I1: justificativa escondida de quem só consulta (servidor) | desligado sha256=6a77d094a83771266293d2bf77fad6c4c1173a92b932a23cdf77a68b001f5561 | saída=101
+K04 | I2: base vale com o mesmo ato de aprovação da fotografia (banco) | desligado sha256=2873ba166aea27d06c0f56f8fff6462a021a9ee53ef9d2618a6f1a2745e35033 | saída=101
+K05 | I3: escolha com item não cotado não vira base (banco) | desligado sha256=1baef51c61ed6e0add2abad424912ee25e127c8287ea11cff503d90b3ecdd70a | saída=101
+K06 | I3: escolha com item não cotado não vira base (servidor) | desligado sha256=a1fd3c386e59db66048af136b26b2d1ac6117f0a2c837c8dac4a5ec8d8eb8c9a | saída=101
+K07 | I-A: escolha ligada a contrato formalizado não fica obsoleta (banco) | desligado sha256=65853601494198d57742d550b5315dbca3e075fb084064080cefde651828022b | saída=101
+K08 | I-A: revisão de origem da escolha ligada não é desaprovada (banco e servidor) | desligado sha256=980a56be77923c3a101a1debe2c87eef4858f26695073ab9ffcfcb208b6eda6b | saída=101
+K09 | I-B: restrição de promoção enquanto a cotação vale, inclusive encerrada (banco e servidor) | desligado sha256=bb3ca8333acce6b66d67085df0cfb3927d18f23aaa1cb487ac8952cdf1c3b35d | saída=101
+K10 | m1: limite de 20 incidências (banco) | desligado sha256=7207b6d99d15e070bab2e98920e2a1f26c7bf9d92d157b58588c9e3084a7816f | saída=101
+K11 | m2: autoinclusão com recusa própria (banco) | desligado sha256=8405f8c0f59626fed2f39ce344168b334039330f7c2bd666f284a032a68667c9 | saída=101
+K12 | m3: trava de base antes da regra da situação (servidor) | desligado sha256=934961c0db3102316044e43e9a1bd18fff54ed766ead0aab0f5c2e7f2bd5a35b | saída=101
+K13 | m2 (023-fix): maiúsculas e espaços não mudam o escopo (banco) | desligado sha256=1162a2c84e2f9867cb4ae7b6fe2b19aa523e82fea36b94f14fc6216ff4d3bfb5 | saída=101
+K14 | m6 (023-fix): convites não copiados aparecem na resposta (servidor) | desligado sha256=c031e805a28f3ea6c46eff4d76d425e8a6778db2d4400d8131bc8250406b98ee | saída=101
+K15 | m5 (023-fix): título de proposta escondido em conflito e assinatura (servidor) | desligado sha256=25b16e10a7592c6cec69105ee84b5b9d6c805f3467c2b9b9fc5d2decd0e036c9 | saída=101
+
+Linha do pânico de cada prova:
+K01
+  crates/application/src/auth/organizations/contract_services_review_tests.rs:95:5:
+K02
+  crates/application/src/auth/organizations/contract_services_review_tests.rs:90:5:
+K03
+  crates/application/src/auth/organizations/contract_services_review_tests.rs:129:5:
+K04
+  crates/application/src/auth/organizations/contract_services_review_tests.rs:178:5:
+K05
+  crates/application/src/auth/organizations/contract_services_review_tests.rs:352:10:
+K06
+  crates/application/src/auth/organizations/contract_services_review_tests.rs:337:5:
+K07
+  crates/application/src/auth/organizations/contracts_tests.rs:1293:5:
+K08
+  crates/application/src/auth/organizations/contracts_tests.rs:1300:5:
+K09
+  crates/application/src/auth/organizations/contracts_review_tests.rs:781:9:
+K10
+  crates/application/src/auth/organizations/contract_services_tests.rs:589:5:
+K11
+  crates/application/src/auth/organizations/contract_services_tests.rs:573:5:
+K12
+  crates/application/src/auth/organizations/contracts_review_tests.rs:416:5:
+K13
+  crates/application/src/auth/organizations/contracts_review_tests.rs:997:5:
+K14
+  crates/application/src/auth/organizations/contracts_review_tests.rs:1026:5:
+K15
+  crates/application/src/auth/organizations/history.rs:2426:13:
+
+Arquivos finais (SHA-256):
+1d647af3e6f0920b5eb24960428c26c40c43e36e65f81057a05e279edcb3a037  crates/application/src/auth/organizations/contract_services_review_tests.rs
+7e77932c0cb1558b81ed69d32d2580ae04b0aa7d95e8e680c57a481544dd977e  crates/application/src/auth/organizations/contract_services_tests.rs
+90e18eea53950ed299d91154591fc241046e8eea9a5bf3269f48610812140cac  crates/application/src/auth/organizations/contracts_review_tests.rs
+5cbace8e7da8308a80ceb905e07402acdc67f2fe78fc06c14f106ee702c14d14  crates/application/src/auth/organizations/contracts_tests.rs
+4ca55d1615b4d7ffbeafa879118b419ca0013178913db12e1e0645e0e9889d9b  crates/application/src/auth/organizations/history.rs
+c68803ebe94e2c9c57b5eeb33df8d1855b132969fc00bf28fe828c9839f40fec  crates/persistence/migrations/0046_contract_services_review.sql
+300f45e3c17603aa2da327ef58db4285bfb92c6faf10926dbf951c2ff63b957b  crates/application/src/auth/organizations/contracts.rs
+2f03d60dd627b7c7a30ffc77f6645454f7769516871a54355b9eef702d105ca3  crates/application/src/auth/organizations/contract_services.rs
+2be7146374defa333ac5687257d0a865e90eed27b4e721a905d8c27da7ddc06c  crates/application/src/auth/organizations/budgets/review.rs
+45a7e59cf7575edb60a13c44f0c250e5b5d38500ab8c81d2b9635789a6fad137  crates/application/src/auth/organizations/quotations.rs

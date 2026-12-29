@@ -170,6 +170,21 @@ async fn contract_database_functions_answer_only_to_who_has_a_link_body() {
         "SELECT count(*) FROM (SELECT set_config('canteiro.owner_reads_budget','on',true)) m, canteiro.budgets b WHERE b.id='{budget}'"
     );
     assert_eq!(f.ct_seen(&t, &d.reader, &marked).await, 0);
+    // Revisão 023-fix, m1: com a marca ligada antes, as funções expostas continuam sem
+    // responder a quem é de outra empresa.
+    for sql in &exposed {
+        let mut tx = Box::pin(f.ct_runtime(&t, &stranger)).await;
+        sqlx::query("SELECT set_config('canteiro.owner_reads_budget','on',true)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.clone()))
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        let _ = tx.rollback().await;
+        assert_eq!(n, 0, "marca ligada: {sql}");
+    }
     // Quem gere vê as bases que pode usar e a conferência; quem formaliza, a conferência.
     assert!(f.ct_seen(&t, &d.mgr, &exposed[0]).await >= 1);
     assert_eq!(f.ct_seen(&t, &d.formal, &exposed[1]).await, 1);
@@ -396,29 +411,26 @@ async fn contract_formalization_refuses_each_condition_alone_in_the_database_bod
         )
         .await
         .unwrap_err();
-    // Issue 24: a formalização marca a revisão como vinculada a contrato; a regra da
-    // revisão responde antes da conferência da trava (que segue no banco, abaixo).
-    assert_eq!(e.code(), "review_state", "{}", e.message());
-    assert!(
-        e.message().contains("vinculada a contrato"),
-        "{}",
-        e.message()
+    // Revisão 024, m3: a trava responde antes da regra da situação, com a saída por
+    // aditivo, também com a revisão já marcada como vinculada.
+    assert_eq!(e.code(), "revision_in_contract", "{}", e.message());
+    assert!(e.message().contains("aditivo"), "{}", e.message());
+    // Revisão 023-fix, m9: direto no banco, pelo papel de execução, em nome do aprovador,
+    // antes de qualquer outra conferência do ato.
+    refused_with(
+        f.ct_statement(
+            &t,
+            &d.b.d.first,
+            &format!(
+                "INSERT INTO canteiro.budget_review_acts(tenant_id,id,budget_id,revision_id,action,revision_version,reason,actor_id) VALUES('{t}','{}','{}','{base}','unapprove',1,'Tentativa direta de desaprovar','{}')",
+                Uuid::new_v4(),
+                d.b.d.budget,
+                d.b.d.first.id
+            ),
+        )
+        .await,
+        "sustenta contrato formalizado",
     );
-    // Direto no banco, antes de qualquer outra conferência do ato.
-    let mut tx = f.admin.begin().await.unwrap();
-    let r = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "SELECT set_config('canteiro.tenant_id','{t}',true), set_config('canteiro.actor_id','{}',true); INSERT INTO canteiro.budget_review_acts(tenant_id,id,budget_id,revision_id,action,revision_version,reason,actor_id) VALUES('{t}','{}','{}','{base}','unapprove',1,'Tentativa direta de desaprovar','{}')",
-        d.b.d.first.id,
-        Uuid::new_v4(),
-        d.b.d.budget,
-        d.b.d.first.id
-    )))
-    .execute(&mut *tx)
-    .await
-    .unwrap_err()
-    .to_string();
-    tx.rollback().await.unwrap();
-    assert!(r.contains("sustenta contrato formalizado"), "{r}");
     assert!(
         f.ct_detail(&d.formal, &c).await.base_warning.is_empty(),
         "base vigente não gera aviso"
@@ -517,6 +529,44 @@ async fn contract_admin_designates_manager_sequence_rolls_over_and_other_company
             e.message()
         );
     }
+    assert!(f.ct_detail(&d.mgr, &c).await.works.is_empty());
+    // Revisão 023-fix, m10: orçamento e revisão aprovada reais de outra empresa recebem a
+    // mesma resposta, de indisponível, e nada entra.
+    let d2 = Box::pin(f.contract_desk("ctr3b")).await;
+    assert_ne!(d2.b.d.s.company, s.company);
+    f.budget_policy(&d2.b.d.s, "100000", 1, true).await;
+    Box::pin(f.approve_revision(&d2.b)).await;
+    let mut codes = Vec::new();
+    for (work, budget, base) in [
+        (
+            option.work_id.as_str(),
+            d2.b.d.budget.as_str(),
+            d2.b.revision.as_str(),
+        ),
+        (
+            option.work_id.as_str(),
+            option.budget_id.as_str(),
+            d2.b.revision.as_str(),
+        ),
+        (
+            d2.b.d.s.work.as_str(),
+            d2.b.d.budget.as_str(),
+            d2.b.revision.as_str(),
+        ),
+    ] {
+        let e = f
+            .ct_x(
+                &d.mgr,
+                add(work, budget, base, det.version, f.ct_ctx(&d.mgr).await),
+            )
+            .await
+            .unwrap_err();
+        codes.push((e.code().to_owned(), e.message().to_owned()));
+    }
+    assert!(
+        codes.windows(2).all(|w| w[0] == w[1]),
+        "mesma resposta: {codes:?}"
+    );
     assert!(f.ct_detail(&d.mgr, &c).await.works.is_empty());
 
     // Revisão 023, I4: com gestor efetivo, o administrador não indica outro.
@@ -684,7 +734,7 @@ async fn quotation_review_fixes_close_promotion_registrar_and_scope_body() {
         panic!("a promoção devia ser recusada");
     };
     assert!(
-        e.message().contains("recebimento de propostas é encerrado"),
+        e.message().contains("preços internos do orçamento"),
         "{}",
         e.message()
     );
@@ -701,9 +751,10 @@ async fn quotation_review_fixes_close_promotion_registrar_and_scope_body() {
         )
     };
     f.qsubmit(&b.r1, 0, full("100", "9")).await.unwrap();
-    // I-1 no banco: com um convidado sem resposta, quem conduz não encerra antes do prazo.
+    // I-1 no banco: com um convidado sem resposta, quem conduz não encerra antes do prazo
+    // (revisão 023-fix, m3: com a data de encerramento enviada, a recusa é a desta regra).
     refused_with(
-        f.ct_statement(&t, &b.buyer, &format!("UPDATE canteiro.quotation_requests SET state='closed', version=version+1, updated_by='{}' WHERE id='{id}'", b.buyer.id)).await,
+        f.ct_statement(&t, &b.buyer, &format!("UPDATE canteiro.quotation_requests SET state='closed', closed_at=clock_timestamp(), version=version+1, updated_by='{}' WHERE id='{id}'", b.buyer.id)).await,
         "enviaram pelo sistema",
     );
     f.qsubmit(&b.r2, 0, full("90", "8")).await.unwrap();
@@ -715,16 +766,44 @@ async fn quotation_review_fixes_close_promotion_registrar_and_scope_body() {
     .await
     .unwrap();
     assert!(dates, "encerramento depois da abertura");
-    // Encerrado o recebimento, a promoção segue.
-    f.execute(
-        &s.admin,
-        promote(
-            member_of(&f, &s.admin, &b.r1).await,
-            f.current_scope(&s.admin).await,
-        ),
-    )
-    .await
-    .unwrap();
+    // Revisão 023-fix, I-B: encerrado o recebimento, a cotação ainda vale (a escolha é
+    // decidida depois) e a promoção continua recusada, na aplicação e no banco.
+    let Err(e) = f
+        .execute(
+            &s.admin,
+            promote(
+                member_of(&f, &s.admin, &b.r1).await,
+                f.current_scope(&s.admin).await,
+            ),
+        )
+        .await
+    else {
+        panic!("a promoção devia continuar recusada depois do encerramento");
+    };
+    assert!(
+        e.message().contains("cancelada ou substituída"),
+        "{}",
+        e.message()
+    );
+    refused_with(
+        f.ct_statement(
+            &t,
+            &s.admin,
+            &format!(
+                "UPDATE canteiro.organization_members SET role='administrator' WHERE tenant_id='{t}' AND user_id='{}'",
+                b.r1.id
+            ),
+        )
+        .await,
+        "não vira administradora",
+    );
+    // A conferência exposta responde só ao administrador da empresa.
+    let blocked = format!(
+        "SELECT count(*) WHERE canteiro.quotation_responder_admin_block('{t}','{}')",
+        b.r1.id
+    );
+    assert_eq!(f.ct_seen(&t, &s.admin, &blocked).await, 1);
+    assert_eq!(f.ct_seen(&t, &b.buyer, &blocked).await, 0);
 
     // I-4: escolha aprovada não cai por nova rodada a partir de revisão sem mudança.
     let det = f.qdetail(&b.buyer, &id).await;
@@ -895,6 +974,18 @@ async fn quotation_review_fixes_close_promotion_registrar_and_scope_body() {
         f.qdetail(&b.chooser, &id).await.decisions[0].state,
         "approved"
     );
+    // Revisão 023-fix, m2: maiúsculas e espaços na descrição não mudam o escopo; os
+    // serviços da revisão nova são os que sucedem os cotados, pela cadeia das revisões.
+    f.sql(&format!(
+        "UPDATE canteiro.budget_items SET description = '  ' || upper(description) || '  ' WHERE revision_id='{}' AND code='SRV-1'",
+        same.id
+    ))
+    .await;
+    let successors = format!(
+        "SELECT count(*) FROM canteiro.quotation_successors('{t}','{id}','{}')",
+        same.id
+    );
+    assert_eq!(f.ct_seen(&t, &b.buyer, &successors).await, 2);
     // Direto no banco, mesmo com a rodada nova gravada (aqui, sem as conferências), a
     // escolha aprovada não é anulada quando o conteúdo do escopo é o mesmo.
     let round = Uuid::new_v4();
@@ -908,11 +999,13 @@ async fn quotation_review_fixes_close_promotion_registrar_and_scope_body() {
         "escopo diferente do aprovado",
     );
     // Com a descrição de um serviço da cotação mudada (aqui, direto no teste), a nova
-    // rodada anula a escolha. Quem respondia pelo fornecedor um virou administrador: o
-    // convite dele não é copiado, e a recusa desse convite não derruba a operação.
+    // rodada anula a escolha. Quem respondia pelo fornecedor um virou administrador (aqui
+    // gravado direto, porque a aplicação e o banco recusam a promoção): o convite dele não
+    // é copiado, a recusa não derruba a operação e a resposta diz qual ficou de fora
+    // (revisão 023-fix, m6).
     f.sql(&format!(
-        "DELETE FROM canteiro.quotation_requests WHERE id='{round}'; UPDATE canteiro.budget_items SET description = description || ' revisto' WHERE revision_id='{}' AND code='SRV-1'",
-        same.id
+        "DELETE FROM canteiro.quotation_requests WHERE id='{round}'; UPDATE canteiro.budget_items SET description = description || ' revisto' WHERE revision_id='{}' AND code='SRV-1'; UPDATE canteiro.organization_members SET role='administrator' WHERE tenant_id='{t}' AND user_id='{}'",
+        same.id, b.r1.id
     ))
     .await;
     let det = f.qdetail(&b.buyer, &id).await;
@@ -930,10 +1023,68 @@ async fn quotation_review_fixes_close_promotion_registrar_and_scope_body() {
         .await
         .unwrap();
     assert!(done.message.contains("1 convite(s)"), "{}", done.message);
+    assert!(
+        done.message
+            .contains("Não copiados: Fornecedor Fictício Um"),
+        "{}",
+        done.message
+    );
     assert_eq!(
         f.qdetail(&b.chooser, &id).await.decisions[0].state,
         "invalidated"
     );
+    // Revisão 023-fix, I-B: quem responde pelo fornecedor dois foi convidado de novo na
+    // rodada em preparação e continua sem virar administrador; cancelada a rodada, a
+    // restrição termina e a promoção segue.
+    let promote_r2 = |m: canteiro_contracts::organizations::MemberSummary,
+                      scope: OrganizationScope| {
+        OrganizationCommand::ChangeMember {
+            scope,
+            user_id: m.id,
+            member_version: m.version,
+            role: OrganizationRole::Administrator,
+            valid_until: None,
+        }
+    };
+    let Err(e) = f
+        .execute(
+            &s.admin,
+            promote_r2(
+                member_of(&f, &s.admin, &b.r2).await,
+                f.current_scope(&s.admin).await,
+            ),
+        )
+        .await
+    else {
+        panic!("a promoção devia ser recusada com a rodada em preparação");
+    };
+    assert!(
+        e.message().contains("preços internos do orçamento"),
+        "{}",
+        e.message()
+    );
+    let next = done.subject.clone().expect("rodada nova");
+    let v = f.qdetail(&b.buyer, &next).await.version;
+    f.qx(
+        &b.buyer,
+        QuotationCommand::Cancel {
+            context: f.qctx(&b.buyer).await,
+            request_id: next,
+            expected_version: v,
+            reason: "Rodada fictícia cancelada no teste".into(),
+        },
+    )
+    .await
+    .unwrap();
+    f.execute(
+        &s.admin,
+        promote_r2(
+            member_of(&f, &s.admin, &b.r2).await,
+            f.current_scope(&s.admin).await,
+        ),
+    )
+    .await
+    .unwrap();
     f.close().await;
 }
 

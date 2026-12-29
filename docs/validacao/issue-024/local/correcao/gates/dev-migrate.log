@@ -1,0 +1,13 @@
+início 2026-12-29T12:35:51Z
+$ CANTEIRO_ENV=development CANTEIRO_DATABASE_URL=postgres://canteiro_development_runtime@127.0.0.1:5432/canteiro_development CANTEIRO_MIGRATION_DATABASE_URL=postgres://canteiro_development_migrator@127.0.0.1:5432/canteiro_development cargo run --locked -p canteiro-persistence --bin canteiro-db -- migrate
+Migrações verificadas e usuário de execução conferido.
+rc=0
+$ papel de migração (rolsuper, rolbypassrls)
+canteiro_development_migrator|f|f
+$ SHA-384 gravado em _sqlx_migrations (versões 45 e 46)
+45|contract services|t|e2960b7ae7a28e49bb0e9016fa119a1354d287a6f26380788a31699f8455feb73f81599a4814223550f18b2615ca3b37
+46|contract services review|t|261fce69c39d0839c1861d3e1b915e3ed7507c2e67de520454fc429769a288ea5bd95655a9580572cf5a2ac0d4122950
+$ SHA-384 dos arquivos
+e2960b7ae7a28e49bb0e9016fa119a1354d287a6f26380788a31699f8455feb73f81599a4814223550f18b2615ca3b37  crates/persistence/migrations/0045_contract_services.sql
+261fce69c39d0839c1861d3e1b915e3ed7507c2e67de520454fc429769a288ea5bd95655a9580572cf5a2ac0d4122950  crates/persistence/migrations/0046_contract_services_review.sql
+fim 2026-12-29T12:35:55Z

@@ -2459,20 +2459,14 @@ impl AuthService {
                     )
                     .await?,
                 )?;
-                // Mesmos serviços pelo código; a chave do item continua entre rodadas.
-                let keys: BTreeMap<String, Uuid> = l
-                    .items
-                    .iter()
-                    .map(|i| (i.code.clone(), i.item_key))
-                    .collect();
-                let codes: Vec<String> = l.items.iter().map(|i| i.code.clone()).collect();
-                let wanted: Vec<String> = tx
-                    .budget_items(tenant, revision.id)
-                    .await?
-                    .into_iter()
-                    .filter(|i| codes.contains(&i.code))
-                    .map(|i| i.id.to_string())
-                    .collect();
+                // Revisão 023-fix, m2: os serviços da revisão que sucedem os cotados (pela
+                // cadeia de criação das revisões, não pelo código, que pode repetir), cada um
+                // com a chave do item da rodada anterior.
+                let successors = tx
+                    .quotation_successors(tenant, request, revision.id)
+                    .await?;
+                let keys: BTreeMap<Uuid, Uuid> = successors.iter().copied().collect();
+                let wanted: Vec<String> = successors.iter().map(|(i, _)| i.to_string()).collect();
                 if wanted.is_empty() {
                     return Err(input(
                         "A revisão escolhida não tem os serviços desta cotação. Crie uma cotação nova.",
@@ -2481,12 +2475,18 @@ impl AuthService {
                 self.quotation_snapshot(tx, tenant, budget, new, revision.id, &wanted, &keys)
                     .await?;
                 let mut invited = 0;
+                // Revisão 023-fix, m6: quem não foi convidado de novo aparece na resposta.
+                let mut skipped: Vec<String> = Vec::new();
                 for i in l.invitations.iter().filter(|i| i.state != "withdrawn") {
                     let now = tx.now().await?;
                     if !access::actions_on(tx, tenant, i.responder_id, budget, now)
                         .await?
                         .is_empty()
                     {
+                        skipped.push(format!(
+                            "{} (quem responde passou a ter vínculo neste orçamento)",
+                            i.supplier_name
+                        ));
                         continue;
                     }
                     if tx
@@ -2503,6 +2503,11 @@ impl AuthService {
                         == Saved::Done
                     {
                         invited += 1;
+                    } else {
+                        skipped.push(format!(
+                            "{} (o fornecedor ou quem responde por ele deixou de atender às condições do convite: cadastro inativo, administração, vínculo ou permissão de cadastros)",
+                            i.supplier_name
+                        ));
                     }
                 }
                 done(
@@ -2540,12 +2545,21 @@ impl AuthService {
                         .after("rodada_anterior", l.request.round.to_string())
                         .after("revisao", revision.sequence.to_string())
                         .after("convites", invited.to_string())
+                        .after("convites_nao_copiados", skipped.len().to_string())
                         .reason(&reason),
                 )
                 .await?;
+                let not_copied = if skipped.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        " Não copiados: {}. Convide de novo depois de resolver, ou siga sem eles.",
+                        skipped.join("; ")
+                    )
+                };
                 Ok((
                     format!(
-                        "Rodada {} criada em preparação, com {invited} convite(s) copiado(s). A rodada anterior fica guardada e a escolha dela, se havia, foi anulada. Defina o prazo e abra.",
+                        "Rodada {} criada em preparação, com {invited} convite(s) copiado(s). A rodada anterior fica guardada e a escolha dela, se havia, foi anulada.{not_copied} Defina o prazo e abra.",
                         l.request.round + 1
                     ),
                     new,
@@ -2611,7 +2625,7 @@ impl AuthService {
         request: Uuid,
         revision: Uuid,
         wanted: &[String],
-        keys: &BTreeMap<String, Uuid>,
+        keys: &BTreeMap<Uuid, Uuid>,
     ) -> Result<usize, AuthError> {
         let items = tx.budget_items(tenant, revision).await?;
         let mut chosen = BTreeSet::new();
@@ -2636,7 +2650,7 @@ impl AuthService {
             .map(|i| {
                 (
                     Uuid::new_v4(),
-                    keys.get(&i.code).copied().unwrap_or_else(Uuid::new_v4),
+                    keys.get(&i.id).copied().unwrap_or_else(Uuid::new_v4),
                 )
             })
             .collect();

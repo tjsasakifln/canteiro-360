@@ -75,8 +75,9 @@ pub(super) fn services(d: &ContractDetail) -> AnyView {
                 .join("; ");
             view! {
                 <h4>{w.work.clone()}</h4>
-                <p>{format!("Itens: {} de {} da base ({}). Participação no valor: {}.", w.total, w.base,
-                    if w.reconciled { "confere" } else { "não confere" }, w.participation)}</p>
+                <p>{format!("Itens: {} de {} da base ({}). Participação no valor: {}{}.", w.total, w.base,
+                    if w.reconciled { "confere" } else { "não confere" }, w.participation,
+                    if w.participation_residual { ", com o resíduo do arredondamento" } else { "" })}</p>
                 <div class="tc-table-wrap" tabindex="0"><table class="tc-table cs-table"><caption class="visually-hidden">{format!("Itens contratados da obra {}", w.work)}</caption>
                     <thead><tr><th scope="col">"Título"</th><th scope="col">"Item"</th><th scope="col">"Unidade"</th><th scope="col">"Quantidade"</th><th scope="col">"Preço unitário"</th><th scope="col">"Total"</th><th scope="col">"Data do preço"</th><th scope="col">"Origem"</th><th scope="col">"Pendência"</th></tr></thead>
                     <tbody>{rows}</tbody></table></div>
@@ -153,7 +154,8 @@ pub(super) fn services(d: &ContractDetail) -> AnyView {
             let shares = i
                 .shares
                 .iter()
-                .map(|s| format!("{} {} ({})", s.work, s.percent, s.amount))
+                .map(|s| format!("{} {} ({}{})", s.work, s.percent, s.amount,
+                    if s.residual { ", com o centavo do arredondamento" } else { "" }))
                 .collect::<Vec<_>>()
                 .join("; ");
             view! { <tr><td>{format!("{} {}", i.input.code, i.input.description)}</td><td class="ct-price">{i.rate_label.clone()}</td>
@@ -188,7 +190,6 @@ pub(super) fn services(d: &ContractDetail) -> AnyView {
                 <thead><tr><th scope="col">"Item"</th><th scope="col">"Taxa"</th><th scope="col">"Base"</th><th scope="col">"Valor"</th><th scope="col">"Rateio"</th><th scope="col">"Lista"</th><th scope="col">"Ação"</th></tr></thead>
                 <tbody>{incidences}</tbody></table></div>
             {if edit { incidence_form(&sv) } else { ().into_any() }}
-            <p class="ct-hash">{format!("Regras {}", sv.ruleset)}</p>
         </section>
     }
     .into_any()

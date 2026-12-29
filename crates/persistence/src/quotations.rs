@@ -311,7 +311,8 @@ impl AuthTransaction {
 
     /// Resumo do escopo vigente da revisão (o mesmo do banco).
     /// Conteúdo do escopo da cotação sem os identificadores dos serviços: o retrato gravado
-    /// (`revision` nulo) ou os serviços de mesmo código da revisão (revisão 022-fix, I-4).
+    /// (`revision` nulo) ou os serviços da revisão que sucedem os cotados (revisão 022-fix,
+    /// I-4; 0046).
     pub async fn quotation_scope_signature(
         &mut self,
         tenant: Uuid,
@@ -382,6 +383,40 @@ impl AuthTransaction {
                 .fetch_one(&mut *self.tx)
                 .await?,
         )
+    }
+
+    /// Quem respondeu por fornecedor numa cotação que ainda vale não vira administrador
+    /// (revisão 023-fix, I-B; migração 0046). Responde só ao administrador da sessão.
+    pub async fn quotation_responder_admin_block(
+        &mut self,
+        tenant: Uuid,
+        user: Uuid,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT canteiro.quotation_responder_admin_block($1,$2)")
+                .bind(tenant)
+                .bind(user)
+                .fetch_one(&mut *self.tx)
+                .await?,
+        )
+    }
+
+    /// Serviços da revisão que sucedem os cotados, com a chave do item na cotação
+    /// (revisão 023-fix, m2; migração 0046).
+    pub async fn quotation_successors(
+        &mut self,
+        tenant: Uuid,
+        request: Uuid,
+        revision: Uuid,
+    ) -> Result<Vec<(Uuid, Uuid)>, AuthStoreError> {
+        Ok(sqlx::query_as(
+            "SELECT budget_item_id, item_key FROM canteiro.quotation_successors($1,$2,$3)",
+        )
+        .bind(tenant)
+        .bind(request)
+        .bind(revision)
+        .fetch_all(&mut *self.tx)
+        .await?)
     }
 
     /// Pessoa que responde por fornecedor em cotação viva (revisão 022, I4).

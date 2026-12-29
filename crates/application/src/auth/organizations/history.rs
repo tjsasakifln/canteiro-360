@@ -787,6 +787,7 @@ fn field_label(key: &str) -> String {
         "total_escolhido" => "Total equalizado escolhido".into(),
         "rodada_anterior" => "Rodada anterior".into(),
         "convites" => "Convites copiados".into(),
+        "convites_nao_copiados" => "Convites não copiados".into(),
         "fornecedor" => "Fornecedor".into(),
         "documento_de_proposta" => "Documento de proposta de fornecedor".into(),
         "perspectiva" => "Perspectiva".into(),
@@ -1244,7 +1245,7 @@ fn changes(event: &StoredAuditEvent, reader: &Reader) -> Vec<ChangeView> {
     }
     // Revisão 022, M6: título e arquivo de documento de proposta de fornecedor.
     if outsider && after.get("documento_de_proposta") == Some(&Value::Bool(true)) {
-        for key in ["titulo", "arquivo"] {
+        for key in ["titulo", "arquivo", "documento"] {
             if after.contains_key(key) {
                 after.insert(key.into(), Value::String(FREE_TEXT_MASK.into()));
             }
@@ -2402,5 +2403,40 @@ mod unit {
                 .unwrap()
                 .contains("1,2 mi")
         );
+    }
+
+    /// Revisão 023-fix, m5: conflito de envio e registro de assinatura levam o título na
+    /// chave "documento"; marcado como proposta, ele também é escondido.
+    #[test]
+    fn proposal_document_title_is_masked_in_conflict_and_signature() {
+        let author = Uuid::from_u128(14);
+        for (action, entity) in [
+            ("document_upload_conflict", "document_upload"),
+            ("document_signature_recorded", "document_signature"),
+        ] {
+            let mut event = quotation_event(
+                action,
+                author,
+                "",
+                r#"{"documento":"Proposta Fornecedor B R$ 1,2 mi","documento_de_proposta":true}"#,
+            );
+            event.entity_type = entity.into();
+            let text =
+                serde_json::to_string(&event_view(&event, &Reader::default()).changes).unwrap();
+            assert!(!text.contains("1,2 mi"), "{action}: {text}");
+            let mut plain = quotation_event(
+                action,
+                author,
+                "",
+                r#"{"documento":"Contrato fictício assinado"}"#,
+            );
+            plain.entity_type = entity.into();
+            let text =
+                serde_json::to_string(&event_view(&plain, &Reader::default()).changes).unwrap();
+            assert!(
+                text.contains("Contrato fictício assinado"),
+                "{action}: {text}"
+            );
+        }
     }
 }

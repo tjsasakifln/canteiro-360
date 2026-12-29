@@ -329,7 +329,7 @@ async fn participants(
     Ok(people)
 }
 
-const REASON_HIDDEN: &str =
+pub(super) const REASON_HIDDEN: &str =
     "Registrado; visível a quem gere ou formaliza o contrato e ao administrador";
 
 /// Resta gestor ativo com Gerir contrato vigente (revisão 023, I4).
@@ -494,7 +494,7 @@ impl Loaded {
     fn missing(&self) -> Vec<String> {
         let mut out = self.readiness().missing();
         if !self.bases_current && !self.works.is_empty() {
-            out.push("Uma base do valor deixou de valer (revisão desaprovada, escolha anulada ou escopo revisto). Retire a obra e inclua de novo com a base atual.".into());
+            out.push("Uma base do valor deixou de valer (revisão desaprovada ou aprovada de novo depois da inclusão, escolha anulada ou escopo revisto). Os serviços contratados são a fotografia da aprovação anterior. Retire a obra e inclua de novo com a base atual.".into());
         }
         if !self.choices_fit() {
             out.push("Base em escolha de fornecedor exige contrato de despesa com o fornecedor escolhido como outra parte.".into());
@@ -1083,6 +1083,7 @@ async fn contract_state(
             &l.works,
             me.manager && instrument == InstrumentState::Draft,
             instrument,
+            &|author| see_reasons || author == Some(actor.id),
         ),
     });
     Ok(state)
@@ -1810,6 +1811,14 @@ impl AuthService {
                             return Err(conflict(
                                 "contract_choice_party",
                                 "A escolha de fornecedor serve a contrato de despesa cuja outra parte é o fornecedor escolhido. Ajuste a capa antes. Nada foi gravado.",
+                            ));
+                        }
+                        // Revisão 024, I3: cada serviço contratado precisa do preço da
+                        // proposta; item omitido, excluído ou equalizado não tem.
+                        if !tx.contract_choice_complete(tenant, base).await? {
+                            return Err(conflict(
+                                "contract_choice_incomplete",
+                                "A proposta escolhida tem item não cotado (omitido, excluído ou equalizado) e não vira serviços contratados, porque cada item precisa do preço do fornecedor. Use a revisão aprovada do orçamento como base desta obra. Nada foi gravado.",
                             ));
                         }
                     }

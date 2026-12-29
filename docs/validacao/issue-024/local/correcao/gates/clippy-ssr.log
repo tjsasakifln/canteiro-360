@@ -1,0 +1,11 @@
+# início 2026-12-29T12:37:03Z
+# arquivos tocados: resumo SHA-256 0035e072779f7079d7c07020abeaca140b7a5fdb1687cb39765132d660b7d8da (lista em arquivos-sha256.txt, resumo 0035e072779f7079d7c07020abeaca140b7a5fdb1687cb39765132d660b7d8da)
+$ cargo clippy --locked --workspace --all-targets -- -D warnings
+   Compiling canteiro-persistence v0.1.0 (/home/user/canteiro-360/crates/persistence)
+    Checking canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+    Checking canteiro-api v0.1.0 (/home/user/canteiro-360/crates/api)
+    Checking canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Checking canteiro-jobs v0.1.0 (/home/user/canteiro-360/crates/jobs)
+    Finished `dev` profile [unoptimized] target(s) in 8.03s
+rc=0
+# fim 2026-12-29T12:37:11Z
