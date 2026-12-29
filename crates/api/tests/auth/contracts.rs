@@ -1,6 +1,7 @@
 //! Issue 23 pela fronteira HTTP: origem, CSRF e chave de operação nas mutações, corpo
 //! validado e limitado, e contrato de outra empresa ou inexistente com a mesma resposta.
-//! Desde a issue 24, também os atos de serviços contratados.
+//! Desde a issue 24, também os atos de serviços contratados; desde a issue 25, o critério de
+//! entrega da etapa do preço global.
 use super::*;
 
 #[tokio::test]
@@ -78,6 +79,10 @@ async fn contracts_http_requires_csrf_and_key_and_answers_the_same_outside_acces
             "expected_version":1,"incidence_id":Uuid::new_v4()}),
         json!({"command":"save_dimension","context":context(&current),"contract_id":Uuid::new_v4(),
             "expected_version":1,"link_id":Uuid::new_v4(),"unit":"km","quantity":"2"}),
+        // Issue 25: critério de entrega da etapa.
+        json!({"command":"save_stage_criterion","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1,"stage_id":Uuid::new_v4(),"stage_version":1,
+            "criterion":"Etapa concluída e vistoriada"}),
     ] {
         let no_csrf = post(body.to_string(), None, key()).await;
         assert_eq!(no_csrf.status, StatusCode::FORBIDDEN, "{}", no_csrf.text);

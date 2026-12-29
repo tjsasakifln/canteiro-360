@@ -38,6 +38,11 @@ const ENTITY: &str = "contract";
 mod services;
 use canteiro_contracts::contracts::{IncidenceInput, ServicesView};
 use services::{Services, load_services};
+// Issue 25: empreitada global por etapas.
+#[path = "contract_stages.rs"]
+mod stages;
+use canteiro_contracts::contracts::StagesView;
+use stages::{Stages, load_stages};
 
 fn forbidden(code: &'static str, message: &'static str) -> AuthError {
     AuthError::new(AuthErrorKind::Forbidden, code, message)
@@ -363,6 +368,7 @@ struct Loaded {
     bases_current: bool,
     today: CivilDate,
     services: Services,
+    stages: Stages,
 }
 
 async fn load(
@@ -391,6 +397,7 @@ async fn load(
     let (_, bases_current, _) = tx.contract_checks(tenant, contract).await?;
     let today = date(&tx.contract_today().await?)?;
     let services = load_services(tx, tenant, contract).await?;
+    let stages = Box::pin(load_stages(tx, tenant, contract)).await?;
     Ok(Loaded {
         c,
         works,
@@ -403,6 +410,7 @@ async fn load(
         bases_current,
         today,
         services,
+        stages,
     })
 }
 
@@ -500,6 +508,7 @@ impl Loaded {
             out.push("Base em escolha de fornecedor exige contrato de despesa com o fornecedor escolhido como outra parte.".into());
         }
         out.extend(self.services.issues(&self.works));
+        out.extend(self.stages.issues(&self.c.regime, &self.services));
         out
     }
 
@@ -724,7 +733,7 @@ async fn contract_state(
     if !reach.contains(&contract) {
         return Err(unavailable());
     }
-    let l = load(tx, tenant, contract, false).await?;
+    let l = Box::pin(load(tx, tenant, contract, false)).await?;
     let me = can(tx, tenant, actor.id, contract).await?;
     state.selected = Some(contract.to_string());
     state.abilities.manage = me.manage;
@@ -1085,6 +1094,12 @@ async fn contract_state(
             instrument,
             &|author| see_reasons || author == Some(actor.id),
         ),
+        stages: Box::new(l.stages.view(
+            &l.c.regime,
+            &l.services,
+            &l.works,
+            me.manager && instrument == InstrumentState::Draft,
+        )),
     });
     Ok(state)
 }
@@ -1107,6 +1122,7 @@ fn act(command: &ContractCommand) -> &'static str {
         ContractCommand::SaveIncidence { .. } => "contracts.save_incidence",
         ContractCommand::RemoveIncidence { .. } => "contracts.remove_incidence",
         ContractCommand::SaveDimension { .. } => "contracts.save_dimension",
+        ContractCommand::SaveStageCriterion { .. } => "contracts.save_stage_criterion",
     }
 }
 
@@ -1669,7 +1685,7 @@ impl AuthService {
                 scope.name
             ));
         }
-        let l = load(tx, tenant, contract, true).await?;
+        let l = Box::pin(load(tx, tenant, contract, true)).await?;
         if command.expected_version() != Some(l.c.version) {
             return Err(version_conflict());
         }
@@ -1693,8 +1709,23 @@ impl AuthService {
                 | ContractCommand::SaveDimension { .. }
         ) {
             draft_only()?;
-            return self
-                .contract_services_apply(tx, actor, tenant, contract, &l, command)
+            // Issue 25 (decisão 0023, E5): o preço global é a soma das etapas.
+            if matches!(command, ContractCommand::SaveIncidence { .. })
+                && Regime::parse(&l.c.regime) == Some(Regime::GlobalPrice)
+            {
+                return Err(conflict(
+                    "contract_global_incidence",
+                    "Contrato por preço global não recebe incidência percentual: o preço global é a soma das etapas. Use o regime de preço unitário para remunerar por incidência. Nada foi gravado.",
+                ));
+            }
+            return Box::pin(
+                self.contract_services_apply(tx, actor, tenant, contract, &l, command),
+            )
+            .await;
+        }
+        if matches!(command, ContractCommand::SaveStageCriterion { .. }) {
+            draft_only()?;
+            return Box::pin(self.contract_stage_apply(tx, actor, tenant, contract, &l, command))
                 .await;
         }
         match command {
@@ -1702,7 +1733,8 @@ impl AuthService {
             | ContractCommand::JustifyOrigins { .. }
             | ContractCommand::SaveIncidence { .. }
             | ContractCommand::RemoveIncidence { .. }
-            | ContractCommand::SaveDimension { .. } => Err(AuthError::unavailable()),
+            | ContractCommand::SaveDimension { .. }
+            | ContractCommand::SaveStageCriterion { .. } => Err(AuthError::unavailable()),
             ContractCommand::SaveCover {
                 cover: input_cover, ..
             } => {

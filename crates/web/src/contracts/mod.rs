@@ -13,6 +13,7 @@ use leptos_meta::Title;
 use std::collections::BTreeMap;
 
 mod services;
+mod stages;
 
 #[derive(Clone, Copy)]
 struct K {
@@ -810,6 +811,7 @@ fn detail(s: &ContractState, d: &ContractDetail) -> AnyView {
             {if d.can_edit { cover_form(s, d) } else { cover_view(d) }}
             {works(d)}
             {services::services(d)}
+            {stages::stages(d)}
             <section class="parties-part" aria-labelledby="ct-acts-heading" hidden=!(d.can_submit || d.can_formalize || needs_reason || !d.formalize_blocker.is_empty())>
                 <h3 id="ct-acts-heading">"Envio e formalização"</h3>
                 <p hidden=d.formalize_blocker.is_empty()>{d.formalize_blocker.clone()}</p>

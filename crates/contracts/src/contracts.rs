@@ -190,6 +190,15 @@ pub enum ContractCommand {
         #[serde(default)]
         quantity: String,
     },
+    /// Issue 25: critério de entrega da etapa do preço global, no rascunho.
+    SaveStageCriterion {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        stage_id: String,
+        stage_version: i64,
+        criterion: String,
+    },
 }
 
 /// Incidência percentual como digitada (taxa e percentuais com ponto decimal).
@@ -236,7 +245,8 @@ impl ContractCommand {
             | Self::JustifyOrigins { context, .. }
             | Self::SaveIncidence { context, .. }
             | Self::RemoveIncidence { context, .. }
-            | Self::SaveDimension { context, .. } => context,
+            | Self::SaveDimension { context, .. }
+            | Self::SaveStageCriterion { context, .. } => context,
         }
     }
     pub fn contract_id(&self) -> &str {
@@ -256,7 +266,8 @@ impl ContractCommand {
             | Self::JustifyOrigins { contract_id, .. }
             | Self::SaveIncidence { contract_id, .. }
             | Self::RemoveIncidence { contract_id, .. }
-            | Self::SaveDimension { contract_id, .. } => contract_id,
+            | Self::SaveDimension { contract_id, .. }
+            | Self::SaveStageCriterion { contract_id, .. } => contract_id,
         }
     }
     pub fn expected_version(&self) -> Option<i64> {
@@ -305,6 +316,9 @@ impl ContractCommand {
                 expected_version, ..
             }
             | Self::SaveDimension {
+                expected_version, ..
+            }
+            | Self::SaveStageCriterion {
                 expected_version, ..
             } => Some(*expected_version),
         }
@@ -469,6 +483,68 @@ pub struct ContractDetail {
     /// Issue 24: serviços contratados, incidências, rateios e saldo.
     #[serde(default)]
     pub services: ServicesView,
+    /// Issue 25: estrutura do preço global por etapas (em caixa, para não crescer a ficha
+    /// copiada em cada passo).
+    #[serde(default)]
+    pub stages: Box<StagesView>,
+}
+
+/// Estrutura do preço global (issue 25). Valores já formatados; os ids servem aos comandos.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct StagesView {
+    /// O regime do contrato é preço global.
+    pub global: bool,
+    /// Como o regime mede, dito antes de qualquer percentual.
+    pub regime_note: String,
+    pub groups: Vec<StageGroupView>,
+    /// Soma exata dos valores-base das etapas.
+    pub total: String,
+    /// Soma dos serviços contratados, para conferência.
+    pub contract_total: String,
+    pub closes: bool,
+    /// O que impede habilitar a medição por etapas.
+    pub issues: Vec<String>,
+    /// Congelamento depois da primeira medição e caminho do suplemento formal.
+    pub freeze_note: String,
+    pub can_edit: bool,
+    pub ruleset: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct StageGroupView {
+    pub work: String,
+    pub title: String,
+    pub base: String,
+    /// Soma dos pesos das etapas do grupo.
+    pub weight: String,
+    pub stages: Vec<StageView>,
+    /// Itens ligados direto ao grupo, sem etapa: impedem a medição.
+    pub loose_items: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct StageView {
+    pub id: String,
+    pub version: i64,
+    pub title: String,
+    pub base: String,
+    /// Peso no preço global, com duas casas.
+    pub weight: String,
+    /// O peso desta etapa recebeu o resíduo do arredondamento (cálculos 10).
+    pub weight_residual: bool,
+    pub criterion: String,
+    pub items: Vec<StageItemView>,
+    pub issues: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct StageItemView {
+    pub code: String,
+    pub description: String,
+    pub total: String,
+    /// Participação informativa do item na etapa; não soma ao contrato.
+    pub share: String,
+    pub share_residual: bool,
 }
 
 /// Serviços contratados (issue 24). Valores já formatados para exibição; os ids servem

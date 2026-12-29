@@ -56,3 +56,15 @@ Regras CT-07, CT-08 e CT-09 ([issue](issues/024.md)) e decisões do produto da [
 - Quem consulta o contrato vê os serviços sem formulários; a justificativa de origem aparece, na ficha e no histórico, só a quem gere ou formaliza o contrato, ao administrador com verificação em duas etapas e a quem registrou (revisão 024, I1; S15).
 - A tela marca a obra cuja participação e a parcela de incidência que receberam o resíduo do arredondamento (cálculos 10).
 
+
+## Empreitada global por etapas (issue 25)
+
+Regras EPG01 e EPG02 ([issue](issues/025.md)) e decisões do produto da [decisão 0023](decisoes/0023-empreitada-global.md), pendentes de confirmação; cálculos na política `C360-CONTRATO-ETAPAS-1` ([cálculos 5.2](regras/calculos.md)).
+
+- O regime aparece no início da seção de etapas, antes de qualquer percentual: preço global mede por percentual acumulado de cada etapa; preço unitário mede por quantidade e não usa etapas.
+- Ao incluir a obra, o banco fotografa grupos e etapas da base junto com os serviços, ligando cada item à sua etapa e guardando o nó de origem no orçamento. Itens de subetapa contam para a etapa de cima; item direto no grupo fica fora de etapa.
+- A ficha mostra, por grupo e etapa, o valor-base (soma exata dos itens), o peso no preço global, o critério de entrega, os itens com a participação informativa na etapa e o que impede medir por etapa. O preço global é a soma das etapas e precisa fechar com o total dos serviços.
+- Grupo sem etapa, etapa sem item, item fora de etapa, etapa sem critério de entrega ou com valor zero e incidência percentual impedem enviar e formalizar, com a indicação do que corrigir. A estrutura se corrige no orçamento (nova revisão aprovada) e com nova inclusão da obra.
+- O critério de entrega é gravado pelo gestor ativo, no rascunho, com a versão da etapa e do contrato. Enviado ou formalizado, nada da estrutura muda, nem o regime.
+- Depois da primeira medição (issue 33), mudança em etapa medida só por suplemento formal (issue 40); o botão aparece desabilitado com a explicação.
+- Quem consulta vê etapas, peso e critério, sem formulários; o critério aparece no histórico só a quem gere ou formaliza o contrato, ao administrador com verificação em duas etapas e a quem registrou.

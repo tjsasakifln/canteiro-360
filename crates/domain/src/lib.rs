@@ -16,6 +16,7 @@ pub mod contract;
 pub mod contract_services;
 pub mod decimal;
 pub mod documents;
+pub mod global_price;
 pub mod notifications;
 pub mod parties;
 pub mod portfolio;

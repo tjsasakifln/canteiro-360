@@ -489,6 +489,10 @@ pub(crate) const ACTION_LABELS: &[(&str, &str)] = &[
         "contract_dimension_saved",
         "Dimensão da obra do contrato gravada",
     ),
+    (
+        "contract_stage_criterion_saved",
+        "Critério de entrega da etapa gravado",
+    ),
 ];
 
 pub(crate) const FALLBACK_LABEL: &str = "Registro da empresa";
@@ -739,6 +743,8 @@ fn field_label(key: &str) -> String {
         "calendario" => "Calendário".into(),
         "justificativa" => "Justificativa".into(),
         "justificativa_origem" => "Justificativa da origem".into(),
+        "etapa" => "Etapa".into(),
+        "criterio_entrega" => "Critério de entrega".into(),
         "taxa" => "Taxa".into(),
         "titulos_elegiveis" => "Títulos elegíveis".into(),
         "versao_lista" => "Versão da lista".into(),
@@ -1188,6 +1194,8 @@ const FREE_TEXT_KEYS: &[&str] = &[
     "justificativa_situacao",
     // Issue 24: justificativa da origem digitada dos itens contratados.
     "justificativa_origem",
+    // Issue 25: critério de entrega da etapa do preço global.
+    "criterio_entrega",
 ];
 const REASON_MASK: &str = "Registrado; visível ao administrador";
 const FREE_TEXT_MASK: &str = "Registrado; visível ao administrador e a quem registrou";

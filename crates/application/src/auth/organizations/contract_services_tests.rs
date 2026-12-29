@@ -686,3 +686,7 @@ async fn contract_services_database_refuses_direct_changes_and_strangers_body() 
 // Revisões 023-fix e 024: correções dos serviços contratados.
 #[path = "contract_services_review_tests.rs"]
 mod contract_services_review_tests;
+
+// Issue 25: empreitada global por etapas, sobre a mesma fotografia dos serviços.
+#[path = "contract_stages_tests.rs"]
+mod contract_stages_tests;

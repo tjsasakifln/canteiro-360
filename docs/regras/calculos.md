@@ -143,6 +143,17 @@ Os títulos usam seus preços contratuais, que podem já incluir BDI; não reapl
 
 Título contratado de R$ 10.000,00 e taxa de 20% dão valor contratual de R$ 2.000,00 para a incidência. Se a base acumulada executada passa de R$ 2.000,00 para R$ 4.000,00, H passa de R$ 400,00 para R$ 800,00; o período deve R$ 400,00, sem cobrar novamente o valor contratual completo. Base com item rejeitado não o inclui. Dois títulos não podem incidir circularmente um sobre o outro.
 
+### 5.2 Política `C360-CONTRATO-ETAPAS-1` (issue 25)
+
+Decisão do produto, pendente de confirmação ([0023](../decisoes/0023-empreitada-global.md)); vale para a estrutura do contrato por preço global no rascunho e na formalização. Não altera `C360-CONTRATO-SERVICOS-1`.
+
+- Valor-base da etapa `E = soma(total_i)` dos itens contratados da etapa, cada `total_i` já truncado em centavos; sem novo arredondamento. Exemplo: 4 × 125,50 = 502,00 e 3 × 10,00 = 30,00 dão etapa de 532,00.
+- Preço global = soma das etapas; precisa ser igual ao total dos serviços e ao valor informado, diferença zero.
+- Peso da etapa no preço global e participação de cada item na etapa: percentuais com duas casas pelos maiores restos (§10), só para informação. Exemplo: itens de 502,00 e 30,00 dão 94,36% e 5,64%; três etapas iguais dão 33,34% (resíduo), 33,33% e 33,33%; itens de 99,99 e 0,01 dão 99,99% e 0,01%. Nada disso soma de novo ao contrato.
+- Incidência percentual (§5.1) não entra em contrato por preço global nesta política (decisão 0023, E5).
+- Grupo sem etapa, etapa sem item, item fora de etapa, etapa sem critério de entrega ou com valor zero impedem enviar e formalizar.
+- Congelamento: depois da primeira medição (issue 33), valor-base e itens da etapa não mudam; acréscimo é suplemento formal (issue 40) que soma valor novo sem mudar o denominador do que foi medido.
+
 ## 6. Supressão medida e competência sem avanço
 
 Redução de acumulado exige lote de supressão proposto, justificado e aprovado integralmente. O lote guarda os itens e a versão usados na decisão. Rejeição mantém os acumulados anteriores; anulação é nova decisão e exige conciliar efeitos que já geraram fatura ou pagamento.

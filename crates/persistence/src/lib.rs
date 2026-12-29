@@ -9,6 +9,7 @@ pub mod budgets;
 pub mod catalogs;
 pub mod compositions;
 pub mod contract_services;
+pub mod contract_stages;
 pub mod contracts;
 pub mod documents;
 mod error;

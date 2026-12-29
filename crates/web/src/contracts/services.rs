@@ -189,7 +189,8 @@ pub(super) fn services(d: &ContractDetail) -> AnyView {
             <div class="tc-table-wrap" tabindex="0" hidden=sv.incidences.is_empty()><table class="tc-table cs-table"><caption class="visually-hidden">"Incidências percentuais"</caption>
                 <thead><tr><th scope="col">"Item"</th><th scope="col">"Taxa"</th><th scope="col">"Base"</th><th scope="col">"Valor"</th><th scope="col">"Rateio"</th><th scope="col">"Lista"</th><th scope="col">"Ação"</th></tr></thead>
                 <tbody>{incidences}</tbody></table></div>
-            {if edit { incidence_form(&sv) } else { ().into_any() }}
+            <p hidden=!d.stages.global>"Contrato por preço global não recebe incidência percentual: o preço global é a soma das etapas."</p>
+            {if edit && !d.stages.global { incidence_form(&sv) } else { ().into_any() }}
         </section>
     }
     .into_any()

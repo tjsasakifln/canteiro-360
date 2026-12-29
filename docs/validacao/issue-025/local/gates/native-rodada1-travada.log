@@ -1,0 +1,80 @@
+$ cargo test --locked --workspace
+   Compiling canteiro-contracts v0.1.0 (/home/user/canteiro-360/crates/contracts)
+   Compiling canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+   Compiling canteiro-web v0.1.0 (/home/user/canteiro-360/crates/web)
+   Compiling canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+   Compiling canteiro-jobs v0.1.0 (/home/user/canteiro-360/crates/jobs)
+   Compiling canteiro-api v0.1.0 (/home/user/canteiro-360/crates/api)
+    Finished `test` profile [unoptimized] target(s) in 49.36s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_api-ada84e2f0f8fe857)
+
+running 10 tests
+test auth::tests::cookie_parser_rejects_shadowing_and_malformed_bearers ... ok
+test auth::tests::origin_configuration_requires_complete_trusted_origin ... ok
+test config::tests::configuration_does_not_read_external_credentials ... ok
+test documents::tests::file_names_never_break_the_header_or_choose_inline ... ok
+test config::tests::environments_are_explicit_and_unknown_values_fail_closed ... ok
+test error::tests::only_a_known_stale_version_marks_the_version_field ... ok
+test error::tests::field_error_preserves_the_protocol_without_private_details ... ok
+test parties::tests::search_comes_only_from_one_percent_encoded_header ... ok
+test error::tests::public_errors_have_stable_status_and_matching_operation_reference ... ok
+test auth::tests::resend_protocol_retries_keep_same_payload_and_id_without_following_redirects ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running unittests src/main.rs (target/debug/deps/canteiro_api-e970d432aa2af739)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/auth.rs (target/debug/deps/auth-f0290ee000001a57)
+
+running 23 tests
+test access::scoped_access_http_mutations_require_explicit_current_rights_and_versions ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test access::scoped_access_http_rejects_forged_identity_csrf_and_old_sessions ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test csrf_origin_cookie_rotation_and_revocation_are_enforced_over_http ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test documents::document_http_serves_files_without_execution_and_never_exposes_rejected_ones ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test history::history_http_replays_by_key_returns_conflict_comparison_and_exports_authorized_report ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test organizations::organization_http_enforces_origin_cookie_csrf_and_private_error_responses ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test organizations::organization_http_rejects_anonymous_invalid_inputs_and_revoked_identity ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test organizations::organization_http_requires_confirmed_mfa_and_serves_only_current_company_export ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test parties::parties_http_search_stays_out_of_the_address_and_never_matches_cpf ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test parties::parties_http_validates_documents_hides_other_companies_and_exports_text ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test portfolio::portfolio_http_revalidates_coordinates_and_allocation_and_hides_other_companies ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test portfolio::portfolio_http_same_company_work_without_access_is_not_found ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test projects::projects_http_requires_csrf_and_key_and_hides_other_companies ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test public_account_responses_and_recovery_timing_do_not_disclose_existence ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test quotations::contracts::contracts_http_requires_csrf_and_key_and_answers_the_same_outside_access ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test quotations::quotations_http_requires_csrf_and_key_and_answers_the_same_outside_access ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test reset_is_atomic_private_and_never_logs_in_over_http ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test technical::catalogs::budgets::budget_sheet_files_over_http_need_csrf_limits_and_isolation ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test technical::catalogs::budgets::budgets_http_reads_need_a_session_and_commands_need_csrf_key_and_lease ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test technical::catalogs::catalogs_http_reads_need_a_session_and_commands_need_origin_csrf_and_key ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test technical::catalogs::compositions::compositions_http_reads_need_a_session_and_commands_need_origin_csrf_and_key ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test technical::inbox::inbox_http_reads_without_effect_and_commands_need_csrf_and_key ... ignored, requer PostgreSQL de desenvolvimento provisionado
+test technical::technical_http_requires_csrf_and_key_and_hides_other_companies ... ignored, requer PostgreSQL de desenvolvimento provisionado
+
+test result: ok. 0 passed; 0 failed; 23 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/calculations.rs (target/debug/deps/calculations-9bc2427984ef0d0c)
+
+running 3 tests
+test calculation_page_renders_examples_and_labels_without_scripts ... ok
+test server_preserves_money_and_calendar_and_returns_the_policy ... ok
+test server_rejects_float_unknown_policy_scale_overflow_and_invalid_dates ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/forms.rs (target/debug/deps/forms-4c0cb7f435972366)
+
+running 5 tests
+test invalid_queries_and_contexts_are_rejected_without_clamping_or_details ... ok
+test export_is_a_download_of_all_filtered_results_not_only_the_page ... ok
+test preview_validates_every_field_in_the_server_and_never_writes_the_fixture ... ok
+test server_pages_and_filters_a_bounded_fictitious_dataset ... ok
+test worksheet_html_contains_only_its_page_before_hydration has been running for over 60 seconds
+error: test failed, to rerun pass `-p canteiro-api --test forms`
+
+Caused by:
+  process didn't exit successfully: `/home/user/canteiro-360/target/debug/deps/forms-4c0cb7f435972366` (signal: 15, SIGTERM: termination signal)

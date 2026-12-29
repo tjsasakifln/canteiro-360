@@ -1,0 +1,5 @@
+Base de desenvolvimento migrada pelo papel migrador (canteiro_development_migrator), sem superusuário.
+Comando: CANTEIRO_ENV=development CANTEIRO_DATABASE_URL=postgres://canteiro_development_runtime@127.0.0.1:5432/canteiro_development CANTEIRO_MIGRATION_DATABASE_URL=postgres://canteiro_development_migrator@127.0.0.1:5432/canteiro_development cargo run --locked -p canteiro-persistence --bin canteiro-db -- migrate
+Saída: Migrações verificadas e usuário de execução conferido.
+Versão 47 registrada com SHA-384 b4c9d173450030363f658c1598d23dd1f573ba1124f83afc0d472b024e401586dc37f9ede18be76c186566364c45ac6c
+sha384sum crates/persistence/migrations/0047_contract_global_stages.sql: b4c9d173450030363f658c1598d23dd1f573ba1124f83afc0d472b024e401586dc37f9ede18be76c186566364c45ac6c (iguais)

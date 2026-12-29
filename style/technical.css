@@ -10,3 +10,7 @@
 .tc-table th { font-weight: 650; color: var(--text-muted); font-size: .9rem; }
 /* Issue 24: serviços contratados rolam na própria tabela em telas estreitas. */
 .cs-table { min-width: 46rem; }
+/* Issue 25: etapas do preço global. */
+.st-table { min-width: 24rem; }
+.st-stage { border-left: 3px solid var(--border); padding-left: .75rem; margin: 0 0 1rem; }
+#ct-st-heading { margin-top: 1.5rem; }

@@ -280,3 +280,7 @@ async fn contracts_work_in_the_browser() -> TestResult {
 // Issue 24: serviços contratados.
 #[path = "contract_services.rs"]
 mod contract_services;
+
+// Issue 25: empreitada global por etapas.
+#[path = "contract_stages.rs"]
+mod contract_stages;
