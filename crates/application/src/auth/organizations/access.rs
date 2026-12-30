@@ -688,6 +688,47 @@ pub(super) async fn actions_on(
         .collect())
 }
 
+/// Verdadeiro quando a pessoa consulta a referência só por vínculos de Fornecedor
+/// (revisão 029, I3): a mesma regra da política de leitura das não conformidades.
+pub(super) async fn views_only_as_supplier(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    actor: Uuid,
+    scope: Uuid,
+    now: DateTime<Utc>,
+) -> Result<bool, AuthError> {
+    let data = Snapshot::load(tx, tenant).await?;
+    let Ok(target) = data.scope(scope) else {
+        return Ok(false);
+    };
+    let mut any = false;
+    for g in data
+        .rights
+        .iter()
+        .filter(|g| g.user_id == actor && g.scope == target)
+    {
+        let ok = rules::authorize(
+            g,
+            data.source(g),
+            &rules::PermissionRequest {
+                actor_id: actor,
+                scope: target,
+                action: AccessAction::View,
+                amount: zero(),
+                at: now,
+            },
+        )
+        .is_ok();
+        if ok {
+            if g.role != rules::AccessRole::Supplier {
+                return Ok(false);
+            }
+            any = true;
+        }
+    }
+    Ok(any)
+}
+
 /// Resultado de uma decisão sem valor (aprovação de escopo ou aceite de entrega).
 pub(super) enum Decision {
     /// Vínculo usado e sua versão.

@@ -109,6 +109,12 @@ struct MailPayload {
     email: String,
     kind: String,
     token: String,
+    /// Assunto e texto de cópias de avisos da empresa (revisão 029, I1); vazios nas
+    /// mensagens de acesso, que o transporte escreve.
+    #[serde(default)]
+    subject: String,
+    #[serde(default)]
+    body: String,
 }
 pub struct MailDelivery {
     pub id: String,
@@ -116,6 +122,8 @@ pub struct MailDelivery {
     pub kind: String,
     pub token: String,
     pub expires_at: String,
+    pub subject: String,
+    pub body: String,
 }
 #[derive(Clone)]
 pub struct AuthService {
@@ -421,12 +429,35 @@ impl AuthService {
                 email: u.email.clone(),
                 kind: kind.into(),
                 token,
+                subject: String::new(),
+                body: String::new(),
             })
             .map_err(|_| AuthError::unavailable())?,
         );
         let ciphertext = crypto::seal(self.key.as_ref(), &format!("mail:{id}:v1"), &payload)?;
         tx.enqueue_mail(id, token_id, &ciphertext).await?;
         Ok(())
+    }
+    /// Cópia por e-mail de um aviso da empresa, cifrada como as mensagens de acesso. Só
+    /// números, contrato e o caminho no sistema: o conteúdo fica no Canteiro 360.
+    pub(crate) fn seal_notice_mail(
+        &self,
+        id: Uuid,
+        email: &str,
+        subject: &str,
+        body: &str,
+    ) -> Result<Vec<u8>, AuthError> {
+        let payload = Zeroizing::new(
+            serde_json::to_vec(&MailPayload {
+                email: email.to_owned(),
+                kind: "quality_warning".into(),
+                token: String::new(),
+                subject: subject.to_owned(),
+                body: body.to_owned(),
+            })
+            .map_err(|_| AuthError::unavailable())?,
+        );
+        crypto::seal(self.key.as_ref(), &format!("mail:{id}:v1"), &payload)
     }
     pub async fn pending_mail(&self, limit: i64) -> Result<Vec<MailDelivery>, AuthError> {
         let mut result = vec![];
@@ -444,6 +475,8 @@ impl AuthService {
                 kind: payload.kind,
                 token: payload.token,
                 expires_at: mail.expires_at.to_rfc3339(),
+                subject: payload.subject,
+                body: payload.body,
             });
         }
         Ok(result)

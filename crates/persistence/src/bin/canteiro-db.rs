@@ -1,7 +1,7 @@
 //! Migração administrativa explícita. O servidor HTTP nunca recebe esta credencial.
 use canteiro_persistence::{
     Database, DatabaseEnvironment, DatabaseSettings, TransactionLimits, load_municipalities,
-    migrate, parse_municipalities, party_key_usage,
+    migrate, migration_blockers, parse_municipalities, party_key_usage,
 };
 
 const USAGE: &str = "Use canteiro-db migrate, canteiro-db party-key-usage ou canteiro-db load-municipalities <arquivo> <fonte e versão>, com as configurações externas do ambiente.";
@@ -73,6 +73,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &std::env::var("CANTEIRO_DATABASE_URL")
             .map_err(|_| "Injete a configuração externa do usuário de execução.")?,
     )?;
+    let blockers = migration_blockers(&migrator).await?;
+    if !blockers.is_empty() {
+        return Err(blockers.join("\n").into());
+    }
     migrate(&migrator, &runtime, environment).await?;
     let database = Database::connect(&runtime, environment, TransactionLimits::default()).await?;
     database.close().await;

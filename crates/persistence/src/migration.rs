@@ -7,6 +7,76 @@ use std::time::Duration;
 
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
+/// Conferência antes de migrar (revisão 028-fix, m-C): dados gravados sob a 0053 que a
+/// 0054 não aceita. Devolve as mensagens de impedimento, com a saída; vazia quando a 0054
+/// já foi aplicada ou não há impedimento. A leitura ignora o isolamento por empresa só
+/// dentro de uma transação desfeita ao fim.
+pub async fn migration_blockers(
+    migrator: &DatabaseSettings,
+) -> Result<Vec<String>, PersistenceError> {
+    let operation = operation_id();
+    let mut connection = tokio::time::timeout(
+        Duration::from_secs(5),
+        PgConnection::connect_with(&migrator.options()),
+    )
+    .await
+    .map_err(|_| PersistenceError::new(PersistenceErrorKind::Timeout, operation))?
+    .map_err(|e| PersistenceError::from_sql(&e, operation))?;
+    let sql = |e: sqlx::Error| PersistenceError::from_sql(&e, operation);
+    let pending: bool = sqlx::query_scalar(
+        "SELECT to_regclass('public._sqlx_migrations') IS NOT NULL AND to_regclass('canteiro.field_diary_photos') IS NOT NULL",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .map_err(sql)?;
+    if !pending {
+        return Ok(vec![]);
+    }
+    let applied: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM public._sqlx_migrations WHERE version = 54 AND success)",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .map_err(sql)?;
+    if applied {
+        return Ok(vec![]);
+    }
+    let mut tx = connection.begin().await.map_err(sql)?;
+    sqlx::raw_sql("SET LOCAL lock_timeout = '5s'; ALTER TABLE canteiro.field_diary_photos NO FORCE ROW LEVEL SECURITY; ALTER TABLE canteiro.field_diary_revisions NO FORCE ROW LEVEL SECURITY")
+        .execute(&mut *tx)
+        .await
+        .map_err(sql)?;
+    // Revisões com a mesma imagem duas vezes, por situação: a saída depende dela.
+    let (open, review, confirmed): (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE r.state = 'draft'), count(*) FILTER (WHERE r.state = 'in_review'), count(*) FILTER (WHERE r.state = 'confirmed') FROM (SELECT tenant_id, revision_id FROM canteiro.field_diary_photos GROUP BY tenant_id, revision_id, sha256 HAVING count(*) > 1) x JOIN canteiro.field_diary_revisions r ON r.tenant_id = x.tenant_id AND r.id = x.revision_id",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(sql)?;
+    tx.rollback().await.map_err(sql)?;
+    let mut out = vec![];
+    if open + review + confirmed > 0 {
+        let mut text = format!(
+            "A migração 0054 não pode ser aplicada: {} revisão(ões) do diário de obra têm a mesma imagem anexada mais de uma vez. Nada foi alterado.",
+            open + review + confirmed
+        );
+        if open > 0 {
+            text.push_str(&format!(
+                " Em rascunho ({open}): retire a foto repetida pela tela do diário."
+            ));
+        }
+        if review > 0 {
+            text.push_str(&format!(" Em conferência ({review}): quem confere devolve a revisão ao rascunho, e quem registra retira a foto repetida."));
+        }
+        if confirmed > 0 {
+            text.push_str(&format!(" Confirmadas ({confirmed}): a revisão confirmada é definitiva e o sistema não a altera; a correção desses dados depende de decisão registrada do responsável pelo produto."));
+        }
+        text.push_str(" Depois, rode a migração de novo.");
+        out.push(text);
+    }
+    Ok(out)
+}
+
 /// Executado somente pelo processo de migração, nunca pelo servidor HTTP.
 /// As identidades são provisionadas externamente e devem apontar ao mesmo banco.
 pub async fn migrate(
@@ -188,12 +258,14 @@ pub async fn migrate(
         GRANT SELECT, INSERT ON canteiro.quality_nonconformities, canteiro.quality_nc_evidence, canteiro.quality_warnings, canteiro.quality_warning_revisions, canteiro.quality_warning_attachments, canteiro.quality_warning_sends, canteiro.quality_warning_responses TO {role}; \
         GRANT SELECT ON canteiro.quality_nc_steps TO {role}; \
         REVOKE INSERT, UPDATE, DELETE ON canteiro.quality_nc_steps FROM {role}; \
-        GRANT UPDATE (state, due_date, cycle, correction, corrected_by, return_reason, closing_note, closed_by, version, updated_by) ON canteiro.quality_nonconformities TO {role}; \
+        GRANT UPDATE (state, due_date, cycle, correction, corrected_by, return_reason, closing_note, closed_by, version, updated_by, responsible_id, reassign_reason) ON canteiro.quality_nonconformities TO {role}; \
+        GRANT SELECT ON canteiro.quality_warning_send_events TO {role}; \
+        REVOKE INSERT, UPDATE, DELETE ON canteiro.quality_warning_send_events FROM {role}; \
         GRANT UPDATE (last_number, version, updated_by) ON canteiro.quality_warnings TO {role}; \
         GRANT UPDATE (state, subject, facts, service_id, project_id, diary_id, nc_id, recipient_id, issued_by, version, updated_by) ON canteiro.quality_warning_revisions TO {role}; \
         GRANT DELETE ON canteiro.quality_warning_attachments TO {role}; \
-        GRANT EXECUTE ON FUNCTION canteiro.quality_nc_reader(uuid, uuid), canteiro.quality_revision_reader(uuid, uuid), canteiro.quality_send_reader(uuid, uuid, uuid), canteiro.quality_warning_reader(uuid, uuid), canteiro.quality_recipients(uuid, uuid), canteiro.quality_contracts(uuid, uuid), canteiro.quality_recipient_self(uuid, uuid), canteiro.quality_warning_delivery(uuid, uuid) TO {role}; \
-        REVOKE EXECUTE ON FUNCTION canteiro.quality_person_has(uuid, uuid, uuid, text, text), canteiro.quality_manager(uuid, uuid), canteiro.quality_recipient_ok(uuid, uuid, uuid), canteiro.quality_document_ok(uuid, uuid[], uuid, uuid, bytea), canteiro.quality_correction_authors(uuid, uuid, integer), canteiro.quality_nc_refs_ok(uuid, uuid, uuid, uuid, uuid, uuid), canteiro.quality_warning_contract(uuid, uuid), canteiro.quality_warning_digest(uuid, uuid) FROM {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.quality_nc_reader(uuid, uuid), canteiro.quality_revision_reader(uuid, uuid), canteiro.quality_send_reader(uuid, uuid, uuid), canteiro.quality_warning_reader(uuid, uuid), canteiro.quality_recipients(uuid, uuid), canteiro.quality_contracts(uuid, uuid), canteiro.quality_recipient_self(uuid, uuid), canteiro.quality_warning_delivery(uuid, uuid), canteiro.quality_nc_open_to(uuid, uuid, uuid, uuid), canteiro.quality_send_event_reader(uuid, uuid) TO {role}; \
+        REVOKE EXECUTE ON FUNCTION canteiro.quality_person_has(uuid, uuid, uuid, text, text), canteiro.quality_manager(uuid, uuid), canteiro.quality_recipient_ok(uuid, uuid, uuid), canteiro.quality_document_ok(uuid, uuid[], uuid, uuid, bytea), canteiro.quality_correction_authors(uuid, uuid, integer), canteiro.quality_nc_refs_ok(uuid, uuid, uuid, uuid, uuid, uuid), canteiro.quality_warning_contract(uuid, uuid), canteiro.quality_warning_digest(uuid, uuid), canteiro.quality_supplier_only(uuid, uuid), canteiro.quality_correction_count(uuid, uuid, integer), canteiro.quality_field(text), canteiro.record_quality_send_event(), canteiro.guard_quality_outbox() FROM {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \

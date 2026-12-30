@@ -268,7 +268,8 @@ pub(super) fn CommunicationsPanel() -> impl IntoView {
                         <p><strong>{c.topic.clone()}</strong></p>
                         <p class="history-meta">{format!("{} · {} tentativa(s) · criado em {}", c.status_label, c.attempts, instant(&c.created_at))}</p>
                         {c.error_label.clone().map(|e| view! { <p class="history-late">{e}</p> })}
-                        {(c.status == "failed").then(|| {
+                        {c.retry_hint.clone().map(|t| view! { <p class="history-meta history-retry-hint">{t}</p> })}
+                        {c.retry.then(|| {
                             let id = c.id.clone();
                             let version = c.version;
                             view! { <button type="button" class="secondary-button history-retry" disabled=move || h.busy.get()

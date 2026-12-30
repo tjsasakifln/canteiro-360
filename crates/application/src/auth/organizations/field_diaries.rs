@@ -78,6 +78,16 @@ fn version_conflict() -> AuthError {
         VERSION_CONFLICT,
     )
 }
+/// Revisão 028-fix, m-A: nos comandos sem formulário de conteúdo (enviar, devolver,
+/// confirmar, abrir revisão, fotos), a recusa por versão não promete texto mantido.
+pub(crate) const ACTION_CONFLICT: &str = "A folha do diário foi alterada por outra pessoa depois que você abriu a tela. Nada foi gravado. A tela mostra agora a situação atual da folha: confira e, se a ação continuar disponível, faça de novo.";
+fn action_conflict(command: &DiaryCommand, e: AuthError) -> AuthError {
+    if e.code() == "version_conflict" && !matches!(command, DiaryCommand::Save { .. }) {
+        err(AuthErrorKind::Conflict, "version_conflict", ACTION_CONFLICT)
+    } else {
+        e
+    }
+}
 fn state(message: &'static str) -> AuthError {
     err(AuthErrorKind::Conflict, "field_diary_state", message)
 }
@@ -130,8 +140,7 @@ fn same_content() -> AuthError {
 }
 /// Coordenada lida do arquivo só para quem registra ou confere o diário da obra (revisão
 /// 028, I3; mesma regra dos e-mails).
-const COORDINATE_HIDDEN: &str =
-    "Coordenada visível só para quem registra ou confere o diário desta obra";
+const COORDINATE_HIDDEN: &str = "Coordenada visível só para quem registra ou confere o diário desta obra. Em Documentos, quem só consulta recebe esta imagem sem os dados de localização";
 fn done(result: Saved) -> Result<(), AuthError> {
     match result {
         Saved::Done => Ok(()),
@@ -848,7 +857,7 @@ impl AuthService {
                             drop(tx);
                             self.integrity_fact(&actor, tenant, work, fact).await?;
                         }
-                        return Err(e);
+                        return Err(action_conflict(&command, e));
                     }
                 }
             }
@@ -1340,6 +1349,20 @@ impl AuthService {
                     FileCoordinate::Absent | FileCoordinate::Unreadable => None,
                 };
                 let source = found.source();
+                // Revisão 028-fix, m-C: foto gravada antes com outra leitura (dados da 0053,
+                // em que dado de localização não lido contava como ausente). O banco recusa
+                // mudar a leitura; a pessoa recebe o motivo e a saída.
+                if tx
+                    .field_diary_photo_reading(tenant, doc.version_id)
+                    .await?
+                    .is_some_and(|stored| stored != source.as_str())
+                {
+                    return Err(err(
+                        AuthErrorKind::Conflict,
+                        "field_diary_photo_reading_changed",
+                        "Esta versão da foto foi registrada antes, em outra folha, com outra leitura dos dados de localização, e a leitura de um arquivo não muda entre folhas. Envie em Documentos uma nova versão desta foto, na categoria Fotografia desta obra, e anexe a nova versão. Nada foi gravado.",
+                    ));
+                }
                 done(
                     tx.field_diary_revision_touch(tenant, last.id, last.version, actor.id)
                         .await?,
@@ -1375,7 +1398,7 @@ impl AuthService {
                         "O arquivo não tem coordenada; nenhuma foi preenchida."
                     }
                     FileCoordinate::Unreadable => {
-                        "O arquivo tem dados de localização que não foram lidos (incompletos, ilegíveis ou em formato não lido); nenhuma coordenada foi preenchida, e o original nos documentos da obra pode conter a localização."
+                        "O arquivo tem dados de localização que não foram lidos (incompletos, ilegíveis ou em formato não lido); nenhuma coordenada foi preenchida. O original nos documentos da obra pode conter a localização; quem só consulta a obra recebe a imagem sem esses dados."
                     }
                 };
                 (

@@ -108,6 +108,19 @@ impl Fixture {
             foreign,
         }
     }
+    /// Outra foto JPEG da obra A, com conteúdo próprio (comentário JPEG fictício): cada
+    /// arquivo entra uma vez por NC (revisão 029, I5).
+    async fn qa_new_photo(&self, q: &Qa) -> String {
+        let base = sea_jpeg();
+        let note = format!("foto ficticia {}", Uuid::new_v4());
+        let mut bytes = base[..2].to_vec();
+        bytes.extend_from_slice(&[0xff, 0xfe]);
+        bytes.extend_from_slice(&((note.len() + 2) as u16).to_be_bytes());
+        bytes.extend_from_slice(note.as_bytes());
+        bytes.extend_from_slice(&base[2..]);
+        self.fd_photo(&q.st, &q.fd.d.b.d.s, &q.work, &bytes, "fotografia")
+            .await
+    }
     async fn qa_pdf(&self, st: &DiaryStore, s: &Shop, scope: &str) -> String {
         let bytes = b"%PDF-1.4\n% documento ficticio\n%%EOF\n".to_vec();
         let sha = canteiro_domain::documents::hex(&Sha256::digest(&bytes));
@@ -460,7 +473,7 @@ async fn quality_nc_closes_only_with_current_evidence_and_competent_acceptance()
     qa_code(
         f.qa_step(
             &q,
-            &q.fd.writer2,
+            both,
             &nc,
             "nc_correct",
             &[("correction", &long("Correção"))],
@@ -468,6 +481,21 @@ async fn quality_nc_closes_only_with_current_evidence_and_competent_acceptance()
         .await,
         "quality_record_denied",
         "responsável pela correção",
+    );
+    // Revisão 029, I3: quem registra só como Fornecedor nem vê a NC de outra pessoa sem
+    // contrato citado.
+    qa_code(
+        f.qa(
+            &q.fd.writer2,
+            "nc_correct",
+            &q.work,
+            &nc,
+            1,
+            &[("correction", &long("Correção"))],
+        )
+        .await,
+        "quality_unavailable",
+        "fora do seu acesso",
     );
     // Arquivo de outra obra não entra (troca de identificador), na aplicação e no banco.
     qa_code(
@@ -491,12 +519,27 @@ async fn quality_nc_closes_only_with_current_evidence_and_competent_acceptance()
     assert!(direct.contains("documento ativo desta obra"), "{direct}");
     // Evidências: constatação por quem confere, correção pelo responsável.
     f.qa_evidence(&q, reviewer, &nc, &q.photo).await.unwrap();
-    f.qa_evidence(&q, writer, &nc, &q.photo).await.unwrap();
+    // Revisão 029, I5: a foto da constatação não serve de evidência da correção, e o
+    // mesmo arquivo não entra duas vezes, na aplicação e no banco.
     qa_code(
         f.qa_evidence(&q, writer, &nc, &q.photo).await,
-        "quality_duplicate",
-        "já está registrado",
+        "quality_evidence_repeated",
+        "cada arquivo entra uma vez",
     );
+    let fixed = f.qa_new_photo(&q).await;
+    f.qa_evidence(&q, writer, &nc, &fixed).await.unwrap();
+    qa_code(
+        f.qa_evidence(&q, writer, &nc, &fixed).await,
+        "quality_evidence_repeated",
+        "Documentos",
+    );
+    let direct = f
+        .ct_statement(&q.t, writer, &format!(
+            "INSERT INTO canteiro.quality_nc_evidence(tenant_id,id,nc_id,cycle,kind,document_id,document_version_id,sha256,caption,created_by) SELECT '{}',gen_random_uuid(),'{nc}',1,'correction',d.id,v.id,v.sha256,'Repetida fictícia','{}' FROM canteiro.documents d JOIN canteiro.document_versions v ON v.id=d.current_version_id WHERE d.id='{}'",
+            q.t, writer.id, q.photo))
+        .await
+        .unwrap();
+    assert!(direct.contains("cada arquivo entra uma vez"), "{direct}");
     f.qa_step(
         &q,
         writer,
@@ -544,7 +587,8 @@ async fn quality_nc_closes_only_with_current_evidence_and_competent_acceptance()
         "quality_evidence_required",
         "evidência da correção",
     );
-    f.qa_evidence(&q, writer, &nc, &q.photo).await.unwrap();
+    let again = f.qa_new_photo(&q).await;
+    f.qa_evidence(&q, writer, &nc, &again).await.unwrap();
     f.qa_step(
         &q,
         writer,
@@ -774,9 +818,8 @@ async fn quality_old_version_keeps_typed_text_and_concurrent_acceptance_has_one_
         1
     );
     // Concorrência: devolver e encerrar ao mesmo tempo, na mesma versão; um só vence.
-    f.qa_evidence(&q, writer, &nc, &q.pdf_or_photo())
-        .await
-        .unwrap();
+    let second = f.qa_new_photo(&q).await;
+    f.qa_evidence(&q, writer, &nc, &second).await.unwrap();
     f.qa_step(
         &q,
         writer,
@@ -850,13 +893,6 @@ async fn quality_old_version_keeps_typed_text_and_concurrent_acceptance_has_one_
             .iter()
             .any(|l| l.contains("outro gestor"))
     );
-}
-
-impl Qa {
-    fn pdf_or_photo(&self) -> String {
-        // O PDF é do contrato, não da obra: a evidência usa a foto da obra.
-        self.photo.clone()
-    }
 }
 
 #[tokio::test]
@@ -1227,6 +1263,12 @@ async fn quality_queue_repetition_does_not_create_new_warning_and_failure_is_vis
         "{:?}",
         d.sections
     );
+    // Revisão 029, I1: sem aviso entregue, a cópia por e-mail é descartada.
+    let o = f.qa_outbox_of(&w, 3, 1).await;
+    assert_eq!(
+        f.qa_count(&format!("SELECT count(*) FROM canteiro_auth.mail_outbox WHERE source_id='{o}' AND discarded_at IS NOT NULL AND released_at IS NULL")).await,
+        1
+    );
     assert!(
         f.qa_count(&format!("SELECT count(*) FROM canteiro.audit_events WHERE tenant_id='{}' AND action='communication_failed'", q.t)).await >= 2
     );
@@ -1374,7 +1416,7 @@ async fn quality_restricted_supplier_sees_neither_other_work_nor_attachment_out_
         )
         .await,
         "invalid_input",
-        "da obra ou do contrato",
+        "ativo desta obra",
     );
     f.qa(
         mgr,
@@ -1404,14 +1446,30 @@ async fn quality_restricted_supplier_sees_neither_other_work_nor_attachment_out_
     )
     .await
     .unwrap();
+    // Revisão 029, I2: o PDF do contrato não entra como anexo (quem consulta a obra o
+    // veria por Documentos depois da emissão); um PDF da obra entra.
     let v = f.qa_wv(&q, &wa).await;
+    qa_code(
+        f.qa(
+            mgr,
+            "warning_attach",
+            &q.work,
+            &wa,
+            v,
+            &[("document", &q.pdf), ("caption", "Relatório fictício")],
+        )
+        .await,
+        "invalid_input",
+        "ativo desta obra",
+    );
+    let work_pdf = f.qa_pdf(&q.st, &q.fd.d.b.d.s, &q.work).await;
     f.qa(
         mgr,
         "warning_attach",
         &q.work,
         &wa,
         v,
-        &[("document", &q.pdf), ("caption", "Relatório fictício")],
+        &[("document", &work_pdf), ("caption", "Relatório fictício")],
     )
     .await
     .unwrap();
@@ -1894,4 +1952,889 @@ async fn quality_database_guards_refuse_direct_instructions() {
         .await
         .unwrap();
     assert!(r.starts_with("42501"), "{r}");
+}
+
+// ---------------------------------------------------------------------------------------
+// Correção das revisões 028-fix e 029 (migração 0056).
+
+impl Fixture {
+    /// Mensagem da fila da tentativa `attempt` da revisão `number`.
+    async fn qa_outbox_of(&self, w: &str, number: i32, attempt: i32) -> Uuid {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT s.outbox_id FROM canteiro.quality_warning_sends s JOIN canteiro.quality_warning_revisions r ON r.id=s.revision_id WHERE s.warning_id='{w}' AND r.number={number} AND s.attempt={attempt}"
+        )))
+        .fetch_one(&self.admin)
+        .await
+        .unwrap()
+    }
+    async fn qa_nc_ids(&self, p: &Person, work: &str) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .qa_view(p, Some(work), None, None)
+            .await
+            .unwrap()
+            .work
+            .unwrap()
+            .items
+            .into_iter()
+            .filter(|i| i.kind == "nc")
+            .map(|i| i.id)
+            .collect();
+        v.sort();
+        v
+    }
+    async fn qa_history(&self, p: &Person) -> canteiro_contracts::history::HistoryResponse {
+        self.service
+            .history_context(&p.token, None, false)
+            .await
+            .unwrap()
+    }
+}
+
+/// Revisão 029, B1, M2 e M6: o resultado de cada tentativa é gravado pelo banco, só de
+/// inclusão; a advertência com resultado não volta à fila pela tela de comunicações, pela
+/// API nem por instrução direta; a ficha lê o resultado gravado e mostra falhas temporárias.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn quality_send_proof_is_immutable_and_generic_retry_is_refused() {
+    use canteiro_contracts::history::{HistoryCommand, HistoryContext};
+    let f = Fixture::new(4).await;
+    let q = f.qa_setup("qa-prova").await;
+    let (mgr, mgr2) = (&q.fd.d.mgr, &q.fd.d.mgr2);
+    let admin = &q.fd.d.b.d.s.admin;
+    f.qa_dispatch(Drain, 5).await;
+    let w = f.qa_warning(&q).await;
+    f.qa_simple(&q, mgr2, &w, "warning_issue", &[])
+        .await
+        .unwrap();
+    let o1 = f.qa_outbox_of(&w, 1, 1).await;
+    // Falha temporária: a ficha mostra a tentativa e que o sistema tenta de novo (M6).
+    f.qa_dispatch(Down, 5).await;
+    let d = f.qa_detail(mgr, &q.work, None, Some(&w)).await;
+    assert!(
+        section(&d, "Revisão 1")
+            .lines
+            .iter()
+            .any(|l| l.starts_with("Envio 1") && l.contains("falha temporária")),
+        "{:?}",
+        d.sections
+    );
+    assert_eq!(
+        f.qa_count(&format!("SELECT count(*) FROM canteiro.quality_warning_send_events WHERE outcome='retrying' AND send_id=(SELECT id FROM canteiro.quality_warning_sends WHERE outbox_id='{o1}')")).await,
+        1
+    );
+    // Tentativas esgotadas: falha final gravada e cópia por e-mail descartada.
+    f.so_replica(&format!(
+        "UPDATE canteiro.outbox SET available_at=clock_timestamp() WHERE id='{o1}'"
+    ))
+    .await;
+    f.qa_dispatch(Down, 1).await;
+    assert_eq!(f.qa_outbox("failed").await, 1);
+    assert_eq!(
+        f.qa_count(&format!("SELECT count(*) FROM canteiro_auth.mail_outbox WHERE source_id='{o1}' AND discarded_at IS NOT NULL AND delivered_at IS NULL")).await,
+        1
+    );
+    // Caminho do ataque pela tela de comunicações: sem botão, com a saída escrita.
+    let h = f.qa_history(admin).await;
+    let c = h
+        .state
+        .communications
+        .iter()
+        .find(|c| c.id == o1.to_string())
+        .unwrap()
+        .clone();
+    assert_eq!(c.status, "failed");
+    assert!(!c.retry, "{c:?}");
+    assert!(
+        c.retry_hint
+            .as_deref()
+            .is_some_and(|t| t.contains("ficha da advertência")),
+        "{c:?}"
+    );
+    // Pela API do histórico: recusa com código e saída próprios, nada muda.
+    let e = f
+        .service
+        .history_execute(
+            &admin.token,
+            HistoryCommand::RetryDelivery {
+                context: HistoryContext {
+                    organization_id: h.state.organization.as_ref().unwrap().id.clone(),
+                    context_version: h.state.context_version,
+                },
+                message_id: c.id.clone(),
+                message_version: c.version,
+            },
+            Some(Uuid::new_v4()),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.error.code(), "quality_retry_elsewhere");
+    assert!(
+        e.error.message().contains("Enviar de novo"),
+        "{}",
+        e.error.message()
+    );
+    assert_eq!(f.qa_outbox("failed").await, 1);
+    // Por instrução direta: nem o papel de execução nem o dono recolocam na fila.
+    let direct = f
+        .ct_statement(&q.t, mgr, &format!(
+            "UPDATE canteiro.outbox SET status='pending', last_error=NULL, version=version+1 WHERE id='{o1}'"
+        ))
+        .await
+        .unwrap();
+    assert!(direct.contains("não volta à fila"), "{direct}");
+    let owner = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "UPDATE canteiro.outbox SET status='delivered', delivered_at=clock_timestamp() WHERE id='{o1}'"
+    )))
+    .execute(&f.admin)
+    .await
+    .unwrap_err();
+    assert!(owner.to_string().contains("não volta à fila"), "{owner}");
+    // O resultado gravado é só de inclusão.
+    for sql in [
+        "UPDATE canteiro.quality_warning_send_events SET outcome='delivered', code=NULL",
+        "DELETE FROM canteiro.quality_warning_send_events",
+    ] {
+        let direct = f.ct_statement(&q.t, mgr, sql).await.unwrap();
+        assert!(direct.starts_with("42501"), "{direct}");
+        let owner = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+            .execute(&f.admin)
+            .await
+            .unwrap_err();
+        assert!(
+            owner.to_string().contains("não podem ser alterados"),
+            "{owner}"
+        );
+    }
+    // A ficha continua lendo a falha e oferece a nova tentativa, que tem comprovante próprio.
+    let d = f.qa_detail(mgr, &q.work, None, Some(&w)).await;
+    assert!(
+        section(&d, "Revisão 1")
+            .lines
+            .iter()
+            .any(|l| l.starts_with("Envio 1") && l.contains("Falha de comunicação em")),
+        "{:?}",
+        d.sections
+    );
+    assert!(offers(&d, "warning_resend"));
+    f.qa_simple(&q, mgr, &w, "warning_resend", &[])
+        .await
+        .unwrap();
+    f.qa_deliver().await;
+    let d = f.qa_detail(mgr, &q.work, None, Some(&w)).await;
+    let lines = &section(&d, "Revisão 1").lines;
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("Envio 1") && l.contains("Falha de comunicação"))
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("Envio 2") && l.contains("entregue"))
+    );
+    // Queda entre entregar o aviso e confirmar (M2): a nova passada confirma a entrega
+    // já feita, sem falha e sem aviso repetido.
+    f.qa_simple(
+        &q,
+        mgr,
+        &w,
+        "warning_revise",
+        &[("reason", &long("Revisão para a queda fictícia"))],
+    )
+    .await
+    .unwrap();
+    f.qa_simple(&q, mgr2, &w, "warning_issue", &[])
+        .await
+        .unwrap();
+    let o3 = f.qa_outbox_of(&w, 2, 1).await;
+    let worker = OutboxWorker::new(f.database.clone());
+    let tenant = Uuid::parse_str(&q.t).unwrap();
+    worker.claim(tenant, o3, 1).await.unwrap().unwrap();
+    assert!(
+        worker
+            .deliver_notice(tenant, o3, q.supplier.id, "Advertência", "Entrega fictícia")
+            .await
+            .unwrap()
+    );
+    // O destinatário perde o vínculo depois da entrega e antes da confirmação.
+    f.so_replica(&format!(
+        "UPDATE canteiro.access_grants SET valid_until=clock_timestamp() WHERE user_id='{}'",
+        q.supplier.id
+    ))
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(1_300)).await;
+    f.qa_deliver().await;
+    assert_eq!(
+        f.qa_count(&format!(
+            "SELECT count(*) FROM canteiro.outbox WHERE id='{o3}' AND status='delivered'"
+        ))
+        .await,
+        1
+    );
+    assert_eq!(
+        f.qa_count(&format!(
+            "SELECT count(*) FROM canteiro.notices WHERE source_id='{o3}'"
+        ))
+        .await,
+        1
+    );
+}
+
+/// Revisão 029, B1 e I1: revisão anterior não é entregue depois de outra emitida; a cópia
+/// por e-mail fica retida até a entrega do aviso, sai uma vez com dois processos de
+/// entrega e dois consumidores de e-mail, e não traz o conteúdo da advertência.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn quality_old_revision_is_not_delivered_and_mail_follows_the_notice_once() {
+    let f = Fixture::new(6).await;
+    let q = f.qa_setup("qa-correio").await;
+    let (mgr, mgr2) = (&q.fd.d.mgr, &q.fd.d.mgr2);
+    f.qa_dispatch(Drain, 5).await;
+    let w = f.qa_warning(&q).await;
+    f.qa_simple(&q, mgr2, &w, "warning_issue", &[])
+        .await
+        .unwrap();
+    let o1 = f.qa_outbox_of(&w, 1, 1).await;
+    // Retida: sem entrega do aviso, a fila de e-mail não entrega a cópia.
+    assert_eq!(
+        f.qa_count(&format!("SELECT count(*) FROM canteiro_auth.mail_outbox WHERE source_id='{o1}' AND released_at IS NULL AND token_id IS NULL")).await,
+        1
+    );
+    let early = f.service.pending_mail(50).await.unwrap();
+    assert!(early.iter().all(|m| m.kind != "quality_warning"));
+    // Antes da entrega, outra revisão é emitida: a anterior não chega depois dela.
+    f.qa_simple(
+        &q,
+        mgr,
+        &w,
+        "warning_revise",
+        &[("reason", &long("Correção de fato antes da entrega"))],
+    )
+    .await
+    .unwrap();
+    f.qa_save(&q, &w, &long("Fatos corrigidos antes da entrega"))
+        .await
+        .unwrap();
+    f.qa_simple(&q, mgr2, &w, "warning_issue", &[])
+        .await
+        .unwrap();
+    let o2 = f.qa_outbox_of(&w, 2, 1).await;
+    // Dois processos de entrega ao mesmo tempo.
+    tokio::join!(f.qa_deliver(), f.qa_deliver());
+    f.qa_deliver().await;
+    assert_eq!(
+        f.qa_count(&format!("SELECT count(*) FROM canteiro.outbox WHERE id='{o1}' AND status='failed' AND last_error='superseded'")).await,
+        1
+    );
+    assert_eq!(
+        f.qa_count(&format!(
+            "SELECT count(*) FROM canteiro.notices WHERE source_id IN ('{o1}','{o2}')"
+        ))
+        .await,
+        1
+    );
+    assert_eq!(
+        f.qa_count(&format!(
+            "SELECT count(*) FROM canteiro.notices WHERE source_id='{o2}'"
+        ))
+        .await,
+        1
+    );
+    let d = f.qa_detail(mgr, &q.work, None, Some(&w)).await;
+    assert!(
+        section(&d, "Revisão 1")
+            .lines
+            .iter()
+            .any(|l| l.contains("para não chegar depois da mais nova")),
+        "{:?}",
+        d.sections
+    );
+    // Cópia da revisão anterior descartada; a da revisão 2 liberada uma vez.
+    assert_eq!(
+        f.qa_count(&format!("SELECT count(*) FROM canteiro_auth.mail_outbox WHERE source_id='{o1}' AND discarded_at IS NOT NULL")).await,
+        1
+    );
+    assert_eq!(
+        f.qa_count(&format!("SELECT count(*) FROM canteiro_auth.mail_outbox WHERE source_id='{o2}' AND released_at IS NOT NULL AND discarded_at IS NULL")).await,
+        1
+    );
+    // Dois consumidores de e-mail ao mesmo tempo: um só recebe a cópia.
+    let (x, y) = tokio::join!(f.service.pending_mail(50), f.service.pending_mail(50));
+    let mails: Vec<_> = x
+        .unwrap()
+        .into_iter()
+        .chain(y.unwrap())
+        .filter(|m| m.kind == "quality_warning")
+        .collect();
+    assert_eq!(mails.len(), 1);
+    let m = &mails[0];
+    assert_eq!(m.email, q.supplier.email);
+    assert!(
+        m.subject.starts_with("Advertência do contrato"),
+        "{}",
+        m.subject
+    );
+    assert!(m.body.contains("revisão 2"), "{}", m.body);
+    assert!(!m.body.contains("Fatos corrigidos"), "{}", m.body);
+    assert!(m.token.is_empty());
+    let d = f.qa_detail(mgr, &q.work, None, Some(&w)).await;
+    assert!(
+        section(&d, "Revisão 2")
+            .lines
+            .iter()
+            .any(|l| l.contains("Cópia por e-mail na fila")),
+        "{:?}",
+        d.sections
+    );
+    f.service.mark_mail_delivered(&m.id).await.unwrap();
+    let again = f.service.pending_mail(50).await.unwrap();
+    assert!(again.iter().all(|m| m.kind != "quality_warning"));
+    let d = f.qa_detail(mgr, &q.work, None, Some(&w)).await;
+    assert!(
+        section(&d, "Revisão 2")
+            .lines
+            .iter()
+            .any(|l| l.contains("Cópia por e-mail enviada")),
+        "{:?}",
+        d.sections
+    );
+    // Liberar de novo não muda nada; uma origem tem uma cópia só.
+    let worker = OutboxWorker::new(f.database.clone());
+    let tenant = Uuid::parse_str(&q.t).unwrap();
+    assert!(!worker.release_mail(tenant, o2).await.unwrap());
+    let dup = sqlx::query("INSERT INTO canteiro_auth.mail_outbox(id,source_tenant,source_id,payload) VALUES(gen_random_uuid(),$1,$2,'\\x00'::bytea)")
+        .bind(tenant)
+        .bind(o2)
+        .execute(&f.admin)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        dup.as_database_error().unwrap().code().as_deref(),
+        Some("23505")
+    );
+    // Cópia sem origem e sem código é recusada pelo banco.
+    let orphan = sqlx::query("INSERT INTO canteiro_auth.mail_outbox(id,payload) VALUES(gen_random_uuid(),'\\x00'::bytea)")
+        .execute(&f.admin)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        orphan.as_database_error().unwrap().code().as_deref(),
+        Some("23514")
+    );
+}
+
+/// Revisão 029, I3: quem consulta a obra só como Fornecedor vê as NCs de que é
+/// responsável e as que citam contrato que consulta; dois fornecedores na mesma obra.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn quality_supplier_sees_only_own_or_own_contract_nonconformities() {
+    let f = Fixture::new(6).await;
+    let q = f.qa_setup("qa-forn2").await;
+    let s = &q.fd.d.b.d.s;
+    let reviewer = &q.fd.reviewer;
+    let s1 = f
+        .fd_person(
+            &q.fd.d,
+            "qa-forn-um",
+            Role::Supplier,
+            vec![Action::RecordExecution],
+        )
+        .await;
+    let s2 = f
+        .fd_person(
+            &q.fd.d,
+            "qa-forn-dois",
+            Role::Supplier,
+            vec![Action::RecordExecution],
+        )
+        .await;
+    f.grant_on(s, &q.c, &s1, Role::Supplier, vec![], "0").await;
+    let open = |responsible: &Person, contract: Option<&str>| {
+        let mut fields = vec![
+            ("requirement", long("Requisito")),
+            ("finding", long("Constatação")),
+            ("responsible", responsible.id.to_string()),
+            ("due", day(5)),
+        ];
+        if let Some(c) = contract {
+            fields.push(("contract", c.to_owned()));
+        }
+        fields
+    };
+    let nc = |r: Result<QualityResponse, AuthError>| r.unwrap().subject.unwrap();
+    let nc_own_contract = nc(f
+        .qa_owned(
+            reviewer,
+            "nc_open",
+            &q.work,
+            &open(&q.fd.writer, Some(&q.c)),
+        )
+        .await);
+    let nc_s1 = nc(f
+        .qa_owned(reviewer, "nc_open", &q.work, &open(&s1, None))
+        .await);
+    let nc_s2 = nc(f
+        .qa_owned(reviewer, "nc_open", &q.work, &open(&s2, None))
+        .await);
+    let nc_other = nc(f
+        .qa_owned(reviewer, "nc_open", &q.work, &open(&q.fd.writer, None))
+        .await);
+    let mut want1 = vec![nc_own_contract.clone(), nc_s1.clone()];
+    want1.sort();
+    assert_eq!(f.qa_nc_ids(&s1, &q.work).await, want1);
+    assert_eq!(f.qa_nc_ids(&s2, &q.work).await, vec![nc_s2.clone()]);
+    assert_eq!(f.qa_nc_ids(&q.fd.viewer, &q.work).await.len(), 4);
+    for (p, hidden) in [
+        (&s1, &nc_s2),
+        (&s1, &nc_other),
+        (&s2, &nc_own_contract),
+        (&s2, &nc_s1),
+    ] {
+        qa_code(
+            f.qa_view(p, Some(&q.work), Some(hidden), None).await,
+            "quality_unavailable",
+            "fora do seu acesso",
+        );
+        // O banco repete, com o papel de execução.
+        assert_eq!(
+            f.ct_seen(
+                &q.t,
+                p,
+                &format!(
+                    "SELECT count(*) FROM canteiro.quality_nonconformities WHERE id='{hidden}'"
+                )
+            )
+            .await,
+            0,
+            "{hidden}"
+        );
+        assert_eq!(
+            f.ct_seen(
+                &q.t,
+                p,
+                &format!("SELECT count(*) FROM canteiro.quality_nc_steps WHERE nc_id='{hidden}'")
+            )
+            .await,
+            0
+        );
+    }
+    assert_eq!(
+        f.ct_seen(
+            &q.t,
+            &s2,
+            &format!("SELECT count(*) FROM canteiro.quality_nonconformities WHERE id='{nc_s2}'")
+        )
+        .await,
+        1
+    );
+    // Com outro papel na obra, a pessoa volta a ver todas.
+    f.grant_on(s, &q.work, &s2, Role::Viewer, vec![], "0").await;
+    assert_eq!(f.qa_nc_ids(&s2, &q.work).await.len(), 4);
+}
+
+/// Revisão 029, I4, I5, I6 e I7: troca do responsável com motivo; evidência de quem não
+/// envia arquivos; quem enviou o arquivo da correção não dá o aceite; limite por ciclo e
+/// tipo com saída; e-mail só para o administrador e para a própria pessoa.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn quality_refusals_have_a_real_exit() {
+    let f = Fixture::new(6).await;
+    let q = f.qa_setup("qa-saidas").await;
+    let s = &q.fd.d.b.d.s;
+    let (writer, reviewer, viewer) = (&q.fd.writer, &q.fd.reviewer, &q.fd.viewer);
+    let reviewer2 = f
+        .fd_person(
+            &q.fd.d,
+            "qa-saidas-confere2",
+            Role::Inspector,
+            vec![Action::ReviewMeasurement],
+        )
+        .await;
+    // Responsável com papel de Fornecedor: registra execução, não envia arquivos.
+    let supplier = f
+        .fd_person(
+            &q.fd.d,
+            "qa-saidas-forn",
+            Role::Supplier,
+            vec![Action::RecordExecution],
+        )
+        .await;
+    let nc = f.qa_open(&q, reviewer, &supplier, &day(5)).await;
+    let d = f.qa_detail(&supplier, &q.work, Some(&nc), None).await;
+    assert!(offers(&d, "nc_evidence"), "{:?}", d.blockers);
+    // I7: quem não é administrador lê a função; a própria pessoa e o administrador, o e-mail.
+    let line = |d: &ItemDetail| {
+        section(d, "Não conformidade")
+            .lines
+            .iter()
+            .find(|l| l.starts_with("Responsável pela correção"))
+            .unwrap()
+            .clone()
+    };
+    assert!(line(&d).contains(&supplier.email), "{}", line(&d));
+    for p in [viewer, reviewer, writer] {
+        let d = f.qa_detail(p, &q.work, Some(&nc), None).await;
+        assert!(!line(&d).contains('@'), "{}", line(&d));
+        assert!(
+            section(&d, "Histórico da não conformidade")
+                .lines
+                .iter()
+                .all(|l| !l.contains('@') || l.contains(&p.email)),
+            "{:?}",
+            section(&d, "Histórico da não conformidade").lines
+        );
+    }
+    // O administrador com verificação em duas etapas, com Consultar na obra.
+    f.grant_on(s, &q.work, &s.admin, Role::Viewer, vec![], "0")
+        .await;
+    let d = f.qa_detail(&s.admin, &q.work, Some(&nc), None).await;
+    assert!(line(&d).contains(&supplier.email), "{}", line(&d));
+    // I5: arquivo enviado por outra pessoa (quem confere) é escolhido pelo responsável;
+    // quem o enviou não dá o aceite, na aplicação e no banco.
+    let sent = f.qa_new_photo(&q).await;
+    f.so_replica(&format!(
+        "UPDATE canteiro.document_versions SET created_by='{}' WHERE document_id='{sent}'",
+        reviewer2.id
+    ))
+    .await;
+    f.qa_evidence(&q, &supplier, &nc, &sent).await.unwrap();
+    f.qa_step(
+        &q,
+        &supplier,
+        &nc,
+        "nc_correct",
+        &[("correction", &long("Correção"))],
+    )
+    .await
+    .unwrap();
+    let d = f.qa_detail(&reviewer2, &q.work, Some(&nc), None).await;
+    assert!(!offers(&d, "nc_close"));
+    assert!(
+        d.blockers
+            .iter()
+            .any(|b| b.contains("enviou o arquivo dela")),
+        "{:?}",
+        d.blockers
+    );
+    qa_code(
+        f.qa_step(
+            &q,
+            &reviewer2,
+            &nc,
+            "nc_close",
+            &[("note", &long("Aceite"))],
+        )
+        .await,
+        "quality_segregation",
+        "enviou o arquivo dela",
+    );
+    let v = f
+        .qa_detail(&reviewer2, &q.work, Some(&nc), None)
+        .await
+        .version;
+    let direct = f
+        .ct_statement(&q.t, &reviewer2, &format!(
+            "UPDATE canteiro.quality_nonconformities SET version={}, updated_by='{r}', state='closed', closing_note='Aceite fictício direto', closed_by='{r}' WHERE id='{nc}'",
+            v + 1, r = reviewer2.id))
+        .await
+        .unwrap();
+    assert!(direct.contains("enviou o arquivo dela"), "{direct}");
+    f.qa_step(&q, reviewer, &nc, "nc_close", &[("note", &long("Aceite"))])
+        .await
+        .unwrap();
+
+    // I4: troca do responsável, com motivo, quando ele perde o vínculo.
+    let nc = f.qa_open(&q, reviewer, &supplier, &day(5)).await;
+    f.so_replica(&format!(
+        "UPDATE canteiro.access_grants SET valid_until=clock_timestamp() WHERE user_id='{}' AND scope_id='{}'",
+        supplier.id, q.work
+    ))
+    .await;
+    let d = f.qa_detail(reviewer, &q.work, Some(&nc), None).await;
+    assert!(
+        d.blockers
+            .iter()
+            .any(|b| b.contains("Troque o responsável")),
+        "{:?}",
+        d.blockers
+    );
+    assert!(offers(&d, "nc_reassign"));
+    // Quem não confere não troca; a troca exige motivo e pessoa com Registrar execução.
+    let w2 = q.fd.writer2.id.to_string();
+    let reason = long("Responsável saiu da obra");
+    qa_code(
+        f.qa_step(
+            &q,
+            writer,
+            &nc,
+            "nc_reassign",
+            &[("responsible", &w2), ("reason", &reason)],
+        )
+        .await,
+        "quality_review_denied",
+        "Conferir medição",
+    );
+    qa_code(
+        f.qa_step(
+            &q,
+            reviewer,
+            &nc,
+            "nc_reassign",
+            &[("responsible", &viewer.id.to_string()), ("reason", &reason)],
+        )
+        .await,
+        "invalid_input",
+        "Registrar execução vigente",
+    );
+    qa_code(
+        f.qa_step(
+            &q,
+            reviewer,
+            &nc,
+            "nc_reassign",
+            &[("responsible", &w2), ("reason", "curto")],
+        )
+        .await,
+        "invalid_input",
+        "Motivo da troca",
+    );
+    // O banco repete: quem só registra não troca; sem motivo não troca.
+    let v = f
+        .qa_detail(reviewer, &q.work, Some(&nc), None)
+        .await
+        .version;
+    for (who, extra) in [
+        (writer, format!("reassign_reason='{reason}'")),
+        (reviewer, "reassign_reason=NULL".to_owned()),
+    ] {
+        let direct = f
+            .ct_statement(&q.t, who, &format!(
+                "UPDATE canteiro.quality_nonconformities SET version={}, updated_by='{}', responsible_id='{w2}', {extra} WHERE id='{nc}'",
+                v + 1, who.id))
+            .await
+            .unwrap();
+        assert!(direct.contains("Trocar o responsável"), "{direct}");
+    }
+    let r = f
+        .qa_step(
+            &q,
+            reviewer,
+            &nc,
+            "nc_reassign",
+            &[("responsible", &w2), ("reason", &reason)],
+        )
+        .await
+        .unwrap();
+    assert!(r.message.contains("Responsável trocado"), "{}", r.message);
+    let d = f.qa_detail(&q.fd.writer2, &q.work, Some(&nc), None).await;
+    assert!(
+        section(&d, "Histórico da não conformidade")
+            .lines
+            .iter()
+            .any(|l| l.contains("Responsável trocado") && l.contains("saiu da obra")),
+        "{:?}",
+        d.sections
+    );
+    assert!(offers(&d, "nc_evidence"));
+    assert_eq!(
+        f.qa_count(&format!("SELECT count(*) FROM canteiro.audit_events WHERE action='quality_nc_reassigned' AND entity_id='{nc}'")).await,
+        1
+    );
+
+    // I6: limite de 20 evidências por ciclo e tipo, com a saída; o outro tipo continua.
+    let (t, a, work) = (&q.t, s.admin.id, &q.work);
+    f.so_replica(&format!(
+        "CREATE TEMP TABLE qa_g ON COMMIT DROP AS SELECT gen_random_uuid() d, gen_random_uuid() v, gen_random_uuid() u, i FROM generate_series(1,20) i;
+         INSERT INTO canteiro.documents(tenant_id,id,scope_id,title,category,current_version_id,current_number,created_by) SELECT '{t}',d,'{work}','Foto fictícia '||i,'fotografia',v,1,'{a}' FROM qa_g;
+         INSERT INTO canteiro.document_versions(tenant_id,id,document_id,number,upload_id,sha256,size_bytes,media_type,original_name,description,storage_key,scanner,created_by,received_at) SELECT '{t}',v,d,1,u,sha256(convert_to(i::text||'{nc}','UTF8')),10,'image/jpeg','foto.jpg','Foto fictícia','objects/{t}/'||encode(sha256(convert_to(i::text||'{nc}','UTF8')),'hex'),'teste','{a}',clock_timestamp() FROM qa_g;
+         INSERT INTO canteiro.quality_nc_evidence(tenant_id,id,nc_id,cycle,kind,document_id,document_version_id,sha256,caption,created_by) SELECT '{t}',gen_random_uuid(),'{nc}',1,'finding',d,v,sha256(convert_to(i::text||'{nc}','UTF8')),'Evidência fictícia '||i,'{r}' FROM qa_g",
+        r = reviewer.id
+    ))
+    .await;
+    let d = f.qa_detail(reviewer, &q.work, Some(&nc), None).await;
+    assert!(!offers(&d, "nc_evidence"));
+    assert!(
+        d.blockers
+            .iter()
+            .any(|b| b.contains("20 evidências deste tipo")
+                && b.contains("abra outra não conformidade")),
+        "{:?}",
+        d.blockers
+    );
+    let extra = f.qa_new_photo(&q).await;
+    qa_code(
+        f.qa_evidence(&q, reviewer, &nc, &extra).await,
+        "invalid_input",
+        "20 evidências deste tipo",
+    );
+    let direct = f
+        .ct_statement(&q.t, reviewer, &format!(
+            "INSERT INTO canteiro.quality_nc_evidence(tenant_id,id,nc_id,cycle,kind,document_id,document_version_id,sha256,caption,created_by) SELECT '{t}',gen_random_uuid(),'{nc}',1,'finding',d.id,v.id,v.sha256,'Evidência além do limite','{}' FROM canteiro.documents d JOIN canteiro.document_versions v ON v.id=d.current_version_id WHERE d.id='{extra}'",
+            reviewer.id))
+        .await
+        .unwrap();
+    assert!(direct.contains("20 evidências de cada tipo"), "{direct}");
+    f.qa_evidence(&q, &q.fd.writer2, &nc, &extra).await.unwrap();
+
+    // I5: sem arquivo disponível, quem não envia arquivos recebe a saída que tem.
+    let nc = f.qa_open(&q, reviewer, writer, &day(5)).await;
+    let s3 = f
+        .fd_person(
+            &q.fd.d,
+            "qa-saidas-forn3",
+            Role::Supplier,
+            vec![Action::RecordExecution],
+        )
+        .await;
+    let v = f
+        .qa_detail(reviewer, &q.work, Some(&nc), None)
+        .await
+        .version;
+    let _ = v;
+    f.qa_step(
+        &q,
+        reviewer,
+        &nc,
+        "nc_reassign",
+        &[
+            ("responsible", &s3.id.to_string()),
+            ("reason", &long("Correção passa ao fornecedor")),
+        ],
+    )
+    .await
+    .unwrap();
+    f.so_replica(&format!(
+        "UPDATE canteiro.documents SET status='withdrawn', withdrawn_reason='Retirada fictícia para o teste' WHERE tenant_id='{t}' AND scope_id='{work}'"
+    ))
+    .await;
+    let d = f.qa_detail(&s3, &q.work, Some(&nc), None).await;
+    assert!(!offers(&d, "nc_evidence"));
+    assert!(
+        d.blockers
+            .iter()
+            .any(|b| b.contains("peça a quem tem Anexar documentos nesta obra")),
+        "{:?}",
+        d.blockers
+    );
+}
+
+/// Revisão 029, I7: na advertência, o e-mail do destinatário é do comprovante (gestores,
+/// o próprio destinatário e o administrador); quem escreveu aparece como função.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn quality_warning_shows_roles_instead_of_emails() {
+    let f = Fixture::new(4).await;
+    let q = f.qa_setup("qa-emails").await;
+    let (mgr, mgr2) = (&q.fd.d.mgr, &q.fd.d.mgr2);
+    f.qa_dispatch(Drain, 5).await;
+    let w = f.qa_warning(&q).await;
+    f.qa_simple(&q, mgr2, &w, "warning_issue", &[])
+        .await
+        .unwrap();
+    let lines = |d: &ItemDetail| section(d, "Revisão 1").lines.clone();
+    let sup = f.qa_detail(&q.supplier, &q.work, None, Some(&w)).await;
+    let l = lines(&sup);
+    assert!(
+        l.iter()
+            .any(|x| x == &format!("Destinatário: {}.", q.supplier.email)),
+        "{l:?}"
+    );
+    assert!(
+        l.iter()
+            .any(|x| x.starts_with("Escrita por gestor do contrato")),
+        "{l:?}"
+    );
+    assert!(
+        l.iter()
+            .any(|x| x.starts_with("Emitida por gestor do contrato")),
+        "{l:?}"
+    );
+    assert!(
+        !l.iter()
+            .any(|x| x.contains(&mgr.email) || x.contains(&mgr2.email)),
+        "{l:?}"
+    );
+    let other = f.qa_detail(mgr2, &q.work, None, Some(&w)).await;
+    let l = lines(&other);
+    assert!(l.iter().any(|x| x.contains(&q.supplier.email)), "{l:?}");
+    assert!(
+        l.iter()
+            .any(|x| x.starts_with("Escrita por gestor do contrato")),
+        "{l:?}"
+    );
+    assert!(!l.iter().any(|x| x.contains(&mgr.email)), "{l:?}");
+    let own = f.qa_detail(mgr, &q.work, None, Some(&w)).await;
+    assert!(
+        lines(&own)
+            .iter()
+            .any(|x| x.contains(&format!("você ({})", mgr.email)))
+    );
+    let s = &q.fd.d.b.d.s;
+    f.grant_on(s, &q.work, &s.admin, Role::Viewer, vec![], "0")
+        .await;
+    f.grant_on(s, &q.c, &s.admin, Role::Viewer, vec![], "0")
+        .await;
+    let admin = f.qa_detail(&s.admin, &q.work, None, Some(&w)).await;
+    assert!(
+        lines(&admin).iter().any(|x| x.contains(&mgr.email)),
+        "{:?}",
+        lines(&admin)
+    );
+}
+
+/// Revisão 028-fix, I-A, e 029, I2: pela tela de documentos, quem só consulta a obra
+/// recebe a foto sem dados de localização; quem registra recebe o original.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn documents_serve_images_without_location_to_viewers() {
+    use canteiro_domain::field_diary::{FileCoordinate, file_coordinate};
+    let f = Fixture::new(4).await;
+    let q = f.qa_setup("qa-docs").await;
+    let version = f
+        .sc_text(&format!(
+            "SELECT current_version_id::text FROM canteiro.documents WHERE id='{}'",
+            q.photo
+        ))
+        .await;
+    let original = std::fs::read(
+        q.st.root.join("objects").join(&q.t).join(
+            f.sc_text(&format!(
+                "SELECT encode(sha256,'hex') FROM canteiro.document_versions WHERE id='{version}'"
+            ))
+            .await,
+        ),
+    )
+    .unwrap();
+    assert!(matches!(
+        file_coordinate(&original),
+        FileCoordinate::Found(_)
+    ));
+    for preview in [false, true] {
+        let link = f
+            .link(&q.fd.viewer, &q.st.files, &version, preview)
+            .await
+            .unwrap();
+        let file = f.download(&q.fd.viewer, &q.st.files, &link).await.unwrap();
+        assert_eq!(file_coordinate(&file.bytes), FileCoordinate::Absent);
+        assert!(!file.bytes.windows(4).any(|w| w == b"Exif"));
+    }
+    let link = f
+        .link(&q.fd.writer, &q.st.files, &version, false)
+        .await
+        .unwrap();
+    let file = f.download(&q.fd.writer, &q.st.files, &link).await.unwrap();
+    assert_eq!(file.bytes, original);
+    assert!(
+        f.qa_count(&format!("SELECT count(*) FROM canteiro.audit_events WHERE action IN ('document_downloaded','document_previewed') AND entity_id='{}' AND after->>'sem_localizacao'='true'", q.photo)).await >= 2
+    );
+    // Caso difícil: o PDF do contrato não entra como anexo de advertência da obra, nem
+    // por instrução direta, então não passa a quem consulta a obra.
+    let w = f.qa_warning(&q).await;
+    let direct = f
+        .ct_statement(&q.t, &q.fd.d.mgr, &format!(
+            "INSERT INTO canteiro.quality_warning_attachments(tenant_id,id,revision_id,position,document_id,document_version_id,sha256,caption,created_by) SELECT '{t}',gen_random_uuid(),r.id,9,d.id,v.id,v.sha256,'Contrato fictício','{m}' FROM canteiro.quality_warning_revisions r, canteiro.documents d JOIN canteiro.document_versions v ON v.id=d.current_version_id WHERE r.warning_id='{w}' AND d.id='{p}'",
+            t = q.t, m = q.fd.d.mgr.id, p = q.pdf))
+        .await
+        .unwrap();
+    assert!(direct.contains("documento ativo desta obra"), "{direct}");
 }

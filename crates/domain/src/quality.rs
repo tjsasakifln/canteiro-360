@@ -14,7 +14,8 @@
 use crate::CivilDate;
 
 /// Versão das regras gravada na auditoria e na ficha.
-pub const RULESET: &str = "C360-QUALIDADE-1";
+/// Versão 2 (revisão 029, M4): resumo da advertência com cada campo precedido do tamanho.
+pub const RULESET: &str = "C360-QUALIDADE-2";
 /// Limites (repetidos no banco).
 pub const REQUIREMENT: (usize, usize) = (10, 1000);
 pub const FINDING: (usize, usize) = (10, 2000);
@@ -45,11 +46,19 @@ pub enum QualityError {
     )]
     NoEvidence,
     #[error(
-        "Quem é responsável pela correção, informou a correção ou anexou evidência dela não dá o aceite. Outra pessoa com Conferir medição na obra encerra."
+        "Quem é responsável pela correção, informou a correção, anexou evidência dela ou enviou o arquivo dela em Documentos não dá o aceite. Outra pessoa com Conferir medição na obra encerra."
     )]
     Segregation,
-    #[error("A não conformidade aceita até 20 evidências.")]
+    /// Limite por ciclo e tipo (revisão 029, M3 e I6), com a saída.
+    #[error(
+        "Este ciclo já tem 20 evidências deste tipo, o limite. As anexadas continuam valendo: siga com a correção ou com a conferência; a devolução abre novo ciclo, que aceita outras 20. Para registrar outros fatos da constatação, abra outra não conformidade."
+    )]
     TooManyEvidence,
+    /// O mesmo arquivo uma vez por NC (revisão 029, I5).
+    #[error(
+        "Este arquivo já é evidência desta não conformidade e cada arquivo entra uma vez. Para mostrar a correção, envie em Documentos a foto ou o documento feito depois da correção e anexe esse arquivo."
+    )]
+    EvidenceRepeated,
     #[error("A revisão da advertência aceita até 20 anexos.")]
     TooManyAttachments,
 }
@@ -206,6 +215,9 @@ pub fn failure_label(code: &str) -> &'static str {
             "O destinatário perdeu o vínculo com o contrato ou com a empresa antes da entrega."
         }
         "rejected" => "A comunicação foi recusada pelo destino.",
+        "superseded" => {
+            "Outra revisão da advertência foi emitida antes da entrega; esta não é entregue para não chegar depois da mais nova."
+        }
         _ => "O serviço de comunicação estava indisponível e as tentativas se esgotaram.",
     }
 }

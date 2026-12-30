@@ -571,7 +571,7 @@ async fn field_diary_records_photos_confirms_and_revises_body() {
         if !shown {
             assert!(
                 p.iter().all(|x| x.coordinate
-                    == "Coordenada visível só para quem registra ou confere o diário desta obra"),
+                    == "Coordenada visível só para quem registra ou confere o diário desta obra. Em Documentos, quem só consulta recebe esta imagem sem os dados de localização"),
                 "{p:?}"
             );
         }
@@ -1255,6 +1255,23 @@ async fn field_diary_company_version_retries_and_concurrency_body() {
         .await,
         "Primeira gravação."
     );
+    // Revisão 028-fix, m-A: em comando sem formulário (Enviar), a recusa por versão não
+    // promete o aviso Gravado agora na folha.
+    let stale = DiaryCommand::Submit {
+        context: f.fd_ctx(&x.writer2).await,
+        work_id: work.clone(),
+        diary_id: diary.clone(),
+        expected_version: v,
+    };
+    let e = f.fd_x(&x.writer2, &st, stale).await.unwrap_err();
+    assert_eq!(e.code(), "version_conflict");
+    assert!(
+        e.message()
+            .contains("A tela mostra agora a situação atual da folha")
+            && !e.message().contains("Gravado agora"),
+        "{}",
+        e.message()
+    );
 
     // Critério 4: o anexo repetido não duplica (mesma chave, chave nova, concorrência).
     let photo = f.fd_photo(&st, s, &work, &sea_jpeg(), "fotografia").await;
@@ -1308,6 +1325,34 @@ async fn field_diary_company_version_retries_and_concurrency_body() {
         ))
         .await,
         1
+    );
+    // Revisão 028-fix, m-C: foto gravada sob a 0053 como sem coordenada, cujo arquivo tem
+    // dado de localização não lido. Anexar a mesma versão em outra folha recebe o motivo e
+    // a saída, em vez da recusa genérica.
+    let xmp = f
+        .fd_photo(&st, s, &work, &samples::jpeg_with_xmp(), "fotografia")
+        .await;
+    let cmd = f
+        .fd_attach_cmd(&x.writer, &work, &diary, &xmp, "Foto com XMP")
+        .await;
+    f.fd_x(&x.writer, &st, cmd).await.unwrap();
+    f.so_replica(&format!(
+        "UPDATE canteiro.field_diary_photos SET coordinate_source='absent', latitude=NULL, longitude=NULL WHERE document_id='{xmp}'"
+    ))
+    .await;
+    let later = f
+        .fd_create(&x.writer, &st, &work, &day(-6))
+        .await
+        .unwrap()
+        .subject
+        .unwrap();
+    let cmd = f
+        .fd_attach_cmd(&x.writer, &work, &later, &xmp, "Foto com XMP de novo")
+        .await;
+    fd_code(
+        f.fd_x(&x.writer, &st, cmd).await,
+        "field_diary_photo_reading_changed",
+        "Envie em Documentos uma nova versão desta foto",
     );
     // Sem armazenamento configurado, a foto não é anexada e a mensagem diz por quê.
     let p3 = f

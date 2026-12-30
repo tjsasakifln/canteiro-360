@@ -530,6 +530,55 @@ impl OutboxWorker {
         Ok(inserted)
     }
 
+    /// Aviso já entregue com esta origem (revisão 029, M2).
+    pub async fn notice_exists(
+        &self,
+        tenant: Uuid,
+        source_id: Uuid,
+    ) -> Result<bool, AuthStoreError> {
+        let mut tx = self.begin(tenant).await?;
+        let found = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM canteiro.notices WHERE tenant_id=$1 AND source_id=$2)",
+        )
+        .bind(tenant)
+        .bind(source_id)
+        .fetch_one(&mut *tx.tx)
+        .await?;
+        tx.commit().await?;
+        Ok(found)
+    }
+
+    /// Libera a cópia por e-mail retida desta origem, depois da entrega do aviso
+    /// (revisão 029, I1). Repetir não muda nada.
+    pub async fn release_mail(
+        &self,
+        tenant: Uuid,
+        source_id: Uuid,
+    ) -> Result<bool, AuthStoreError> {
+        let mut tx = self.begin(tenant).await?;
+        let changed = sqlx::query("UPDATE canteiro_auth.mail_outbox SET released_at=clock_timestamp() WHERE source_tenant=$1 AND source_id=$2 AND released_at IS NULL AND discarded_at IS NULL")
+            .bind(tenant)
+            .bind(source_id)
+            .execute(&mut *tx.tx)
+            .await?
+            .rows_affected()
+            == 1;
+        tx.commit().await?;
+        Ok(changed)
+    }
+
+    /// Descarta a cópia por e-mail de um aviso que não foi entregue.
+    pub async fn discard_mail(&self, tenant: Uuid, source_id: Uuid) -> Result<(), AuthStoreError> {
+        let mut tx = self.begin(tenant).await?;
+        sqlx::query("UPDATE canteiro_auth.mail_outbox SET payload='\\x'::bytea,discarded_at=clock_timestamp() WHERE source_tenant=$1 AND source_id=$2 AND delivered_at IS NULL AND discarded_at IS NULL")
+            .bind(tenant)
+            .bind(source_id)
+            .execute(&mut *tx.tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Destinatário ainda com vínculo efetivo na empresa da mensagem.
     pub async fn recipient_active(
         &self,
@@ -582,7 +631,7 @@ impl OutboxWorker {
     ) -> Result<bool, AuthStoreError> {
         if !matches!(
             code,
-            "unavailable" | "rejected" | "recipient_missing" | "not_pending"
+            "unavailable" | "rejected" | "recipient_missing" | "not_pending" | "superseded"
         ) {
             return Err(AuthStoreError);
         }

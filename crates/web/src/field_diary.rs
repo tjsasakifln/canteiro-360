@@ -34,6 +34,9 @@ struct D {
     /// O formulário mantém o que foi digitado e o resumo mostra o gravado agora por outra
     /// pessoa (revisão 028, B1).
     kept: RwSignal<bool>,
+    /// Enviar com o formulário diferente do gravado pede um segundo clique, depois do
+    /// aviso de que o digitado não vai (revisão 028-fix, m-B).
+    unsaved_ok: StoredValue<Option<DiaryContent>>,
 }
 
 fn d() -> D {
@@ -564,7 +567,20 @@ fn editor(det: &DiaryDetail, w: &WorkDiary, s: &DiaryState) -> AnyView {
             "fd-x-",
         );
     };
+    let saved = det.shown.content.clone();
     let submit = move || {
+        // Revisão 028-fix, m-B: o envio usa o gravado. Com o formulário diferente, avisa
+        // e mantém o digitado; um segundo clique confirma o envio sem as alterações.
+        let typed = d.content();
+        if typed != saved && d.unsaved_ok.get_value().as_ref() != Some(&typed) {
+            d.unsaved_ok.set_value(Some(typed));
+            d.local(
+                "O formulário tem alterações não gravadas. Enviar manda para conferência o que está gravado na folha, sem essas alterações, e o formulário passa a mostrar o gravado. Para incluí-las, clique em Gravar rascunho antes de enviar; para enviar sem elas, clique em Enviar para conferência de novo.",
+                "fd-save",
+            );
+            return;
+        }
+        d.unsaved_ok.set_value(None);
         d.act(
             |context, work_id, diary_id, expected_version| DiaryCommand::Submit {
                 context,
@@ -758,6 +774,7 @@ pub fn FieldDiaryPage() -> impl IntoView {
         loaded: StoredValue::new((String::new(), 0, 0)),
         keep: StoredValue::new(false),
         kept: RwSignal::new(false),
+        unsaved_ok: StoredValue::new(None),
     };
     provide_context(d);
     let q = leptos_router::hooks::use_query_map();

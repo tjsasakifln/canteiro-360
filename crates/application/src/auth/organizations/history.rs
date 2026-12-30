@@ -567,6 +567,10 @@ pub(crate) const ACTION_LABELS: &[(&str, &str)] = &[
         "Correção da não conformidade devolvida",
     ),
     ("quality_nc_closed", "Não conformidade encerrada com aceite"),
+    (
+        "quality_nc_reassigned",
+        "Responsável pela correção trocado, com motivo",
+    ),
     ("quality_warning_created", "Advertência preparada"),
     ("quality_warning_saved", "Rascunho da advertência gravado"),
     (
@@ -950,6 +954,7 @@ fn field_label(key: &str) -> String {
         "revisao_advertencia" => "Revisão da advertência".into(),
         "motivo_qualidade" => "Motivo".into(),
         "origem_coordenada_foto" => "Origem da coordenada da foto".into(),
+        "sem_localizacao" => "Imagem entregue sem dados de localização".into(),
         "emissao" => "Emissão".into(),
         "inicio_execucao" => "Início da execução".into(),
         "termino_execucao" => "Término da execução".into(),
@@ -978,6 +983,7 @@ fn display(value: Option<&Value>) -> String {
             "recipient_missing" => "Pessoa sem vínculo".into(),
             "rejected" => "Aviso recusado".into(),
             "not_pending" => "Pendência já encerrada".into(),
+            "superseded" => "Revisão substituída por outra emitida".into(),
             "failed" => "Não entregue".into(),
             "pending" => "Aguardando envio".into(),
             "" => "Não informado".into(),
@@ -1331,6 +1337,7 @@ fn review_role(action: &str) -> Option<&'static str> {
             Some("Quem confere a qualidade da obra")
         }
         "quality_nc_evidence_added" => Some("Equipe da obra"),
+        "quality_nc_reassigned" => Some("Quem confere a qualidade da obra"),
         "quality_nc_correction_informed" => Some("Responsável pela correção"),
         "quality_warning_responded" => Some("Fornecedor do contrato"),
         a if a.starts_with("quality_warning_") => Some("Gestor do contrato"),
@@ -1562,6 +1569,9 @@ fn communication_view(message: StoredOutbox) -> CommunicationView {
                 "not_pending" => {
                     "A pendência já não valia quando o aviso ia sair. Nada foi enviado."
                 }
+                "superseded" => {
+                    "Outra revisão da advertência foi emitida antes da entrega; esta não foi entregue para não chegar depois da mais nova."
+                }
                 _ => "O serviço de avisos estava indisponível.",
             }
             .into()
@@ -1570,8 +1580,16 @@ fn communication_view(message: StoredOutbox) -> CommunicationView {
         delivered_at: message.delivered_at.map(|v| v.to_rfc3339()),
         next_attempt_at: (message.status == "pending").then(|| message.available_at.to_rfc3339()),
         version: message.version,
+        retry: message.status == "failed"
+            && message.kind != "quality_warning"
+            && message.last_error.as_deref() != Some("not_pending"),
+        retry_hint: (message.status == "failed" && message.kind == "quality_warning")
+            .then(|| QUALITY_RETRY.to_owned()),
     }
 }
+
+/// Reenvio de advertência (revisão 029, B1): cada tentativa tem comprovante próprio.
+const QUALITY_RETRY: &str = "Reenvie pela ficha da advertência, em Qualidade, com Enviar de novo: cada tentativa fica registrada com o próprio resultado.";
 
 /// Filtro autorizado: administrador com segundo fator vê tudo; os demais, somente as
 /// obras, contratos e orçamentos que podem consultar agora.
@@ -1883,6 +1901,16 @@ impl AuthService {
                 let Some(message) = tx.outbox_get(tenant, target).await? else {
                     return Err(denied().into());
                 };
+                // A advertência de qualidade não volta à fila por aqui: o comprovante de
+                // cada tentativa é definitivo e o reenvio é nova tentativa (revisão 029, B1).
+                if message.kind == "quality_warning" {
+                    return Err(AuthError::new(
+                        AuthErrorKind::Conflict,
+                        "quality_retry_elsewhere",
+                        format!("{QUALITY_RETRY} Nada foi alterado."),
+                    )
+                    .into());
+                }
                 // Aviso cancelado porque a pendência deixou de valer não é reenviado.
                 if message.status != "failed"
                     || message.last_error.as_deref() == Some("not_pending")

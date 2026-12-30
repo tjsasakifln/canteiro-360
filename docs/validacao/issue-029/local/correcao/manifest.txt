@@ -1,0 +1,43 @@
+Correção das revisões 028-fix e 029 da issue 29. Base e7dfabb; branch claude/charming-curie-n1nhbt; gerado 2026-12-30T15:14:24Z.
+regras-desligadas.log: 19 provas (R1 a R19), todas falharam na asserção própria e foram restauradas por cópia.
+dev-migrate.log: aplicação da 0056 pelo papel de migração.
+gates/: rodada única final (comandos no início de cada registro).
+capturas/: telas a 360 e 1280 px da rodada final do navegador.
+
+./capturas/field-diary-envio-sem-gravar-1280.png
+./capturas/field-diary-envio-sem-gravar-360.png
+./capturas/quality-advertencia-emitida-1280.png
+./capturas/quality-advertencia-emitida-360.png
+./capturas/quality-advertencia-rascunho-1280.png
+./capturas/quality-advertencia-rascunho-360.png
+./capturas/quality-fornecedor-1280.png
+./capturas/quality-fornecedor-360.png
+./capturas/quality-nc-aberta-1280.png
+./capturas/quality-nc-aberta-360.png
+./capturas/quality-nc-encerrada-1280.png
+./capturas/quality-nc-encerrada-360.png
+./capturas/quality-versao-antiga-1280.png
+./capturas/quality-versao-antiga-360.png
+./dev-migrate.log
+./gates/after-fmt.txt
+./gates/application.log
+./gates/base-commit.txt
+./gates/budget.log
+./gates/build.log
+./gates/clippy-ssr.log
+./gates/clippy-wasm.log
+./gates/codigo-sha256-fim.txt
+./gates/codigo-sha256-inicio.txt
+./gates/dev-migrate.log
+./gates/e2e.log
+./gates/fmt.log
+./gates/horarios.txt
+./gates/http.log
+./gates/native.log
+./gates/persistence.log
+./gates/rate-limits-e2e.log
+./gates/rate-limits-http.log
+./gates/verifier.log
+./gates/xtask-check-docs.log
+./gates/xtask-check.log
+./regras-desligadas.log

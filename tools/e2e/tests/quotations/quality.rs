@@ -224,8 +224,12 @@ async fn quality_works_in_the_browser_body() -> TestResult {
         vec![AccessAction::View],
     )
     .await?;
-    let report = signed(&h, &w, &work, "Relatório fictício da correção").await?;
-    signed(&h, &m, &contract, "Registro fictício da ocorrência").await?;
+    signed(&h, &w, &work, "Relatório fictício da correção").await?;
+    // Revisão 029, I5: cada arquivo entra uma vez na NC; a constatação vista na outra
+    // sessão usa arquivo próprio.
+    let finding = signed(&h, &w, &work, "Registro fictício da constatação").await?;
+    // Revisão 029, I2: o anexo da advertência é documento da obra.
+    signed(&h, &w, &work, "Registro fictício da ocorrência").await?;
 
     // Quem confere: abre a não conformidade só pelo teclado.
     let browser = Browser::start(&h).await?;
@@ -323,7 +327,7 @@ async fn quality_works_in_the_browser_body() -> TestResult {
         "Entulho fictício removido e área varrida.",
     )
     .await?;
-    let other = Box::pin(other_change(&h, &v, &work, &nc_id, &report)).await?;
+    let other = Box::pin(other_change(&h, &v, &work, &nc_id, &finding)).await?;
     assert!(
         other.contains("Evidência da constatação anexada"),
         "{other}"
@@ -515,6 +519,10 @@ async fn quality_works_in_the_browser_body() -> TestResult {
         page.contains("Envio 1") && page.contains("entregue") && page.contains("SHA-256"),
         "{page}"
     );
+    // Revisão 029, I1 e I7: a cópia por e-mail aparece na ficha; quem escreveu aparece
+    // como função para outro gestor.
+    assert!(page.contains("Cópia por e-mail"), "{page}");
+    assert!(!page.contains(&m.email), "{page}");
     for width in [360, 1280] {
         qlayout(&browser, &h, "advertencia-emitida", width).await?;
     }

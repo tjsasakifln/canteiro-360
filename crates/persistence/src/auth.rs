@@ -89,8 +89,12 @@ impl AuthStore {
     pub async fn claim_mail(&self, limit: i64) -> Result<Vec<StoredMail>, AuthStoreError> {
         sqlx::query("UPDATE canteiro_auth.mail_outbox m SET payload='\\x'::bytea,discarded_at=clock_timestamp() FROM canteiro_auth.tokens t WHERE m.token_id=t.id AND m.delivered_at IS NULL AND m.discarded_at IS NULL AND (t.used_at IS NOT NULL OR t.expires_at<=clock_timestamp())")
             .execute(&self.database.pool).await?;
+        // Cópias por e-mail de avisos da empresa (revisão 029, I1): valem por 7 dias.
+        sqlx::query("UPDATE canteiro_auth.mail_outbox SET payload='\\x'::bytea,discarded_at=clock_timestamp() WHERE source_id IS NOT NULL AND delivered_at IS NULL AND discarded_at IS NULL AND created_at<=clock_timestamp()-interval '7 days'")
+            .execute(&self.database.pool).await?;
         let lease = Uuid::new_v4();
-        Ok(sqlx::query_as("WITH selected AS (SELECT m.id,t.expires_at FROM canteiro_auth.mail_outbox m JOIN canteiro_auth.tokens t ON t.id=m.token_id WHERE m.delivered_at IS NULL AND m.discarded_at IS NULL AND t.used_at IS NULL AND t.expires_at>clock_timestamp() AND (m.lease_until IS NULL OR m.lease_until<=clock_timestamp()) ORDER BY m.created_at LIMIT $1 FOR UPDATE OF m SKIP LOCKED) UPDATE canteiro_auth.mail_outbox m SET lease_until=clock_timestamp()+interval '60 seconds',lease_id=$2,attempts=attempts+1 FROM selected WHERE m.id=selected.id RETURNING m.id,m.payload,m.lease_id,selected.expires_at")
+        // Cópia de aviso só sai depois de liberada pela entrega do aviso.
+        Ok(sqlx::query_as("WITH selected AS (SELECT m.id,coalesce(t.expires_at,m.created_at+interval '7 days') AS expires_at FROM canteiro_auth.mail_outbox m LEFT JOIN canteiro_auth.tokens t ON t.id=m.token_id WHERE m.delivered_at IS NULL AND m.discarded_at IS NULL AND ((m.token_id IS NOT NULL AND t.used_at IS NULL AND t.expires_at>clock_timestamp()) OR (m.token_id IS NULL AND m.released_at IS NOT NULL)) AND (m.lease_until IS NULL OR m.lease_until<=clock_timestamp()) ORDER BY m.created_at LIMIT $1 FOR UPDATE OF m SKIP LOCKED) UPDATE canteiro_auth.mail_outbox m SET lease_until=clock_timestamp()+interval '60 seconds',lease_id=$2,attempts=attempts+1 FROM selected WHERE m.id=selected.id RETURNING m.id,m.payload,m.lease_id,selected.expires_at")
             .bind(limit.clamp(1,25)).bind(lease).fetch_all(&self.database.pool).await?)
     }
     pub async fn delivered(&self, id: Uuid, lease: Uuid) -> Result<(), AuthStoreError> {
@@ -289,6 +293,25 @@ impl AuthTransaction {
             .execute(&mut *self.tx)
             .await?;
         Ok(())
+    }
+    /// Cópia por e-mail de um aviso da empresa, guardada cifrada e retida até a entrega do
+    /// aviso. Uma por origem: repetir não cria outra.
+    pub async fn enqueue_source_mail(
+        &mut self,
+        id: Uuid,
+        tenant: Uuid,
+        source: Uuid,
+        payload: &[u8],
+    ) -> Result<bool, AuthStoreError> {
+        Ok(sqlx::query("INSERT INTO canteiro_auth.mail_outbox(id,source_tenant,source_id,payload) VALUES($1,$2,$3,$4) ON CONFLICT(source_tenant,source_id) DO NOTHING")
+            .bind(id)
+            .bind(tenant)
+            .bind(source)
+            .bind(payload)
+            .execute(&mut *self.tx)
+            .await?
+            .rows_affected()
+            == 1)
     }
     pub async fn audit(&mut self, user: Option<Uuid>, event: &str) -> Result<(), AuthStoreError> {
         sqlx::query("INSERT INTO canteiro_auth.audit(id,user_id,event) VALUES($1,$2,$3)")

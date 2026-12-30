@@ -341,6 +341,14 @@ fn version_view(version: &StoredVersion) -> VersionView {
     }
 }
 
+fn location_unclean() -> AuthError {
+    AuthError::new(
+        AuthErrorKind::Conflict,
+        "document_location_unclean",
+        "Esta imagem não pôde ser preparada sem os dados de localização e não é entregue a quem só consulta. Peça a quem registra a execução ou confere nesta obra que abra o arquivo, ou que envie nova versão em PNG ou JPEG comum.",
+    )
+}
+
 /// Arquivo entregue de uma versão: a cópia segura do PDF ou a própria imagem. PDF
 /// registrado antes da cópia segura não tem entrega.
 fn deliverable(version: &StoredVersion) -> Option<(&str, &[u8])> {
@@ -3015,6 +3023,34 @@ impl AuthService {
             }
             Err(_) => return Err(storage_unavailable()),
         };
+        // Imagem para quem só consulta sai sem metadados de localização (revisão 028-fix,
+        // I-A; decisão 0026, D15): a coordenada fica com quem registra ou confere.
+        let mut cleaned = false;
+        let bytes = if format.mime().starts_with("image/")
+            && !access::permitted(
+                &mut tx,
+                tenant,
+                actor.id,
+                stored.scope_id,
+                AccessAction::RecordExecution,
+                now,
+            )
+            .await?
+            && !access::permitted(
+                &mut tx,
+                tenant,
+                actor.id,
+                stored.scope_id,
+                AccessAction::ReviewMeasurement,
+                now,
+            )
+            .await?
+        {
+            cleaned = true;
+            canteiro_domain::quality::without_location(&bytes).ok_or_else(location_unclean)?
+        } else {
+            bytes
+        };
         protection::record(
             &mut tx,
             tenant,
@@ -3031,7 +3067,8 @@ impl AuthService {
             .scope(Some(stored.scope_id))
             .after("numero_versao", stored.number)
             .after("hash", rules::hex(&sha))
-            .after("hash_original", rules::hex(&stored.sha256)),
+            .after("hash_original", rules::hex(&stored.sha256))
+            .after("sem_localizacao", cleaned),
         )
         .await?;
         tx.commit().await?;

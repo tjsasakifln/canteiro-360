@@ -1,0 +1,435 @@
+Issue 29, correção das revisões 028-fix e 029: provas de regra desligada. Cada prova desliga juntas as camadas da mesma regra, roda o teste contra o banco de teste descartável (a migração entra no binário de teste, recompilado), confere que a falha é a da asserção própria e restaura cada arquivo por cópia, conferindo o SHA-256.
+Rodada anterior descartada: R1 a R17 falharam na asserção própria, mas R18 não falhou, porque o par de campos do teste de persistência não colidia sem o prefixo de tamanho; o teste passou a usar um par que colide sem o prefixo. Depois dela, a mensagem da conferência prévia da migração passou a dizer a saída por situação da revisão, com teste próprio (R19). Esta rodada é a vigente, com o código final.
+
+# Rodada iniciada 2026-12-30T12:21:38Z (HEAD e7dfabb com as alterações da correção)
+SHA-256 testes crates/application/src/auth/organizations/quality_tests.rs: 69697ba465abc8cbd6d6e336dad184732a2e3d6a6efab73e4d295cde593078ea
+SHA-256 testes crates/application/src/auth/organizations/field_diaries_tests.rs: 93102c2328d19c8d15ee311eec99566e31d7559c45d9792c17a799d4d2829302
+SHA-256 testes crates/persistence/src/quality_database_tests.rs: 2208806c47f3998513c0a467eb5abb04a18b7880ca6700df5ebb082d1e8d7e43
+SHA-256 testes crates/persistence/src/database_tests.rs: 2306dc35008f0dc97ab42099ef6d772a4ce472c17ecf2e8edbda27a00c65adfc
+
+## R1 B1: advertência com resultado gravado não volta à fila (tela de comunicações, API do histórico e banco desligados juntos)
+Início 2026-12-30T12:22:40Z
+Arquivo: crates/application/src/auth/organizations/history.rs
+Trecho desligado (1x):
+                if message.kind == "quality_warning" {
+                    return Err(AuthError::new(
+Substituído por:
+                if false {
+                    return Err(AuthError::new(
+Arquivo: crates/application/src/auth/organizations/history.rs
+Trecho desligado (1x):
+        retry: message.status == "failed"
+            && message.kind != "quality_warning"
+
+Substituído por:
+        retry: message.status == "failed"
+
+Arquivo: crates/persistence/migrations/0056_quality_review.sql
+Trecho desligado (1x):
+    IF OLD.status IN ('delivered','failed') AND NEW.status IS DISTINCT FROM OLD.status THEN
+Substituído por:
+    IF false THEN
+crates/application/src/auth/organizations/history.rs: SHA-256 original d1de4ad627dc8f3093d072223f28747552a3726203e9dff5da03b088e8498617 desligado 395774673b88a6fe006d9d1bb5949b05964e3a8305d404c46ee7fbdaaa31bc8d restaurado d1de4ad627dc8f3093d072223f28747552a3726203e9dff5da03b088e8498617 (cópia conferida: True)
+crates/persistence/migrations/0056_quality_review.sql: SHA-256 original 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 desligado 163e251f9eda9018872f138b5b339cfe1576159af7397a85cdfec32ec63be935 restaurado 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 quality_send_proof_is_immutable_and_generic_retry_is_refused
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:2046:5:
+CommunicationView { id: "df09a729-ef29-4ab2-97c0-defccbbd13ff", topic: "Advertência de qualidade", status: "failed", status_label: "Não entregue", attempts: 2, error_label: Some("O serviço de avisos estava indisponível."), created_at: "2026-12-30T12:22:39.313642+00:00", delivered_at: None, next_attempt_at: None, version: 3, retry: true, retry_hint: Some("Reenvie pela ficha da advertência, em Qualidade, com Enviar de novo: cada tentativa fica registrada com o próprio resultado.") }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 249 filtered out; finished in 16.46s
+resultado: FALHOU (esperado)
+
+## R2 B1 e M3: resultado de cada tentativa só de inclusão (gatilhos do banco e privilégio do papel de execução desligados juntos)
+Início 2026-12-30T12:23:46Z
+Arquivo: crates/persistence/migrations/0056_quality_review.sql
+Trecho desligado (1x):
+CREATE TRIGGER quality_warning_send_events_immutable BEFORE UPDATE OR DELETE ON canteiro.quality_warning_send_events
+    FOR EACH ROW EXECUTE FUNCTION canteiro.reject_history_change();
+CREATE TRIGGER quality_warning_send_events_no_truncate BEFORE TRUNCATE ON canteiro.quality_warning_send_events
+    FOR EACH STATEMENT EXECUTE FUNCTION canteiro.reject_history_change();
+Substituído por:
+-- gatilhos desligados para a prova
+Arquivo: crates/persistence/src/migration.rs
+Trecho desligado (1x):
+REVOKE INSERT, UPDATE, DELETE ON canteiro.quality_warning_send_events FROM {role}; \
+Substituído por:
+GRANT UPDATE, DELETE ON canteiro.quality_warning_send_events TO {role}; \
+crates/persistence/migrations/0056_quality_review.sql: SHA-256 original 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 desligado ed704246fb1fa443adef9bb299475ce857f3a704ab84f0e85f42f734f967c5ce restaurado 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 (cópia conferida: True)
+crates/persistence/src/migration.rs: SHA-256 original 71f72cc31fa03c815a54264be236a2c42c605f972c3f16149edcb89373f790c0 desligado 9d3c33c20fa8d9ec90f28ad92e5431b9a3c98c068eb43bde7df40f90daa924ab restaurado 71f72cc31fa03c815a54264be236a2c42c605f972c3f16149edcb89373f790c0 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 quality_send_proof_is_immutable_and_generic_retry_is_refused
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:2098:9:
+23505: duplicate key value violates unique constraint "quality_warning_send_events_final"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 249 filtered out; finished in 15.81s
+resultado: FALHOU (esperado)
+
+## R3 B1: revisão anterior não é entregue depois de outra emitida (fila e banco desligados juntos)
+Início 2026-12-30T12:24:48Z
+Arquivo: crates/application/src/jobs.rs
+Trecho desligado (1x):
+        if d.superseded {
+Substituído por:
+        if false && d.superseded {
+Arquivo: crates/persistence/migrations/0056_quality_review.sql
+Trecho desligado (1x):
+           EXISTS (SELECT 1 FROM canteiro.quality_warning_revisions x WHERE x.tenant_id = s.tenant_id
+                   AND x.warning_id = s.warning_id AND x.state = 'issued' AND x.number > r.number)
+Substituído por:
+           false
+crates/application/src/jobs.rs: SHA-256 original db6ef9461aee057c8acb82a0de1f62d09c78963a65b8a65eaa478eda2699f09e desligado fe625020bd3baea185bb6e9ff7afd232b78fd4febc3629f131b273964988c019 restaurado db6ef9461aee057c8acb82a0de1f62d09c78963a65b8a65eaa478eda2699f09e (cópia conferida: True)
+crates/persistence/migrations/0056_quality_review.sql: SHA-256 original 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 desligado 0e19f8af0541709b5a501c923be286234bc28727b0e3e9a43a84daa8a71a548d restaurado 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 quality_old_revision_is_not_delivered_and_mail_follows_the_notice_once
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:2225:5:
+assertion `left == right` failed
+  left: 0
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 249 filtered out; finished in 16.02s
+resultado: FALHOU (esperado)
+
+## R4 M3, critério 3: entrega repetida pela fila gera um aviso (conferência do aviso já entregue e ON CONFLICT desligados juntos)
+Início 2026-12-30T12:25:54Z
+Arquivo: crates/application/src/jobs.rs
+Trecho desligado (1x):
+        if self.worker.notice_exists(tenant, message.id).await? {
+Substituído por:
+        if false && self.worker.notice_exists(tenant, message.id).await? {
+Arquivo: crates/persistence/src/history.rs
+Trecho desligado (1x):
+INSERT INTO canteiro.notices(tenant_id,id,source_id,recipient_id,title,body) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(tenant_id,source_id) DO NOTHING
+Substituído por:
+INSERT INTO canteiro.notices(tenant_id,id,source_id,recipient_id,title,body) VALUES($1,$2,$3,$4,$5,$6)
+crates/application/src/jobs.rs: SHA-256 original db6ef9461aee057c8acb82a0de1f62d09c78963a65b8a65eaa478eda2699f09e desligado 841a2a2053d3743873659d79feaecdc5a75cbb00033156f8222c5b4a8d38c3c6 restaurado db6ef9461aee057c8acb82a0de1f62d09c78963a65b8a65eaa478eda2699f09e (cópia conferida: True)
+crates/persistence/src/history.rs: SHA-256 original c02d4619dd882d62fe666b0f2272644846c8d930ca012be70b520c36ac44d1c0 desligado d48358f79fa29ee8ef95ffc4e015ee14fd3e55c345de1e05a3a523eb9c4191f5 restaurado c02d4619dd882d62fe666b0f2272644846c8d930ca012be70b520c36ac44d1c0 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 quality_queue_repetition_does_not_create_new_warning_and_failure_is_visible
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:1149:5:
+assertion `left == right` failed
+  left: 0
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 249 filtered out; finished in 18.01s
+resultado: FALHOU (esperado)
+
+## R5 M3, critério 4: anexo emitido de outra obra e anexo trocado de advertência (leitor de revisões do banco e junção da consulta desligados juntos)
+Início 2026-12-30T12:26:55Z
+Arquivo: crates/persistence/migrations/0055_quality.sql
+Trecho desligado (1x):
+          AND (canteiro.quality_manager(p_tenant, w.contract_id)
+               OR (r.state = 'issued' AND canteiro.field_diary_can(p_tenant, w.contract_id, 'view'))))
+Substituído por:
+          AND true)
+Arquivo: crates/persistence/src/quality.rs
+Trecho desligado (1x):
+WHERE a.tenant_id=$1 AND r.warning_id=$2 AND a.id=$3
+Substituído por:
+WHERE a.tenant_id=$1 AND (r.warning_id=$2 OR true) AND a.id=$3
+crates/persistence/migrations/0055_quality.sql: SHA-256 original e17665a880c1ab4d9527b25a652b4c50937f902073961b4c11b99e5a8d3a1e0b desligado 6f23317297f717de1d90aee1b514e78a5f90e408d217e2c500e4f43809a3719e restaurado e17665a880c1ab4d9527b25a652b4c50937f902073961b4c11b99e5a8d3a1e0b (cópia conferida: True)
+crates/persistence/src/quality.rs: SHA-256 original b031d30d975dc0642e53f5cb14fa1a020565ffc873fd1f53cf9393094eae139d desligado 0a21a1b5de2eba56dd185c60040c99917be6553145f8f8398ffe73f74d53dc31 restaurado b031d30d975dc0642e53f5cb14fa1a020565ffc873fd1f53cf9393094eae139d (cópia conferida: True)
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 quality_restricted_supplier_sees_neither_other_work_nor_attachment_out_of_scope
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:1600:9:
+o ato devia ser recusado: fora do seu acesso
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 249 filtered out; finished in 15.53s
+resultado: FALHOU (esperado)
+
+## R6 M3: envio registrado é comprovante, não muda nem é apagado (gatilho do banco e privilégio do papel de execução desligados juntos)
+Início 2026-12-30T12:27:58Z
+Arquivo: crates/persistence/migrations/0056_quality_review.sql
+Trecho desligado (1x):
+    IF TG_OP <> 'INSERT' THEN
+        PERFORM canteiro.contract_refuse('Envio registrado é comprovante: não muda nem é apagado.');
+    END IF;
+Substituído por:
+    IF TG_OP <> 'INSERT' THEN
+        RETURN coalesce(NEW, OLD);
+    END IF;
+Arquivo: crates/persistence/src/migration.rs
+Trecho desligado (1x):
+GRANT SELECT ON canteiro.quality_warning_send_events TO {role}; \
+Substituído por:
+GRANT SELECT ON canteiro.quality_warning_send_events TO {role}; GRANT UPDATE, DELETE ON canteiro.quality_warning_sends TO {role}; \
+crates/persistence/migrations/0056_quality_review.sql: SHA-256 original 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 desligado e586c8ad15e99ad57ff686c10be4c1a7bc6058ff92a680fd913e874fbf397183 restaurado 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 (cópia conferida: True)
+crates/persistence/src/migration.rs: SHA-256 original 71f72cc31fa03c815a54264be236a2c42c605f972c3f16149edcb89373f790c0 desligado 0de3ab0d62bde383006020b37ce11660e971e9039b4607cf90c0104eebaa2207 restaurado 71f72cc31fa03c815a54264be236a2c42c605f972c3f16149edcb89373f790c0 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 quality_warning_change_after_sending_creates_revision_and_keeps_previous_proof
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:1013:9:
+DELETE FROM canteiro.quality_warning_sends WHERE warning_id='1b28c406-70a5-47da-8048-5e0bd083183b': 23503: update or delete on table "quality_warning_sends" violates foreign key constraint "quality_warning_send_events_tenant_id_send_id_fkey" on table "quality_warning_send_events"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 249 filtered out; finished in 14.92s
+resultado: FALHOU (esperado)
+
+## R7 I3: quem consulta a obra só como Fornecedor vê só as próprias NCs e as do contrato que consulta (filtro da aplicação e política do banco desligados juntos)
+Início 2026-12-30T12:28:55Z
+Arquivo: crates/application/src/auth/organizations/quality.rs
+Trecho desligado (1x):
+    if access::views_only_as_supplier(tx, tenant, actor.id, work, now).await? {
+Substituído por:
+    if false && access::views_only_as_supplier(tx, tenant, actor.id, work, now).await? {
+Arquivo: crates/persistence/migrations/0056_quality_review.sql
+Trecho desligado (1x):
+       AND (NOT canteiro.quality_supplier_only(p_tenant, p_work)
+Substituído por:
+       AND (true
+crates/application/src/auth/organizations/quality.rs: SHA-256 original 572fa4b8bc7ccd7d2c19cb2e1cd111f1a05cb4fb41512a5cc590e6e3c652a666 desligado 433b1dc4a85e037216ba63e4082072db6edc3b1caccbd13a402848518c7db3b4 restaurado 572fa4b8bc7ccd7d2c19cb2e1cd111f1a05cb4fb41512a5cc590e6e3c652a666 (cópia conferida: True)
+crates/persistence/migrations/0056_quality_review.sql: SHA-256 original 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 desligado 269c532f42bd47f39dea62010b8739bc167f706322c565ffd35a0f9e19d78a3a restaurado 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 quality_supplier_sees_only_own_or_own_contract_nonconformities
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:2384:5:
+assertion `left == right` failed
+  left: ["0a033248-ffc5-4799-b4d3-e6fc9cd037f7", "43fede93-c00a-4cee-bb7f-0c3c542f20de", "9ca5ad3f-07bc-493a-8848-a842149dfbf9", "b6b119b0-3f73-4f0c-9b1e-8073e3d7fd56"]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 249 filtered out; finished in 12.35s
+resultado: FALHOU (esperado)
+
+## R8 I4: trocar o responsável é de quem confere (aplicação e banco desligados juntos)
+Início 2026-12-30T12:29:59Z
+Arquivo: crates/application/src/auth/organizations/quality.rs
+Trecho desligado (1x):
+                "reassign" => {
+                    if !review {
+Substituído por:
+                "reassign" => {
+                    if false {
+Arquivo: crates/persistence/migrations/0056_quality_review.sql
+Trecho desligado (1x):
+           OR NOT canteiro.field_diary_can(NEW.tenant_id, NEW.work_id, 'review_measurement') THEN
+Substituído por:
+           OR false THEN
+crates/application/src/auth/organizations/quality.rs: SHA-256 original 572fa4b8bc7ccd7d2c19cb2e1cd111f1a05cb4fb41512a5cc590e6e3c652a666 desligado 4db3ee8e641fb2c27e250b953fbbd47aad5c6dbcb4a47e949a516aae4a952149 restaurado 572fa4b8bc7ccd7d2c19cb2e1cd111f1a05cb4fb41512a5cc590e6e3c652a666 (cópia conferida: True)
+crates/persistence/migrations/0056_quality_review.sql: SHA-256 original 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 desligado b8aa98be31e92359b322cfa88c9045b790a83eb82a8b75d0b82132cdb67dd01f restaurado 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 quality_refusals_have_a_real_exit
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:2565:5:
+o ato devia ser recusado: Conferir medição
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 249 filtered out; finished in 13.34s
+resultado: FALHOU (esperado)
+
+## R9 I5: quem enviou o arquivo da correção não dá o aceite (ficha, comando e banco desligados juntos)
+Início 2026-12-30T12:30:57Z
+Arquivo: crates/application/src/auth/organizations/quality.rs
+Trecho desligado (2x):
+.flat_map(|e| [e.created_by, e.uploaded_by])
+Substituído por:
+.map(|e| e.created_by)
+Arquivo: crates/persistence/migrations/0056_quality_review.sql
+Trecho desligado (1x):
+        UNION
+        SELECT v.created_by FROM canteiro.quality_nc_evidence e
+        JOIN canteiro.document_versions v ON v.tenant_id = e.tenant_id AND v.id = e.document_version_id
+        WHERE e.tenant_id = p_tenant AND e.nc_id = p_nc AND e.cycle = p_cycle AND e.kind = 'correction') x
+Substituído por:
+        ) x
+crates/application/src/auth/organizations/quality.rs: SHA-256 original 572fa4b8bc7ccd7d2c19cb2e1cd111f1a05cb4fb41512a5cc590e6e3c652a666 desligado 80df4c606ee2825ea4bbf2084c126e40f079f974d5dba49cfd39c28f067bc9ee restaurado 572fa4b8bc7ccd7d2c19cb2e1cd111f1a05cb4fb41512a5cc590e6e3c652a666 (cópia conferida: True)
+crates/persistence/migrations/0056_quality_review.sql: SHA-256 original 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 desligado f531a9774ad76e828ee323d4c59a94114537a18eea902fd8e761df96196ef0f5 restaurado 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 quality_refusals_have_a_real_exit
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:2511:5:
+assertion failed: !offers(&d, "nc_close")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 249 filtered out; finished in 12.24s
+resultado: FALHOU (esperado)
+
+## R10 I5: cada arquivo entra uma vez como evidência da NC (aplicação e banco desligados juntos)
+Início 2026-12-30T12:31:57Z
+Arquivo: crates/application/src/auth/organizations/quality.rs
+Trecho desligado (1x):
+                    if evidence
+                        .iter()
+                        .any(|e| e.document_version_id == doc.version_id || e.sha256 == doc.sha256)
+Substituído por:
+                    if false && evidence
+                        .iter()
+                        .any(|e| e.document_version_id == doc.version_id || e.sha256 == doc.sha256)
+Arquivo: crates/persistence/migrations/0056_quality_review.sql
+Trecho desligado (1x):
+    IF EXISTS (SELECT 1 FROM canteiro.quality_nc_evidence e WHERE e.tenant_id = NEW.tenant_id AND e.nc_id = NEW.nc_id
+Substituído por:
+    IF false AND EXISTS (SELECT 1 FROM canteiro.quality_nc_evidence e WHERE e.tenant_id = NEW.tenant_id AND e.nc_id = NEW.nc_id
+crates/application/src/auth/organizations/quality.rs: SHA-256 original 572fa4b8bc7ccd7d2c19cb2e1cd111f1a05cb4fb41512a5cc590e6e3c652a666 desligado 4902194fbeeed8522386441eb13c07d1ff3f596c9e10f7871c66fe79d026db85 restaurado 572fa4b8bc7ccd7d2c19cb2e1cd111f1a05cb4fb41512a5cc590e6e3c652a666 (cópia conferida: True)
+crates/persistence/migrations/0056_quality_review.sql: SHA-256 original 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 desligado fda92eb447f69feee41c2d774e40dddef6eb30245de56a42ed0307a60ea1f875 restaurado 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 quality_nc_closes_only_with_current_evidence_and_competent_acceptance
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:524:5:
+o ato devia ser recusado: cada arquivo entra uma vez
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 249 filtered out; finished in 13.12s
+resultado: FALHOU (esperado)
+
+## R11 I6: limite de 20 evidências por ciclo e tipo, com a saída (ficha, comando e banco desligados juntos)
+Início 2026-12-30T12:32:57Z
+Arquivo: crates/application/src/auth/organizations/quality.rs
+Trecho desligado (1x):
+        if per_kind(my_kind) >= rules::MAX_EVIDENCE {
+Substituído por:
+        if per_kind(my_kind) >= usize::MAX {
+Arquivo: crates/application/src/auth/organizations/quality.rs
+Trecho desligado (1x):
+                        >= rules::MAX_EVIDENCE
+
+Substituído por:
+                        >= usize::MAX
+
+Arquivo: crates/persistence/migrations/0056_quality_review.sql
+Trecho desligado (1x):
+    IF total >= 20 THEN
+        PERFORM canteiro.contract_refuse('O ciclo aceita até 20 evidências de cada tipo.');
+Substituído por:
+    IF false THEN
+        PERFORM canteiro.contract_refuse('O ciclo aceita até 20 evidências de cada tipo.');
+crates/application/src/auth/organizations/quality.rs: SHA-256 original 572fa4b8bc7ccd7d2c19cb2e1cd111f1a05cb4fb41512a5cc590e6e3c652a666 desligado 33a196a0a0d3830bc1c4089e9ce389f160f5d33099f09462515bce71692d6e9f restaurado 572fa4b8bc7ccd7d2c19cb2e1cd111f1a05cb4fb41512a5cc590e6e3c652a666 (cópia conferida: True)
+crates/persistence/migrations/0056_quality_review.sql: SHA-256 original 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 desligado 03accfd10bc3c0e53c6ea2f37250a341c17ed0e1a50eb83eb3fe0ef620f721e0 restaurado 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 quality_refusals_have_a_real_exit
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:2655:5:
+assertion failed: !offers(&d, "nc_evidence")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 249 filtered out; finished in 13.52s
+resultado: FALHOU (esperado)
+
+## R12 I2: anexo da advertência só da obra (ficha, comando e banco desligados juntos)
+Início 2026-12-30T12:33:58Z
+Arquivo: crates/application/src/auth/organizations/quality.rs
+Trecho desligado (1x):
+            let docs = tx.quality_documents(tenant, &[w.work_id]).await?;
+Substituído por:
+            let docs = tx.quality_documents(tenant, &[w.work_id, w.contract_id]).await?;
+Arquivo: crates/application/src/auth/organizations/quality.rs
+Trecho desligado (1x):
+                    .quality_documents(tenant, &[w.work_id])
+
+Substituído por:
+                    .quality_documents(tenant, &[w.work_id, w.contract_id])
+
+Arquivo: crates/persistence/migrations/0056_quality_review.sql
+Trecho desligado (1x):
+quality_document_ok(row_tenant, ARRAY[w.work_id], NEW.document_id
+Substituído por:
+quality_document_ok(row_tenant, ARRAY[w.work_id, w.contract_id], NEW.document_id
+crates/application/src/auth/organizations/quality.rs: SHA-256 original 572fa4b8bc7ccd7d2c19cb2e1cd111f1a05cb4fb41512a5cc590e6e3c652a666 desligado 746da7f2fd852d3e68ffee86a428bf767ca6d58b33e2cc9dfeeb64d42195683b restaurado 572fa4b8bc7ccd7d2c19cb2e1cd111f1a05cb4fb41512a5cc590e6e3c652a666 (cópia conferida: True)
+crates/persistence/migrations/0056_quality_review.sql: SHA-256 original 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 desligado f15642371acad0db318166bbd0747468d25284d634fd5b4a58aca34ca0e68636 restaurado 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 quality_restricted_supplier_sees_neither_other_work_nor_attachment_out_of_scope
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:1452:5:
+o ato devia ser recusado: ativo desta obra
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 249 filtered out; finished in 16.34s
+resultado: FALHOU (esperado)
+
+## R13 I-A e I2: imagem pela tela de documentos sai sem localização para quem só consulta (camada única: servidor)
+Início 2026-12-30T12:34:54Z
+Arquivo: crates/application/src/auth/organizations/documents.rs
+Trecho desligado (1x):
+        let bytes = if format.mime().starts_with("image/")
+Substituído por:
+        let bytes = if false && format.mime().starts_with("image/")
+crates/application/src/auth/organizations/documents.rs: SHA-256 original f0188b2a20d949424e05fe4f432cf5c4609d18feaafb3b26f0060cc131b0085d desligado 50367146bebcfae7fce336ed87ac0b4324270e089b6ecd225402a7c179fbeeda restaurado f0188b2a20d949424e05fe4f432cf5c4609d18feaafb3b26f0060cc131b0085d (cópia conferida: True)
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 documents_serve_images_without_location_to_viewers
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:2818:9:
+assertion `left == right` failed
+  left: Found(GeoPoint { latitude: ExactDecimal(-30.2584722), longitude: ExactDecimal(-40.5042361) })
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 249 filtered out; finished in 12.39s
+resultado: FALHOU (esperado)
+
+## R14 I7: e-mail só para o administrador com verificação em duas etapas e para a própria pessoa (camada única: servidor)
+Início 2026-12-30T12:35:45Z
+Arquivo: crates/application/src/auth/organizations/quality.rs
+Trecho desligado (1x):
+        if !self.admin {
+            return role.to_owned();
+        }
+Substituído por:
+        if false {
+            return role.to_owned();
+        }
+crates/application/src/auth/organizations/quality.rs: SHA-256 original 572fa4b8bc7ccd7d2c19cb2e1cd111f1a05cb4fb41512a5cc590e6e3c652a666 desligado 2c6e81bdeb118eb9db2dfc2dad059c4c6a89a5fa202dfa0ec0f279ff689e75a8 restaurado 572fa4b8bc7ccd7d2c19cb2e1cd111f1a05cb4fb41512a5cc590e6e3c652a666 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 quality_warning_shows_roles_instead_of_emails
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:2742:5:
+["Situação: Emitida, definitiva.", "Assunto: Atraso na limpeza do canteiro", "Fatos: Fatos da advertência: texto fictício suficiente para o registro de qualidade.", "Destinatário: qa-emails-fornecedor-e9fc536d-876b-41b0-a781-b41a9e585a67@example.test.", "Escrita por qa-emails-gestor-10fd085e-a8b5-49fc-af27-fb7dc24eab88@example.test (gestor do contrato).", "Emitida por qa-emails-gestor2-9de1c7fd-a957-4133-80a4-b241e72e38b0@example.test (gestor do contrato) em 30/12/2026 09:35.", "Resumo do conteúdo emitido (SHA-256): 7e33ae4a45c6769aecc2aafbae4f4538bd768b05f2fcc56696fd46c3e88ed953", "Envio 1: pedido em 30/12/2026 09:35 para qa-emails-fornecedor-e9fc536d-876b-41b0-a781-b41a9e585a67@example.test, aguardando entrega. Cópia por e-mail sai depois da entrega do aviso. Comprovante: conteúdo SHA-256 7e33ae4a45c6769aecc2aafbae4f4538bd768b05f2fcc56696fd46c3e88ed953."]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 249 filtered out; finished in 13.12s
+resultado: FALHOU (esperado)
+
+## R15 I1: cópia por e-mail retida até a entrega do aviso (condição da fila de e-mail desligada)
+Início 2026-12-30T12:36:42Z
+Arquivo: crates/persistence/src/auth.rs
+Trecho desligado (1x):
+(m.token_id IS NULL AND m.released_at IS NOT NULL)
+Substituído por:
+(m.token_id IS NULL)
+crates/persistence/src/auth.rs: SHA-256 original fcbc412dab278b19dfe57a3d466ca1c4a8a85ebaaa59fed0ecd8a62076f59a80 desligado 41017ea3870d20bd5cd996ca17ac157e777dcfd137e448f443e8102724e1e447 restaurado fcbc412dab278b19dfe57a3d466ca1c4a8a85ebaaa59fed0ecd8a62076f59a80 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 quality_old_revision_is_not_delivered_and_mail_follows_the_notice_once
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:2204:5:
+assertion failed: early.iter().all(|m| m.kind != "quality_warning")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 249 filtered out; finished in 13.35s
+resultado: FALHOU (esperado)
+
+## R16 028-fix m-A: conflito de versão com mensagem do comando (camada única: servidor)
+Início 2026-12-30T12:37:46Z
+Arquivo: crates/application/src/auth/organizations/field_diaries.rs
+Trecho desligado (1x):
+    if e.code() == "version_conflict" && !matches!(command, DiaryCommand::Save { .. }) {
+Substituído por:
+    if false {
+crates/application/src/auth/organizations/field_diaries.rs: SHA-256 original 04bf728c67b5c198ab9675b0a1d61613d359bc7f4087c12ce4b90c4daafcddfd desligado 507bb40572e20d2223fbadefc24eb999bb3471f682d6185e4651e0f29946335f restaurado 04bf728c67b5c198ab9675b0a1d61613d359bc7f4087c12ce4b90c4daafcddfd (cópia conferida: True)
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 field_diary_company_version_retries_and_concurrency
+rc=101
+Falha: crates/application/src/auth/organizations/field_diaries_tests.rs:1268:5:
+A folha do diário foi alterada por outra pessoa depois que você abriu a tela. Nada foi gravado. Enquanto a revisão estiver em rascunho, o que você digitou continua no formulário e o conteúdo gravado agora aparece à parte, em Gravado agora na folha: compare e grave de novo para substituir.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 249 filtered out; finished in 20.42s
+resultado: FALHOU (esperado)
+
+## R17 028-fix m-C: foto gravada antes com outra leitura recebe recusa com saída (camada única: servidor; o banco continua recusando com a mensagem genérica)
+Início 2026-12-30T12:38:45Z
+Arquivo: crates/application/src/auth/organizations/field_diaries.rs
+Trecho desligado (1x):
+                if tx
+                    .field_diary_photo_reading(tenant, doc.version_id)
+Substituído por:
+                if false && tx
+                    .field_diary_photo_reading(tenant, doc.version_id)
+crates/application/src/auth/organizations/field_diaries.rs: SHA-256 original 04bf728c67b5c198ab9675b0a1d61613d359bc7f4087c12ce4b90c4daafcddfd desligado 3998f4cce2c721b7360dd936b95e48eb1940b15e58fef58e3cc06ef902da0851 restaurado 04bf728c67b5c198ab9675b0a1d61613d359bc7f4087c12ce4b90c4daafcddfd (cópia conferida: True)
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 field_diary_company_version_retries_and_concurrency
+rc=101
+Falha: crates/application/src/auth/organizations/field_diaries_tests.rs:1352:5:
+assertion `left == right` failed: A mudança do diário não foi aceita porque a situação, o vínculo ou o conteúdo mudou agora. Atualize a tela e confira. Nada foi gravado.
+  left: "field_diary_refused"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 249 filtered out; finished in 21.05s
+resultado: FALHOU (esperado)
+
+## R19 028-fix m-C: a conferência prévia da migração acha a mesma imagem duas vezes na revisão e diz a saída por situação (camada única: processo de migração)
+Início 2026-12-30T12:39:00Z
+Arquivo: crates/persistence/src/migration.rs
+Trecho desligado (1x):
+    if open + review + confirmed > 0 {
+Substituído por:
+    if false && open + review + confirmed > 0 {
+crates/persistence/src/migration.rs: SHA-256 original 71f72cc31fa03c815a54264be236a2c42c605f972c3f16149edcb89373f790c0 desligado 2ae5d87d7d97c22f47fa0f9ec66e6b44e9cf9a49dd90016481867c07e3e0390a restaurado 71f72cc31fa03c815a54264be236a2c42c605f972c3f16149edcb89373f790c0 (cópia conferida: True)
+$ cargo test --locked -p canteiro-persistence -- --ignored diary_duplicates_from_0053_block_the_migration_with_an_exit
+rc=101
+Falha: crates/persistence/src/quality_database_tests.rs:186:5:
+assertion `left == right` failed: []
+  left: 0
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 113 filtered out; finished in 0.97s
+resultado: FALHOU (esperado)
+
+## R18 M4: codificação com prefixo de tamanho no resumo SHA-256 (banco)
+Início 2026-12-30T12:39:14Z
+Arquivo: crates/persistence/migrations/0056_quality_review.sql
+Trecho desligado (1x):
+ELSE 'S' || octet_length(convert_to(p_value, 'UTF8'))::text || ':' || p_value || ';' END
+Substituído por:
+ELSE 'S' || p_value || ';' END
+crates/persistence/migrations/0056_quality_review.sql: SHA-256 original 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 desligado 5b20ce2d0bb6fa871b08a97cbb231941f424a1e471277783e1518b5219214841 restaurado 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 (cópia conferida: True)
+$ cargo test --locked -p canteiro-persistence -- --ignored quality_review_functions_and_privileges_are_narrow
+rc=101
+Falha: crates/persistence/src/quality_database_tests.rs:102:5:
+assertion `left != right` failed
+  left: "Sa;Sb;Sc;"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 113 filtered out; finished in 0.98s
+resultado: FALHOU (esperado)
+Fim: 2026-12-30T12:39:14Z

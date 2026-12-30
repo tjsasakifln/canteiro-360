@@ -119,6 +119,13 @@ pub struct CommunicationView {
     pub delivered_at: Option<String>,
     pub next_attempt_at: Option<String>,
     pub version: i64,
+    /// Pode ser recolocada na fila por esta tela. A advertência de qualidade não pode:
+    /// o reenvio é nova tentativa, pela ficha da advertência (revisão 029, B1).
+    #[serde(default)]
+    pub retry: bool,
+    /// Orientação quando não há reenvio por esta tela.
+    #[serde(default)]
+    pub retry_hint: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

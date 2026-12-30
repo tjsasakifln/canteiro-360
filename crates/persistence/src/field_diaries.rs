@@ -308,6 +308,17 @@ impl AuthTransaction {
             .bind(tenant).bind(upload).bind(actor).fetch_optional(&mut *self.tx).await?)
     }
 
+    /// Origem da coordenada já gravada para esta versão do arquivo, em qualquer folha
+    /// (revisão 028-fix, m-C): a leitura de uma versão é uma só.
+    pub async fn field_diary_photo_reading(
+        &mut self,
+        tenant: Uuid,
+        version: Uuid,
+    ) -> Result<Option<String>, AuthStoreError> {
+        Ok(sqlx::query_scalar("SELECT coordinate_source FROM canteiro.field_diary_photos WHERE tenant_id=$1 AND document_version_id=$2 ORDER BY created_at LIMIT 1")
+            .bind(tenant).bind(version).fetch_optional(&mut *self.tx).await?)
+    }
+
     /// Documento de foto por identificador, em qualquer referência da empresa: a aplicação
     /// confere a obra e responde igual para outra obra e para inexistente.
     pub async fn field_diary_photo_document(

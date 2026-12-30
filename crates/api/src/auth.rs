@@ -445,6 +445,14 @@ impl MailTransport {
     // Contrato oficial POST /emails da Resend. O corpo é determinístico em
     // todas as tentativas da mesma mensagem para preservar a idempotência.
     fn payload(&self, message: &canteiro_application::auth::MailDelivery) -> serde_json::Value {
+        if message.kind == "quality_warning" {
+            // Cópia de aviso da empresa (revisão 029, I1): só o aviso e o caminho.
+            let body = format!(
+                "{}\n\nEntre em {} com sua conta. Esta mensagem não traz o conteúdo da advertência nem anexos.\n\nCanteiro 360",
+                message.body, self.access_url
+            );
+            return serde_json::json!({ "from": self.sender, "to": [message.email], "subject": message.subject, "text": body });
+        }
         let (subject, purpose) = if message.kind == "verify_email" {
             (
                 "Confirme seu e-mail no Canteiro 360",
@@ -517,6 +525,8 @@ mod tests {
             kind: "verify_email".into(),
             token: "fixture-only-code".into(),
             expires_at: "2026-11-13T16:15:00Z".into(),
+            subject: String::new(),
+            body: String::new(),
         };
         assert!(!transport.send(&message).await);
         message.id = "mail-uuid:second-lease".into();
@@ -538,6 +548,72 @@ mod tests {
             assert!(text.contains("https://canteiro.example.test/acesso"));
             assert!(!text.contains("?token="));
             assert!(body.get("password").is_none());
+        }
+        server.abort();
+    }
+
+    /// Revisão 029, I1: a cópia por e-mail da advertência leva só o aviso e o caminho,
+    /// com a mesma chave de idempotência e o mesmo conteúdo nas novas tentativas.
+    #[tokio::test]
+    async fn quality_warning_mail_keeps_id_and_carries_no_facts() {
+        use std::sync::Arc;
+        use tokio::sync::Mutex;
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let seen = observed.clone();
+        let provider = Router::new().route(
+            "/emails",
+            post(
+                move |headers: HeaderMap, Json(body): Json<serde_json::Value>| {
+                    let seen = seen.clone();
+                    async move {
+                        let mut seen = seen.lock().await;
+                        seen.push((headers, body));
+                        if seen.len() == 1 {
+                            StatusCode::SERVICE_UNAVAILABLE.into_response()
+                        } else {
+                            Json(serde_json::json!({ "id": "fixture-email-id" })).into_response()
+                        }
+                    }
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+        let transport = MailTransport {
+            client: reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap(),
+            endpoint: format!("http://{address}/emails"),
+            credential: "fixture-only-provider".to_owned(),
+            sender: "Canteiro 360 <access@example.test>".into(),
+            access_url: "https://canteiro.example.test/acesso".into(),
+        };
+        let mut message = canteiro_application::auth::MailDelivery {
+            id: "mail-quality:first-lease".into(),
+            email: "fornecedor@example.test".into(),
+            kind: "quality_warning".into(),
+            token: String::new(),
+            expires_at: "2026-11-13T16:15:00Z".into(),
+            subject: "Advertência do contrato CT-FICTICIO".into(),
+            body: "Construtora Fictícia emitiu a advertência nº 1, revisão 1, no contrato CT-FICTICIO.".into(),
+        };
+        assert!(!transport.send(&message).await);
+        message.id = "mail-quality:second-lease".into();
+        assert!(transport.send(&message).await);
+        let seen = observed.lock().await;
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0].1, seen[1].1);
+        for (headers, body) in seen.iter() {
+            assert_eq!(headers["idempotency-key"], "mail-quality");
+            assert_eq!(body["subject"], "Advertência do contrato CT-FICTICIO");
+            let text = body["text"].as_str().unwrap();
+            assert!(text.contains("advertência nº 1, revisão 1"), "{text}");
+            assert!(text.contains("https://canteiro.example.test/acesso"));
+            assert!(text.contains("não traz o conteúdo"));
+            assert!(!text.contains("código"), "{text}");
         }
         server.abort();
     }

@@ -61,6 +61,8 @@ pub struct StoredEvidence {
     pub caption: String,
     pub media_type: String,
     pub created_by: Uuid,
+    /// Quem enviou o arquivo em Documentos (revisão 029, I5).
+    pub uploaded_by: Uuid,
     pub created_at: DateTime<Utc>,
 }
 
@@ -90,6 +92,7 @@ pub struct StoredWarning {
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct StoredWarningRevision {
     pub id: Uuid,
+    pub warning_id: Uuid,
     pub number: i32,
     pub state: String,
     pub subject: String,
@@ -133,10 +136,18 @@ pub struct StoredSend {
     pub requested_by: Uuid,
     pub requested_at: DateTime<Utc>,
     pub outbox_id: Uuid,
-    /// Situação da mensagem na fila: única fonte da entrega.
+    /// Resultado gravado pelo banco e só de inclusão (revisão 029, B1): `pending` enquanto
+    /// não há resultado final, `delivered` ou `failed`.
     pub status: String,
     pub last_error: Option<String>,
-    pub delivered_at: Option<DateTime<Utc>>,
+    /// Quando o resultado final foi gravado.
+    pub result_at: Option<DateTime<Utc>>,
+    /// Falhas temporárias já registradas (revisão 029, M6).
+    pub retries: i64,
+    /// Cópia por e-mail: `none`, `held` (aguarda a entrega do aviso), `queued`, `sent` ou
+    /// `discarded` (revisão 029, I1).
+    pub mail_state: String,
+    pub mail_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]
@@ -186,6 +197,8 @@ pub struct QualityDelivery {
     pub warning_number: i32,
     pub revision_number: i32,
     pub deliverable: bool,
+    /// Já há revisão emitida mais nova: esta não é entregue (revisão 029, B1).
+    pub superseded: bool,
 }
 
 /// Conteúdo editável de uma revisão da advertência.
@@ -210,12 +223,17 @@ pub enum NcStep<'a> {
         due: &'a str,
     },
     Close(&'a str),
+    /// Troca do responsável, com motivo, na NC aberta (revisão 029, I4).
+    Reassign {
+        to: Uuid,
+        reason: &'a str,
+    },
 }
 
 const NC_COLUMNS: &str = "id, work_id, number, requirement, finding, contract_id, service_id, project_id, diary_id, responsible_id, to_char(due_date,'YYYY-MM-DD') AS due_date, state, cycle, correction, corrected_by, return_reason, closing_note, closed_by, closed_at, created_by, created_at, version";
 const WARNING_COLUMNS: &str =
     "id, work_id, contract_id, contract_code, number, last_number, created_at, version";
-const REVISION_COLUMNS: &str = "id, number, state, subject, facts, reason, service_id, project_id, diary_id, nc_id, recipient_id, recipient_email, content_sha256, editors, created_by, created_at, issued_by, issued_at, version";
+const REVISION_COLUMNS: &str = "id, warning_id, number, state, subject, facts, reason, service_id, project_id, diary_id, nc_id, recipient_id, recipient_email, content_sha256, editors, created_by, created_at, issued_by, issued_at, version";
 
 impl AuthTransaction {
     pub async fn quality_ncs(
@@ -281,11 +299,13 @@ impl AuthTransaction {
         const CORRECT: &str = "UPDATE canteiro.quality_nonconformities SET version=version+1, updated_by=$3, state='correction_informed', correction=$5, corrected_by=$3 WHERE tenant_id=$1 AND id=$2 AND version=$4";
         const RETURN: &str = "UPDATE canteiro.quality_nonconformities SET version=version+1, updated_by=$3, state='open', cycle=cycle+1, correction=NULL, corrected_by=NULL, return_reason=$5, due_date=$6::date WHERE tenant_id=$1 AND id=$2 AND version=$4";
         const CLOSE: &str = "UPDATE canteiro.quality_nonconformities SET version=version+1, updated_by=$3, state='closed', closing_note=$5, closed_by=$3 WHERE tenant_id=$1 AND id=$2 AND version=$4";
+        const REASSIGN: &str = "UPDATE canteiro.quality_nonconformities SET version=version+1, updated_by=$3, responsible_id=$5, reassign_reason=$6 WHERE tenant_id=$1 AND id=$2 AND version=$4";
         let sql = match step {
             NcStep::Touch => TOUCH,
             NcStep::Correct(_) => CORRECT,
             NcStep::Return { .. } => RETURN,
             NcStep::Close(_) => CLOSE,
+            NcStep::Reassign { .. } => REASSIGN,
         };
         let q = sqlx::query(sql)
             .bind(tenant)
@@ -297,6 +317,7 @@ impl AuthTransaction {
             NcStep::Correct(text) => q.bind(text.to_owned()),
             NcStep::Return { reason, due } => q.bind(reason.to_owned()).bind(due.to_owned()),
             NcStep::Close(note) => q.bind(note.to_owned()),
+            NcStep::Reassign { to, reason } => q.bind(to).bind(reason.to_owned()),
         };
         saved(q.execute(&mut *self.tx).await)
     }
@@ -306,7 +327,7 @@ impl AuthTransaction {
         tenant: Uuid,
         nc: Uuid,
     ) -> Result<Vec<StoredEvidence>, AuthStoreError> {
-        Ok(sqlx::query_as("SELECT e.id, e.cycle, e.kind, e.document_id, e.document_version_id, e.sha256, e.caption, v.media_type, e.created_by, e.created_at FROM canteiro.quality_nc_evidence e JOIN canteiro.document_versions v ON v.tenant_id=e.tenant_id AND v.id=e.document_version_id WHERE e.tenant_id=$1 AND e.nc_id=$2 ORDER BY e.created_at, e.id")
+        Ok(sqlx::query_as("SELECT e.id, e.cycle, e.kind, e.document_id, e.document_version_id, e.sha256, e.caption, v.media_type, e.created_by, v.created_by AS uploaded_by, e.created_at FROM canteiro.quality_nc_evidence e JOIN canteiro.document_versions v ON v.tenant_id=e.tenant_id AND v.id=e.document_version_id WHERE e.tenant_id=$1 AND e.nc_id=$2 ORDER BY e.created_at, e.id")
             .bind(tenant).bind(nc).fetch_all(&mut *self.tx).await?)
     }
 
@@ -403,6 +424,20 @@ impl AuthTransaction {
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(tenant)
             .bind(warning)
+            .fetch_all(&mut *self.tx)
+            .await?)
+    }
+
+    /// Revisões visíveis de todas as advertências visíveis, numa consulta (revisão 029, M5).
+    pub async fn quality_revisions_all(
+        &mut self,
+        tenant: Uuid,
+    ) -> Result<Vec<StoredWarningRevision>, AuthStoreError> {
+        let sql = format!(
+            "SELECT {REVISION_COLUMNS} FROM canteiro.quality_warning_revisions WHERE tenant_id=$1 ORDER BY warning_id, number"
+        );
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(tenant)
             .fetch_all(&mut *self.tx)
             .await?)
     }
@@ -525,7 +560,7 @@ impl AuthTransaction {
         tenant: Uuid,
         warning: Uuid,
     ) -> Result<Vec<StoredSend>, AuthStoreError> {
-        Ok(sqlx::query_as("SELECT s.id, s.revision_id, r.number AS revision_number, s.attempt, s.recipient_id, s.recipient_email, s.content_sha256, s.requested_by, s.requested_at, s.outbox_id, o.status, o.last_error, o.delivered_at FROM canteiro.quality_warning_sends s JOIN canteiro.quality_warning_revisions r ON r.tenant_id=s.tenant_id AND r.id=s.revision_id JOIN canteiro.outbox o ON o.tenant_id=s.tenant_id AND o.id=s.outbox_id WHERE s.tenant_id=$1 AND s.warning_id=$2 ORDER BY r.number, s.attempt")
+        Ok(sqlx::query_as("SELECT s.id, s.revision_id, r.number AS revision_number, s.attempt, s.recipient_id, s.recipient_email, s.content_sha256, s.requested_by, s.requested_at, s.outbox_id, coalesce(f.outcome, 'pending') AS status, f.code AS last_error, f.occurred_at AS result_at, (SELECT count(*) FROM canteiro.quality_warning_send_events e WHERE e.tenant_id=s.tenant_id AND e.send_id=s.id AND e.outcome='retrying') AS retries, CASE WHEN m.id IS NULL THEN 'none' WHEN m.delivered_at IS NOT NULL THEN 'sent' WHEN m.discarded_at IS NOT NULL THEN 'discarded' WHEN m.released_at IS NOT NULL THEN 'queued' ELSE 'held' END AS mail_state, m.delivered_at AS mail_at FROM canteiro.quality_warning_sends s JOIN canteiro.quality_warning_revisions r ON r.tenant_id=s.tenant_id AND r.id=s.revision_id LEFT JOIN canteiro.quality_warning_send_events f ON f.tenant_id=s.tenant_id AND f.send_id=s.id AND f.outcome IN ('delivered','failed') LEFT JOIN canteiro_auth.mail_outbox m ON m.source_tenant=s.tenant_id AND m.source_id=s.outbox_id WHERE s.tenant_id=$1 AND s.warning_id=$2 ORDER BY r.number, s.attempt")
             .bind(tenant).bind(warning).fetch_all(&mut *self.tx).await?)
     }
 
@@ -663,7 +698,7 @@ impl AuthTransaction {
         tenant: Uuid,
         send: Uuid,
     ) -> Result<Option<QualityDelivery>, AuthStoreError> {
-        Ok(sqlx::query_as("SELECT recipient_id, contract_code, warning_number, revision_number, deliverable FROM canteiro.quality_warning_delivery($1,$2)")
+        Ok(sqlx::query_as("SELECT recipient_id, contract_code, warning_number, revision_number, deliverable, superseded FROM canteiro.quality_warning_delivery($1,$2)")
             .bind(tenant).bind(send).fetch_optional(&mut *self.tx).await?)
     }
 }

@@ -270,15 +270,29 @@ async fn is_manager(
         .any(|m| m.user_id == actor && m.inactivated_at.is_none()))
 }
 
-/// Nomes legíveis; quem não participa vê a função no lugar do e-mail.
+/// Nomes legíveis (decisão 0018, R12; revisão 029, I7): o e-mail aparece só para o
+/// administrador com verificação em duas etapas e para a própria pessoa; os demais leem a
+/// função de quem agiu. As listas de escolha (responsável, destinatário) mostram o e-mail
+/// a quem escolhe, porque a escolha precisa distinguir as pessoas.
 struct People {
     emails: BTreeMap<Uuid, String>,
-    shown: bool,
+    admin: bool,
+    me: Uuid,
 }
 impl People {
-    async fn load(tx: &mut AuthTransaction, tenant: Uuid, shown: bool) -> Result<Self, AuthError> {
+    async fn load(
+        tx: &mut AuthTransaction,
+        tenant: Uuid,
+        actor: &Actor,
+    ) -> Result<Self, AuthError> {
+        let admin = actor.mfa
+            && tx
+                .org_member(tenant, actor.id)
+                .await?
+                .is_some_and(|m| m.effective && m.role == "administrator");
         Ok(Self {
-            shown,
+            admin,
+            me: actor.id,
             emails: tx
                 .inbox_members(tenant)
                 .await?
@@ -287,14 +301,24 @@ impl People {
                 .collect(),
         })
     }
-    fn name(&self, id: Uuid, role: &str) -> String {
-        if !self.shown {
-            return role.to_owned();
-        }
+    /// E-mail para a lista de escolha de quem age.
+    fn email(&self, id: Uuid) -> String {
         self.emails
             .get(&id)
             .cloned()
             .unwrap_or_else(|| "pessoa sem vínculo atual".into())
+    }
+    fn shows(&self, id: Uuid) -> bool {
+        self.admin || id == self.me
+    }
+    fn name(&self, id: Uuid, role: &str) -> String {
+        if id == self.me {
+            return format!("você ({})", self.email(id));
+        }
+        if !self.admin {
+            return role.to_owned();
+        }
+        format!("{} ({role})", self.email(id))
     }
 }
 
@@ -483,9 +507,13 @@ async fn quality_state(
     let visible: BTreeSet<Uuid> = works.iter().map(|w| w.0).collect();
     // Advertências que o banco mostra (Consultar no contrato).
     let warnings = tx.quality_warnings(tenant).await?;
-    let mut by_warning = BTreeMap::new();
-    for w in &warnings {
-        by_warning.insert(w.id, tx.quality_revisions(tenant, w.id).await?);
+    // Uma consulta para todas as revisões visíveis (revisão 029, M5).
+    let mut by_warning: BTreeMap<Uuid, Vec<StoredWarningRevision>> =
+        warnings.iter().map(|w| (w.id, vec![])).collect();
+    for r in tx.quality_revisions_all(tenant).await? {
+        if let Some(list) = by_warning.get_mut(&r.warning_id) {
+            list.push(r);
+        }
     }
     out.received = warnings
         .iter()
@@ -513,7 +541,24 @@ async fn quality_state(
     let now = tx.now().await?;
     let acts = access::actions_on(tx, tenant, actor.id, work, now).await?;
     let review = acts.contains(&AccessAction::ReviewMeasurement);
-    let ncs = tx.quality_ncs(tenant, work).await?;
+    let mut ncs = tx.quality_ncs(tenant, work).await?;
+    // Quem consulta a obra só como Fornecedor vê as NCs de que é responsável e as que
+    // citam contrato que consulta (revisão 029, I3). O banco aplica a mesma regra.
+    if access::views_only_as_supplier(tx, tenant, actor.id, work, now).await? {
+        let mut kept = vec![];
+        for n in ncs {
+            let contract_ok = match n.contract_id {
+                Some(c) => {
+                    access::permitted(tx, tenant, actor.id, c, AccessAction::View, now).await?
+                }
+                None => false,
+            };
+            if n.responsible_id == actor.id || contract_ok {
+                kept.push(n);
+            }
+        }
+        ncs = kept;
+    }
     let mut items: Vec<ItemRow> = ncs.iter().map(|n| nc_row(n, today)).collect();
     // Vencidas e próximas primeiro; depois a ordem de número.
     items.sort_by_key(|i| !i.urgent);
@@ -528,7 +573,7 @@ async fn quality_state(
     if review {
         let holders =
             access::scope_holders(tx, tenant, work, AccessAction::RecordExecution, now).await?;
-        let people = People::load(tx, tenant, true).await?;
+        let people = People::load(tx, tenant, actor).await?;
         actions.push(action(
             "nc_open",
             "Abrir não conformidade",
@@ -540,7 +585,7 @@ async fn quality_state(
                 select(
                     "responsible",
                     "Responsável pela correção",
-                    holders.iter().map(|p| choice(p, people.name(*p, ""))).collect(),
+                    holders.iter().map(|p| choice(p, people.email(*p))).collect(),
                     true,
                 ),
                 FieldView {
@@ -623,7 +668,7 @@ async fn nc_detail(
 ) -> Result<ItemDetail, AuthError> {
     let review = acts.contains(&AccessAction::ReviewMeasurement);
     let record = acts.contains(&AccessAction::RecordExecution);
-    let people = People::load(tx, tenant, review || record).await?;
+    let people = People::load(tx, tenant, actor).await?;
     let state = NcState::parse(&n.state).unwrap_or(NcState::Open);
     let evidence = tx.quality_nc_evidence(tenant, n.id).await?;
     let steps = tx.quality_nc_steps(tenant, n.id).await?;
@@ -692,6 +737,7 @@ async fn nc_detail(
                 "opened" => "Aberta",
                 "correction_informed" => "Correção informada",
                 "returned" => "Correção devolvida",
+                "reassigned" => "Responsável trocado",
                 _ => "Encerrada",
             };
             let due = s
@@ -713,10 +759,20 @@ async fn nc_detail(
         .iter()
         .filter(|e| e.cycle == n.cycle && e.kind == "correction")
         .collect();
-    let authors: Vec<Uuid> = current.iter().map(|e| e.created_by).collect();
+    // Quem anexou e quem enviou o arquivo da correção (revisão 029, I5).
+    let authors: Vec<Uuid> = current
+        .iter()
+        .flat_map(|e| [e.created_by, e.uploaded_by])
+        .collect();
     let mut actions = vec![];
     let mut blockers = vec![];
-    let docs = tx.quality_documents(tenant, &[n.work_id]).await?;
+    let used: BTreeSet<Uuid> = evidence.iter().map(|e| e.document_version_id).collect();
+    let docs: Vec<_> = tx
+        .quality_documents(tenant, &[n.work_id])
+        .await?
+        .into_iter()
+        .filter(|d| !used.contains(&d.version_id))
+        .collect();
     let doc_field = || {
         select(
             "document",
@@ -727,10 +783,30 @@ async fn nc_detail(
             true,
         )
     };
-    let no_docs = "Nenhum arquivo PNG, JPEG ou PDF ativo nesta obra para anexar. Envie a foto ou o documento em Documentos, na referência desta obra, e volte a esta ficha.";
     let is_responsible = actor.id == n.responsible_id && record;
+    // Quem não tem Anexar documentos na obra não envia o arquivo: a saída é pedir a quem
+    // tem e escolher aqui (revisão 029, I5).
+    let attach = acts.contains(&AccessAction::AttachDocument);
+    let no_docs = if attach {
+        "Nenhum arquivo PNG, JPEG ou PDF ativo desta obra ainda fora desta não conformidade. Envie a foto ou o documento em Documentos, na referência desta obra, e volte a esta ficha."
+    } else {
+        "Nenhum arquivo PNG, JPEG ou PDF ativo desta obra ainda fora desta não conformidade. Seu vínculo não envia arquivos: peça a quem tem Anexar documentos nesta obra que envie a foto ou o documento em Documentos, na referência da obra, e volte a esta ficha para escolher o arquivo."
+    };
+    let per_kind = |kind: &str| {
+        evidence
+            .iter()
+            .filter(|e| e.cycle == n.cycle && e.kind == kind)
+            .count()
+    };
+    let my_kind = if is_responsible {
+        "correction"
+    } else {
+        "finding"
+    };
     if state == NcState::Open && (is_responsible || review) {
-        if docs.is_empty() {
+        if per_kind(my_kind) >= rules::MAX_EVIDENCE {
+            blockers.push(QualityError::TooManyEvidence.to_string());
+        } else if docs.is_empty() {
             blockers.push(no_docs.into());
         } else {
             actions.push(action(
@@ -758,8 +834,39 @@ async fn nc_detail(
             ));
         }
     } else if state == NcState::Open && !is_responsible && record {
-        blockers
-            .push("Só o responsável indicado informa a correção desta não conformidade.".into());
+        blockers.push(
+            "Só o responsável indicado informa a correção desta não conformidade. Se a correção passou a ser sua, peça a quem tem Conferir medição na obra que troque o responsável nesta ficha.".into(),
+        );
+    }
+    // Troca do responsável (revisão 029, I4): saída quando o responsável perdeu o vínculo,
+    // saiu da obra ou a correção passou a outra pessoa.
+    if state == NcState::Open && review {
+        let now = tx.now().await?;
+        let holders =
+            access::scope_holders(tx, tenant, n.work_id, AccessAction::RecordExecution, now)
+                .await?;
+        if !holders.contains(&n.responsible_id) {
+            blockers.push("O responsável indicado não tem mais Registrar execução vigente nesta obra e não consegue informar a correção. Troque o responsável abaixo, com motivo.".into());
+        }
+        let options: Vec<Choice> = holders
+            .iter()
+            .filter(|p| **p != n.responsible_id)
+            .map(|p| choice(p, people.email(*p)))
+            .collect();
+        if options.is_empty() {
+            blockers.push("Para trocar o responsável, outra pessoa precisa ter Registrar execução vigente nesta obra. Peça o vínculo ao administrador da empresa.".into());
+        } else {
+            actions.push(action(
+                "nc_reassign",
+                "Trocar responsável",
+                "Indica outra pessoa com Registrar execução na obra para a correção. O motivo e a troca ficam no histórico da não conformidade; prazo, ciclo e evidências não mudam.",
+                false,
+                vec![
+                    select("responsible", "Novo responsável pela correção", options, true),
+                    field_view("reason", "Motivo da troca", "area", true),
+                ],
+            ));
+        }
     }
     if state == NcState::CorrectionInformed && review {
         actions.push(action(
@@ -842,10 +949,7 @@ async fn warning_detail(
         .cloned()
         .collect();
     let revisions = revisions.as_slice();
-    let recipient = revisions
-        .iter()
-        .any(|r| r.state == "issued" && r.recipient_id == Some(actor.id));
-    let people = People::load(tx, tenant, manager || recipient).await?;
+    let people = People::load(tx, tenant, actor).await?;
     let sends = tx.quality_sends(tenant, w.id).await?;
     let responses = tx.quality_responses(tenant, w.id).await?;
     let refs = Refs::load(tx, tenant, actor.id, w.work_id).await?;
@@ -890,8 +994,12 @@ async fn warning_detail(
                 None => "Referência: não conformidade da obra.".into(),
             });
         }
+        // O e-mail do destinatário faz parte do comprovante: gestores do contrato, o
+        // próprio destinatário e o administrador o leem; os demais, a função.
+        let proof = manager || r.recipient_id.is_some_and(|p| people.shows(p));
         match (r.recipient_id, &r.recipient_email) {
-            (Some(_), Some(email)) if people.shown => lines.push(format!("Destinatário: {email}.")),
+            (Some(_), Some(email)) if proof => lines.push(format!("Destinatário: {email}.")),
+            (Some(p), _) if manager => lines.push(format!("Destinatário: {}.", people.email(p))),
             (Some(p), _) => lines.push(format!(
                 "Destinatário: {}.",
                 people.name(p, "fornecedor do contrato")
@@ -918,25 +1026,44 @@ async fn warning_detail(
             ));
         }
         for s in sends.iter().filter(|s| s.revision_id == r.id) {
+            // Resultado gravado pelo banco por tentativa (revisão 029, B1).
             let status = match s.status.as_str() {
                 "delivered" => format!(
                     "entregue na caixa de avisos do destinatário em {}",
-                    s.delivered_at.map(brasilia).unwrap_or_default()
+                    s.result_at.map(brasilia).unwrap_or_default()
                 ),
                 "failed" => format!(
-                    "Falha de comunicação. {}",
+                    "Falha de comunicação em {}. {}",
+                    s.result_at.map(brasilia).unwrap_or_default(),
                     rules::failure_label(s.last_error.as_deref().unwrap_or_default())
+                ),
+                // Falhas temporárias à vista (revisão 029, M6).
+                _ if s.retries > 0 => format!(
+                    "aguardando entrega; {} tentativa(s) com falha temporária porque o serviço de comunicação estava indisponível. O sistema tenta de novo sozinho",
+                    s.retries
                 ),
                 _ => "aguardando entrega".into(),
             };
+            let mail = match s.mail_state.as_str() {
+                "sent" => format!(
+                    " Cópia por e-mail enviada em {}.",
+                    s.mail_at.map(brasilia).unwrap_or_default()
+                ),
+                "queued" => " Cópia por e-mail na fila de envio.".into(),
+                "held" => " Cópia por e-mail sai depois da entrega do aviso.".into(),
+                "discarded" => {
+                    " Cópia por e-mail não enviada, porque o aviso não foi entregue.".into()
+                }
+                _ => String::new(),
+            };
             lines.push(format!(
-                "Envio {}: pedido em {} para {}, {}. Comprovante: conteúdo SHA-256 {}.",
+                "Envio {}: pedido em {} para {}, {}.{mail} Comprovante: conteúdo SHA-256 {}.",
                 s.attempt,
                 brasilia(s.requested_at),
-                if people.shown {
+                if proof {
                     s.recipient_email.clone()
                 } else {
-                    "o fornecedor".into()
+                    "o fornecedor do contrato".into()
                 },
                 status,
                 hex(&s.content_sha256)
@@ -999,7 +1126,7 @@ async fn warning_detail(
                 .recipient_id
                 .filter(|p| !recipients.iter().any(|x| x.0 == *p))
             {
-                people_options.push(choice(p, people.name(p, "fornecedor indicado")));
+                people_options.push(choice(p, people.email(p)));
             }
             let code = refs
                 .contracts
@@ -1085,12 +1212,12 @@ async fn warning_detail(
             if recipients.is_empty() {
                 blockers.push("Nenhuma pessoa tem vínculo vigente de Fornecedor neste contrato. Peça ao administrador da empresa o vínculo de quem responde pelo fornecedor, com Consultar no contrato.".into());
             }
-            let docs = tx
-                .quality_documents(tenant, &[w.work_id, w.contract_id])
-                .await?;
+            // Anexo só da obra (revisão 029, I2): documento do contrato não passa a quem
+            // consulta a obra por meio da advertência.
+            let docs = tx.quality_documents(tenant, &[w.work_id]).await?;
             let attachments = tx.quality_attachments(tenant, r.id).await?;
             if docs.is_empty() {
-                blockers.push("Nenhum arquivo PNG, JPEG ou PDF ativo na obra ou no contrato para anexar. Envie o arquivo em Documentos e volte a esta ficha.".into());
+                blockers.push("Nenhum arquivo PNG, JPEG ou PDF ativo nesta obra para anexar. Envie o arquivo em Documentos, na referência da obra, e volte a esta ficha.".into());
             } else if attachments.len() < rules::MAX_ATTACHMENTS {
                 actions.push(action(
                     "warning_attach",
@@ -1100,7 +1227,7 @@ async fn warning_detail(
                     vec![
                         select(
                             "document",
-                            "Arquivo da obra ou do contrato",
+                            "Arquivo da obra",
                             docs.iter()
                                 .map(|d| {
                                     choice(d.id, format!("{} ({})", d.title, media(&d.media_type)))
@@ -1156,6 +1283,9 @@ async fn warning_detail(
                 .iter()
                 .filter(|s| s.revision_id == r.id)
                 .max_by_key(|s| s.attempt);
+            if last_send.is_some_and(|s| s.status == "failed" && s.attempt >= rules::MAX_ATTEMPTS) {
+                blockers.push(ATTEMPTS_EXHAUSTED.into());
+            }
             if last_send.is_some_and(|s| s.status == "failed")
                 && last_send.is_some_and(|s| s.attempt < rules::MAX_ATTEMPTS)
             {
@@ -1200,9 +1330,13 @@ async fn warning_detail(
     })
 }
 
+/// Limite de tentativas: a saída que o sistema aceita é nova revisão (revisão 029, M1).
+const ATTEMPTS_EXHAUSTED: &str = "Esta revisão chegou ao limite de 20 tentativas de envio. Comunique o fornecedor por outro meio e registre o fato em nova revisão, com motivo; a nova revisão é emitida e enviada de novo.";
+
 fn act(action: &str) -> Result<&'static str, AuthError> {
     Ok(match action {
         "nc_open" => "quality.nc_open",
+        "nc_reassign" => "quality.nc_reassign",
         "nc_evidence" => "quality.nc_evidence",
         "nc_correct" => "quality.nc_correct",
         "nc_return" => "quality.nc_return",
@@ -1513,13 +1647,52 @@ impl AuthService {
                 ));
             }
             let evidence = tx.quality_nc_evidence(tenant, nc).await?;
+            // Quem anexou e quem enviou o arquivo da correção (revisão 029, I5).
             let authors: Vec<Uuid> = evidence
                 .iter()
                 .filter(|e| e.cycle == n.cycle && e.kind == "correction")
-                .map(|e| e.created_by)
+                .flat_map(|e| [e.created_by, e.uploaded_by])
                 .collect();
             let next = n.version + 1;
             let (message, draft) = match rest {
+                "reassign" => {
+                    if !review {
+                        return Err(review_denied());
+                    }
+                    if state_now != NcState::Open {
+                        return Err(state(
+                            "O responsável é trocado só com a não conformidade aberta. Com a correção informada, encerre ou devolva; a devolução reabre e permite a troca. Nada foi gravado.",
+                        ));
+                    }
+                    let holders =
+                        access::scope_holders(tx, tenant, work, AccessAction::RecordExecution, now)
+                            .await?;
+                    let to = f
+                        .id("responsible", "o novo responsável")?
+                        .filter(|p| holders.contains(p) && *p != n.responsible_id)
+                        .ok_or_else(|| input("Escolha o novo responsável entre as pessoas com Registrar execução vigente nesta obra, diferente do atual."))?;
+                    let reason = f.text("reason", "Motivo da troca", rules::REASON, false)?;
+                    done(
+                        tx.quality_nc_update(
+                            tenant,
+                            nc,
+                            n.version,
+                            NcStep::Reassign {
+                                to,
+                                reason: &reason,
+                            },
+                            actor.id,
+                        )
+                        .await?,
+                    )?;
+                    (
+                        "Responsável trocado. A nova pessoa anexa a evidência da correção e informa a correção no prazo que já valia. A troca e o motivo ficam no histórico.".to_owned(),
+                        audit("quality_nc_reassigned", nc)
+                            .after("ciclo", n.cycle)
+                            .reason(&reason)
+                            .after("motivo_qualidade", reason.clone()),
+                    )
+                }
                 "evidence" => {
                     if state_now != NcState::Open {
                         return Err(state(
@@ -1533,7 +1706,12 @@ impl AuthService {
                     } else {
                         return Err(record_denied());
                     };
-                    if evidence.len() >= rules::MAX_EVIDENCE {
+                    if evidence
+                        .iter()
+                        .filter(|e| e.cycle == n.cycle && e.kind == kind)
+                        .count()
+                        >= rules::MAX_EVIDENCE
+                    {
                         return Err(rule(QualityError::TooManyEvidence));
                     }
                     let caption =
@@ -1547,6 +1725,16 @@ impl AuthService {
                         .ok_or_else(|| {
                             input("Escolha um arquivo PNG, JPEG ou PDF ativo desta obra.")
                         })?;
+                    if evidence
+                        .iter()
+                        .any(|e| e.document_version_id == doc.version_id || e.sha256 == doc.sha256)
+                    {
+                        return Err(err(
+                            AuthErrorKind::Conflict,
+                            "quality_evidence_repeated",
+                            format!("{} Nada foi gravado.", QualityError::EvidenceRepeated),
+                        ));
+                    }
                     done(
                         tx.quality_nc_update(tenant, nc, n.version, NcStep::Touch, actor.id)
                             .await?,
@@ -1909,12 +2097,12 @@ impl AuthService {
                 let caption = f.text("caption", "Descrição do anexo", rules::CAPTION, false)?;
                 let document = f.id("document", "o arquivo")?;
                 let doc = tx
-                    .quality_documents(tenant, &[w.work_id, w.contract_id])
+                    .quality_documents(tenant, &[w.work_id])
                     .await?
                     .into_iter()
                     .find(|d| Some(d.id) == document)
                     .ok_or_else(|| {
-                        input("Escolha um arquivo PNG, JPEG ou PDF ativo da obra ou do contrato.")
+                        input("Escolha um arquivo PNG, JPEG ou PDF ativo desta obra.")
                     })?;
                 let position = attachments.iter().map(|a| a.position).max().unwrap_or(0) + 1;
                 done(
@@ -1994,11 +2182,10 @@ impl AuthService {
                     .into_iter()
                     .find(|r| r.id == last.id)
                     .ok_or_else(AuthError::unavailable)?;
-                self.quality_send(tx, tenant, warning, &issued, actor.id)
-                    .await?;
+                self.quality_send(tx, tenant, &w, &issued, actor.id).await?;
                 (
                     format!(
-                        "Revisão {} emitida e enviada à caixa de avisos do destinatário. A entrega aparece na ficha; se falhar, a ficha mostra Falha de comunicação e permite enviar de novo.",
+                        "Revisão {} emitida e enviada à caixa de avisos do destinatário; depois da entrega, sai uma cópia por e-mail sem o conteúdo. A entrega aparece na ficha; se falhar, a ficha mostra Falha de comunicação e permite enviar de novo.",
                         last.number
                     ),
                     audit("quality_warning_issued").after("hash_conteudo", digest(&issued)),
@@ -2023,8 +2210,10 @@ impl AuthService {
                     ));
                 }
                 if previous.is_some_and(|s| s.attempt >= rules::MAX_ATTEMPTS) {
-                    return Err(state(
-                        "Esta revisão chegou ao limite de 20 tentativas de envio. Comunique o fornecedor por outro meio e registre o fato nas respostas ou em nova revisão. Nada foi gravado.",
+                    return Err(err(
+                        AuthErrorKind::Conflict,
+                        "quality_state",
+                        format!("{ATTEMPTS_EXHAUSTED} Nada foi gravado."),
                     ));
                 }
                 if !tx
@@ -2037,8 +2226,7 @@ impl AuthService {
                         "O destinatário não tem mais vínculo vigente de Fornecedor neste contrato. Abra nova revisão com outro destinatário ou peça ao administrador que renove o vínculo. Nada foi gravado.",
                     ));
                 }
-                self.quality_send(tx, tenant, warning, &last, actor.id)
-                    .await?;
+                self.quality_send(tx, tenant, &w, &last, actor.id).await?;
                 (
                     "Nova tentativa de envio registrada. A tentativa com falha continua na ficha."
                         .to_owned(),
@@ -2130,12 +2318,13 @@ impl AuthService {
         Ok((message, warning, scope))
     }
 
-    /// Tentativa de envio: mensagem da fila deduplicada pela tentativa e comprovante.
+    /// Tentativa de envio: mensagem da fila deduplicada pela tentativa, comprovante e cópia
+    /// por e-mail retida até a entrega do aviso (revisão 029, I1), uma por tentativa.
     async fn quality_send(
         &self,
         tx: &mut AuthTransaction,
         tenant: Uuid,
-        warning: Uuid,
+        w: &StoredWarning,
         revision: &StoredWarningRevision,
         actor: Uuid,
     ) -> Result<(), AuthError> {
@@ -2143,9 +2332,31 @@ impl AuthService {
         let outbox = Uuid::new_v4();
         done(tx.quality_outbox_insert(tenant, outbox, send, None).await?)?;
         done(
-            tx.quality_send_insert(tenant, send, warning, revision, outbox, actor)
+            tx.quality_send_insert(tenant, send, w.id, revision, outbox, actor)
                 .await?,
         )?;
+        let email = revision
+            .recipient_email
+            .clone()
+            .ok_or_else(AuthError::unavailable)?;
+        let organization = tx
+            .org_get(tenant, false)
+            .await?
+            .map(|o| o.name)
+            .ok_or_else(AuthError::unavailable)?;
+        let code = tx
+            .quality_contracts(tenant, w.work_id)
+            .await?
+            .into_iter()
+            .find(|c| c.id == w.contract_id)
+            .map(|c| c.code)
+            .ok_or_else(AuthError::unavailable)?;
+        let (subject, body) =
+            crate::jobs::quality_notice_text(&organization, &code, w.number, revision.number);
+        let mail = Uuid::new_v4();
+        let sealed = self.seal_notice_mail(mail, &email, &subject, &body)?;
+        tx.enqueue_source_mail(mail, tenant, outbox, &sealed)
+            .await?;
         Ok(())
     }
 

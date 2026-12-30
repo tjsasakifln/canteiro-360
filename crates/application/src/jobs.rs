@@ -130,6 +130,50 @@ struct QualityNotice {
     send_id: Uuid,
 }
 
+/// Situação de um envio de advertência no momento da entrega.
+enum QualityCheck {
+    Send(Notice),
+    /// Não entregue, com o código gravado como resultado da tentativa.
+    Refuse(&'static str),
+}
+
+/// Texto do aviso de advertência: só números e o contrato, sem o conteúdo. O mesmo texto
+/// vai na cópia por e-mail.
+pub fn quality_notice_text(
+    organization: &str,
+    contract: &str,
+    warning: i32,
+    revision: i32,
+) -> (String, String) {
+    (
+        format!("Advertência do contrato {contract}"),
+        format!(
+            "{organization} emitiu a advertência nº {warning}, revisão {revision}, no contrato {contract}. Abra Qualidade para ler os fatos, os anexos e responder."
+        ),
+    )
+}
+
+fn quality_notice(
+    tenant: Uuid,
+    message: Uuid,
+    organization: &str,
+    d: &canteiro_persistence::quality::QualityDelivery,
+) -> Notice {
+    let (title, body) = quality_notice_text(
+        organization,
+        &d.contract_code,
+        d.warning_number,
+        d.revision_number,
+    );
+    Notice {
+        tenant,
+        message_id: message,
+        recipient: d.recipient_id,
+        title,
+        body,
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MemberNotice {
@@ -248,9 +292,8 @@ impl<C: Courier> Dispatcher<C> {
         let (tenant, id, lease) = (message.tenant_id, message.id, message.lease_id);
         if message.kind == "quality_warning" {
             return match self.quality_check(&message).await? {
-                InboxCheck::Send(notice) => self.deliver(&message, notice, summary).await,
-                InboxCheck::NotPending => self.refuse(&message, "recipient_missing", summary).await,
-                InboxCheck::Malformed => self.refuse(&message, "rejected", summary).await,
+                QualityCheck::Send(notice) => self.deliver(&message, notice, summary).await,
+                QualityCheck::Refuse(code) => self.refuse(&message, code, summary).await,
             };
         }
         if message.kind == "inbox_notice" {
@@ -308,33 +351,38 @@ impl<C: Courier> Dispatcher<C> {
     /// existe e que o destinatário ainda tem o vínculo de Fornecedor no contrato. A entrega
     /// usa a identificação da mensagem como origem: repetir não cria novo aviso nem nova
     /// advertência.
-    async fn quality_check(&self, message: &ClaimedMessage) -> Result<InboxCheck, AuthStoreError> {
+    ///
+    /// Revisão 029: revisão anterior não é entregue depois de outra emitida (`superseded`);
+    /// se o aviso desta mensagem já está na caixa (entrega feita antes de uma queda), a
+    /// entrega é confirmada em vez de virar falha (M2).
+    async fn quality_check(
+        &self,
+        message: &ClaimedMessage,
+    ) -> Result<QualityCheck, AuthStoreError> {
         let tenant = message.tenant_id;
         let Ok(payload) = serde_json::from_str::<QualityNotice>(&message.payload) else {
-            return Ok(InboxCheck::Malformed);
+            return Ok(QualityCheck::Refuse("rejected"));
         };
         let Some(organization) = self.worker.organization_name(tenant).await? else {
-            return Ok(InboxCheck::Malformed);
+            return Ok(QualityCheck::Refuse("rejected"));
         };
         let mut tx = self.worker.transaction(tenant).await?;
         let delivery = tx.quality_delivery(tenant, payload.send_id).await?;
         tx.commit().await?;
         let Some(d) = delivery else {
-            return Ok(InboxCheck::Malformed);
+            return Ok(QualityCheck::Refuse("rejected"));
         };
-        if !d.deliverable || !self.worker.recipient_active(tenant, d.recipient_id).await? {
-            return Ok(InboxCheck::NotPending);
+        let notice = quality_notice(tenant, message.id, &organization, &d);
+        if self.worker.notice_exists(tenant, message.id).await? {
+            return Ok(QualityCheck::Send(notice));
         }
-        Ok(InboxCheck::Send(Notice {
-            tenant,
-            message_id: message.id,
-            recipient: d.recipient_id,
-            title: format!("Advertência do contrato {}", d.contract_code),
-            body: format!(
-                "{organization} emitiu a advertência nº {}, revisão {}, no contrato {}. Abra Qualidade para ler os fatos, os anexos e responder.",
-                d.warning_number, d.revision_number, d.contract_code
-            ),
-        }))
+        if d.superseded {
+            return Ok(QualityCheck::Refuse("superseded"));
+        }
+        if !d.deliverable || !self.worker.recipient_active(tenant, d.recipient_id).await? {
+            return Ok(QualityCheck::Refuse("recipient_missing"));
+        }
+        Ok(QualityCheck::Send(notice))
     }
 
     /// Revalida o item da caixa no contexto da empresa antes de comunicar.
@@ -373,6 +421,12 @@ impl<C: Courier> Dispatcher<C> {
         code: &str,
         summary: &mut RunSummary,
     ) -> Result<(), AuthStoreError> {
+        if message.kind == "quality_warning" {
+            // A cópia por e-mail só sai com o aviso entregue.
+            self.worker
+                .discard_mail(message.tenant_id, message.id)
+                .await?;
+        }
         if self
             .worker
             .fail(message.tenant_id, message.id, message.lease_id, code, None)
@@ -393,6 +447,19 @@ impl<C: Courier> Dispatcher<C> {
     ) -> Result<(), AuthStoreError> {
         let (tenant, id, lease) = (message.tenant_id, message.id, message.lease_id);
         let outcome = self.courier.deliver(&notice).await;
+        let quality = message.kind == "quality_warning";
+        if quality && outcome.is_ok() {
+            // Liberada antes de confirmar: uma queda entre os dois passos só repete a
+            // liberação, que não muda nada na segunda vez.
+            self.worker.release_mail(tenant, id).await?;
+        }
+        if quality
+            && (matches!(outcome, Err(DeliveryFailure::Rejected))
+                || (matches!(outcome, Err(DeliveryFailure::Unavailable))
+                    && message.attempts >= self.config.max_attempts))
+        {
+            self.worker.discard_mail(tenant, id).await?;
+        }
         let changed = match outcome {
             Ok(()) => {
                 let done = self.worker.complete(tenant, id, lease).await?;

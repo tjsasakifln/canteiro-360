@@ -1,0 +1,3 @@
+$ cargo fmt --all
+saida: 0
+fmt não mudou nenhum arquivo

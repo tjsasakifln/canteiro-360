@@ -325,8 +325,36 @@ async fn field_diary_works_in_the_browser_body() -> TestResult {
         dlayout(&browser, &h, "rascunho", width).await?;
     }
     browser.viewport(360, 1000, true).await?;
+    // Revisão 028-fix, m-B: enviar com alteração não gravada avisa e mantém o digitado;
+    // o segundo clique envia o gravado.
+    put(
+        &browser,
+        "#fd-c-notes",
+        "Alteração fictícia ainda não gravada.",
+    )
+    .await?;
+    let said = dpress(&browser, "#fd-submit").await?;
+    assert!(
+        said.contains("alterações não gravadas") && said.contains("Gravar rascunho"),
+        "{said}"
+    );
+    assert_eq!(
+        browser
+            .execute("return document.getElementById('fd-c-notes').value;")
+            .await?,
+        json!("Alteração fictícia ainda não gravada.")
+    );
+    for width in [360, 1280] {
+        dlayout(&browser, &h, "envio-sem-gravar", width).await?;
+    }
+    browser.viewport(360, 1000, true).await?;
     let said = dpress(&browser, "#fd-submit").await?;
     assert!(said.contains("enviada para conferência"), "{said}");
+    let notes = browser.text("body").await?;
+    assert!(
+        !notes.contains("Alteração fictícia ainda não gravada"),
+        "{notes}"
+    );
     assert_eq!(
         browser
             .execute("return !!document.getElementById('fd-confirm');")
