@@ -1082,6 +1082,36 @@ async fn so4_pending(f: &Fixture, d: &Desk2, c: &str, doc: &str) {
             .await,
         "pendência administrativa: a execução não começa",
     );
+    // Revisão 027-fix, m3: a saída anunciada, na ordem anunciada. Encerrada a pendência com
+    // a ordem viva, a ficha diz que o contrato mudou e a autorização recusa com o código
+    // próprio; descartada a ordem, outra é preparada (a pendência é aberta de novo abaixo
+    // para conferir a preparação recusada enquanto ela está aberta).
+    f.so_status(&d.mgr, c, "resume", &day(-20)).await.unwrap();
+    let o = so_draft(&f.ct_detail(&d.formal, c).await);
+    assert!(
+        o.pending
+            .iter()
+            .any(|p| p.contains("O contrato mudou depois da preparação")),
+        "{:?}",
+        o.pending
+    );
+    code_and(
+        f.so_authorize(&d.formal, c).await,
+        "contract_start_changed",
+        "descartar esta ordem e preparar outra",
+    );
+    f.so_discard(&d.mgr, c, "Contrato mudou com o encerramento fictício")
+        .await
+        .unwrap();
+    let again = f
+        .signed_document(s, "Ordem de início fictícia depois da pendência", true)
+        .await;
+    f.so_prepare(&d.mgr, c, &day(-25), &day(-20), &again)
+        .await
+        .unwrap();
+    f.so_status(&d.mgr, c, "administrative_pending", &day(-20))
+        .await
+        .unwrap();
     // Descartada, outra ordem não é preparada enquanto a pendência estiver aberta.
     f.so_discard(&d.mgr, c, "Pendência fictícia aberta antes da autorização")
         .await
@@ -1105,7 +1135,7 @@ async fn so4_pending(f: &Fixture, d: &Desk2, c: &str, doc: &str) {
         .await,
         "pendência administrativa: a execução não começou",
     );
-    // A saída anunciada funciona: encerrar a pendência e preparar de novo.
+    // Encerrada de novo, o contrato volta a A iniciar para os passos seguintes.
     f.so_status(&d.mgr, c, "resume", &day(-20)).await.unwrap();
     assert_eq!(f.ct_detail(&d.mgr, c).await.execution_status, "not_started");
 }
@@ -1170,7 +1200,8 @@ async fn so4_delegation_and_start(
     // cláusula de delegação; o titular do vínculo não preparou nem gere o contrato).
     let o = so_draft(&f.ct_detail(peer, c).await);
     assert!(
-        o.authorize_blocker.contains("ligação por delegação"),
+        o.authorize_blocker.contains("ligação por delegação")
+            && o.authorize_blocker.contains("gere ou geriu"),
         "{}",
         o.authorize_blocker
     );
@@ -1372,6 +1403,153 @@ async fn so4_delegation_and_start(
             .await,
         "contract_schedule_started",
         "repita o término vigente",
+    );
+}
+
+// Correção das revisões 027-fix e 028: o prazo que não cabe mais na vigência depois do
+// último registro de situação (I-1), a correção para data anterior (m1) e as mensagens da
+// segregação (m2, também em `so4_delegation_and_start` e no teste do módulo).
+impl Fixture {
+    async fn so_correct(&self, p: &Person, c: &str, event: &str, on: &str) {
+        let v = self.ct_detail(p, c).await.version;
+        self.ct_x(
+            p,
+            ContractCommand::CorrectStatus {
+                context: self.ct_ctx(p).await,
+                contract_id: c.into(),
+                expected_version: v,
+                event_id: event.into(),
+                effective_on: on.into(),
+                justification: "Data do encerramento registrada errada no teste".into(),
+            },
+        )
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn start_order_term_that_no_longer_fits_and_corrected_dates() {
+    Box::pin(start_order_term_that_no_longer_fits_and_corrected_dates_body()).await;
+}
+
+#[allow(clippy::too_many_lines)]
+async fn start_order_term_that_no_longer_fits_and_corrected_dates_body() {
+    let f = Fixture::new(10).await;
+    let d = Box::pin(f.contract_desk("so6")).await;
+    let s = &d.b.d.s;
+    let t = s.company.clone();
+    let apr = f.sc_approver(&d, "so6-aprova", true).await;
+    // Vigência justa: início da ficha day(-20), 10 dias, vigência até day(-10).
+    let mut cover = f.ready_cover(&d, "532.00").await;
+    cover.term_quantity = "10".into();
+    cover.term_unit = "days".into();
+    cover.valid_to = day(-10);
+    let c = Box::pin(f.so_ready(&d, &apr, cover)).await;
+    let doc1 = f
+        .signed_document(s, "Ordem de início fictícia seis", true)
+        .await;
+    let doc2 = f
+        .signed_document(s, "Ordem de início fictícia sete", true)
+        .await;
+    f.so_prepare(&d.mgr, &c, &day(-25), &day(-20), &doc1)
+        .await
+        .unwrap();
+    // Pendência aberta no início e encerrada em day(-15), com a ordem viva.
+    f.so_status(&d.mgr, &c, "administrative_pending", &day(-20))
+        .await
+        .unwrap();
+    f.so_status(&d.mgr, &c, "resume", &day(-15)).await.unwrap();
+    let (last, to) = (br(&day(-15)), br(&day(-10)));
+    let fits = |m: &str| {
+        m.contains(&last)
+            && m.contains(&to)
+            && m.contains("o prazo pactuado não cabe mais na vigência")
+            && m.contains("depende de aditivo, que ainda não existe")
+    };
+    // Ficha da ordem viva: preparar outra não resolve; nenhuma saída recusada.
+    let o = so_draft(&f.ct_detail(&d.formal, &c).await);
+    assert!(
+        o.pending
+            .iter()
+            .any(|p| fits(p) && p.contains("preparar outra não resolve")),
+        "{:?}",
+        o.pending
+    );
+    assert!(
+        !o.pending.iter().any(|p| p.contains("O contrato mudou")),
+        "{:?}",
+        o.pending
+    );
+    let e = f.so_authorize(&d.formal, &c).await.unwrap_err();
+    assert_eq!(e.code(), "contract_start_no_room", "{}", e.message());
+    assert!(
+        fits(e.message()) && e.message().contains("não resolve"),
+        "{}",
+        e.message()
+    );
+    let formal_grant = f
+        .so_grant(&d.formal, &s.contract, "formalize_contract")
+        .await;
+    refused_with(
+        f.ct_statement(&t, &d.formal, &so_direct(&c, &d.formal, &formal_grant))
+            .await,
+        "Descartar esta ordem e preparar outra não resolve",
+    );
+    f.so_discard(&d.mgr, &c, "Prazo que não cabe mais na vigência fictícia")
+        .await
+        .unwrap();
+    // Ficha da gestão: a preparação mostra o motivo e não oferece outro início.
+    let det = f.ct_detail(&d.mgr, &c).await;
+    assert!(!det.start_order.can_prepare);
+    assert!(
+        fits(&det.start_order.prepare_blocker),
+        "{}",
+        det.start_order.prepare_blocker
+    );
+    for start in [day(-20), day(-15)] {
+        code_and(
+            f.so_prepare(&d.mgr, &c, &day(-25), &start, &doc2).await,
+            "contract_start_no_room",
+            "o prazo pactuado não cabe mais na vigência",
+        );
+        refused_with(
+            f.ct_statement(
+                &t,
+                &d.mgr,
+                &so_insert(&t, &c, &d.mgr, &day(-25), &start, &doc2),
+            )
+            .await,
+            "o prazo pactuado não cabe mais na vigência",
+        );
+    }
+    // m1: o encerramento corrigido para day(-20) conta pela data da correção; o original,
+    // de day(-15), deixa de contar. Agora o prazo cabe e o início day(-20) é aceito
+    // (aplicação e banco).
+    let det = f.ct_detail(&d.mgr, &c).await;
+    let resume = det
+        .events
+        .iter()
+        .find(|e| !e.correction && e.effective_on == br(&day(-15)))
+        .unwrap()
+        .id
+        .clone();
+    f.so_correct(&d.mgr, &c, &resume, &day(-20)).await;
+    let det = f.ct_detail(&d.mgr, &c).await;
+    assert!(
+        det.start_order.can_prepare,
+        "{}",
+        det.start_order.prepare_blocker
+    );
+    f.so_prepare(&d.mgr, &c, &day(-25), &day(-20), &doc2)
+        .await
+        .unwrap();
+    // m2: textos da segregação alinhados ao conjunto real de impedidos.
+    let o = so_draft(&f.ct_detail(&d.mgr, &c).await);
+    assert!(
+        o.authorize_blocker
+            .contains("Você preparou esta ordem ou gere")
     );
 }
 

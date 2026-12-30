@@ -1,0 +1,14 @@
+# Migração 0054 aplicada ao banco de desenvolvimento local pelo papel de migração
+# (canteiro_development_migrator), com o papel de execução conferido depois.
+# Data (UTC): 2026-12-30T06:34:10Z
+# Base: f2a02f9 (branch claude/charming-curie-n1nhbt), árvore de trabalho da correção das revisões 027-fix e 028.
+$ cargo run --locked -p canteiro-persistence --bin canteiro-db -- migrate
+Migrações verificadas e usuário de execução conferido.
+saida: 0
+
+# Registro do sqlx (_sqlx_migrations), versões 53 e 54:
+53|field diaries|t|18f22f3bc245025d99cfb67d69718a6cc2ccd3e69aaa99cfef667a029d2a08001cab5f81e0c8873f79a4ef9ef25f41c3
+54|diary photos and start order dates|t|a0454350dd21a0effffaf1a091a1abd0f12e5a3a1f8bd2a7b6c619f79101222e7548782c321c04685666e751f84f5883
+
+# SHA-384 do arquivo, igual ao registrado:
+SHA2-384(crates/persistence/migrations/0054_diary_photos_and_start_order_dates.sql)= a0454350dd21a0effffaf1a091a1abd0f12e5a3a1f8bd2a7b6c619f79101222e7548782c321c04685666e751f84f5883

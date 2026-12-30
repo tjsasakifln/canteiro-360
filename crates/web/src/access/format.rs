@@ -1,7 +1,7 @@
 use canteiro_contracts::forms::{DecimalKind, format_decimal_pt_br, parse_decimal_pt_br};
+use chrono::NaiveDateTime;
 #[cfg(any(feature = "hydrate", test))]
 use chrono::Timelike;
-use chrono::{NaiveDateTime, TimeZone};
 
 pub(super) fn money_input(value: &str) -> Result<String, String> {
     parse_decimal_pt_br(value, DecimalKind::Money)
@@ -14,21 +14,13 @@ pub(super) fn money(value: &str) -> String {
 }
 
 pub(super) fn instant(value: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .map(|date| {
-            date.with_timezone(&chrono_tz::America::Sao_Paulo)
-                .format("%d/%m/%Y às %H:%M")
-                .to_string()
-        })
-        .unwrap_or_else(|_| "Data indisponível".into())
+    crate::brasilia::instant(value)
 }
 
 pub(super) fn local_instant(value: &str) -> Result<String, String> {
     let naive = NaiveDateTime::parse_from_str(value.trim(), "%Y-%m-%dT%H:%M")
         .map_err(|_| "Informe a data e o horário completos, no horário de Brasília.".to_string())?;
-    chrono_tz::America::Sao_Paulo
-        .from_local_datetime(&naive)
-        .single()
+    crate::brasilia::from_local(&naive)
         .map(|date| date.to_rfc3339())
         .ok_or_else(|| {
             "Este horário não é único no fuso de Brasília. Escolha outro horário.".into()
@@ -38,7 +30,7 @@ pub(super) fn local_instant(value: &str) -> Result<String, String> {
 pub(super) fn local_date_time(value: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(value)
         .map(|date| {
-            date.with_timezone(&chrono_tz::America::Sao_Paulo)
+            crate::brasilia::local(&date)
                 .format("%Y-%m-%dT%H:%M")
                 .to_string()
         })
@@ -74,9 +66,7 @@ fn delegation_start_at(source: &str, current: &str) -> Option<String> {
     };
     let current_minute = current.with_second(0)?.with_nanosecond(0)?;
     Some(
-        earliest
-            .max(current_minute)
-            .with_timezone(&chrono_tz::America::Sao_Paulo)
+        crate::brasilia::local(&earliest.max(current_minute))
             .format("%Y-%m-%dT%H:%M")
             .to_string(),
     )

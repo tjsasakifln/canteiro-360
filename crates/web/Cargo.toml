@@ -26,7 +26,6 @@ ssr = ["leptos/ssr", "leptos_meta/ssr", "leptos_router/ssr"]
 canteiro-domain = { path = "../domain" }
 canteiro-contracts = { path = "../contracts" }
 chrono.workspace = true
-chrono-tz.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 leptos.workspace = true
@@ -38,6 +37,10 @@ wasm-bindgen-futures = { version = "=0.4.80", optional = true }
 js-sys = { version = "=0.3.107", optional = true }
 send_wrapper = { version = "=0.6.0", features = ["futures"], optional = true }
 web-sys = { version = "=0.3.107", optional = true, features = ["Window", "Document", "Element", "HtmlElement", "HtmlDialogElement", "HtmlSelectElement", "HtmlDetailsElement", "HtmlTextAreaElement", "BeforeUnloadEvent", "Response", "Request", "RequestInit", "Headers", "AbortController", "AbortSignal", "RequestCredentials", "HtmlInputElement", "Crypto", "File", "FileList", "Blob", "XmlHttpRequest", "XmlHttpRequestUpload", "XmlHttpRequestEventTarget", "ProgressEvent", "EventTarget", "Location"] }
+
+[dev-dependencies]
+# Só no teste que compara o horário de Brasília com a base completa de fusos.
+chrono-tz.workspace = true
 
 [lints]
 workspace = true

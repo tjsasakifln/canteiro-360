@@ -81,6 +81,8 @@ async fn start_order_term_matches_the_domain_and_functions_are_not_public() {
         // Migração 0052 (correção das revisões 026-fix e 027).
         "canteiro.guard_contract_schedule_start()",
         "canteiro.guard_quotation_decision_origin()",
+        // Migração 0054 (correção das revisões 027-fix e 028).
+        "canteiro.contract_last_status_on(uuid, uuid)",
     ];
     let reads = [
         "canteiro.contract_start_checks(uuid, uuid)",

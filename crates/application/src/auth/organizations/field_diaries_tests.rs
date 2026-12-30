@@ -328,6 +328,45 @@ impl Fixture {
             bytes.len())).await;
         d.to_string()
     }
+    /// Envio de documento já concluído na situação dada, montado direto (o fluxo de envio
+    /// tem testes próprios), com a versão atual do documento indicado.
+    async fn fd_upload(&self, s: &Shop, by: &Person, doc: &str, status: &str) -> String {
+        let (u, t) = (Uuid::new_v4(), &s.company);
+        let (version, rejection, scan, finished) = match status {
+            "accepted" => ("v.id", "NULL", "NULL", "clock_timestamp()"),
+            "quarantined" => ("NULL", "NULL", "clock_timestamp()", "NULL"),
+            _ => ("NULL", "'malware'", "NULL", "clock_timestamp()"),
+        };
+        self.sql(&format!("
+            INSERT INTO canteiro.document_uploads(tenant_id,id,scope_id,title,category,description,original_name,declared_size,status,received_size,sha256,media_type,rejection,scan_available_at,version_id,created_by,expires_at,finished_at) SELECT '{t}','{u}',d.scope_id,'Foto enviada fictícia','fotografia','Foto do diário de obra','foto.jpg',v.size_bytes,'{status}',v.size_bytes,v.sha256,v.media_type,{rejection},{scan},{version},'{}',clock_timestamp()+interval '1 hour',{finished} FROM canteiro.documents d JOIN canteiro.document_versions v ON v.id=d.current_version_id WHERE d.id='{doc}';",
+            by.id)).await;
+        u.to_string()
+    }
+    /// Retira a foto de legenda dada (para o restante do teste seguir com duas fotos).
+    async fn fd_unattach(
+        &self,
+        p: &Person,
+        st: &DiaryStore,
+        work: &str,
+        diary: &str,
+        caption: &str,
+    ) {
+        let det = self.fd_detail(p, work, diary).await;
+        let photo = det
+            .shown
+            .photos
+            .iter()
+            .find(|x| x.caption == caption)
+            .unwrap();
+        let cmd = DiaryCommand::RemovePhoto {
+            context: self.fd_ctx(p).await,
+            work_id: work.into(),
+            diary_id: diary.into(),
+            expected_version: det.version,
+            photo_id: photo.id.clone(),
+        };
+        self.fd_x(p, st, cmd).await.unwrap();
+    }
     async fn fd_count(&self, sql: &str) -> i64 {
         sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
             .fetch_one(&self.admin)
@@ -519,6 +558,71 @@ async fn field_diary_records_photos_confirms_and_revises_body() {
         ))
         .await;
     assert_eq!(stored, "absent:-:-|file:-30.2584722:-40.5042361");
+    // Revisão 028, I3: a coordenada só aparece para quem registra ou confere (tela e API
+    // usam esta mesma resposta), como os e-mails; quem só consulta lê o aviso.
+    for (who, shown) in [(&x.reviewer, true), (&x.viewer, false)] {
+        let p = f.fd_detail(who, &work, &diary).await.shown.photos;
+        assert_eq!(
+            p[1].coordinate.contains("-30.2584722"),
+            shown,
+            "{}",
+            p[1].coordinate
+        );
+        if !shown {
+            assert!(
+                p.iter().all(|x| x.coordinate
+                    == "Coordenada visível só para quem registra ou confere o diário desta obra"),
+                "{p:?}"
+            );
+        }
+    }
+    // Revisão 028, M1: localização em formato que o servidor não lê não vira "sem
+    // coordenada"; a origem gravada é própria.
+    let xmp = f
+        .fd_photo(&st, s, &work, &samples::jpeg_with_xmp(), "fotografia")
+        .await;
+    let cmd = f
+        .fd_attach_cmd(&x.writer, &work, &diary, &xmp, "Fundação com XMP")
+        .await;
+    let r = f.fd_x(&x.writer, &st, cmd).await.unwrap();
+    assert!(r.message.contains("não foram lidos"), "{}", r.message);
+    let det = f.fd_detail(&x.writer, &work, &diary).await;
+    assert_eq!(
+        det.shown.photos[2].coordinate,
+        "Coordenada não lida do arquivo"
+    );
+    assert_eq!(
+        f.sc_text(&format!(
+            "SELECT coordinate_source||':'||coalesce(latitude::text,'-') FROM canteiro.field_diary_photos WHERE document_id='{xmp}'"
+        ))
+        .await,
+        "unreadable:-"
+    );
+    assert_eq!(
+        f.fd_count(&format!("SELECT count(*) FROM canteiro.audit_events WHERE action='field_diary_photo_attached' AND entity_id='{diary}' AND after->>'origem_coordenada_foto'='unreadable'")).await,
+        1
+    );
+    f.fd_unattach(&x.writer, &st, &work, &diary, "Fundação com XMP")
+        .await;
+    // Revisão 028, I2: a mesma imagem por outro documento (reenvio depois de tempo
+    // esgotado) não duplica o anexo, com mensagem própria.
+    let twin = f
+        .fd_photo(
+            &st,
+            s,
+            &work,
+            &canteiro_domain::documents::samples::jpeg(8, 8),
+            "fotografia",
+        )
+        .await;
+    let cmd = f
+        .fd_attach_cmd(&x.writer, &work, &diary, &twin, "Reenvio da mesma foto")
+        .await;
+    fd_code(
+        f.fd_x(&x.writer, &st, cmd).await,
+        "field_diary_photo_same_content",
+        "Esta imagem já está nesta revisão",
+    );
 
     // Critério 3 (aplicação): foto de outra obra, de outra categoria ou inexistente recebe
     // a mesma resposta, mesmo trocando o identificador.
@@ -558,8 +662,75 @@ async fn field_diary_records_photos_confirms_and_revises_body() {
             "Foto não encontrada nesta obra",
         );
     }
+    // Revisão 028, I4: envio aceito de outra pessoa, envio aceito de outra obra, envio em
+    // quarentena e envio rejeitado recebem a mesma resposta; o envio aceito da própria
+    // pessoa, nesta obra, anexa (controle positivo).
+    let mine = f
+        .fd_photo(
+            &st,
+            s,
+            &work,
+            &canteiro_domain::documents::samples::png(6, 6),
+            "fotografia",
+        )
+        .await;
+    for upload in [
+        f.fd_upload(s, &x.writer2, &mine, "accepted").await,
+        f.fd_upload(s, &x.writer, &foreign, "accepted").await,
+        f.fd_upload(s, &x.writer, &mine, "quarantined").await,
+        f.fd_upload(s, &x.writer, &mine, "rejected").await,
+    ] {
+        let mut cmd = f
+            .fd_attach_cmd(&x.writer, &work, &diary, "", "Envio de outro caminho")
+            .await;
+        if let DiaryCommand::AttachPhoto { photo, .. } = &mut cmd {
+            photo.upload_id = upload;
+        }
+        fd_code(
+            f.fd_x(&x.writer, &st, cmd).await,
+            "field_diary_photo_unavailable",
+            "Foto não encontrada nesta obra",
+        );
+    }
+    let upload = f.fd_upload(s, &x.writer, &mine, "accepted").await;
+    let mut cmd = f
+        .fd_attach_cmd(
+            &x.writer,
+            &work,
+            &diary,
+            "",
+            "Envio aceito da própria pessoa",
+        )
+        .await;
+    if let DiaryCommand::AttachPhoto { photo, .. } = &mut cmd {
+        photo.upload_id = upload;
+    }
+    f.fd_x(&x.writer, &st, cmd).await.unwrap();
+    assert_eq!(
+        f.fd_count(&format!(
+            "SELECT count(*) FROM canteiro.field_diary_photos WHERE document_id='{mine}'"
+        ))
+        .await,
+        1
+    );
+    f.fd_unattach(
+        &x.writer,
+        &st,
+        &work,
+        &diary,
+        "Envio aceito da própria pessoa",
+    )
+    .await;
     // Arquivo guardado adulterado: nada é anexado e o fato vai ao histórico.
-    let tampered = f.fd_photo(&st, s, &work, &sea_jpeg(), "fotografia").await;
+    let tampered = f
+        .fd_photo(
+            &st,
+            s,
+            &work,
+            &canteiro_domain::documents::samples::png(7, 7),
+            "fotografia",
+        )
+        .await;
     let sha = f
         .sc_text(&format!("SELECT encode(v.sha256,'hex') FROM canteiro.document_versions v WHERE v.document_id='{tampered}'"))
         .await;
@@ -575,6 +746,18 @@ async fn field_diary_records_photos_confirms_and_revises_body() {
         "não confere",
     );
     std::fs::write(&path, same).unwrap();
+    // Revisão 028, I1: o comando foi desfeito, mas o fato ficou no histórico.
+    assert_eq!(
+        f.fd_count(&format!("SELECT count(*) FROM canteiro.audit_events WHERE action='document_integrity_failed' AND entity_id='{tampered}'")).await,
+        1
+    );
+    assert_eq!(
+        f.fd_count(&format!(
+            "SELECT count(*) FROM canteiro.field_diary_photos WHERE document_id='{tampered}'"
+        ))
+        .await,
+        0
+    );
 
     // Envio, segregação e confirmação.
     f.fd_step(&x.writer, &st, &work, &diary, "submit", "")
@@ -1063,7 +1246,7 @@ async fn field_diary_company_version_retries_and_concurrency_body() {
     fd_code(
         f.fd_x(&x.writer2, &st, stale).await,
         "version_conflict",
-        "O que você digitou continua na tela",
+        "o que você digitou continua no formulário e o conteúdo gravado agora aparece à parte, em Gravado agora na folha",
     );
     assert_eq!(
         f.sc_text(&format!(
@@ -1127,7 +1310,15 @@ async fn field_diary_company_version_retries_and_concurrency_body() {
         1
     );
     // Sem armazenamento configurado, a foto não é anexada e a mensagem diz por quê.
-    let p3 = f.fd_photo(&st, s, &work, &sea_jpeg(), "fotografia").await;
+    let p3 = f
+        .fd_photo(
+            &st,
+            s,
+            &work,
+            &canteiro_domain::documents::samples::jpeg(9, 9),
+            "fotografia",
+        )
+        .await;
     let cmd = f
         .fd_attach_cmd(&x.writer, &work, &diary, &p3, "Sem armazenamento")
         .await;
@@ -1238,6 +1429,35 @@ async fn field_diary_database_guards_refuse_direct_instructions_body() {
             .await,
         "23514",
     );
+    // Revisão 028, I2 (banco): a mesma imagem por outro documento não entra na revisão.
+    let twin = f.fd_photo(&st, s, &work, &sea_jpeg(), "fotografia").await;
+    refused_with(
+        f.ct_statement(
+            &t,
+            &x.writer,
+            &photo(&twin, &x.writer, "file", "-30.2584722", "-40.5042361"),
+        )
+        .await,
+        "field_diary_photos_content",
+    );
+    // Revisão 028, M1 (banco): a origem "não lida" não tem coordenada; outra origem não
+    // existe.
+    assert_eq!(
+        f.ct_statement(
+            &t,
+            &x.writer,
+            &photo(&plain, &x.writer, "unreadable", "NULL", "NULL")
+        )
+        .await,
+        None
+    );
+    for (source, lat, lon) in [("unreadable", "-30.1", "-40.1"), ("manual", "NULL", "NULL")] {
+        refused_with(
+            f.ct_statement(&t, &x.writer, &photo(&plain, &x.writer, source, lat, lon))
+                .await,
+            "23514",
+        );
+    }
     // A mesma versão do arquivo em outra folha (outra revisão, sem o arquivo ainda) não
     // recebe outra coordenada.
     let diary2 = f

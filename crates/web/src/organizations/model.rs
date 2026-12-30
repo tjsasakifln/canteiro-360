@@ -684,16 +684,11 @@ pub(super) fn end_of_day(value: &str) -> Option<String> {
     if value.trim().is_empty() {
         return None;
     }
-    use chrono::TimeZone;
     Some(
         chrono::NaiveDate::parse_from_str(value.trim(), "%Y-%m-%d")
             .ok()
             .and_then(|date| date.and_hms_opt(23, 59, 59))
-            .and_then(|date| {
-                chrono_tz::America::Sao_Paulo
-                    .from_local_datetime(&date)
-                    .single()
-            })
+            .and_then(|date| crate::brasilia::from_local(&date))
             .map(|date| date.to_rfc3339())
             .unwrap_or_else(|| value.to_owned()),
     )

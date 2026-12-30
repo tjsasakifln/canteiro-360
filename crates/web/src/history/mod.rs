@@ -95,13 +95,7 @@ pub fn HistoryPage() -> impl IntoView {
 
 /// Data e hora no fuso de Brasília.
 pub(super) fn instant(value: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .map(|date| {
-            date.with_timezone(&chrono_tz::America::Sao_Paulo)
-                .format("%d/%m/%Y às %H:%M")
-                .to_string()
-        })
-        .unwrap_or_else(|_| "Data indisponível".into())
+    crate::brasilia::instant(value)
 }
 
 pub(super) fn focus(id: &str) {

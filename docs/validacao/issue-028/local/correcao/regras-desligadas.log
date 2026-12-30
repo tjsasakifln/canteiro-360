@@ -1,0 +1,301 @@
+
+# Rodada iniciada 2026-12-30T06:45:54Z (HEAD f2a02f9 com as alterações da correção)
+SHA-256 testes crates/application/src/auth/organizations/contract_start_orders_tests.rs: 63ef51291f5a32fa82e7aa772c51e620757043ce8e802261c02a61fb79d52e7b
+SHA-256 testes crates/application/src/auth/organizations/field_diaries_tests.rs: eeb1496ec611dfe06211f38f4d69182ce46368bed24dc6049afffff930387347
+SHA-256 testes crates/domain/src/field_diary.rs: c00951440d80423ddca005979fbea5faabcd7b45445487f927ba328e0a5e8298
+
+## C1 Banco (0054): preparação recusada quando o prazo não cabe mais na vigência depois do último registro (027-fix I-1)
+Início 2026-12-30T06:46:12Z
+Arquivo: crates/persistence/migrations/0054_diary_photos_and_start_order_dates.sql
+Trecho desligado:
+        IF last_on IS NOT NULL AND canteiro.contract_term_end(last_on, c.term_quantity, c.term_unit) > c.valid_to THEN
+Substituído por:
+        IF false THEN
+SHA-256 original 6679e1b8b73dbb67ce902763c75b92355bf54ad7cc98009ebeb17f9206f19ddc
+SHA-256 desligado 24b44df74d4430c712c3f0b92dd65925fb0fde114c757305ab49140a86a7cdee
+SHA-256 restaurado 6679e1b8b73dbb67ce902763c75b92355bf54ad7cc98009ebeb17f9206f19ddc (cópia conferida)
+Teste: start_order_term_that_no_longer_fits_and_corrected_dates
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1517:9:
+o prazo pactuado não cabe mais na vigência: 42501: O início da execução não antecede o último registro de situação do contrato, de 15/12/2026. Informe início a partir dessa data.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 235 filtered out; finished in 11.01s
+
+## C2 Banco (0054): autorização recusada, sem oferecer descartar e preparar outra, quando o prazo não cabe mais na vigência (027-fix I-1)
+Início 2026-12-30T06:46:29Z
+Arquivo: crates/persistence/migrations/0054_diary_photos_and_start_order_dates.sql
+Trecho desligado:
+    IF last_on IS NOT NULL AND OLD.start_date < last_on
+       AND canteiro.contract_term_end(last_on, c.term_quantity, c.term_unit) > c.valid_to THEN
+Substituído por:
+    IF false THEN
+SHA-256 original 6679e1b8b73dbb67ce902763c75b92355bf54ad7cc98009ebeb17f9206f19ddc
+SHA-256 desligado 9c13db51c9fb203a1cc4b193bfe22655c743de11d60c37493f355c3e864c6ded
+SHA-256 restaurado 6679e1b8b73dbb67ce902763c75b92355bf54ad7cc98009ebeb17f9206f19ddc (cópia conferida)
+Teste: start_order_term_that_no_longer_fits_and_corrected_dates
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1495:5:
+Descartar esta ordem e preparar outra não resolve: 42501: O contrato mudou depois da preparação. Descarte esta ordem e prepare outra.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 235 filtered out; finished in 10.67s
+
+## C3 Banco (0054): evento corrigido conta pela correção mais recente, não pela data original (027-fix m1)
+Início 2026-12-30T06:46:47Z
+Arquivo: crates/persistence/migrations/0054_diary_photos_and_start_order_dates.sql
+Trecho desligado:
+    SELECT max(coalesce((SELECT c.effective_on FROM canteiro.contract_status_events c
+            WHERE c.tenant_id = e.tenant_id AND c.corrects_id = e.id
+            ORDER BY c.sequence DESC LIMIT 1), e.effective_on))
+    FROM canteiro.contract_status_events e
+    WHERE e.tenant_id = p_tenant AND e.contract_id = p_contract AND e.kind = 'normal'
+Substituído por:
+    SELECT max(e.effective_on)
+    FROM canteiro.contract_status_events e
+    WHERE e.tenant_id = p_tenant AND e.contract_id = p_contract
+SHA-256 original 6679e1b8b73dbb67ce902763c75b92355bf54ad7cc98009ebeb17f9206f19ddc
+SHA-256 desligado 32d59d00639c4ff52a1444875430faabfc933fe3a43ad027346d6c79dbc6027e
+SHA-256 restaurado 6679e1b8b73dbb67ce902763c75b92355bf54ad7cc98009ebeb17f9206f19ddc (cópia conferida)
+Teste: start_order_term_that_no_longer_fits_and_corrected_dates
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1547:10:
+called `Result::unwrap()` on an `Err` value: AuthError { kind: Conflict, code: "contract_start_refused", message: "A preparação foi recusada na conferência final: situação, cronograma, gestão, datas ou documento mudaram agora. Atualize a página. Nada foi gravado." }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 235 filtered out; finished in 11.68s
+
+## C4 Servidor: preparação com código e mensagem próprios quando o prazo não cabe mais na vigência (027-fix I-1)
+Início 2026-12-30T06:47:09Z
+Arquivo: crates/application/src/auth/organizations/contract_start_orders.rs
+Trecho desligado:
+                let (quantity, unit) = unit_of(&l.c)?;
+                if let Some((last, to)) = no_room(l) {
+Substituído por:
+                let (quantity, unit) = unit_of(&l.c)?;
+                if let Some((last, to)) = no_room(l).filter(|_| false) {
+SHA-256 original 2dd15cf006ee152a320dcfb0d896f6e803a12dc2efb7d915ffa4a1f0d0e46bda
+SHA-256 desligado 3b4b7957b566ef3a03478721d2dca67a17873b5a2da27e09a47671d749cbdf3c
+SHA-256 restaurado 2dd15cf006ee152a320dcfb0d896f6e803a12dc2efb7d915ffa4a1f0d0e46bda (cópia conferida)
+Teste: start_order_term_that_no_longer_fits_and_corrected_dates
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1512:9:
+assertion `left == right` failed: O início da execução não pode ser anterior a 15/12/2026, data do último registro de situação do contrato. Informe início a partir dessa data; se a execução passar do cronograma aprovado, aprove antes uma reprogramação com término compatível. Nada foi gravado.
+  left: "contract_start_after_events"
+ right: "contract_start_no_room"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 235 filtered out; finished in 11.17s
+
+## C5 Servidor: autorização com código próprio, sem oferecer descartar e preparar outra (027-fix I-1)
+Início 2026-12-30T06:47:29Z
+Arquivo: crates/application/src/auth/organizations/contract_start_orders.rs
+Trecho desligado:
+                if let Some((last, to)) = no_room(l)
+                    .filter(|(last, _)| civil(&r.start_date).is_some_and(|start| start < *last))
+Substituído por:
+                if let Some((last, to)) = no_room(l)
+                    .filter(|_| false)
+SHA-256 original 2dd15cf006ee152a320dcfb0d896f6e803a12dc2efb7d915ffa4a1f0d0e46bda
+SHA-256 desligado c9196526a83982f9dc974ba2e811f6957733c9dc108f6d66b9b1579145344b2c
+SHA-256 restaurado 2dd15cf006ee152a320dcfb0d896f6e803a12dc2efb7d915ffa4a1f0d0e46bda (cópia conferida)
+Teste: start_order_term_that_no_longer_fits_and_corrected_dates
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1486:5:
+assertion `left == right` failed: O contrato mudou depois da preparação. A gestão precisa descartar esta ordem e preparar outra. Nada foi gravado.
+  left: "contract_start_changed"
+ right: "contract_start_no_room"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 235 filtered out; finished in 10.74s
+
+## C6 Servidor: ficha da preparação diz o motivo e não oferece outro início (027-fix I-1)
+Início 2026-12-30T06:47:48Z
+Arquivo: crates/application/src/auth/organizations/contract_start_orders.rs
+Trecho desligado:
+    } else if let Some((last, to)) = no_room(l) {
+        no_room_text(last, to)
+Substituído por:
+    } else if let Some((last, to)) = no_room(l).filter(|_| false) {
+        no_room_text(last, to)
+SHA-256 original 2dd15cf006ee152a320dcfb0d896f6e803a12dc2efb7d915ffa4a1f0d0e46bda
+SHA-256 desligado d670908523c45ad40402f61d3ba1be9d4129b11a13de47089e44ed110c2bdcfa
+SHA-256 restaurado 2dd15cf006ee152a320dcfb0d896f6e803a12dc2efb7d915ffa4a1f0d0e46bda (cópia conferida)
+Teste: start_order_term_that_no_longer_fits_and_corrected_dates
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1505:5:
+assertion failed: !det.start_order.can_prepare
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 235 filtered out; finished in 10.92s
+
+## C7 Servidor: pendência da ordem viva diz que preparar outra não resolve, no lugar de "O contrato mudou" (027-fix I-1)
+Início 2026-12-30T06:48:07Z
+Arquivo: crates/application/src/auth/organizations/contract_start_orders.rs
+Trecho desligado:
+    if let Some((last, to)) = no_room(l).filter(|(last, _)| start < *last) {
+Substituído por:
+    if let Some((last, to)) = no_room(l).filter(|_| false) {
+SHA-256 original 2dd15cf006ee152a320dcfb0d896f6e803a12dc2efb7d915ffa4a1f0d0e46bda
+SHA-256 desligado 394322a07308db54797b274f1a4b5413f156839a640f0a4b3956ddfe1fd1a322
+SHA-256 restaurado 2dd15cf006ee152a320dcfb0d896f6e803a12dc2efb7d915ffa4a1f0d0e46bda (cópia conferida)
+Teste: start_order_term_that_no_longer_fits_and_corrected_dates
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1473:5:
+["O contrato mudou depois da preparação. A gestão precisa descartar esta ordem e preparar outra."]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 235 filtered out; finished in 10.24s
+
+## C8 Servidor: evento corrigido conta pela correção mais recente (027-fix m1)
+Início 2026-12-30T06:48:27Z
+Arquivo: crates/application/src/auth/organizations/contract_start_orders.rs
+Trecho desligado:
+        .filter(|e| e.kind == "normal")
+        .filter_map(|e| {
+            let fixed = l
+                .events
+                .iter()
+                .filter(|c| c.corrects_id == Some(e.id))
+                .max_by_key(|c| c.sequence);
+            civil(&fixed.unwrap_or(e).effective_on)
+        })
+Substituído por:
+        .filter_map(|e| civil(&e.effective_on))
+SHA-256 original 2dd15cf006ee152a320dcfb0d896f6e803a12dc2efb7d915ffa4a1f0d0e46bda
+SHA-256 desligado 52c285c466952fe7a8e257daca89dcb8b718b06d2f19c78f533bfd434b93e71a
+SHA-256 restaurado 2dd15cf006ee152a320dcfb0d896f6e803a12dc2efb7d915ffa4a1f0d0e46bda (cópia conferida)
+Teste: start_order_term_that_no_longer_fits_and_corrected_dates
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1540:5:
+Depois do último registro de situação do contrato, de 15/12/2026, o prazo pactuado não cabe mais na vigência, que termina em 20/12/2026: nenhum início a partir dessa data termina dentro dela. A ampliação da vigência depende de aditivo, que ainda não existe nesta versão do sistema.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 235 filtered out; finished in 11.28s
+
+## F1 Banco (0054): a mesma imagem (resumo SHA-256) uma vez por revisão (028 I2)
+Início 2026-12-30T06:48:49Z
+Arquivo: crates/persistence/migrations/0054_diary_photos_and_start_order_dates.sql
+Trecho desligado:
+    ADD CONSTRAINT field_diary_photos_content UNIQUE (tenant_id, revision_id, sha256);
+Substituído por:
+    ADD CONSTRAINT field_diary_photos_content CHECK (true);
+SHA-256 original 6679e1b8b73dbb67ce902763c75b92355bf54ad7cc98009ebeb17f9206f19ddc
+SHA-256 desligado 7f4add4706479bbc2a3d03fd4eb7e29b62f8d388b8153df81979921127427e33
+SHA-256 restaurado 6679e1b8b73dbb67ce902763c75b92355bf54ad7cc98009ebeb17f9206f19ddc (cópia conferida)
+Teste: field_diary_database_guards_refuse_direct_instructions
+rc=101
+Falha: crates/application/src/auth/organizations/field_diaries_tests.rs:1434:5:
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 235 filtered out; finished in 11.68s
+
+## F2 Servidor: a mesma imagem por outro documento recebe mensagem própria (028 I2)
+Início 2026-12-30T06:49:12Z
+Arquivo: crates/application/src/auth/organizations/field_diaries.rs
+Trecho desligado:
+if content.photos.iter().any(|p| p.sha256 == doc.sha256) {
+Substituído por:
+if false {
+SHA-256 original 5b65adb85daf237948e1f4a1eaa957c36d764103d43f097cef98f13205bbf7ac
+SHA-256 desligado 99ec79fbd6257243c85a75ad7b35bfc6a8c4a9186399722fcb2ef2d6aa40ac33
+SHA-256 restaurado 5b65adb85daf237948e1f4a1eaa957c36d764103d43f097cef98f13205bbf7ac (cópia conferida)
+Teste: field_diary_records_photos_confirms_and_revises
+rc=101
+Falha: crates/application/src/auth/organizations/field_diaries_tests.rs:621:5:
+assertion `left == right` failed: Esta foto já está nesta revisão do diário. Nada foi repetido.
+  left: "field_diary_photo_exists"
+ right: "field_diary_photo_same_content"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 235 filtered out; finished in 12.82s
+
+## F3 Banco (0054): origem da coordenada restrita a arquivo, ausente e não lida (028 M1)
+Início 2026-12-30T06:49:33Z
+Arquivo: crates/persistence/migrations/0054_diary_photos_and_start_order_dates.sql
+Trecho desligado:
+    CHECK (coordinate_source IN ('file','absent','unreadable'));
+Substituído por:
+    CHECK (coordinate_source IN ('file','absent','unreadable','manual'));
+SHA-256 original 6679e1b8b73dbb67ce902763c75b92355bf54ad7cc98009ebeb17f9206f19ddc
+SHA-256 desligado 257bcf04f87e7858c4cfbdd8350ea03fc76134af81920687404e62e3a36886de
+SHA-256 restaurado 6679e1b8b73dbb67ce902763c75b92355bf54ad7cc98009ebeb17f9206f19ddc (cópia conferida)
+Teste: field_diary_database_guards_refuse_direct_instructions
+rc=101
+Falha: crates/application/src/auth/organizations/field_diaries_tests.rs:1455:9:
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 235 filtered out; finished in 11.51s
+
+## F4 Domínio: localização não lida distinguida da ausente (028 M1)
+Início 2026-12-30T06:49:39Z
+Arquivo: crates/domain/src/field_diary.rs
+Trecho desligado:
+    if found == FileCoordinate::Absent && bytes.windows(11).any(|w| w == b"GPSLatitude") {
+Substituído por:
+    if false {
+SHA-256 original c00951440d80423ddca005979fbea5faabcd7b45445487f927ba328e0a5e8298
+SHA-256 desligado ef213f99107caca311911f85bd51f7a1cd77054b720db920a54498031c1eba13
+SHA-256 restaurado c00951440d80423ddca005979fbea5faabcd7b45445487f927ba328e0a5e8298 (cópia conferida)
+Teste: DOMAIN:location_not_read_is_distinguished_and_sizes_are_checked
+rc=101
+Falha: crates/domain/src/field_diary.rs:644:9:
+assertion `left == right` failed
+  left: Absent
+ right: Unreadable
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 102 filtered out; finished in 0.00s
+
+## F5 Servidor: coordenada só para quem registra ou confere (028 I3)
+Início 2026-12-30T06:50:06Z
+Arquivo: crates/application/src/auth/organizations/field_diaries.rs
+Trecho desligado:
+            coordinate: coordinate(p, can_record || can_review),
+Substituído por:
+            coordinate: coordinate(p, true),
+SHA-256 original 5b65adb85daf237948e1f4a1eaa957c36d764103d43f097cef98f13205bbf7ac
+SHA-256 desligado 0de1e7e6143b1c440ad5390d416a74e2c5bb6eec2a1263d76f36bf4c6e782084
+SHA-256 restaurado 5b65adb85daf237948e1f4a1eaa957c36d764103d43f097cef98f13205bbf7ac (cópia conferida)
+Teste: field_diary_records_photos_confirms_and_revises
+rc=101
+Falha: crates/application/src/auth/organizations/field_diaries_tests.rs:565:9:
+assertion `left == right` failed: Lida do próprio arquivo: -30.2584722, -40.5042361
+  left: true
+ right: false
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 235 filtered out; finished in 13.80s
+
+## F6 Servidor: falha de integridade registrada no histórico em transação própria (028 I1)
+Início 2026-12-30T06:50:29Z
+Arquivo: crates/application/src/auth/organizations/field_diaries.rs
+Trecho desligado:
+                            self.integrity_fact(&actor, tenant, work, fact).await?;
+Substituído por:
+                            let _ = fact;
+SHA-256 original 5b65adb85daf237948e1f4a1eaa957c36d764103d43f097cef98f13205bbf7ac
+SHA-256 desligado c76454385d5b0da21c726bfd788f054a8b05e63843e2f5c0e47922b51e80a21c
+SHA-256 restaurado 5b65adb85daf237948e1f4a1eaa957c36d764103d43f097cef98f13205bbf7ac (cópia conferida)
+Teste: field_diary_records_photos_confirms_and_revises
+rc=101
+Falha: crates/application/src/auth/organizations/field_diaries_tests.rs:750:5:
+assertion `left == right` failed
+  left: 0
+ right: 1
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 235 filtered out; finished in 13.78s
+
+## F7 Banco (0053): as duas camadas da segregação da confirmação desligadas juntas (028 M2; R3 com a restrição da tabela)
+Início 2026-12-30T06:50:51Z
+Arquivo: crates/persistence/migrations/0053_field_diaries.sql
+Trecho desligado:
+        IF actor = OLD.submitted_by OR actor = OLD.created_by OR actor = ANY(OLD.editors) THEN
+Substituído por:
+        IF false THEN
+Segundo trecho desligado:
+    CHECK (confirmed_by IS NULL OR (confirmed_by <> submitted_by AND confirmed_by <> created_by AND NOT confirmed_by = ANY(editors)))
+Substituído por:
+    CHECK (true)
+SHA-256 original def1506770edf24104e1c05d976070d728980e4c5916b205fc0e41f0ca539392
+SHA-256 desligado 204f053a8ea72db0633423d66d5333705f374d599854f3bf08114bb90fdbf5a8
+SHA-256 restaurado def1506770edf24104e1c05d976070d728980e4c5916b205fc0e41f0ca539392 (cópia conferida)
+Teste: field_diary_database_guards_refuse_direct_instructions
+rc=101
+Falha: crates/application/src/auth/organizations/field_diaries_tests.rs:1619:5:
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 235 filtered out; finished in 12.00s
+Fim: 2026-12-30T06:50:51Z

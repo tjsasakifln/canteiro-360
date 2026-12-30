@@ -169,6 +169,8 @@ pub struct NewPhoto<'a> {
     pub taken_time: Option<&'a str>,
     pub service_id: Option<Uuid>,
     pub coordinate: Option<(String, String)>,
+    /// Origem gravada: `file` (com coordenada), `absent` ou `unreadable` (revisão 028, M1).
+    pub source: &'a str,
 }
 
 /// Mudança de situação da revisão a partir da versão esperada.
@@ -505,10 +507,11 @@ impl AuthTransaction {
         photo: &NewPhoto<'_>,
         actor: Uuid,
     ) -> Result<Saved, AuthStoreError> {
-        let (lat, lon, source) = match &photo.coordinate {
-            Some((a, b)) => (Some(a.as_str()), Some(b.as_str()), "file"),
-            None => (None, None, "absent"),
+        let (lat, lon) = match &photo.coordinate {
+            Some((a, b)) => (Some(a.as_str()), Some(b.as_str())),
+            None => (None, None),
         };
+        let source = photo.source;
         saved(sqlx::query("INSERT INTO canteiro.field_diary_photos(tenant_id, id, revision_id, position, document_id, document_version_id, sha256, caption, place, taken_time, service_id, latitude, longitude, coordinate_source, created_by) SELECT $1, $2, $3, (SELECT min(p) FROM generate_series(1, 30) AS p WHERE p NOT IN (SELECT position FROM canteiro.field_diary_photos WHERE tenant_id=$1 AND revision_id=$3)), $4, $5, $6, $7, $8, $9::time, $10, $11::numeric, $12::numeric, $13, $14")
             .bind(tenant).bind(photo.id).bind(revision).bind(photo.document_id).bind(photo.document_version_id)
             .bind(photo.sha256).bind(photo.caption).bind(photo.place).bind(photo.taken_time).bind(photo.service_id)

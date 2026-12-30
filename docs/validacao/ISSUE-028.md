@@ -31,10 +31,10 @@ Experiência exigida: tela a partir de 360 px, barra fixa com obra, dia, revisã
 |---|---|
 | Empresa errada e pessoa sem vínculo | Aplicação: obra de outra empresa e obra inexistente recebem `field_diary_unavailable`; contexto de outra empresa, `context_changed`; quem não tem Consultar na obra não vê o diário nem o relatório (a mesma conferência de Consultar na própria obra vale para o administrador da empresa sem vínculo na obra, sem teste próprio do administrador; ver limites). Banco: outra empresa não lê a folha e não cria folha na obra; quem não consulta a obra não lê folhas nem fotos e as funções de leitura não devolvem nada. HTTP: anônimo 401, sem CSRF 403, sem chave 400, campo desconhecido 400, envio acima de 64 KiB 413, outra empresa com a mesma resposta de inexistente. Prova R8. |
 | Sem permissão e segregação | Aplicação: quem só consulta não registra (`field_diary_record_denied`); quem registra não confirma sem Conferir medição (`field_diary_review_denied`); quem escreveu, abriu ou enviou não confirma (`field_diary_segregation`). Banco: confirmação por autor recusada ("não a confirma"), sem Conferir medição recusada, envio sem Registrar execução recusado. Prova R3. |
-| Versão antiga | Aplicação: todo comando com versão antiga da folha recebe `version_conflict`, com o texto digitado mantido na tela. Banco: mudança sem avanço de versão recusada. |
+| Versão antiga | Aplicação: todo comando com versão antiga da folha recebe `version_conflict`. Banco: mudança sem avanço de versão recusada. **Afirmação corrigida (revisão 028, B1):** a versão original dizia "com o texto digitado mantido na tela", mas a tela recarregava a folha e substituía o formulário; a correção está na seção "Correção das revisões 027-fix e 028". |
 | Datas | Aplicação e banco: dia no futuro e dia antes do início autorizado recusados; obra sem contrato Em andamento recusada com a saída real (a ordem de início). Prova R4. |
 | Integridade da folha | Banco: folha sem a revisão do seu último número na mesma transação recusada ao fim da transação. Prova R5. |
-| Arquivo adulterado | Aplicação: arquivo guardado com outro conteúdo não é anexado (`document_integrity`) e o fato vai ao histórico. |
+| Arquivo adulterado | Aplicação: arquivo guardado com outro conteúdo não é anexado (`document_integrity`). **Afirmação corrigida (revisão 028, I1):** a versão original dizia "o fato vai ao histórico", mas o registro era desfeito com o anexo; a correção está na seção "Correção das revisões 027-fix e 028". |
 | Conteúdo inválido | Domínio e aplicação: equipe sem função ou com quantidade fora de 1 a 999, serviço repetido ou que não é item com preço de contrato Em andamento da obra, responsável sem vínculo na obra, impedimento curto, motivo curto e observação com caractere de controle recusados; envio sem equipe ou impedimento e sem responsável recusado. Banco repete os limites. |
 | Dados pessoais | Quem só consulta vê funções no lugar de e-mails na trilha, no resumo e no relatório, e não recebe a lista de pessoas da obra; o relatório não traz coordenadas nem imagens. |
 | Comunicação de erro | Mensagens com o motivo e a saída real, terminando em "Nada foi gravado." quando nada mudou; os testes conferem o código e trecho da mensagem, e que ela não traz nome interno nem travessão. |
@@ -93,9 +93,87 @@ Feita antes da rodada final, com as correções incluídas na entrega:
 - Versão de divulgação da imagem sem metadados não é gerada; o original fica nos documentos da obra e o relatório não traz imagens nem coordenadas.
 - Sem aviso na caixa de pendências quando a revisão vai à conferência.
 - A leitura do arquivo para a coordenada acontece dentro da transação do anexo.
-- Na tela, quem consulta a obra vê a coordenada lida do arquivo (a política de exposição restritiva vale para o relatório, que é o documento que sai do sistema).
+- ~~Na tela, quem consulta a obra vê a coordenada lida do arquivo.~~ Substituído pela revisão 028, I3: a coordenada aparece só para quem registra ou confere (decisão 0026, D15).
 - Sem miniaturas das fotos na tela do diário (o download continua na tela de documentos).
-- Anexação pelo envio aceito tem teste negativo na aplicação (envio inexistente) e positivo só no navegador; não há teste automatizado com envio aceito de outra pessoa.
+- ~~Anexação pelo envio aceito tem teste negativo na aplicação (envio inexistente) e positivo só no navegador; não há teste automatizado com envio aceito de outra pessoa.~~ Resolvido pela revisão 028, I4: há testes da aplicação com envio aceito de outra pessoa, de outra obra, em quarentena e rejeitado, e o controle positivo.
 - Não há teste próprio de que o administrador da empresa sem vínculo na obra não vê o diário; a regra é a mesma conferência de Consultar na obra testada com quem não tem vínculo.
 - A integração contínua (PostgreSQL 17.7) não foi executada nesta máquina.
 - Não há aprovação comercial nem aceite do responsável pelo produto; as decisões da 0026 estão pendentes de confirmação.
+
+## Correção das revisões 027-fix e 028
+
+Objeto testado: base `f2a02f9` (branch `claude/charming-curie-n1nhbt`) com as alterações desta correção, migração nova `0054_diary_photos_and_start_order_dates.sql` (nenhuma migração anterior editada). Revisões corrigidas: a da issue 28 (B1, I1 a I4, M1 a M5) e a da correção da issue 27 (I-1, m1 a m3). Evidências em [issue-028/local/correcao](issue-028/local/correcao/). As seções acima ficam como estavam, com as afirmações falsas marcadas e corrigidas no lugar.
+
+### Achados e correções
+
+| Achado | Confirmado no código? | Correção | Teste (código ou texto conferido) | Prova |
+|---|---|---|---|---|
+| 028 B1: versão antiga apagava o que foi digitado | Sim: a recarga depois de `version_conflict` substituía o formulário pela nova versão | Com a revisão ainda em rascunho, a tela mantém o formulário digitado e mostra à parte o aviso "Gravado agora na folha" com o resumo gravado por outra pessoa; gravar de novo substitui. Mensagem do servidor diz exatamente isso | Navegador, duas sessões (outra pessoa com Registrar execução grava pela própria sessão enquanto a tela está aberta): recusa com "alterada por outra pessoa", "Nada foi gravado" e "Gravado agora na folha"; observação e equipe digitadas mantidas; aviso visível; resumo com o texto da outra sessão; nova gravação aceita, aviso escondido e resumo com o texto digitado. Aplicação: texto de `version_conflict` | Comportamento da tela, sem guarda de servidor; coberto pelo ensaio |
+| 028 I1: falha de integridade sumia do histórico | Sim: o registro era feito na transação desfeita | O fato `document_integrity_failed` é gravado em transação própria, confirmada antes da resposta; a mensagem acrescenta "Nada foi gravado no diário." | Aplicação: uma linha `document_integrity_failed` do documento adulterado e nenhuma foto | F6 |
+| 028 I2: mesma imagem por outro documento | Sim: único só por documento | Índice único por empresa, revisão e resumo SHA-256 (`field_diary_photos_content`) e conferência na aplicação com `field_diary_photo_same_content` | Aplicação: reenvio da mesma imagem como outro documento; banco: inserção direta recusada pelo índice | F1, F2 |
+| 028 I3: coordenada para quem só consulta | Sim | Coordenada só para quem registra ou confere (tela, API e página do servidor usam a mesma resposta); decisão 0026, D15, pendente; versão de divulgação sem metadados registrada como decisão pendente, proposta para a issue 58, sem alterar a especificação dela | Aplicação: quem confere vê a coordenada; quem só consulta lê "Coordenada visível só para quem registra ou confere o diário desta obra" em todas as fotos | F5 |
+| 028 I4: faltavam testes negativos do envio aceito | Código correto; testes ausentes | Quatro testes e o controle positivo | Aplicação: envio aceito de outra pessoa, envio aceito de outra obra, envio em quarentena e envio rejeitado recebem `field_diary_photo_unavailable`; envio aceito da própria pessoa anexa | Regra já existente, sem mudança |
+| 028 M1: localização não lida virava "sem coordenada" | Sim | Origem própria `unreadable`, "Coordenada não lida do arquivo", na aplicação, no histórico e no banco | Domínio: JPEG com localização só em XMP; aplicação: rótulo, origem gravada `unreadable:-` e auditoria; banco: origem não lida com coordenada e origem desconhecida recusadas | F3, F4 |
+| 028 M2: R3 e R7 provavam só a mensagem | Sim | R3: prova nova com as duas camadas desligadas juntas (regra da guarda e restrição da tabela): a confirmação pelo autor passa a ser aceita. R7: a regra própria existe para a mensagem; a garantia também vem da recusa de conteúdo fora do rascunho e da recusa final de transição não prevista (que, desligada, ainda devolve linha nula e não grava) | Teste existente da segregação | F7 |
+| 028 M3: mensagem citava o banco | Sim | "A mudança do diário não foi aceita porque a situação, o vínculo ou o conteúdo mudou agora. Atualize a tela e confira. Nada foi gravado." | Teste unitário do texto | Texto |
+| 028 M4: soma sem verificação no leitor PNG | Sim (só em 32 bits) | `checked_add` nos dois termos | Domínio: tamanho de bloco que estoura não causa pânico | Sem guarda nova |
+| 028 M5: envio sem abertura ficava em "Enviando a foto." | Sim | A tela mostra a recusa "O envio da foto não foi aberto..." com legenda e local mantidos e a saída de escolher a foto e enviar de novo | Teste da tela (texto e código `document_upload_not_open`) | Comportamento da tela |
+| 027-fix I-1: prazo que não cabe mais na vigência | Sim | Quando o último registro de situação mais o prazo passa do fim da vigência: ficha (`prepare_blocker`), preparação e autorização com `contract_start_no_room` e o banco recusam com a mensagem de que a ampliação depende de aditivo, que ainda não existe; a ficha da ordem viva diz que descartar e preparar outra não resolve; alternativa de início retroativo pendente em O18 | Aplicação: vigência justa (10 dias, de D-20 a D-10), pendência aberta no início e encerrada em D-15 depois do início da ficha; ficha, autorização, preparação (dois inícios) e banco (inserção e autorização diretas) com o texto; nenhum item "O contrato mudou" | C1, C2, C4 a C7 |
+| 027-fix m1: evento corrigido contava pela data original | Sim | Função `contract_last_status_on` (dono, fora do PUBLIC e do papel de execução) e a aplicação usam a correção mais recente de cada evento normal | Aplicação: correção do encerramento para data anterior libera a preparação (aplicação e banco) | C3, C8 |
+| 027-fix m2: textos da segregação | Sim | Bloqueio: "Você preparou esta ordem, gere ou geriu este contrato, ou tem ligação por delegação com quem preparou ou gere."; preparação: "... a uma pessoa que nunca teve Gerir contrato neste contrato e não tem ligação por delegação com quem preparou a ordem ou gere o contrato." O item opcional em `pending_of` para "ninguém pode autorizar" depois da preparação **não foi feito** | Aplicação (delegado vê "gere ou geriu") e teste unitário dos dois textos | Texto |
+| 027-fix m3: saída do I1 não percorrida na ordem | Sim | Teste reordenado | Aplicação: pendência encerrada com a ordem viva, item "O contrato mudou depois da preparação", `contract_start_changed`, descarte e nova preparação aceita | Teste |
+
+### Provas de regra desligada
+
+Cada regra nova ou alterada foi desligada sozinha (F7 desliga as duas camadas juntas), o teste rodou contra o banco de teste descartável e falhou na asserção da própria regra, e o arquivo foi restaurado por cópia com SHA-256 conferido. Registro completo, com trechos, SHA-256 original, desligado e restaurado e SHA-256 dos testes, em [regras-desligadas.log](issue-028/local/correcao/regras-desligadas.log).
+
+| ID | Regra desligada | Falha |
+|---|---|---|
+| C1 | Banco: preparação sem início possível na vigência | o banco recusou com outra mensagem (último registro); falhou no texto da regra |
+| C2 | Banco: autorização sem início possível na vigência | o banco recusou com "O contrato mudou"; falhou no texto "preparar outra não resolve" |
+| C3 | Banco: correção mais recente no último registro | a preparação depois da correção foi recusada pelo banco |
+| C4 | Servidor: preparação com `contract_start_no_room` | veio `contract_start_after_events` |
+| C5 | Servidor: autorização com `contract_start_no_room` | veio `contract_start_changed` |
+| C6 | Servidor: ficha da preparação | a ficha passou a oferecer a preparação |
+| C7 | Servidor: pendência da ordem viva | apareceu "O contrato mudou", saída que não resolve |
+| C8 | Servidor: correção mais recente no último registro | a ficha continuou sem preparação depois da correção |
+| F1 | Banco: índice único pelo resumo | inserção direta da mesma imagem aceita |
+| F2 | Servidor: mesma imagem por outro documento | veio `field_diary_photo_exists` |
+| F3 | Banco: origens da coordenada | origem desconhecida aceita |
+| F4 | Domínio: localização não lida | XMP lido como `Absent` |
+| F5 | Servidor: coordenada só para quem registra ou confere | quem só consulta viu a coordenada |
+| F6 | Servidor: integridade no histórico em transação própria | nenhum registro `document_integrity_failed` |
+| F7 | Banco: segregação da confirmação, guarda e restrição da tabela juntas | confirmação pelo autor aceita |
+
+### Orçamento WASM
+
+O pacote estava a 1.090 B do limite. A maior parte da seção de dados vinha da base completa de fusos (`chrono-tz`), usada só para o horário de Brasília. Ela foi trocada por `crates/web/src/brasilia.rs`, com as 91 transições de America/Sao_Paulo; um teste nativo compara a função com a base completa (que continua como dependência só de teste) a cada 15 minutos nas 12 horas antes e depois de cada mudança e em instantes espalhados de 1900 a 2100 (passo de cerca de 37 dias), nos dois sentidos (instante para hora local e hora local para instante). Seção de dados de 1.312.005 para 445.205 B. O limite não mudou e nenhuma funcionalidade foi retirada; o botão Imprimir voltou à folha (conferido no ensaio). Antes: 1.047.486 B; depois da troca, só com ela: 1.009.993 B; final, com as telas desta correção e o botão Imprimir: 1.010.438 B (folga de 38.138 B; recuperados 37.048 B em relação ao início). JS 9.291 B, CSS 17.459 B.
+
+### Gates
+
+Registros em [gates](issue-028/local/correcao/gates/), todos depois da última mudança de código, numa só rodada de 06:56:30 a 07:57:15 UTC ([horarios.txt](issue-028/local/correcao/gates/horarios.txt); comando no início de cada registro; chaves lidas de arquivo fora do repositório e não registradas). SHA-256 dos 19 arquivos de código alterados no início e no fim da rodada ([codigo-sha256-inicio.txt](issue-028/local/correcao/gates/codigo-sha256-inicio.txt), [codigo-sha256-fim.txt](issue-028/local/correcao/gates/codigo-sha256-fim.txt)), iguais. As provas de regra desligada rodaram antes da rodada, com o mesmo código.
+
+| Gate | Resultado |
+|---|---|
+| `cargo fmt --all` | rc=0, nenhum arquivo mudou |
+| `cargo xtask check` | rc=0; repetido depois da última mudança da documentação ([xtask-check-docs.log](issue-028/local/correcao/gates/xtask-check-docs.log)) |
+| Clippy SSR (`--workspace --all-targets -D warnings`) | rc=0 |
+| Clippy WASM (`hydrate`, `wasm32-unknown-unknown`) | rc=0 |
+| Testes nativos `cargo test --locked --workspace` | 474 passaram, 0 falharam, 322 ignorados (dependem de banco ou navegador), em 66 resultados |
+| Persistência com PostgreSQL (`--ignored`) | 108 passaram, 0 falharam (lista de versões até a 54; função nova fora do PUBLIC e do papel de execução) |
+| Aplicação com PostgreSQL (`--ignored --test-threads=1`) | 159 passaram, 0 falharam (1 novo: `start_order_term_that_no_longer_fits_and_corrected_dates`) |
+| HTTP (`canteiro-api --test auth`, banco de desenvolvimento) | 24 passaram, 0 falharam |
+| `cargo xtask build` e `cargo xtask budget` | rc=0; WASM 1.010.438 de 1.048.576 B (Brotli), JS 9.291 B, CSS 17.459 B; limite não alterado |
+| Verificador de cálculo retirado de `target/site` antes do orçamento e regenerado depois | rc=0 (o diretório não existia antes do orçamento; regenerado depois) |
+| Navegador, todos os arquivos numa rodada, sem filtro (`--no-fail-fast -- --ignored --nocapture`) | 30 passaram, 0 falharam, em 18 arquivos (20 resultados). Limites de tentativa do banco de desenvolvimento limpos antes do HTTP (1.254 linhas) e do navegador (353 linhas) ([rate-limits-http.log](issue-028/local/correcao/gates/rate-limits-http.log), [rate-limits-e2e.log](issue-028/local/correcao/gates/rate-limits-e2e.log)) |
+| Banco de desenvolvimento | Migrado pelo papel de migração até a 0054, sem superusuário, SHA-384 `a0454350...f84f5883` registrado e igual ao do arquivo ([dev-migrate.log](issue-028/local/correcao/dev-migrate.log)) |
+
+Capturas a 360 e 1280 px em [capturas](issue-028/local/correcao/capturas/), da rodada final; a nova é a [versão antiga com o digitado mantido](issue-028/local/correcao/capturas/field-diary-versao-antiga-1280.png) ([360](issue-028/local/correcao/capturas/field-diary-versao-antiga-360.png)), aberta e conferida: mensagem de recusa, aviso "Gravado agora na folha" com o resumo da outra sessão e o formulário com o texto digitado. SHA-256 em [SHA256SUMS](issue-028/local/correcao/SHA256SUMS), gerado depois do último registro; manifesto em [manifest.txt](issue-028/local/correcao/manifest.txt).
+
+### Limites e pendências desta correção
+
+- Decisões pendentes de confirmação do responsável pelo produto: D15 e a versão de divulgação sem metadados (proposta para a issue 58) na decisão 0026; O18 com a alternativa de início retroativo na decisão 0025.
+- O item opcional da revisão 027-fix m2 (aviso na ficha, depois da preparação, de que ninguém pode autorizar) não foi feito.
+- B1 e M5 são comportamento da tela; não há prova de regra desligada para eles (o ensaio no navegador e o teste do texto cobrem).
+- A integração contínua (PostgreSQL 17.7) não foi executada nesta máquina; os testes rodaram com PostgreSQL 16.15 local.
+- Não há aprovação comercial nem aceite do responsável pelo produto.

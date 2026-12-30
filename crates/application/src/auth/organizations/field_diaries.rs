@@ -68,11 +68,14 @@ fn key_required() -> AuthError {
         "Atualize a página para gerar a identificação da operação e envie de novo. Nada foi gravado.",
     )
 }
+/// Revisão 028, B1: na recusa, a tela recarrega só a folha e mantém o formulário; o
+/// conteúdo gravado por outra pessoa aparece à parte. Fora do rascunho não há formulário.
+pub(crate) const VERSION_CONFLICT: &str = "A folha do diário foi alterada por outra pessoa depois que você abriu a tela. Nada foi gravado. Enquanto a revisão estiver em rascunho, o que você digitou continua no formulário e o conteúdo gravado agora aparece à parte, em Gravado agora na folha: compare e grave de novo para substituir.";
 fn version_conflict() -> AuthError {
     err(
         AuthErrorKind::Conflict,
         "version_conflict",
-        "A folha do diário foi alterada por outra pessoa depois que você abriu a tela. O que você digitou continua na tela; atualize para conferir e envie de novo. Nada foi gravado.",
+        VERSION_CONFLICT,
     )
 }
 fn state(message: &'static str) -> AuthError {
@@ -92,7 +95,7 @@ fn refused() -> AuthError {
     err(
         AuthErrorKind::Conflict,
         "field_diary_refused",
-        "O banco recusou a mudança do diário: a situação, o vínculo ou o conteúdo mudou. Atualize a tela e confira. Nada foi gravado.",
+        "A mudança do diário não foi aceita porque a situação, o vínculo ou o conteúdo mudou agora. Atualize a tela e confira. Nada foi gravado.",
     )
 }
 fn photo_unavailable() -> AuthError {
@@ -113,9 +116,22 @@ fn integrity_failed() -> AuthError {
     err(
         AuthErrorKind::Unavailable,
         "document_integrity",
-        "O arquivo guardado da foto não confere com o registro. A foto não foi anexada e o fato ficou no histórico; avise o administrador da empresa.",
+        "O arquivo guardado da foto não confere com o registro. A foto não foi anexada e o fato ficou no histórico; avise o administrador da empresa. Nada foi gravado no diário.",
     )
 }
+/// Revisão 028, I2: a mesma imagem (resumo SHA-256) já está na revisão, por outro
+/// documento; por exemplo, o reenvio depois de a resposta se perder.
+fn same_content() -> AuthError {
+    err(
+        AuthErrorKind::Conflict,
+        "field_diary_photo_same_content",
+        "Esta imagem já está nesta revisão do diário, anexada por outro envio com o mesmo conteúdo. Confira a lista de fotos: se o envio anterior pareceu falhar, ele foi concluído. Nada foi repetido.",
+    )
+}
+/// Coordenada lida do arquivo só para quem registra ou confere o diário da obra (revisão
+/// 028, I3; mesma regra dos e-mails).
+const COORDINATE_HIDDEN: &str =
+    "Coordenada visível só para quem registra ou confere o diário desta obra";
 fn done(result: Saved) -> Result<(), AuthError> {
     match result {
         Saved::Done => Ok(()),
@@ -263,7 +279,10 @@ impl Names {
     }
 }
 
-fn coordinate(p: &StoredPhoto) -> String {
+fn coordinate(p: &StoredPhoto, shown: bool) -> String {
+    if !shown {
+        return COORDINATE_HIDDEN.into();
+    }
     match (
         CoordinateSource::parse(&p.coordinate_source),
         &p.latitude,
@@ -272,6 +291,7 @@ fn coordinate(p: &StoredPhoto) -> String {
         (Some(CoordinateSource::File), Some(a), Some(b)) => {
             format!("{}: {a}, {b}", CoordinateSource::File.label())
         }
+        (Some(CoordinateSource::Unreadable), ..) => CoordinateSource::Unreadable.label().into(),
         _ => CoordinateSource::Absent.label().into(),
     }
 }
@@ -655,7 +675,7 @@ async fn work_diary(
             place: p.place.clone(),
             time: p.taken_time.clone().unwrap_or_default(),
             service: p.service_id.map(|s| names.service(s)).unwrap_or_default(),
-            coordinate: coordinate(p),
+            coordinate: coordinate(p, can_record || can_review),
             file: format!("SHA-256 {}", &hex(&p.sha256)[..16]),
         })
         .collect();
@@ -809,10 +829,28 @@ impl AuthService {
                     .and_then(|s| Uuid::parse_str(s).ok()),
             ),
             None => {
-                let (m, s) = self
-                    .diary_apply(&mut tx, &actor, tenant, work, &command, files)
-                    .await?;
-                (m, Some(s))
+                let mut integrity = None;
+                match self
+                    .diary_apply(
+                        &mut tx,
+                        &actor,
+                        tenant,
+                        work,
+                        &command,
+                        files,
+                        &mut integrity,
+                    )
+                    .await
+                {
+                    Ok((m, s)) => (m, Some(s)),
+                    Err(e) => {
+                        if let Some(fact) = integrity {
+                            drop(tx);
+                            self.integrity_fact(&actor, tenant, work, fact).await?;
+                        }
+                        return Err(e);
+                    }
+                }
             }
         };
         if replay.is_none() {
@@ -849,6 +887,33 @@ impl AuthService {
         })
     }
 
+    /// Revisão 028, I1: arquivo guardado que não confere vai ao histórico em transação
+    /// própria, confirmada, enquanto o comando do diário é desfeito.
+    async fn integrity_fact(
+        &self,
+        actor: &Actor,
+        tenant: Uuid,
+        work: Uuid,
+        (document, number, hash): (Uuid, i32, String),
+    ) -> Result<(), AuthError> {
+        let mut tx = self.store.begin().await?;
+        tx.org_set_actor(actor.id).await?;
+        tx.org_set_tenant(tenant).await?;
+        protection::record(
+            &mut tx,
+            tenant,
+            actor.id,
+            AuditDraft::new("document_integrity_failed", "document", Some(document))
+                .scope(Some(work))
+                .after("numero_versao", number)
+                .after("hash", hash),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn diary_apply(
         &self,
         tx: &mut AuthTransaction,
@@ -857,6 +922,7 @@ impl AuthService {
         work: Uuid,
         command: &DiaryCommand,
         files: Option<&DocumentFiles>,
+        integrity: &mut Option<(Uuid, i32, String)>,
     ) -> Result<(String, Uuid), AuthError> {
         let audit = |action: &'static str, diary: Uuid| {
             AuditDraft::new(action, ENTITY, Some(diary))
@@ -1252,20 +1318,16 @@ impl AuthService {
                         "Esta foto já está nesta revisão do diário. Nada foi repetido.",
                     ));
                 }
+                if content.photos.iter().any(|p| p.sha256 == doc.sha256) {
+                    return Err(same_content());
+                }
                 let files = files.ok_or_else(storage_unavailable)?;
                 let bytes = match files.store.read(&doc.storage_key, &doc.sha256).await {
                     Ok(b) => b,
                     Err(StoreError::Integrity | StoreError::Missing) => {
-                        protection::record(
-                            tx,
-                            tenant,
-                            actor.id,
-                            AuditDraft::new("document_integrity_failed", "document", Some(doc.id))
-                                .scope(Some(work))
-                                .after("numero_versao", doc.number)
-                                .after("hash", hex(&doc.sha256)),
-                        )
-                        .await?;
+                        // Revisão 028, I1: o comando é desfeito, mas o fato fica no
+                        // histórico, gravado em transação própria por quem executa.
+                        *integrity = Some((doc.id, doc.number, hex(&doc.sha256)));
                         return Err(integrity_failed());
                     }
                     Err(_) => return Err(storage_unavailable()),
@@ -1277,6 +1339,7 @@ impl AuthService {
                     }
                     FileCoordinate::Absent | FileCoordinate::Unreadable => None,
                 };
+                let source = found.source();
                 done(
                     tx.field_diary_revision_touch(tenant, last.id, last.version, actor.id)
                         .await?,
@@ -1290,7 +1353,8 @@ impl AuthService {
                     place: &place,
                     taken_time: time.as_deref(),
                     service_id: service,
-                    coordinate: coordinate.clone(),
+                    coordinate,
+                    source: source.as_str(),
                 };
                 match tx
                     .field_diary_photo_insert(tenant, last.id, &new, actor.id)
@@ -1311,7 +1375,7 @@ impl AuthService {
                         "O arquivo não tem coordenada; nenhuma foi preenchida."
                     }
                     FileCoordinate::Unreadable => {
-                        "O arquivo tem dados de localização incompletos ou ilegíveis; nenhuma coordenada foi preenchida."
+                        "O arquivo tem dados de localização que não foram lidos (incompletos, ilegíveis ou em formato não lido); nenhuma coordenada foi preenchida, e o original nos documentos da obra pode conter a localização."
                     }
                 };
                 (
@@ -1320,14 +1384,7 @@ impl AuthService {
                         .after("numero_revisao", last.number)
                         .after("numero_versao", doc.number)
                         .after("hash", hex(&doc.sha256))
-                        .after(
-                            "origem_coordenada_foto",
-                            if coordinate.is_some() {
-                                "file"
-                            } else {
-                                "absent"
-                            },
-                        ),
+                        .after("origem_coordenada_foto", source.as_str()),
                 )
             }
             DiaryCommand::RemovePhoto { photo_id, .. } => {
@@ -1468,5 +1525,23 @@ impl AuthService {
             media_type: "text/plain; charset=utf-8",
             bytes: (lines.join("\n") + "\n").into_bytes(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Revisão 028, M3: a recusa do banco chega à pessoa como consequência e saída, sem
+    /// falar do banco.
+    #[test]
+    fn refusal_tells_the_consequence_without_internals() {
+        let e = super::refused();
+        assert_eq!(e.code(), "field_diary_refused");
+        assert!(!e.message().contains("banco"), "{}", e.message());
+        assert!(
+            e.message().contains("Atualize a tela") && e.message().contains("Nada foi gravado")
+        );
+        for m in [super::VERSION_CONFLICT, super::COORDINATE_HIDDEN] {
+            assert!(!m.contains('\u{2014}') && !m.contains('\u{2013}'), "{m}");
+        }
     }
 }

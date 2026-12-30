@@ -30,7 +30,10 @@ Quando o servidor recusa ou a rede falha, o que foi digitado continua na tela e 
 ## Fotos e localização
 
 - A foto entra como documento da categoria **Fotografia** da própria obra, pelo fluxo de documentos (quarentena, inspeção e cópia segura); PNG ou JPEG. O original fica preservado nos documentos da obra.
-- O servidor lê o arquivo guardado, confere o resumo SHA-256 e procura a localização no próprio arquivo (EXIF do JPEG ou bloco eXIf do PNG). Achou: grava latitude e longitude com 7 casas e a origem "Lida do próprio arquivo". Não achou ou não conseguiu ler: grava "Sem coordenada no arquivo" e nada mais. A tela e a API não aceitam coordenada digitada.
+- O servidor lê o arquivo guardado, confere o resumo SHA-256 e procura a localização no próprio arquivo (EXIF do JPEG ou bloco eXIf do PNG). Achou: grava latitude e longitude com 7 casas e a origem "Lida do próprio arquivo". Não achou: grava "Sem coordenada no arquivo". O arquivo tem dados de localização que o servidor não leu (incompletos, ilegíveis ou em formato não lido, como XMP): grava "Coordenada não lida do arquivo", sem coordenada, e a mensagem lembra que o original nos documentos da obra pode conter a localização. A tela e a API não aceitam coordenada digitada.
+- A coordenada aparece só para quem registra ou confere o diário da obra (tela, API e página gerada no servidor); quem só consulta lê "Coordenada visível só para quem registra ou confere o diário desta obra".
+- A mesma imagem não entra duas vezes na revisão, nem como outro documento (mesmo resumo SHA-256): o reenvio depois de a resposta se perder recebe a mensagem de que a imagem já está na revisão.
+- Arquivo guardado que não confere com o registro: a foto não é anexada e o fato fica no histórico, gravado à parte do anexo desfeito.
 - Só fotos desta obra entram no diário: trocar o identificador por documento de outra obra, de outra empresa, de outra categoria ou com outro resumo é recusado na aplicação e no banco.
 
 ## Relatório
@@ -39,7 +42,7 @@ O relatório é um arquivo de texto da revisão confirmada escolhida: obra, dia,
 
 ## Mensagens de recusa
 
-Cada recusa diz o motivo e o que fazer, e termina com "Nada foi gravado." quando nada mudou: obra sem contrato Em andamento, dia no futuro ou antes do início autorizado, folha já existente no dia, equipe, serviço, impedimento ou responsável inválido, conteúdo fora do rascunho, revisão definitiva, confirmação por quem escreveu, motivo curto, foto de outra obra, foto repetida, arquivo alterado no armazenamento, versão antiga e chave repetida com outro conteúdo.
+Cada recusa diz o motivo e o que fazer, e termina com "Nada foi gravado." quando nada mudou: obra sem contrato Em andamento, dia no futuro ou antes do início autorizado, folha já existente no dia, equipe, serviço, impedimento ou responsável inválido, conteúdo fora do rascunho, revisão definitiva, confirmação por quem escreveu, motivo curto, foto de outra obra, foto repetida, arquivo alterado no armazenamento, versão antiga e chave repetida com outro conteúdo. Na versão antiga, com a revisão ainda em rascunho, o formulário mantém o que a pessoa digitou e a tela mostra à parte, em "Gravado agora na folha", o conteúdo que outra pessoa gravou; gravar de novo substitui. O envio de foto que o servidor não abriu diz isso e mantém legenda e local na tela. A folha tem o botão Imprimir, que usa a impressão do navegador.
 
 ## Banco de dados
 

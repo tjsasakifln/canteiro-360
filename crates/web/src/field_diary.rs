@@ -29,6 +29,11 @@ struct D {
     key: StoredValue<Option<(String, String)>>,
     /// Folha e revisão cujo conteúdo está no formulário.
     loaded: StoredValue<(String, i32, i64)>,
+    /// A próxima recarga vem de uma recusa: o formulário não é substituído.
+    keep: StoredValue<bool>,
+    /// O formulário mantém o que foi digitado e o resumo mostra o gravado agora por outra
+    /// pessoa (revisão 028, B1).
+    kept: RwSignal<bool>,
 }
 
 fn d() -> D {
@@ -80,8 +85,21 @@ impl D {
             .and_then(|w| w.detail.as_ref())
             .map(|d| (d.id.clone(), d.shown.number, d.version));
         // Conteúdo novo do servidor substitui o formulário só quando muda a folha, a
-        // revisão ou a versão (gravação concluída), nunca depois de uma recusa.
-        if let Some(f) = fresh
+        // revisão ou a versão (gravação concluída). Depois de uma recusa, com o rascunho
+        // ainda aberto, o formulário fica como a pessoa digitou e o resumo mostra à parte
+        // o que foi gravado agora (revisão 028, B1).
+        let keep = self.keep.get_value()
+            && r.state
+                .work
+                .as_ref()
+                .and_then(|w| w.detail.as_ref())
+                .is_some_and(|d| d.actions.iter().any(|a| a == "save"));
+        self.keep.set_value(false);
+        self.kept
+            .set(keep && fresh.is_some() && fresh != Some(self.loaded.get_value()));
+        if keep && let Some(f) = fresh.clone() {
+            self.loaded.set_value(f);
+        } else if let Some(f) = fresh
             && f != self.loaded.get_value()
         {
             let c = r
@@ -128,6 +146,7 @@ impl D {
         self.error.set(Some(e));
         later(|| focus("fd-feedback"));
         if reload {
+            self.keep.set_value(true);
             self.load();
         }
     }
@@ -293,7 +312,7 @@ impl D {
                 let Some(ticket) = ticket else {
                     self.busy.set(false);
                     self.progress.set(None);
-                    return;
+                    return self.failed(not_opened());
                 };
                 let progress = self.progress;
                 let done =
@@ -345,6 +364,16 @@ impl D {
             },
             "fd-p-",
         );
+    }
+}
+
+/// Revisão 028, M5: o servidor respondeu sem abrir o envio (repetição de um envio que já
+/// não está aberto); a tela não fica em "Enviando a foto.".
+#[cfg_attr(not(feature = "hydrate"), allow(dead_code))]
+fn not_opened() -> Failure {
+    Failure {
+        code: "document_upload_not_open".into(),
+        message: "O envio da foto não foi aberto. Nada foi anexado; a legenda e o local continuam na tela. Escolha a foto e envie de novo.".into(),
     }
 }
 
@@ -509,6 +538,16 @@ fn photos(det: &DiaryDetail, w: &WorkDiary) -> AnyView {
     .into_any()
 }
 
+/// Impressão pelo navegador; o estilo de impressão esconde formulários e navegação.
+fn print() {
+    #[cfg(feature = "hydrate")]
+    {
+        if let Some(w) = web_sys::window() {
+            let _ = w.print();
+        }
+    }
+}
+
 fn editor(det: &DiaryDetail, w: &WorkDiary, s: &DiaryState) -> AnyView {
     let d = d();
     let can = |a: &str| det.actions.iter().any(|x| x == a);
@@ -608,7 +647,7 @@ fn editor(det: &DiaryDetail, w: &WorkDiary, s: &DiaryState) -> AnyView {
         })}
         {det.report.then(|| view! {
             <div class="form-actions fd-noprint"><a id="fd-report" class="secondary-button" href=report>{format!("Baixar relatório da revisão {}", det.shown.number)}</a>
-</div>
+                {button("fd-print", "Imprimir", false, print)}</div>
         })}
     }
     .into_any()
@@ -630,6 +669,7 @@ fn detail(s: &DiaryState, w: &WorkDiary, det: &DiaryDetail) -> AnyView {
             <p id="fd-as-of" hidden=det.as_of.is_empty()>{det.as_of.clone()}</p>
             <div class="permission-notice" hidden=det.blockers.is_empty()><ul>{det.blockers.iter().map(|b| view! { <li>{b.clone()}</li> }).collect_view()}</ul></div>
             <p hidden=det.shown.reason.is_empty()>{format!("Motivo desta revisão: {}", det.shown.reason)}</p>
+            <p id="fd-theirs" class="permission-notice" hidden=move || !d.kept.get()>"Gravado agora na folha: o resumo abaixo é o conteúdo que outra pessoa gravou. O formulário mantém o que você digitou, ainda não gravado; compare e grave de novo para substituir."</p>
             <ul class="fd-summary">{det.shown.summary.iter().map(|l| view! { <li>{l.clone()}</li> }).collect_view()}</ul>
             <ul class="fd-muted">{det.shown.trail.iter().map(|l| view! { <li>{l.clone()}</li> }).collect_view()}</ul>
             <div class="fd-row fd-noprint">
@@ -716,6 +756,8 @@ pub fn FieldDiaryPage() -> impl IntoView {
         progress: RwSignal::new(None),
         key: StoredValue::new(None),
         loaded: StoredValue::new((String::new(), 0, 0)),
+        keep: StoredValue::new(false),
+        kept: RwSignal::new(false),
     };
     provide_context(d);
     let q = leptos_router::hooks::use_query_map();
@@ -796,4 +838,16 @@ pub fn FieldDiaryPage() -> impl IntoView {
         </section>
     }
     .into_any()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn upload_not_opened_keeps_the_caption_and_offers_a_real_exit() {
+        let f = super::not_opened();
+        assert_eq!(f.code, "document_upload_not_open");
+        assert!(f.message.contains("Nada foi anexado"));
+        assert!(f.message.contains("envie de novo"));
+        assert!(!f.message.contains('\u{2014}') && !f.message.contains('\u{2013}'));
+    }
 }

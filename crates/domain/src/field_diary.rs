@@ -134,6 +134,9 @@ choice!(
     CoordinateSource {
         File = "file", "Lida do próprio arquivo";
         Absent = "absent", "Sem coordenada no arquivo";
+        // Revisão 028, M1: localização no arquivo que o servidor não leu (incompleta,
+        // ilegível ou em formato não lido, como XMP). O original pode conter a localização.
+        Unreadable = "unreadable", "Coordenada não lida do arquivo";
     }
 );
 
@@ -282,9 +285,23 @@ pub enum FileCoordinate {
 /// Localização gravada no arquivo (JPEG com segmento EXIF ou PNG com bloco `eXIf`),
 /// arredondada a 7 casas (metade para longe do zero). Nunca estima nem usa outra fonte.
 pub fn file_coordinate(bytes: &[u8]) -> FileCoordinate {
-    match exif_block(bytes) {
-        None => FileCoordinate::Absent,
-        Some(tiff) => gps(tiff),
+    let found = exif_block(bytes).map_or(FileCoordinate::Absent, gps);
+    // Revisão 028, M1: sem EXIF lido, um campo de localização em texto (XMP, por exemplo)
+    // indica que o arquivo tem localização que não foi lida.
+    if found == FileCoordinate::Absent && bytes.windows(11).any(|w| w == b"GPSLatitude") {
+        return FileCoordinate::Unreadable;
+    }
+    found
+}
+
+impl FileCoordinate {
+    /// Origem gravada com a foto.
+    pub const fn source(self) -> CoordinateSource {
+        match self {
+            Self::Found(_) => CoordinateSource::File,
+            Self::Absent => CoordinateSource::Absent,
+            Self::Unreadable => CoordinateSource::Unreadable,
+        }
     }
 }
 
@@ -317,14 +334,15 @@ fn exif_block(bytes: &[u8]) -> Option<&[u8]> {
         for _ in 0..100_000 {
             let length = u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize;
             let kind = bytes.get(at + 4..at + 8)?;
-            let data = bytes.get(at + 8..at.checked_add(8 + length)?)?;
+            // Revisão 028, M4: somas conferidas também em alvo de 32 bits.
+            let data = bytes.get(at + 8..at.checked_add(8)?.checked_add(length)?)?;
             if kind == b"eXIf" {
                 return Some(data);
             }
             if kind == b"IEND" {
                 return None;
             }
-            at = at.checked_add(12 + length)?;
+            at = at.checked_add(12)?.checked_add(length)?;
         }
         None
     } else {
@@ -504,6 +522,19 @@ pub mod samples {
         out
     }
 
+    /// JPEG estrutural com localização só em XMP (texto), que o servidor não lê.
+    pub fn jpeg_with_xmp() -> Vec<u8> {
+        let plain = crate::documents::samples::jpeg(8, 8);
+        let xmp: &[u8] = b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:Description exif:GPSLatitude=\"30,15.5S\" exif:GPSLongitude=\"40,30.25W\"/></x:xmpmeta>";
+        let mut out = plain[..2].to_vec();
+        let length = u16::try_from(xmp.len() + 2).expect("bloco pequeno");
+        out.extend_from_slice(&[0xff, 0xe1]);
+        out.extend_from_slice(&length.to_be_bytes());
+        out.extend_from_slice(xmp);
+        out.extend_from_slice(&plain[2..]);
+        out
+    }
+
     /// Ponto de exemplo em alto-mar: 30°15'30,5" S e 40°30'15,25" O.
     pub fn sea() -> Vec<u8> {
         tiff(
@@ -603,6 +634,36 @@ mod tests {
             FileCoordinate::Unreadable
         );
         assert_eq!(file_coordinate(b"texto"), FileCoordinate::Absent);
+    }
+
+    /// Revisão 028, M1 e M4: localização em XMP não é lida e não passa por "sem
+    /// coordenada"; bloco PNG com tamanho no limite não estoura a soma.
+    #[test]
+    fn location_not_read_is_distinguished_and_sizes_are_checked() {
+        let xmp = jpeg_with_xmp();
+        assert_eq!(file_coordinate(&xmp), FileCoordinate::Unreadable);
+        assert_eq!(
+            FileCoordinate::Unreadable.source(),
+            CoordinateSource::Unreadable
+        );
+        assert_eq!(
+            CoordinateSource::Unreadable.label(),
+            "Coordenada não lida do arquivo"
+        );
+        assert_eq!(
+            CoordinateSource::parse("unreadable"),
+            Some(CoordinateSource::Unreadable)
+        );
+        assert_eq!(
+            file_coordinate(&crate::documents::samples::jpeg(8, 8)).source(),
+            CoordinateSource::Absent
+        );
+        let name = crate::documents::DocumentName::parse("foto.jpg").unwrap();
+        assert!(crate::documents::inspect(&name, &xmp).is_ok());
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend_from_slice(&u32::MAX.to_be_bytes());
+        png.extend_from_slice(b"tEXt");
+        assert_eq!(file_coordinate(&png), FileCoordinate::Absent);
     }
 
     #[test]

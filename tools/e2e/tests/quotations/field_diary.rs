@@ -87,10 +87,66 @@ async fn photo_listed(browser: &Browser, n: usize) -> TestResult {
     Ok(())
 }
 
+/// Outra pessoa grava a folha aberta em outra sessão (pela API, com a própria sessão),
+/// mudando só as observações; devolve a mensagem do servidor.
+async fn stale_save(h: &Harness, p: &AccountFixture, work: &str) -> TestResult<String> {
+    use canteiro_application::auth::organizations::FieldDiaryQuery;
+    use canteiro_contracts::field_diary::{DiaryCommand, DiaryContext};
+    let state = Box::pin(h.auth.field_diary_context(
+        &p.session,
+        &FieldDiaryQuery {
+            work: Some(work.into()),
+            ..FieldDiaryQuery::default()
+        },
+    ))
+    .await?
+    .state;
+    let id = state
+        .work
+        .as_ref()
+        .and_then(|w| w.diaries.first())
+        .map(|d| d.id.clone())
+        .ok_or("dia")?;
+    let state = Box::pin(h.auth.field_diary_context(
+        &p.session,
+        &FieldDiaryQuery {
+            work: Some(work.into()),
+            diary: Some(id.clone()),
+            ..FieldDiaryQuery::default()
+        },
+    ))
+    .await?
+    .state;
+    let detail = state.work.and_then(|w| w.detail).ok_or("folha")?;
+    let mut content = detail.shown.content;
+    content.notes = "Gravado por outra sessão.".into();
+    let command = DiaryCommand::Save {
+        context: DiaryContext {
+            organization_id: state.organization.ok_or("empresa")?.id,
+            context_version: state.context_version,
+        },
+        work_id: work.into(),
+        diary_id: id,
+        expected_version: detail.version,
+        content,
+    };
+    Ok(Box::pin(
+        h.auth
+            .field_diary_execute(&p.session, command, Some(uuid::Uuid::new_v4()), None),
+    )
+    .await?
+    .message)
+}
+
 #[tokio::test]
 #[ignore = "requires built SSR/WASM server, PostgreSQL and WebDriver"]
-#[allow(clippy::too_many_lines)]
 async fn field_diary_works_in_the_browser() -> TestResult {
+    // O futuro do ensaio é grande; fica no heap para não estourar a pilha da thread.
+    Box::pin(field_diary_works_in_the_browser_body()).await
+}
+
+#[allow(clippy::too_many_lines)]
+async fn field_diary_works_in_the_browser_body() -> TestResult {
     let h = Harness::start("field-diary-interface").await?;
     let Ready {
         a,
@@ -136,8 +192,9 @@ async fn field_diary_works_in_the_browser() -> TestResult {
         "in_progress"
     );
     let w = account(&h, "registra", true).await?;
+    let w2 = account(&h, "reg2", true).await?;
     let v = account(&h, "confere", true).await?;
-    for x in [&w, &v] {
+    for x in [&w, &w2, &v] {
         join(&h, &a, x, &company_id).await?;
     }
     grant(
@@ -151,6 +208,15 @@ async fn field_diary_works_in_the_browser() -> TestResult {
             AccessAction::RecordExecution,
             AccessAction::AttachDocument,
         ],
+    )
+    .await?;
+    grant(
+        &h,
+        &a,
+        &w2,
+        &work,
+        AccessRole::Inspector,
+        vec![AccessAction::View, AccessAction::RecordExecution],
     )
     .await?;
     grant(
@@ -285,6 +351,13 @@ async fn field_diary_works_in_the_browser() -> TestResult {
     let page = browser.text(".fd-page").await?;
     assert!(page.contains("Equipe: Pedreiro, 3 pessoa(s)."), "{page}");
     assert!(page.contains("Baixar relatório da revisão 1"), "{page}");
+    // O botão Imprimir voltou (cabe no orçamento depois da troca do fuso completo).
+    assert_eq!(
+        browser
+            .execute("return document.getElementById('fd-print')?.innerText;")
+            .await?,
+        json!("Imprimir")
+    );
     for width in [360, 1280] {
         dlayout(&browser, &h, "confirmada", width).await?;
     }
@@ -313,6 +386,41 @@ async fn field_diary_works_in_the_browser() -> TestResult {
     put(&browser, "#fd-t-qty-0", "4").await?;
     let said = dpress(&browser, "#fd-save").await?;
     assert!(said.contains("Rascunho do diário gravado"), "{said}");
+
+    // Revisão 028, B1: outra pessoa grava a mesma folha em outra sessão enquanto esta tela
+    // está aberta. A gravação daqui é recusada; o que foi digitado continua no formulário e
+    // o conteúdo gravado agora aparece à parte; gravar de novo substitui.
+    put(&browser, "#fd-c-notes", "Texto digitado na tela antiga.").await?;
+    let other = Box::pin(stale_save(&h, &w2, &work)).await?;
+    assert!(other.contains("Rascunho do diário gravado"), "{other}");
+    let said = dpress(&browser, "#fd-save").await?;
+    assert!(
+        said.contains("alterada por outra pessoa")
+            && said.contains("Nada foi gravado")
+            && said.contains("Gravado agora na folha"),
+        "{said}"
+    );
+    assert_eq!(
+        browser.execute("return [document.getElementById('fd-c-notes').value,document.getElementById('fd-t-qty-0').value,document.getElementById('fd-theirs').hidden];").await?,
+        json!(["Texto digitado na tela antiga.", "4", false])
+    );
+    let theirs = browser.text(".fd-summary").await?;
+    assert!(theirs.contains("Gravado por outra sessão."), "{theirs}");
+    for width in [360, 1280] {
+        dlayout(&browser, &h, "versao-antiga", width).await?;
+    }
+    browser.viewport(360, 1000, true).await?;
+    let said = dpress(&browser, "#fd-save").await?;
+    assert!(said.contains("Rascunho do diário gravado"), "{said}");
+    assert_eq!(
+        browser
+            .execute("return document.getElementById('fd-theirs').hidden;")
+            .await?,
+        json!(true)
+    );
+    let mine = browser.text(".fd-summary").await?;
+    assert!(mine.contains("Texto digitado na tela antiga."), "{mine}");
+    assert!(!mine.contains("Gravado por outra sessão."), "{mine}");
     browser
         .execute("const s=document.getElementById('fd-rev');s.value='1';s.dispatchEvent(new Event('change',{bubbles:true}));")
         .await?;

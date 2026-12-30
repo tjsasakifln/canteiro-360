@@ -14,6 +14,7 @@ use leptos_router::{
 
 mod access;
 mod auth;
+mod brasilia;
 mod budgets;
 mod calculations;
 mod catalogs;

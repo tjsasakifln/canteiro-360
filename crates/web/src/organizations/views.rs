@@ -10,22 +10,12 @@ fn use_organizations() -> Organizations {
 }
 
 fn instant(value: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .map(|date| {
-            date.with_timezone(&chrono_tz::America::Sao_Paulo)
-                .format("%d/%m/%Y às %H:%M")
-                .to_string()
-        })
-        .unwrap_or_else(|_| "Data indisponível".into())
+    crate::brasilia::instant(value)
 }
 fn civil_date(value: Option<&str>) -> String {
     value
         .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
-        .map(|date| {
-            date.with_timezone(&chrono_tz::America::Sao_Paulo)
-                .format("%Y-%m-%d")
-                .to_string()
-        })
+        .map(|date| crate::brasilia::local(&date).format("%Y-%m-%d").to_string())
         .unwrap_or_default()
 }
 fn role_description(value: OrganizationRole) -> &'static str {

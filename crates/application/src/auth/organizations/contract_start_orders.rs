@@ -91,7 +91,7 @@ fn started() -> AuthError {
 fn pending_prepare() -> AuthError {
     conflict(
         "contract_start_pending",
-        "O contrato está em pendência administrativa: a execução não começou, e a ordem de início só é preparada com o contrato A iniciar. Encerre a pendência na seção Situação da execução e prepare a ordem depois. Nada foi gravado.",
+        "O contrato está em pendência administrativa: a execução não começou, e a ordem de início só é preparada com o contrato A iniciar. Encerre a pendência na seção Situação da execução e prepare a ordem depois. Se, depois do encerramento, o prazo pactuado não couber mais na vigência, a ordem não é preparada: a ampliação da vigência depende de aditivo, que ainda não existe nesta versão. Nada foi gravado.",
     )
 }
 /// Revisão 027, I1: autorizar espera o encerramento da pendência; encerrá-la muda o
@@ -99,7 +99,7 @@ fn pending_prepare() -> AuthError {
 fn pending_authorize() -> AuthError {
     conflict(
         "contract_start_pending",
-        "O contrato está em pendência administrativa: a execução não começa enquanto ela estiver aberta. Encerre a pendência na seção Situação da execução; depois descarte esta ordem, porque o contrato mudou, e prepare outra. Nada foi gravado.",
+        "O contrato está em pendência administrativa: a execução não começa enquanto ela estiver aberta. Encerre a pendência na seção Situação da execução; depois descarte esta ordem, porque o contrato mudou, e prepare outra. Se, depois do encerramento, o prazo pactuado não couber mais na vigência, a ordem não é preparada: a ampliação da vigência depende de aditivo, que ainda não existe nesta versão. Nada foi gravado.",
     )
 }
 /// Situação que impede a ordem, com o motivo verdadeiro: execução iniciada, pendência
@@ -120,10 +120,44 @@ fn status_conflict(l: &Loaded, authorize: bool) -> AuthError {
         )
     }
 }
-/// Revisão 027, M4: data do último registro de situação do contrato (normal ou correção).
+/// Revisão 027, M4: data do último registro de situação do contrato. Revisão 027-fix, m1:
+/// cada evento normal conta pela própria data ou, se corrigido, pela data da correção mais
+/// recente; o original corrigido não conta (o banco faz o mesmo).
 fn last_status_date(l: &Loaded) -> Option<CivilDate> {
-    l.events.iter().filter_map(|e| civil(&e.effective_on)).max()
+    l.events
+        .iter()
+        .filter(|e| e.kind == "normal")
+        .filter_map(|e| {
+            let fixed = l
+                .events
+                .iter()
+                .filter(|c| c.corrects_id == Some(e.id))
+                .max_by_key(|c| c.sequence);
+            civil(&fixed.unwrap_or(e).effective_on)
+        })
+        .max()
 }
+/// Revisão 027-fix, I-1: depois do último registro de situação, o prazo pactuado não cabe
+/// mais na vigência; nenhum início é aceito e a saída é o aditivo, que ainda não existe.
+fn no_room(l: &Loaded) -> Option<(CivilDate, CivilDate)> {
+    let last = last_status_date(l)?;
+    let to = l.c.valid_to.as_deref().and_then(civil)?;
+    let (quantity, unit) = unit_of(&l.c).ok()?;
+    let end = so::term(last, quantity, unit).map(|t| t.end).ok();
+    (end.is_none_or(|e| e > to)).then_some((last, to))
+}
+fn no_room_text(last: CivilDate, to: CivilDate) -> String {
+    format!(
+        "Depois do último registro de situação do contrato, de {}, o prazo pactuado não cabe mais na vigência, que termina em {}: nenhum início a partir dessa data termina dentro dela. A ampliação da vigência depende de aditivo, que ainda não existe nesta versão do sistema.",
+        show(last),
+        show(to)
+    )
+}
+/// Revisão 027-fix, m2: o impedimento cobre quem preparou, quem gere ou geriu (por
+/// indicação ou por vínculo, vigente ou não) e quem tem ligação por delegação com eles.
+pub(super) const AUTHORIZE_CONFLICT: &str = "Você preparou esta ordem, gere ou geriu este contrato, ou tem ligação por delegação com quem preparou ou gere. Outra pessoa com Formalizar contrato precisa autorizar.";
+/// Revisão 027-fix, m2: a quem o administrador pode dar o vínculo para haver autorizador.
+pub(super) const NOBODY_AUTHORIZES: &str = "Ninguém pode autorizar agora: peça ao administrador o vínculo Formalizar contrato, com alçada para o valor, a uma pessoa que nunca teve Gerir contrato neste contrato e não tem ligação por delegação com quem preparou a ordem ou gere o contrato.";
 fn order_missing() -> AuthError {
     conflict(
         "contract_start_missing",
@@ -269,14 +303,19 @@ async fn pending_of(
     let mut out = Vec::new();
     let start = civil(&r.start_date).ok_or_else(AuthError::unavailable)?;
     if l.c.execution_status.as_deref() == Some("administrative_pending") {
-        out.push("O contrato está em pendência administrativa: a execução não começa enquanto ela estiver aberta. Encerre a pendência na seção Situação da execução; depois a gestão descarta esta ordem, porque o contrato mudou, e prepara outra.".into());
+        out.push("O contrato está em pendência administrativa: a execução não começa enquanto ela estiver aberta. Encerre a pendência na seção Situação da execução; depois a gestão descarta esta ordem, porque o contrato mudou, e prepara outra. Se, depois do encerramento, o prazo pactuado não couber mais na vigência, a ordem não é preparada: a ampliação da vigência depende de aditivo, que ainda não existe nesta versão.".into());
         return Ok(out);
     }
     if l.c.execution_status.as_deref() != Some("not_started") {
         out.push("A execução já começou: esta ordem não tem mais efeito. A gestão pode descartá-la com motivo.".into());
         return Ok(out);
     }
-    if r.contract_version != l.c.version {
+    if let Some((last, to)) = no_room(l).filter(|(last, _)| start < *last) {
+        out.push(format!(
+            "{} Descartar esta ordem e preparar outra não resolve.",
+            no_room_text(last, to)
+        ));
+    } else if r.contract_version != l.c.version {
         out.push("O contrato mudou depois da preparação. A gestão precisa descartar esta ordem e preparar outra.".into());
     }
     let cur = l.schedules.approved();
@@ -327,9 +366,11 @@ pub(super) async fn start_order_view(
     } else if starts.authorized().is_some() {
         "A execução já começou: a ordem de início vale uma única vez.".to_owned()
     } else if l.c.execution_status.as_deref() == Some("administrative_pending") {
-        "O contrato está em pendência administrativa. Encerre a pendência na seção Situação da execução para preparar a ordem de início.".to_owned()
+        "O contrato está em pendência administrativa. Encerre a pendência na seção Situação da execução para preparar a ordem de início. Se, depois do encerramento, o prazo pactuado não couber mais na vigência, a ordem não é preparada: a ampliação da vigência depende de aditivo, que ainda não existe nesta versão.".to_owned()
     } else if !not_started {
         "A situação do contrato não é A iniciar: a ordem de início não é preparada.".to_owned()
+    } else if let Some((last, to)) = no_room(l) {
+        no_room_text(last, to)
     } else if cur.is_none() {
         "A ordem de início exige o cronograma contratual aprovado. Abra o cronograma zero na seção Cronograma e peça a aprovação.".to_owned()
     } else if starts.draft().is_some() {
@@ -414,7 +455,7 @@ pub(super) async fn start_order_view(
             .await?
             {
                 access::Authority::Granted(_) => String::new(),
-                access::Authority::Conflict => "Você tem ligação por delegação com quem preparou a ordem ou gere o contrato. Outra pessoa com Formalizar contrato precisa autorizar.".into(),
+                access::Authority::Conflict => AUTHORIZE_CONFLICT.into(),
                 access::Authority::Limit => "Sua alçada não cobre o valor deste contrato. A pendência continua para quem tem alçada.".into(),
                 access::Authority::Denied => "Seu vínculo não permite autorizar o início deste contrato agora.".into(),
             }
@@ -591,6 +632,13 @@ impl AuthService {
                         )
                     })?;
                 let (quantity, unit) = unit_of(&l.c)?;
+                if let Some((last, to)) = no_room(l) {
+                    return Err(AuthError::new(
+                        AuthErrorKind::InvalidInput,
+                        "contract_start_no_room",
+                        format!("{} Nada foi gravado.", no_room_text(last, to)),
+                    ));
+                }
                 let term = so::check(
                     &Order {
                         issued_on: issued,
@@ -678,7 +726,7 @@ impl AuthService {
                 )
                 .await?;
                 let who = if people == 0 {
-                    " Ninguém pode autorizar agora: peça ao administrador o vínculo Formalizar contrato, com alçada para o valor, a uma pessoa que não gere o contrato.".to_owned()
+                    format!(" {NOBODY_AUTHORIZES}")
                 } else {
                     String::new()
                 };
@@ -711,6 +759,20 @@ impl AuthService {
                 }
                 if !not_started {
                     return Err(status_conflict(l, true));
+                }
+                // Revisão 027-fix, I-1: preparar outra não resolve quando o prazo já não
+                // cabe na vigência depois do último registro de situação.
+                if let Some((last, to)) = no_room(l)
+                    .filter(|(last, _)| civil(&r.start_date).is_some_and(|start| start < *last))
+                {
+                    return Err(AuthError::new(
+                        AuthErrorKind::Conflict,
+                        "contract_start_no_room",
+                        format!(
+                            "{} Descartar esta ordem e preparar outra não resolve. Nada foi gravado.",
+                            no_room_text(last, to)
+                        ),
+                    ));
                 }
                 if r.contract_version != l.c.version {
                     return Err(conflict(
@@ -936,4 +998,19 @@ pub(super) fn start_denied() -> AuthError {
         "contract_start_denied",
         "Autorizar o início é de quem tem Formalizar contrato neste contrato, com alçada para o valor. Peça o vínculo ao administrador da empresa. Nada foi gravado.",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    /// Revisão 027-fix, m2: as mensagens dizem o conjunto real de impedidos e a quem o
+    /// administrador pode dar o vínculo.
+    #[test]
+    fn segregation_texts_match_the_impeded_set() {
+        for text in [super::AUTHORIZE_CONFLICT, super::NOBODY_AUTHORIZES] {
+            assert!(text.contains("ligação por delegação"), "{text}");
+            assert!(!text.contains('\u{2014}') && !text.contains('\u{2013}'));
+        }
+        assert!(super::AUTHORIZE_CONFLICT.contains("gere ou geriu este contrato"));
+        assert!(super::NOBODY_AUTHORIZES.contains("nunca teve Gerir contrato neste contrato"));
+    }
 }
