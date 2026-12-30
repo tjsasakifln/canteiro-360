@@ -45,6 +45,10 @@ pub enum PlanningError {
     Milestones,
     #[error("Informe a memória de cálculo e o documento formal ao alterar o término planejado.")]
     Extension,
+    #[error(
+        "O primeiro período de cada grupo deve conter pelo menos o valor já executado. Distribua somente o saldo nos períodos seguintes."
+    )]
+    Executed,
     #[error(transparent)]
     Calendar(#[from] CalendarError),
     #[error(transparent)]
@@ -443,6 +447,43 @@ pub struct PlanningSchedule {
     pub periods: Vec<PlanningPeriod>,
     pub milestones: Vec<Milestone>,
     pub extension: Option<ExtensionEvidence>,
+    /// Presente nas reprogramações com execução, aditivo ou pausa anteriores.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reprogramming: Option<ReprogrammingMemory>,
+}
+
+/// CR-01. O que já aconteceu e foi formalizado antes de replanejar o saldo.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReprogrammingMemory {
+    pub executed: Vec<ExecutedGroup>,
+    pub amendments: Vec<AppliedAct>,
+    pub pauses: Vec<AppliedAct>,
+    /// Término formal por obra, com aditivos e pausas aplicados uma vez.
+    pub formal_ends: Vec<(EntityId, CivilDate)>,
+    pub valid_until: Option<CivilDate>,
+    pub previous_version: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutedGroup {
+    pub group: PlanningGroupKey,
+    pub amount: Money,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppliedAct {
+    pub id: EntityId,
+    pub label: String,
+    pub added_days: u32,
+}
+
+impl ReprogrammingMemory {
+    fn is_empty(&self) -> bool {
+        self.executed.is_empty() && self.amendments.is_empty() && self.pauses.is_empty()
+    }
 }
 
 impl PlanningSchedule {
@@ -505,6 +546,25 @@ impl PlanningSchedule {
         input: PlanningScheduleInput,
         authorized_document_sha256: Option<String>,
     ) -> Result<Self, PlanningError> {
+        Self::reprogrammed(
+            groups,
+            (approved_base, is_original),
+            (valid_from, valid_to),
+            input,
+            authorized_document_sha256,
+            ReprogrammingMemory::default(),
+        )
+    }
+
+    /// Reprogramação com execução reconhecida. `memory` vem do servidor.
+    pub fn reprogrammed(
+        groups: &[PlanningGroup],
+        (approved_base, is_original): (&Self, bool),
+        (valid_from, valid_to): (CivilDate, CivilDate),
+        input: PlanningScheduleInput,
+        authorized_document_sha256: Option<String>,
+        memory: ReprogrammingMemory,
+    ) -> Result<Self, PlanningError> {
         if input.starts_on < valid_from
             || input.ends_on > valid_to
             || input.effective_on < valid_from
@@ -533,7 +593,24 @@ impl PlanningSchedule {
             }
             _ => return Err(PlanningError::Extension),
         };
-        Self::build(groups, input, extension)
+        let mut schedule = Self::build(groups, input, extension)?;
+        for executed in &memory.executed {
+            let planned = schedule
+                .groups
+                .iter()
+                .find(|g| g.key == executed.group)
+                .and_then(|g| g.periods.first())
+                .ok_or(PlanningError::Executed)?;
+            // O executado ocupa o primeiro período. Não pode ser espalhado
+            // de novo pelo saldo que ainda será produzido.
+            if planned.amount < executed.amount {
+                return Err(PlanningError::Executed);
+            }
+        }
+        if !memory.is_empty() {
+            schedule.reprogramming = Some(memory);
+        }
+        Ok(schedule)
     }
 
     fn build(
@@ -643,6 +720,7 @@ impl PlanningSchedule {
             total,
             milestones: input.milestones,
             extension,
+            reprogramming: None,
         })
     }
 }

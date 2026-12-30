@@ -3,6 +3,7 @@ use canteiro_domain::{
     CivilDate, EntityId,
     contracts::ContractRegime,
     decimal::Money,
+    execution_planning::ReprogrammingMemory,
     execution_planning::{
         GlobalPlan, PlanningGroup, PlanningSchedule, PlanningScheduleInput, StageInput,
     },
@@ -115,6 +116,8 @@ pub struct PlanningDetail {
     pub selected_schedule: Option<ScheduleView>,
     pub pinned_global_plan: Option<GlobalPlanView>,
     pub documents: Vec<PlanningDocument>,
+    /// Execução, aditivos e pausas que a próxima reprogramação deve respeitar.
+    pub memory: ReprogrammingMemory,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

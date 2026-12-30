@@ -58,6 +58,7 @@ fn source(global: bool, lines: usize) -> BookSource {
             ContractRegime::UnitPrice
         },
         instruments: vec![],
+        cancelled: vec![],
         lines: (1..=lines)
             .map(|i| MeasurementBasisLine {
                 id: format!("SERV-{i:04}"),

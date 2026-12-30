@@ -12,7 +12,11 @@ use canteiro_domain::{
     access::{AccessAction, AccessRole, PermissionRequest, authorize},
     budgets::{BudgetRevision, BudgetSchedule},
     contracts::{Contract, ContractRegime, InstrumentState},
-    execution_planning::{GlobalPlan, PlanningError, PlanningSchedule, contract_groups},
+    execution_planning::{
+        AppliedAct, ExecutedGroup, GlobalPlan, PlanningError, PlanningGroupKey, PlanningSchedule,
+        ReprogrammingMemory, contract_groups,
+    },
+    formal_amendments::FormalAmendment,
 };
 use canteiro_persistence::{
     commercial::{CommercialKind, StoredCommercialVersion},
@@ -177,6 +181,68 @@ async fn original_sources(
     Ok(sources)
 }
 
+/// O chamador já autorizou o contrato e todas as suas obras.
+async fn reprogramming_memory(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    contract: &Contract,
+    acts: &[FormalAmendment],
+    previous_version: i64,
+) -> Result<ReprogrammingMemory, AuthError> {
+    let id = contract.id().as_uuid();
+    let mut memory = ReprogrammingMemory {
+        previous_version,
+        valid_until: Some(contract.draft().dates.valid_to),
+        ..Default::default()
+    };
+    for &work in contract.works().keys() {
+        let last = tx
+            .measurement_previous_definitive(tenant, id, work.as_uuid(), i64::MAX)
+            .await?;
+        if let Some(row) = last {
+            let saved = tx
+                .measurement_finalization(tenant, id, work.as_uuid(), row.id, row.version)
+                .await?
+                .ok_or_else(AuthError::unavailable)?;
+            let snapshot: canteiro_contracts::measurement_finalization::FinalizationSnapshot =
+                decode(&saved.payload)?;
+            memory.executed.extend(
+                snapshot
+                    .position
+                    .groups
+                    .into_iter()
+                    .filter(|g| !g.current_amount.value().is_zero())
+                    .map(|g| ExecutedGroup {
+                        group: PlanningGroupKey {
+                            work_id: work,
+                            group: g.group,
+                        },
+                        amount: g.current_amount,
+                    }),
+            );
+        }
+        if let Some(end) = tx.execution_window_end(tenant, id, work.as_uuid()).await? {
+            memory.formal_ends.push((work, date(end)?));
+        }
+    }
+    memory.amendments = acts
+        .iter()
+        .map(|act| AppliedAct {
+            id: act.instrument.id,
+            label: format!("Aditivo {} · {}", act.sequence, act.title),
+            added_days: act.calculation.authority_days(),
+        })
+        .collect();
+    for (id, label, days) in tx.execution_pauses_applied(tenant, id).await? {
+        memory.pauses.push(AppliedAct {
+            id: EntityId::try_from(id).map_err(|_| AuthError::unavailable())?,
+            label,
+            added_days: u32::try_from(days).map_err(|_| AuthError::unavailable())?,
+        });
+    }
+    Ok(memory)
+}
+
 impl AuthService {
     async fn revalidate_planning(
         &self,
@@ -263,6 +329,10 @@ impl AuthService {
             let contract = instrument(&row, &access, id)?;
             selected_works = work_scopes(&contract);
             require_works(&access, &selected_works, now)?;
+            let acts = formal_amendments::amendments(&mut tx, access.tenant, scope).await?;
+            let contract = contract
+                .amended(&acts)
+                .map_err(|e| invalid(e.to_string()))?;
             let dates = contract.draft().dates;
             let formalized = contract.instrument_state() == InstrumentState::Formalized;
             let mut detail = PlanningDetail {
@@ -287,6 +357,7 @@ impl AuthService {
                 selected_schedule: None,
                 pinned_global_plan: None,
                 documents: Vec::new(),
+                memory: ReprogrammingMemory::default(),
             };
             if formalized {
                 detail.groups = contract_groups(&contract).map_err(planning_error)?;
@@ -355,6 +426,14 @@ impl AuthService {
                         total: original.total,
                     });
                 }
+                detail.memory = reprogramming_memory(
+                    &mut tx,
+                    access.tenant,
+                    &contract,
+                    &acts,
+                    detail.effective_schedule_version.unwrap_or(0),
+                )
+                .await?;
                 if detail.can_edit {
                     detail.documents = tx
                         .execution_extension_documents(access.tenant, scope, None)
@@ -431,9 +510,16 @@ impl AuthService {
         if row.version != input.expected_contract_version {
             return Err(record_conflict());
         }
+        // Etapas e cronograma inicial seguem o instrumento assinado. Só a
+        // reprogramação parte da base aditada.
         let groups = contract_groups(&contract).map_err(planning_error)?;
+        let acts = formal_amendments::amendments(&mut tx, access.tenant, scope).await?;
+        let current = contract
+            .clone()
+            .amended(&acts)
+            .map_err(|e| invalid(e.to_string()))?;
         let plan = tx.global_plan_current(access.tenant, scope).await?;
-        let dates = contract.draft().dates;
+        let dates = current.draft().dates;
         let latest = tx.execution_schedule(access.tenant, scope, None).await?;
         let base = |version, payload| PlanningWrite {
             tenant: access.tenant,
@@ -460,13 +546,14 @@ impl AuthService {
                 if expected_plan_version != actual {
                     return Err(record_conflict());
                 }
-                if tx
-                    .frozen_global_measurement_plan(access.tenant, scope)
-                    .await?
-                    .is_some()
+                if !acts.is_empty()
+                    || tx
+                        .frozen_global_measurement_plan(access.tenant, scope)
+                        .await?
+                        .is_some()
                 {
                     return Err(invalid(
-                        "A decomposição já está vinculada a uma medição. Preserve a referência e use um suplemento formal para futuras alterações.",
+                        "A decomposição já está vinculada a uma medição ou a um aditivo. Preserve a referência e use um suplemento formal para futuras alterações.",
                     ));
                 }
                 let proposal = GlobalPlan::prepare(
@@ -553,14 +640,21 @@ impl AuthService {
                             .version
                             .checked_add(1)
                             .ok_or_else(AuthError::unavailable)?;
-                        let proposal = PlanningSchedule::revised(
-                            &groups,
-                            &decode(&approved.payload)?,
-                            approved.version == 0,
-                            dates.valid_from,
-                            dates.valid_to,
+                        let memory = reprogramming_memory(
+                            &mut tx,
+                            access.tenant,
+                            &current,
+                            &acts,
+                            approved.version,
+                        )
+                        .await?;
+                        let proposal = PlanningSchedule::reprogrammed(
+                            &contract_groups(&current).map_err(planning_error)?,
+                            (&decode(&approved.payload)?, approved.version == 0),
+                            (dates.valid_from, dates.valid_to),
                             schedule,
                             verified_document,
+                            memory,
                         )
                         .map_err(planning_error)?;
                         (version, proposal, "execution_schedule_proposed")

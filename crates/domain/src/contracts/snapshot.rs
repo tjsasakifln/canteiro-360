@@ -114,8 +114,8 @@ pub struct ContractWork {
     budget_link: BudgetLink,
     scope_description: String,
     calculation_policy: CalculationPolicy,
-    services: Vec<ContractService>,
-    total: Money,
+    pub(super) services: Vec<ContractService>,
+    pub(super) total: Money,
 }
 
 /// Insumos para cálculo no mesmo título de um orçamento. Bases comuns e

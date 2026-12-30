@@ -16,7 +16,9 @@ use std::collections::{BTreeMap, BTreeSet};
 mod basis;
 mod incidence;
 
-pub use basis::{SupplementalUnit, physical_percent, unit_input};
+pub use basis::{
+    AmendmentEffect, StageAddition, SupplementalUnit, UnitAddition, physical_percent, unit_input,
+};
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -50,6 +52,14 @@ pub enum MeasurementError {
     PercentRange,
     #[error("Confira taxa e títulos-base. A incidência exige seleção explícita sem circularidade.")]
     Incidence,
+    #[error(
+        "Há aditivo com efeito em {0}, dentro deste período. Encerre a medição no dia anterior e abra outra a partir dessa data."
+    )]
+    AmendmentInsidePeriod(CivilDate),
+    #[error(
+        "Confira a supressão. O novo acumulado deve ser menor que o reconhecido, sem outra execução da mesma linha no período."
+    )]
+    Suppression,
     #[error("O valor calculado não concilia com o limite contratado.")]
     Reconciliation,
     #[error(transparent)]
@@ -86,7 +96,27 @@ pub struct MeasurementBasis {
     pub regime: ContractRegime,
     pub instruments: Vec<EconomicInstrument>,
     pub lines: Vec<MeasurementBasisLine>,
+    /// Saldo retirado por aditivo formal. Os termos da linha, inclusive o
+    /// denominador já usado em medições, permanecem congelados.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cancelled: Vec<CancelledBalance>,
 }
+
+/// Parcela não executada retirada do contrato. `item` identifica o serviço
+/// interno de uma etapa global ainda sem avanço.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CancelledBalance {
+    pub line: String,
+    pub item: Option<String>,
+    pub quantity: Option<Quantity>,
+    pub amount: Money,
+    pub instrument: EconomicInstrument,
+}
+
+/// Nova posição acumulada de uma linha já medida, vinda de lote aprovado por
+/// inteiro no servidor. Nunca é aceita do formulário de quantidades.
+pub type SuppressedPositions = BTreeMap<String, ExactDecimal>;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -316,6 +346,18 @@ impl MeasurementBasis {
         previous: Option<&MeasurementResult>,
         glosed: &BTreeSet<String>,
     ) -> Result<MeasurementResult, MeasurementError> {
+        self.calculate_corrected(input, previous, glosed, &SuppressedPositions::new())
+    }
+
+    /// Supressões são posições finais aprovadas. A linha suprimida não recebe
+    /// outra execução no mesmo período, para que a reversão conserve sua origem.
+    pub fn calculate_corrected(
+        &self,
+        input: &MeasurementInput,
+        previous: Option<&MeasurementResult>,
+        glosed: &BTreeSet<String>,
+        suppressed: &SuppressedPositions,
+    ) -> Result<MeasurementResult, MeasurementError> {
         self.validate_basis()?;
         let terms = self
             .lines
@@ -344,6 +386,42 @@ impl MeasurementBasis {
             return Err(MeasurementError::InputLines);
         }
         let previous = self.previous_lines(&terms, previous)?;
+        if !suppressed.is_empty() {
+            let incidence_titles = self
+                .lines
+                .iter()
+                .filter_map(|line| match &line.terms {
+                    MeasurementTerms::Incidence {
+                        eligible_titles, ..
+                    } => Some(eligible_titles),
+                    _ => None,
+                })
+                .flatten()
+                .collect::<BTreeSet<_>>();
+            for id in suppressed.keys() {
+                let line = terms
+                    .get(id.as_str())
+                    .ok_or(MeasurementError::Suppression)?;
+                let same_position = submitted.get(id.as_str()).is_none_or(|given| {
+                    let prior = previous.get(id.as_str()).and_then(|row| row.current);
+                    match given {
+                        AccumulatedInput::Quantity { value, .. } => {
+                            prior == Some(value.value()) || suppressed[id] == value.value()
+                        }
+                        AccumulatedInput::Percent { value } => {
+                            prior == Some(value.value()) || suppressed[id] == value.value()
+                        }
+                    }
+                });
+                if line.terms.mode() == MeasurementMode::Incidence
+                    || incidence_titles.contains(&line.group)
+                    || glosed.contains(id)
+                    || !same_position
+                {
+                    return Err(MeasurementError::Suppression);
+                }
+            }
+        }
         let mut projected = BTreeMap::new();
         for line in &self.lines {
             if line.terms.mode() == MeasurementMode::Incidence {
@@ -351,10 +429,12 @@ impl MeasurementBasis {
             }
             let history = previous.get(line.id.as_str()).copied();
             let given = submitted.get(line.id.as_str()).copied();
-            projected.insert(
-                line.id.as_str(),
-                calculate_primary(line, history, given, glosed.contains(&line.id))?,
-            );
+            let row = if let Some(position) = suppressed.get(&line.id) {
+                self.suppress(line, history, *position)?
+            } else {
+                calculate_primary(self, line, history, given, glosed.contains(&line.id))?
+            };
+            projected.insert(line.id.as_str(), row);
         }
         incidence::apply(self, &previous, &mut projected)?;
         let lines = self
@@ -451,6 +531,140 @@ impl MeasurementBasis {
     }
 }
 
+impl MeasurementBasis {
+    fn available_quantity(
+        &self,
+        line: &str,
+        contracted: Quantity,
+    ) -> Result<Quantity, MeasurementError> {
+        let left = self
+            .cancelled
+            .iter()
+            .filter(|c| c.line == line)
+            .filter_map(|c| c.quantity)
+            .try_fold(contracted.value(), |sum, q| sum.checked_sub(q.value()))?;
+        if left.is_negative() {
+            return Err(MeasurementError::Reconciliation);
+        }
+        Ok(Quantity::new(left)?)
+    }
+
+    fn available_stage(
+        &self,
+        line: &str,
+        base: Money,
+        items: &[StageAllocationBasis],
+    ) -> Result<(Money, Vec<StageAllocationBasis>), MeasurementError> {
+        let mut base = base;
+        let mut items = items.to_vec();
+        for balance in self.cancelled.iter().filter(|c| c.line == line) {
+            let item = items
+                .iter_mut()
+                .find(|i| Some(&i.id) == balance.item.as_ref())
+                .ok_or(MeasurementError::Reconciliation)?;
+            item.contracted = minus(item.contracted, balance.amount)?;
+            base = minus(base, balance.amount)?;
+        }
+        Ok((base, items))
+    }
+
+    /// Valor reconhecido de uma linha em uma posição acumulada, pela mesma
+    /// truncagem usada nas medições.
+    pub fn amount_at(&self, line: &str, position: ExactDecimal) -> Result<Money, MeasurementError> {
+        let row = self
+            .lines
+            .iter()
+            .find(|row| row.id == line)
+            .ok_or(MeasurementError::Suppression)?;
+        match &row.terms {
+            MeasurementTerms::Unit { unit_price, .. } => {
+                amount(Quantity::new(position)?, *unit_price)
+            }
+            MeasurementTerms::Global { base, items, .. } => Ok(global_measurement(
+                self.available_stage(line, *base, items)?.0,
+                Percent::new(ExactDecimal::ZERO)?,
+                Percent::new(position)?,
+            )?
+            .current_accumulated),
+            MeasurementTerms::Incidence { .. } => Err(MeasurementError::Suppression),
+        }
+    }
+
+    /// Valor contratual vigente da base, já descontado o saldo retirado.
+    pub fn contracted_total(&self) -> Result<Money, MeasurementError> {
+        self.lines.iter().try_fold(zero(), |sum, line| {
+            let value = match &line.terms {
+                MeasurementTerms::Unit {
+                    contracted,
+                    unit_price,
+                    ..
+                } => amount(self.available_quantity(&line.id, *contracted)?, *unit_price)?,
+                MeasurementTerms::Global { base, items, .. } => {
+                    self.available_stage(&line.id, *base, items)?.0
+                }
+                MeasurementTerms::Incidence { contracted, .. } => *contracted,
+            };
+            add(sum, value)
+        })
+    }
+
+    fn suppress(
+        &self,
+        line: &MeasurementBasisLine,
+        history: Option<&MeasurementLine>,
+        position: ExactDecimal,
+    ) -> Result<MeasurementLine, MeasurementError> {
+        let mut row = primary_amount(line, history);
+        let prior = previous_position(history)?;
+        if position.is_negative() || position == prior {
+            return Err(MeasurementError::Suppression);
+        }
+        let (current_amount, limit, remaining) = match &line.terms {
+            MeasurementTerms::Unit {
+                contracted,
+                unit_price,
+                ..
+            } => {
+                let contracted = self.available_quantity(&line.id, *contracted)?;
+                let current = Quantity::new(position)?;
+                (
+                    amount(current, *unit_price)?,
+                    amount(contracted, *unit_price)?,
+                    contracted.value().checked_sub(position)?,
+                )
+            }
+            MeasurementTerms::Global { base, items, .. } => {
+                let (base, items) = self.available_stage(&line.id, *base, items)?;
+                let current = global_measurement(
+                    base,
+                    Percent::new(ExactDecimal::ZERO)?,
+                    Percent::new(position)?,
+                )?
+                .current_accumulated;
+                let period = Money::new(current.value().checked_sub(row.previous_amount.value())?)?;
+                row.stage_allocations = stage_allocation(&items, history, period)?;
+                (current, base, hundred().checked_sub(position)?)
+            }
+            MeasurementTerms::Incidence { .. } => return Err(MeasurementError::Suppression),
+        };
+        row.previous = Some(prior);
+        row.current = Some(position);
+        row.difference = Some(position.checked_sub(prior)?);
+        row.remaining = Some(remaining);
+        row.current_amount = current_amount;
+        row.period_amount = Money::new(
+            current_amount
+                .value()
+                .checked_sub(row.previous_amount.value())?,
+        )?;
+        row.remaining_amount = minus(limit, current_amount)?;
+        // O lote é decidido por inteiro. Uma avaliação por linha não pode
+        // aceitar ou recusar parte de uma supressão já aprovada.
+        row.technically_assessable = false;
+        Ok(row)
+    }
+}
+
 fn previous_position(history: Option<&MeasurementLine>) -> Result<ExactDecimal, MeasurementError> {
     history.map_or(Ok(ExactDecimal::ZERO), |row| {
         row.current.ok_or(MeasurementError::History)
@@ -484,6 +698,7 @@ fn primary_amount(
 }
 
 fn calculate_primary(
+    basis: &MeasurementBasis,
     line: &MeasurementBasisLine,
     history: Option<&MeasurementLine>,
     given: Option<AccumulatedInput>,
@@ -499,10 +714,11 @@ fn calculate_primary(
             ..
         } => {
             let previous = Quantity::new(prior)?;
+            let contracted = basis.available_quantity(&line.id, *contracted)?;
             let candidate =
-                given.map_or(Ok(previous), |input| unit_input(*contracted, *unit, input))?;
+                given.map_or(Ok(previous), |input| unit_input(contracted, *unit, input))?;
             let wanted = unit_measurement_with_previous(
-                *contracted,
+                contracted,
                 previous,
                 candidate,
                 *unit_price,
@@ -522,10 +738,11 @@ fn calculate_primary(
                 wanted.current_accumulated
             };
             row.period_amount = minus(row.current_amount, row.previous_amount)?;
-            row.remaining_amount = minus(amount(*contracted, *unit_price)?, row.current_amount)?;
+            row.remaining_amount = minus(amount(contracted, *unit_price)?, row.current_amount)?;
             row.excluded_current_progress = glosed && candidate > previous;
         }
         MeasurementTerms::Global { base, items, .. } => {
+            let (base, items) = basis.available_stage(&line.id, *base, items)?;
             let previous = Percent::new(prior)?;
             let candidate = match given {
                 None => previous,
@@ -534,7 +751,7 @@ fn calculate_primary(
             };
             checked_percent(candidate)?;
             checked_percent(previous)?;
-            let wanted = global_measurement(*base, previous, candidate)?;
+            let wanted = global_measurement(base, previous, candidate)?;
             if wanted.previous_accumulated != row.previous_amount {
                 return Err(MeasurementError::History);
             }
@@ -548,9 +765,9 @@ fn calculate_primary(
                 wanted.current_accumulated
             };
             row.period_amount = minus(row.current_amount, row.previous_amount)?;
-            row.remaining_amount = minus(*base, row.current_amount)?;
+            row.remaining_amount = minus(base, row.current_amount)?;
             row.excluded_current_progress = glosed && candidate > previous;
-            row.stage_allocations = stage_allocation(items, history, row.period_amount)?;
+            row.stage_allocations = stage_allocation(&items, history, row.period_amount)?;
         }
         MeasurementTerms::Incidence { .. } => return Err(MeasurementError::InputMode),
     }
@@ -601,6 +818,22 @@ fn stage_allocation(
             weight: item.contracted.value().checked_sub(prior.value())?,
         });
     }
+    let negative = period.value().is_negative();
+    if negative {
+        // Reverter a partir do que cada parte já recebeu, sem criar saldo.
+        for (weight, item) in weights.iter_mut().zip(items) {
+            weight.weight = recognized
+                .get(item.id.as_str())
+                .copied()
+                .unwrap_or_else(zero)
+                .value();
+        }
+    }
+    let period = if negative {
+        Money::new(ExactDecimal::ZERO.checked_sub(period.value())?)?
+    } else {
+        period
+    };
     let parts = if period == zero() {
         None
     } else {
@@ -617,7 +850,12 @@ fn stage_allocation(
             let variant = parts
                 .as_ref()
                 .map(|parts| (&parts[position].value, parts[position].received_residual));
-            let value = Money::new(variant.map_or(ExactDecimal::ZERO, |(v, _)| *v))?;
+            let value = variant.map_or(ExactDecimal::ZERO, |(v, _)| *v);
+            let value = Money::new(if negative {
+                ExactDecimal::ZERO.checked_sub(value)?
+            } else {
+                value
+            })?;
             let current_amount = add(prior, value)?;
             Ok(StageAllocation {
                 id: item.id.clone(),

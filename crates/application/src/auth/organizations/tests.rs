@@ -1426,3 +1426,6 @@ mod measurement_book_tests;
 
 #[path = "pre_amendments/tests.rs"]
 mod pre_amendments_tests;
+
+#[path = "formal_amendments/tests.rs"]
+mod formal_amendments_tests;

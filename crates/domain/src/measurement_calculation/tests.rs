@@ -167,7 +167,7 @@ fn unit_basis(lines: Vec<BudgetLine>, rules: Vec<IncidenceInput>) -> Measurement
     MeasurementBasis::from_contract(&contract, entity(6), 3, None).unwrap()
 }
 
-fn global_plan(contract: &Contract) -> GlobalPlan {
+pub(crate) fn global_plan(contract: &Contract) -> GlobalPlan {
     let groups = contract_groups(contract).unwrap();
     let input = groups
         .iter()

@@ -27,6 +27,8 @@ pub mod execution_pause;
 #[cfg(feature = "ssr")]
 pub mod execution_planning;
 pub mod form_components;
+#[cfg(feature = "ssr")]
+pub mod formal_amendments;
 mod http;
 #[cfg(feature = "ssr")]
 pub mod measurement_adjustment;
@@ -52,6 +54,8 @@ pub mod pre_amendments;
 #[cfg(feature = "ssr")]
 pub mod projects;
 mod prototype;
+#[cfg(feature = "ssr")]
+pub mod record_form;
 mod reliability;
 #[cfg(feature = "ssr")]
 pub mod work_diary;

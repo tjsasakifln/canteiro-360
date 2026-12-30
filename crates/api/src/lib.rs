@@ -11,6 +11,7 @@ pub mod error;
 mod estimating;
 mod execution_pause;
 mod execution_planning;
+mod formal_amendments;
 mod forms;
 mod measurement_adjustment;
 mod measurement_book;
@@ -25,6 +26,7 @@ mod parties;
 mod portfolio;
 mod pre_amendments;
 mod projects;
+mod record_form;
 mod reliability;
 mod work_diary;
 mod work_quality;
@@ -68,6 +70,7 @@ pub fn router(config: &Config) -> Router {
         .merge(work_quality::routes())
         .merge(measurement_adjustment::routes())
         .merge(pre_amendments::routes())
+        .merge(formal_amendments::routes())
         .merge(measurement_book::routes())
         .merge(measurement_finalization::routes())
         .merge(measurement_records::routes())

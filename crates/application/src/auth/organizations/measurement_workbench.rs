@@ -11,6 +11,7 @@ use canteiro_domain::{
     access::AccessRole,
     contracts::Contract,
     execution_planning::GlobalPlan,
+    formal_amendments::{FormalAmendment, amended_basis},
     measurement_calculation::{
         MeasurementBasis, MeasurementInput, MeasurementInputLine, MeasurementResult,
         MeasurementTerms,
@@ -91,6 +92,9 @@ async fn sources(
         global.as_ref().map(|(revision, plan)| (*revision, plan)),
     )
     .map_err(|e| invalid(e.to_string()))?;
+    let acts = formal_amendments::amendments(tx, row.tenant_id, row.contract_id).await?;
+    let basis = amended_basis(basis, &acts, date(row.starts_on)?, date(row.ends_on)?)
+        .map_err(|e| invalid(e.to_string()))?;
     let previous = match (row.previous_id, row.previous_version) {
         (Some(id), Some(version)) => {
             let former = tx
@@ -110,6 +114,77 @@ async fn sources(
         _ => return Err(AuthError::unavailable()),
     };
     Ok((basis, previous))
+}
+
+/// Base vigente em uma data, com a última posição definitiva da obra. Usada
+/// por atos contratuais que ainda não têm uma medição própria.
+pub(super) async fn current_basis(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    contract: Uuid,
+    work: EntityId,
+    acts: &[FormalAmendment],
+    on: CivilDate,
+) -> Result<(MeasurementBasis, Option<MeasurementResult>), AuthError> {
+    tx.measurement_chain_lock(tenant, contract, work.as_uuid())
+        .await?;
+    let window = tx
+        .measurement_start_window(tenant, contract, work.as_uuid())
+        .await?
+        .ok_or_else(|| invalid("Registre a ordem de início antes desta operação."))?;
+    let stored = tx
+        .commercial_version(
+            tenant,
+            CommercialKind::Contract,
+            contract,
+            contract,
+            window.contract_version,
+        )
+        .await?
+        .ok_or_else(AuthError::unavailable)?;
+    let origin: StoredContract = decode(&stored.payload)?;
+    let previous = tx
+        .measurement_previous_definitive(tenant, contract, work.as_uuid(), i64::MAX)
+        .await?;
+    let position = match previous {
+        Some(row) => {
+            let saved = tx
+                .measurement_finalization(tenant, contract, work.as_uuid(), row.id, row.version)
+                .await?
+                .ok_or_else(AuthError::unavailable)?;
+            let snapshot: canteiro_contracts::measurement_finalization::FinalizationSnapshot =
+                decode(&saved.payload)?;
+            Some(snapshot.position)
+        }
+        None => None,
+    };
+    // Depois da primeira medição, a decomposição é a que ela congelou.
+    let version = match &position {
+        Some(p) => p.reference.global_plan_version,
+        None => tx
+            .execution_schedule_approved(tenant, contract, on.as_naive_date())
+            .await?
+            .and_then(|s| s.global_plan_version),
+    };
+    let global = match version {
+        Some(version) => {
+            let plan = tx
+                .global_plan(tenant, contract, Some(version))
+                .await?
+                .ok_or_else(AuthError::unavailable)?;
+            Some((version, decode::<GlobalPlan>(&plan.payload)?))
+        }
+        None => None,
+    };
+    let basis = MeasurementBasis::from_contract(
+        &origin.contract,
+        work,
+        window.contract_version,
+        global.as_ref().map(|(revision, plan)| (*revision, plan)),
+    )
+    .map_err(|e| invalid(e.to_string()))?;
+    let basis = amended_basis(basis, acts, on, on).map_err(|e| invalid(e.to_string()))?;
+    Ok((basis, position))
 }
 
 /// Called only inside the authorized, chain-locked review. Rejected physical

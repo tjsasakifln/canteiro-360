@@ -151,7 +151,18 @@ async fn validate_runtime(
                        'canteiro.measurement_final_operations'::regclass,'canteiro.pre_amendment_versions'::regclass, \
                        'canteiro.pre_amendment_policies'::regclass,'canteiro.measurement_book_jobs'::regclass, \
                        'canteiro.measurement_book_operations'::regclass,'canteiro.measurement_book_events'::regclass, \
-                       'canteiro.measurement_book_artifacts'::regclass) \
+                       'canteiro.measurement_book_artifacts'::regclass, \
+                       'canteiro.contract_amendments'::regclass,'canteiro.contract_amendment_deadlines'::regclass, \
+                       'canteiro.authorized_requests'::regclass,'canteiro.authorized_decisions'::regclass, \
+                       'canteiro.financial_origins'::regclass,'canteiro.financial_credits'::regclass, \
+                       'canteiro.financial_titles'::regclass,'canteiro.financial_title_events'::regclass, \
+                       'canteiro.financial_title_allocations'::regclass,'canteiro.financial_title_deductions'::regclass, \
+                       'canteiro.financial_documents'::regclass,'canteiro.financial_document_titles'::regclass, \
+                       'canteiro.financial_document_annulments'::regclass,'canteiro.financial_accounts'::regclass, \
+                       'canteiro.financial_statement_entries'::regclass,'canteiro.financial_settlements'::regclass, \
+                       'canteiro.financial_reconciliations'::regclass,'canteiro.work_cost_estimates'::regclass, \
+                       'canteiro.financial_operations'::regclass,'canteiro.work_technical_closures'::regclass, \
+                       'canteiro.work_receptions'::regclass,'canteiro.work_delivery_events'::regclass) \
                        AND (has_table_privilege(current_user,oid,'UPDATE,DELETE,TRUNCATE') OR has_any_column_privilege(current_user,oid,'UPDATE'))) \
          AND NOT has_any_column_privilege(current_user,'canteiro.measurement_book_events','INSERT') \
          AND NOT has_any_column_privilege(current_user,'canteiro.measurement_book_artifacts','INSERT') \

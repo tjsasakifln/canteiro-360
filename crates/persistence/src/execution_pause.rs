@@ -154,6 +154,26 @@ impl AuthTransaction {
         ).bind(tenant).bind(contract).fetch_optional(&mut *self.tx).await?)
     }
 
+    /// Ajustes de prazo aplicados, com a frente ou `Contrato inteiro`.
+    pub async fn execution_pauses_applied(
+        &mut self,
+        tenant: Uuid,
+        contract: Uuid,
+    ) -> Result<Vec<(Uuid, String, i64)>, AuthStoreError> {
+        Ok(sqlx::query_as(
+            "SELECT p.pause_id,'Paralisação de '||to_char(p.starts_on,'DD/MM/YYYY')||' a '
+                    ||to_char(p.restarts_on,'DD/MM/YYYY')||' · '||COALESCE(s.name,'contrato inteiro'),
+                    (p.restarts_on-p.starts_on)::BIGINT
+             FROM canteiro.execution_pause_events p
+             LEFT JOIN canteiro.access_scopes s ON (s.tenant_id,s.id)=(p.tenant_id,p.work_id)
+             WHERE p.tenant_id=$1 AND p.contract_id=$2 AND p.action='apply' ORDER BY p.starts_on,p.pause_id",
+        )
+        .bind(tenant)
+        .bind(contract)
+        .fetch_all(&mut *self.tx)
+        .await?)
+    }
+
     pub async fn execution_pause_works(
         &mut self,
         tenant: Uuid,

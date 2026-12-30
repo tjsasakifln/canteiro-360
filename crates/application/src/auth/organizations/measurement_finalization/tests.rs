@@ -46,10 +46,10 @@ async fn context(f: &Fixture, p: &Person) -> ReliabilityScope {
 pub(super) struct FinalFixture {
     pub(super) graph: StartedFixture,
     pub(super) owner_context: ReliabilityScope,
-    reviewer_context: ReliabilityScope,
-    fiscal: EntityId,
-    appointment: EntityId,
-    approvals: [(Person, ReliabilityScope, EntityId); 2],
+    pub(super) reviewer_context: ReliabilityScope,
+    pub(super) fiscal: EntityId,
+    pub(super) appointment: EntityId,
+    pub(super) approvals: [(Person, ReliabilityScope, EntityId); 2],
 }
 
 pub(super) async fn seed_final_fixture(f: &Fixture) -> FinalFixture {

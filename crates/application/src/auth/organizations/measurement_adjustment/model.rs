@@ -73,6 +73,7 @@ impl Ledger {
         contract: &Contract,
         work: EntityId,
         rows: Vec<StoredAdjustmentEvent>,
+        own_sources: &BTreeMap<String, String>,
     ) -> Result<Self, AuthError> {
         if rows.len() > 10_000 {
             return Err(invalid(
@@ -100,23 +101,27 @@ impl Ledger {
             ),
         };
         let work = contract.works().get(&work).ok_or_else(record_denied)?;
-        let mut services = work
-            .services()
-            .iter()
-            .map(|s| {
-                let key = s.budget_line_id.clone();
-                (
-                    key.clone(),
-                    AdjustmentServiceChoice {
-                        id: key,
-                        label: format!("{} · {}", s.item, s.description),
-                        source: terms
-                            .as_ref()
-                            .map_or_else(String::new, |t| t.source.clone()),
-                    },
-                )
-            })
-            .collect::<BTreeMap<_, _>>();
+        let mut services =
+            work.services()
+                .iter()
+                .map(|s| {
+                    let key = s.budget_line_id.clone();
+                    (
+                        key.clone(),
+                        AdjustmentServiceChoice {
+                            id: key,
+                            label: format!("{} · {}", s.item, s.description),
+                            source: own_sources.get(&s.budget_line_id).cloned().unwrap_or_else(
+                                || {
+                                    terms
+                                        .as_ref()
+                                        .map_or_else(String::new, |t| t.source.clone())
+                                },
+                            ),
+                        },
+                    )
+                })
+                .collect::<BTreeMap<_, _>>();
         let mut series = Series::new();
         let rows = rows
             .into_iter()
@@ -218,7 +223,14 @@ impl Ledger {
                     priced_on,
                     ..
                 } => {
-                    let own = line.instrument.is_some().then_some(*priced_on);
+                    // Quantidade acrescida ao preço original segue o ciclo do
+                    // contrato. Só preço novo tem aniversário próprio.
+                    let same_price = position.lines.iter().any(|base| {
+                        base.instrument.is_none()
+                            && matches!(&base.terms, MeasurementTerms::Unit { service_key: key, priced_on: on, .. }
+                                if key == service_key && on == priced_on)
+                    });
+                    let own = (line.instrument.is_some() && !same_price).then_some(*priced_on);
                     out.push(self.line_part(
                         line,
                         Some(service_key),

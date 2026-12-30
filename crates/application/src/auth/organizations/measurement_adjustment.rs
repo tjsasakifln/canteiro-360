@@ -224,6 +224,27 @@ async fn contract(tx: &mut AuthTransaction, s: ReviewScope, v: i64) -> Result<Co
     }
     Ok(contract)
 }
+/// Serviços de aditivo têm série e data de preço próprias (RJ-02).
+async fn read_ledger(
+    tx: &mut AuthTransaction,
+    contract: Contract,
+    s: ReviewScope,
+    rows: Vec<StoredAdjustmentEvent>,
+) -> Result<Ledger, AuthError> {
+    let acts = super::formal_amendments::amendments(tx, s.tenant, s.contract).await?;
+    let contract = contract
+        .amended(&acts)
+        .map_err(|e| invalid(e.to_string()))?;
+    let sources = acts
+        .iter()
+        .flat_map(|act| &act.index_sources)
+        .filter_map(|(key, source)| {
+            let (work, service) = key.split_once('/')?;
+            (work == s.work.to_string()).then(|| (service.to_owned(), source.clone()))
+        })
+        .collect();
+    Ledger::read(&contract, entity(s.work)?, rows, &sources)
+}
 async fn row(
     tx: &mut AuthTransaction,
     s: ReviewScope,
@@ -428,11 +449,8 @@ pub(super) async fn adjustment_for_consolidation(
 ) -> Result<AdjustmentCalculation, AuthError> {
     let s = key(row).scope;
     let c = contract(tx, s, row.contract_version).await?;
-    let ledger = Ledger::read(
-        &c,
-        entity(s.work)?,
-        tx.measurement_adjustment_events(s, Some(row.id)).await?,
-    )?;
+    let events = tx.measurement_adjustment_events(s, Some(row.id)).await?;
+    let ledger = read_ledger(tx, c, s, events).await?;
     let calc = ledger.compute(row, Some(review_version), position)?;
     let calc = include_approval(tx, &ledger, row, review_version, calc).await?;
     match calc.status {
@@ -537,7 +555,7 @@ impl AuthService {
         let history = tx
             .measurement_adjustment_events(s, query.medicao.map(EntityId::as_uuid))
             .await?;
-        let ledger = Ledger::read(&c, query.obra, history)?;
+        let ledger = read_ledger(&mut tx, c.clone(), s, history).await?;
         let history = ledger
             .rows
             .iter()
@@ -729,12 +747,10 @@ impl AuthService {
             .await?
             .ok_or_else(record_denied)?;
         let c = contract(&mut tx, s, window.contract_version).await?;
-        let ledger = Ledger::read(
-            &c,
-            query.obra,
-            tx.measurement_adjustment_events(s, query.medicao.map(EntityId::as_uuid))
-                .await?,
-        )?;
+        let events = tx
+            .measurement_adjustment_events(s, query.medicao.map(EntityId::as_uuid))
+            .await?;
+        let ledger = read_ledger(&mut tx, c, s, events).await?;
         if ledger.mode.is_none() {
             return Err(invalid(
                 "O instrumento assinado está sem cláusula de reajuste.",

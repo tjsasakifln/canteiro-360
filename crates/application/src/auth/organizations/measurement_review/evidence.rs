@@ -40,7 +40,8 @@ pub(super) async fn instrument(
     {
         return Err(record_denied());
     }
-    Ok(saved.contract)
+    // Designações acompanham a vigência aditada.
+    super::super::formal_amendments::amended_contract(tx, saved.contract).await
 }
 
 pub(in crate::auth::organizations) fn direct(contract: &Contract) -> bool {

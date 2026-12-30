@@ -7,8 +7,10 @@ use canteiro_contracts::{
     execution_planning::*, forms::format_decimal_pt_br, reliability::ReliabilityScope,
 };
 use canteiro_domain::{
-    EntityId, calendar::CalendarPolicy, contracts::ContractRegime,
-    execution_planning::PlanningGroupKey,
+    EntityId,
+    calendar::CalendarPolicy,
+    contracts::ContractRegime,
+    execution_planning::{PlanningGroupKey, ReprogrammingMemory},
 };
 use leptos::prelude::*;
 use std::{
@@ -259,6 +261,10 @@ fn schedule_summary(detail: &PlanningDetail, selected: &ScheduleView) -> impl In
         let memory = e.memory.clone();
         view! {<p>{v}</p><p>{memory}</p>}
     });
+    let reprogrammed = schedule
+        .reprogramming
+        .as_ref()
+        .map(|m| memory(detail, m, "Base desta reprogramação"));
     let export = format!("{CSV}?contract={}&revision={}", detail.id, selected.version);
     let title = if selected.version == 0 {
         "Cronograma original".into()
@@ -284,7 +290,7 @@ fn schedule_summary(detail: &PlanningDetail, selected: &ScheduleView) -> impl In
             <p>{format!("{date_range} · {calendars} · {amount}")}</p>
             <p>{format!("Registrado em {saved} · vigência indicada a partir de {effective_on}")}</p>
             <p>{selected.reason.clone()}</p>
-            {comparison}{approval.map(|day|view!{<p>{format!("Aprovado em {day}")}</p>})}{notes.map(|note|view!{<p>{note}</p>})}
+            {comparison}{reprogrammed}{approval.map(|day|view!{<p>{format!("Aprovado em {day}")}</p>})}{notes.map(|note|view!{<p>{note}</p>})}
             {plan_version.map(|version|view!{<p>{version}</p>})}{pin}{extension}
             <p><a href=export>"Baixar cronograma desta versão em CSV"</a></p>
             <details><summary>"Gráfico do valor previsto por período"</summary><ol>{graph}</ol></details>
@@ -297,6 +303,63 @@ fn schedule_summary(detail: &PlanningDetail, selected: &ScheduleView) -> impl In
             {(!schedule.milestones.is_empty()).then(||view!{<h4>"Marcos"</h4><ul>{milestones}</ul>})}
         </section>
     }
+}
+
+fn memory(detail: &PlanningDetail, value: &ReprogrammingMemory, title: &'static str) -> AnyView {
+    if value.executed.is_empty() && value.amendments.is_empty() && value.pauses.is_empty() {
+        return ().into_any();
+    }
+    let acts = value
+        .amendments
+        .iter()
+        .chain(&value.pauses)
+        .map(|act| {
+            let days = format!(
+                "{} · {} dia(s) na execução ou vigência",
+                act.label, act.added_days
+            );
+            view! {<li>{days}</li>}
+        })
+        .collect_view();
+    let executed = value
+        .executed
+        .iter()
+        .map(|item| {
+            let text = format!(
+                "{} · {}",
+                group_label(detail, &item.group),
+                money(item.amount)
+            );
+            view! {<li>{text}</li>}
+        })
+        .collect_view();
+    let ends = value
+        .formal_ends
+        .iter()
+        .map(|(work, end)| {
+            let name = detail
+                .work_names
+                .get(work)
+                .cloned()
+                .unwrap_or_else(|| "Obra".into());
+            let text = format!("{name} · execução até {}", display_date(*end));
+            view! {<li>{text}</li>}
+        })
+        .collect_view();
+    let valid = value
+        .valid_until
+        .map(|day| format!("Vigência do contrato até {}.", display_date(day)));
+    view! {
+        <section class="record-summary" aria-label=title>
+            <h3>{title}</h3>
+            <p>"O valor executado permanece reconhecido e ocupa o primeiro período. Os períodos seguintes distribuem apenas o saldo."</p>
+            <h4>"Executado em medição definitiva"</h4><ul>{executed}</ul>
+            <h4>"Aditivos e ajustes já aplicados uma vez"</h4><ul>{acts}</ul>
+            <h4>"Términos formais"</h4><ul>{ends}</ul>
+            {valid.map(|text| view! {<p>{text}</p>})}
+        </section>
+    }
+    .into_any()
 }
 
 fn proposal(
@@ -377,7 +440,8 @@ fn proposal(
     view! {
         <details open=draft.is_some()>
             <summary>"Propor novo cronograma"</summary>
-            <form action=ACTION method="post" class="record-form">
+            {memory(detail, &detail.memory, "O que a nova programação deve preservar")}
+        <form action=ACTION method="post" class="record-form">
                 {identity(detail, scope, csrf, key, "propose", draft)}
                 <input type="hidden" name="basis_revision" value=value(draft, "basis_revision", selected.version.to_string())/>
                 <p>"A proposta não muda a vigência do contrato nem autoriza o início. Em cada grupo, informe um percentual por período, separados por espaço, até fechar 100%."</p>

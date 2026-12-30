@@ -39,16 +39,31 @@ struct PausedContract {
     starts: CivilDate,
     original_end: CivilDate,
     valid_to: CivilDate,
+    /// Dias de execução já acrescidos por aditivo, por obra.
+    amended_days: Vec<(Uuid, u32)>,
 }
 
 impl PausedContract {
+    /// Término da ordem de início com os aditivos, antes das pausas. Uma ordem
+    /// de alcance integral usa a obra com o término mais distante.
+    fn base_end(&self, work: Option<EntityId>) -> Result<CivilDate, AuthError> {
+        let days = self
+            .amended_days
+            .iter()
+            .filter(|(id, _)| work.is_none_or(|w| w.as_uuid() == *id))
+            .map(|(_, days)| *days)
+            .max()
+            .unwrap_or(0);
+        execution_end(self.original_end, days).map_err(|e| pause_error(e.into()))
+    }
+
     fn projection(
         &self,
         ledger: &[ExecutionPause],
         work: Option<EntityId>,
         day: CivilDate,
     ) -> Result<PauseProjection, AuthError> {
-        project_pauses(ledger, work, self.original_end, self.valid_to, day).map_err(pause_error)
+        project_pauses(ledger, work, self.base_end(work)?, self.valid_to, day).map_err(pause_error)
     }
 }
 
@@ -90,10 +105,23 @@ async fn contract(
     if works.is_empty() {
         return Err(record_denied());
     }
+    let amended_days = tx
+        .amendment_days(a.tenant, scope)
+        .await?
+        .into_iter()
+        .map(|(id, days)| {
+            Ok((
+                id,
+                u32::try_from(days).map_err(|_| AuthError::unavailable())?,
+            ))
+        })
+        .collect::<Result<_, AuthError>>()?;
+    let current = super::formal_amendments::amended_contract(tx, instrument.contract).await?;
     Ok(PausedContract {
+        amended_days,
         starts: date(row.starts_on)?,
         original_end: date(row.ends_on)?,
-        valid_to: instrument.contract.draft().dates.valid_to,
+        valid_to: current.draft().dates.valid_to,
         row,
         works,
     })
@@ -951,7 +979,12 @@ fn adjustment_memory(
 ) -> Result<AdjustmentMemory, AuthError> {
     let p = c.projection(ledger, entry.work, day)?;
     let memo = entry
-        .adjustment_memory(c.original_end, c.valid_to, p.formally_applied_days, day)
+        .adjustment_memory(
+            c.base_end(entry.work)?,
+            c.valid_to,
+            p.formally_applied_days,
+            day,
+        )
         .map_err(pause_error)?;
     for work in affected.iter().copied().map(entity) {
         let p = c.projection(ledger, Some(work?), day)?;

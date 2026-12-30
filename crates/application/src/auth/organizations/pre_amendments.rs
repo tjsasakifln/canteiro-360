@@ -159,7 +159,23 @@ fn can_propose(
         .all(|w| allows(a, w.as_uuid(), AccessAction::ProposeChange, amount, now))
 }
 
-async fn instrument(
+/// Contrato assinado com os aditivos já formalizados. A versão devolvida é a
+/// do instrumento original, que os atos anteriores continuam referenciando.
+pub(super) async fn instrument(
+    tx: &mut AuthTransaction,
+    a: &RecordAccess,
+    id: EntityId,
+    now: OffsetDateTime,
+    lock: bool,
+) -> Result<(EntityVersion, Contract), AuthError> {
+    let (version, contract) = signed_instrument(tx, a, id, now, lock).await?;
+    Ok((
+        version,
+        formal_amendments::amended_contract(tx, contract).await?,
+    ))
+}
+
+pub(super) async fn signed_instrument(
     tx: &mut AuthTransaction,
     a: &RecordAccess,
     id: EntityId,
@@ -255,11 +271,17 @@ fn observed(
                     let quantity = known
                         .services()
                         .iter()
-                        .find(|s| s.budget_line_id == item.id)
+                        .find(|s| {
+                            // Itens de etapa suplementar guardam o serviço de origem.
+                            Some(s.budget_line_id.as_str()) == item.id.split(":supl:").next()
+                        })
                         .ok_or_else(AuthError::unavailable)?
                         .quantity
                         .value();
-                    let at = values.entry((work, item.id)).or_insert(ExactDecimal::ZERO);
+                    let service = item.id.split(":supl:").next().unwrap_or_default();
+                    let at = values
+                        .entry((work, service.to_owned()))
+                        .or_insert(ExactDecimal::ZERO);
                     *at = (*at).max(quantity);
                 }
             }
@@ -472,6 +494,57 @@ async fn current_policy(
         },
         version(general.version)?,
     ))
+}
+
+/// Proposta liberada, reconferida contra a base vigente. Uma medição posterior
+/// à liberação é admitida; mudança de valor, prazo ou documento não é.
+pub(super) async fn released_proposal(
+    tx: &mut AuthTransaction,
+    a: &RecordAccess,
+    contract: &Contract,
+    id: EntityId,
+    expected: EntityVersion,
+    now: OffsetDateTime,
+) -> Result<AmendmentSnapshot, AuthError> {
+    let row = tx
+        .pre_amendment_current(a.tenant, contract.id().as_uuid(), id.as_uuid())
+        .await?
+        .ok_or_else(record_denied)?;
+    let snapshot: AmendmentSnapshot = decode(&row.payload)?;
+    if !may_see(a, &snapshot, now) {
+        return Err(record_denied());
+    }
+    if row.version != expected.get() {
+        return Err(record_conflict());
+    }
+    if !state(&row.state)?.eligible_for_instrument() {
+        return Err(invalid(
+            "Somente uma proposta liberada pode originar o aditivo formal.",
+        ));
+    }
+    let linked = snapshot.calculation.works.clone();
+    let (calculation, documents) =
+        verified_inputs(tx, a, contract, &snapshot.input, linked).await?;
+    let comparable = |value: &ProposalCalculation| {
+        let mut value = value.clone();
+        for line in &mut value.lines {
+            line.recognized_floor = ExactDecimal::ZERO;
+        }
+        value
+    };
+    if comparable(&calculation) != comparable(&snapshot.calculation)
+        || documents != snapshot.documents
+    {
+        return Err(AuthError::new(
+            AuthErrorKind::Conflict,
+            "released_proposal_outdated",
+            "A base do contrato mudou depois da liberação. Prepare nova proposta sobre o valor e o prazo vigentes.",
+        ));
+    }
+    Ok(AmendmentSnapshot {
+        calculation,
+        ..snapshot
+    })
 }
 
 fn authority(

@@ -258,7 +258,7 @@ impl AuthTransaction {
     ) -> Result<Option<StoredMeasurementWindow>, AuthStoreError> {
         Ok(sqlx::query_as(
             "SELECT o.contract_version,o.starts_on,o.ends_on,
-                    (v.payload#>>'{contract,draft,dates,valid_to}')::DATE AS valid_to
+                    canteiro.contract_valid_until(o.tenant_id,o.contract_id,o.contract_version) AS valid_to
              FROM canteiro.contract_start_order_works w JOIN canteiro.contract_start_orders o
                 USING (tenant_id,contract_id)
              JOIN canteiro.commercial_versions v

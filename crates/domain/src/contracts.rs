@@ -1,6 +1,7 @@
 //! Contratos privados: instrumento, prazos e pendências sem efeitos de execução ou caixa.
 //! As referências são verificadas pelo servidor no repositório, no escopo e na
 //! transação do comando. Este módulo não transforma identificadores em autorização.
+mod amended;
 mod snapshot;
 
 pub use snapshot::{

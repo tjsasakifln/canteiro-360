@@ -4,7 +4,8 @@ use crate::{
     calendar::civil_months_after,
     contracts::AdjustmentMode,
     decimal::{
-        CalculationPolicy, DecimalError, ExactDecimal, Factor, IndexValue, Money, adjustment,
+        AllocationWeight, CalculationPolicy, DecimalError, ExactDecimal, Factor, IndexValue, Money,
+        adjustment, allocate_money,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -255,9 +256,116 @@ pub struct AdjustmentCalculation {
     /// Soma dos trechos calculáveis. Em estado pendente não é um valor definitivo.
     pub amount: Money,
     pub approval: Option<AdjustmentApproval>,
+    /// Reversões de reajuste já reconhecido, pela memória da origem. Não usam
+    /// o índice atual e já integram `amount`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reversals: Vec<AdjustmentReversal>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdjustmentReversal {
+    pub lot: EntityId,
+    pub line: String,
+    pub origin: EntityId,
+    pub origin_version: i64,
+    pub factor: Option<Factor>,
+    pub service: Money,
+    pub amount: Money,
 }
 
 impl AdjustmentCalculation {
+    pub fn with_reversals(
+        mut self,
+        reversals: Vec<AdjustmentReversal>,
+    ) -> Result<Self, AdjustmentError> {
+        for entry in &reversals {
+            self.amount = add(self.amount, entry.amount)?;
+        }
+        self.reversals.extend(reversals);
+        Ok(self)
+    }
+
+    /// Reajuste próprio do período, sem as reversões de períodos anteriores.
+    pub fn period_amount(&self) -> Result<Money, AdjustmentError> {
+        self.reversals.iter().try_fold(self.amount, |sum, r| {
+            Ok(Money::new(sum.value().checked_sub(r.amount.value())?)?)
+        })
+    }
+
+    /// Parcela do reajuste atribuída a cada linha medida. A soma preserva os
+    /// centavos do valor reconhecido.
+    pub fn amount_by_line(&self) -> Result<BTreeMap<String, LineAdjustment>, AdjustmentError> {
+        let mut result = BTreeMap::<String, LineAdjustment>::new();
+        let mut distribute = |amount: Money,
+                              basis: Vec<&AdjustmentPortion>,
+                              factor: Option<Factor>|
+         -> Result<(), AdjustmentError> {
+            let negative = amount.value().is_negative();
+            let gross = if negative {
+                Money::new(ExactDecimal::ZERO.checked_sub(amount.value())?)?
+            } else {
+                amount
+            };
+            if gross.value().is_zero() {
+                return Ok(());
+            }
+            let weights = basis
+                .iter()
+                .enumerate()
+                .map(|(i, part)| AllocationWeight {
+                    id: i.to_string(),
+                    position: i as u32,
+                    weight: part.base.value(),
+                })
+                .collect::<Vec<_>>();
+            for (part, share) in basis.iter().zip(allocate_money(gross, &weights)?.parts) {
+                let line = part.id.split(":ajuste:").next().unwrap_or(&part.id);
+                let entry = result.entry(line.to_owned()).or_insert(LineAdjustment {
+                    amount: zero(),
+                    factor,
+                });
+                let share = if negative {
+                    ExactDecimal::ZERO.checked_sub(share.value)?
+                } else {
+                    share.value
+                };
+                entry.amount = add(entry.amount, Money::new(share)?)?;
+                if entry.factor != factor {
+                    entry.factor = None;
+                }
+            }
+            Ok(())
+        };
+        if self.status == AdjustmentStatus::Manual {
+            distribute(
+                self.period_amount()?,
+                self.lines
+                    .iter()
+                    .filter(|l| l.cycle_starts_on.is_some())
+                    .flat_map(|l| l.basis.iter())
+                    .collect(),
+                None,
+            )?;
+        } else {
+            for segment in &self.lines {
+                if let Some(amount) = segment.amount {
+                    distribute(amount, segment.basis.iter().collect(), segment.factor)?;
+                }
+            }
+        }
+        for reversal in &self.reversals {
+            let entry = result
+                .entry(reversal.line.clone())
+                .or_insert(LineAdjustment {
+                    amount: zero(),
+                    factor: None,
+                });
+            entry.amount = add(entry.amount, reversal.amount)?;
+        }
+        Ok(result)
+    }
+
     pub fn not_applicable(window: AdjustmentWindow) -> Self {
         Self {
             policy: CalculationPolicy::default(),
@@ -268,8 +376,15 @@ impl AdjustmentCalculation {
             awaiting_allocations: vec![],
             amount: zero(),
             approval: None,
+            reversals: vec![],
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LineAdjustment {
+    pub amount: Money,
+    pub factor: Option<Factor>,
 }
 
 pub type Series = BTreeMap<(String, CivilDate), Observation>;
@@ -428,6 +543,41 @@ pub fn calculate(
         result.lines.push(row);
     }
     Ok(result)
+}
+
+/// Diferença entre o total definitivo da mesma competência e tudo o que já
+/// foi reconhecido, inclusive complementos e correções anteriores.
+pub fn correction(
+    recognition: &AdjustmentCalculation,
+    revised: &AdjustmentCalculation,
+    already_recognized: Money,
+) -> Result<Money, AdjustmentError> {
+    if recognition.status == AdjustmentStatus::NotApplicable
+        || revised.status != AdjustmentStatus::Definitive
+        || !same_reference(recognition, revised)
+    {
+        return Err(AdjustmentError::ComplementReference);
+    }
+    Ok(Money::new(
+        revised
+            .amount
+            .value()
+            .checked_sub(already_recognized.value())?,
+    )?)
+}
+
+fn same_reference(a: &AdjustmentCalculation, b: &AdjustmentCalculation) -> bool {
+    a.mode == b.mode
+        && a.window == b.window
+        && a.lines.len() == b.lines.len()
+        && a.lines.iter().zip(&b.lines).all(|(a, b)| {
+            a.service_id == b.service_id
+                && a.terms == b.terms
+                && a.cycle_starts_on == b.cycle_starts_on
+                && a.index_current_on == b.index_current_on
+                && a.base == b.base
+                && a.basis == b.basis
+        })
 }
 
 pub fn complement(

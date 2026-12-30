@@ -36,10 +36,14 @@ pub mod quotes;
 pub mod work_diary;
 
 pub mod execution_pause;
+pub mod finance;
+pub mod formal_amendments;
 pub mod measurement_adjustment;
 pub mod measurement_calculation;
 pub mod measurement_finalization;
 pub mod measurement_records;
 pub mod measurement_review;
+pub mod measurement_suppression;
 pub mod pre_amendments;
 pub mod work_quality;
+pub mod work_reception;

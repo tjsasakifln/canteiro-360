@@ -158,12 +158,19 @@ async fn contract_page(
             commission,
         });
     }
+    let incorporated = incorporated(tx, a.tenant, id.as_uuid()).await?;
     let proposals = tx
         .pre_amendment_list(a.tenant, id.as_uuid(), &ids)
         .await?
         .into_iter()
-        .map(summary)
-        .collect::<Result<_, _>>()?;
+        .map(|row| {
+            let mut value = summary(row)?;
+            if incorporated.contains(&value.id.as_uuid()) {
+                value.state = AmendmentState::Incorporated;
+            }
+            Ok(value)
+        })
+        .collect::<Result<_, AuthError>>()?;
     let selected = if let Some(which) = selected {
         Some(proposal_page(tx, a, contract, which, now).await?)
     } else {
@@ -190,6 +197,20 @@ async fn contract_page(
     })
 }
 
+/// A incorporação é um fato do aditivo. A proposta liberada não é reescrita.
+async fn incorporated(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    contract: Uuid,
+) -> Result<BTreeSet<Uuid>, AuthError> {
+    Ok(tx
+        .formal_amendments(tenant, contract)
+        .await?
+        .into_iter()
+        .map(|row| row.proposal_id)
+        .collect())
+}
+
 async fn proposal_page(
     tx: &mut AuthTransaction,
     a: &RecordAccess,
@@ -205,7 +226,14 @@ async fn proposal_page(
     if !may_see(a, &snapshot, now) {
         return Err(record_denied());
     }
-    let current = state(&row.state)?;
+    let current = if incorporated(tx, a.tenant, contract.id().as_uuid())
+        .await?
+        .contains(&row.id)
+    {
+        AmendmentState::Incorporated
+    } else {
+        state(&row.state)?
+    };
     let mut decision_grants = Vec::new();
     if current == AmendmentState::Pending
         && a.actor.mfa

@@ -18,6 +18,43 @@ pub struct SupplementalUnit {
     pub unit_price: UnitPrice,
 }
 
+/// Efeitos econômicos de um aditivo, resolvidos contra a base vigente no ato
+/// de formalização e guardados com ele.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AmendmentEffect {
+    Unit(UnitAddition),
+    Stage(StageAddition),
+    Cancel {
+        line: String,
+        item: Option<String>,
+        quantity: Option<Quantity>,
+        amount: Money,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct UnitAddition {
+    pub key: String,
+    pub service_key: String,
+    pub group: String,
+    pub label: String,
+    pub unit: MeasureUnit,
+    pub quantity: Quantity,
+    pub unit_price: UnitPrice,
+    pub priced_on: CivilDate,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct StageAddition {
+    pub key: String,
+    pub group: String,
+    pub label: String,
+    pub acceptance: String,
+    pub base: Money,
+    pub items: Vec<StageAllocationBasis>,
+}
+
 impl MeasurementBasis {
     /// Obter a versão do instrumento usada pela ordem de início e o plano
     /// correspondente, identificado no cronograma aprovado. Não usar última
@@ -54,6 +91,7 @@ impl MeasurementBasis {
             regime: contract.draft().regime,
             instruments: vec![],
             lines: vec![],
+            cancelled: vec![],
         };
         basis.lines = match (basis.regime, global_plan) {
             (ContractRegime::UnitPrice, None) => unit_lines(work),
@@ -170,6 +208,89 @@ impl MeasurementBasis {
         Ok(self)
     }
 
+    /// Aplica, na ordem do histórico formal, os efeitos congelados de um
+    /// aditivo. Linhas, preços e percentuais anteriores não são reescritos.
+    pub fn with_amendment(
+        mut self,
+        instrument: EconomicInstrument,
+        measurement_from: CivilDate,
+        effects: &[AmendmentEffect],
+    ) -> Result<Self, MeasurementError> {
+        self.validate_basis()?;
+        if effects.is_empty() {
+            return Ok(self);
+        }
+        if measurement_from < instrument.effective_on
+            || self.lines.len().saturating_add(effects.len()) > MAX_LINES
+            || self.instruments.len() >= MAX_INSTRUMENTS
+            || self.instruments.iter().any(|x| x.id == instrument.id)
+            || self
+                .instruments
+                .last()
+                .is_some_and(|x| instrument.effective_on < x.effective_on)
+        {
+            return Err(MeasurementError::Supplement);
+        }
+        let mut lines = Vec::new();
+        for effect in effects {
+            let id = |key: &str| format!("{}:supl:{}:{key}", self.reference.work_id, instrument.id);
+            match effect {
+                AmendmentEffect::Unit(add) if self.regime == ContractRegime::UnitPrice => {
+                    if add.quantity.value().is_zero() {
+                        return Err(MeasurementError::Supplement);
+                    }
+                    lines.push(MeasurementBasisLine {
+                        id: id(&add.key),
+                        group: add.group.clone(),
+                        label: add.label.clone(),
+                        instrument: Some(instrument),
+                        terms: MeasurementTerms::Unit {
+                            service_key: add.service_key.clone(),
+                            contracted: add.quantity,
+                            unit: add.unit,
+                            unit_price: add.unit_price,
+                            priced_on: add.priced_on,
+                        },
+                    });
+                }
+                AmendmentEffect::Stage(stage) if self.regime == ContractRegime::GlobalPrice => {
+                    if stage.base.value() <= ExactDecimal::ZERO {
+                        return Err(MeasurementError::Supplement);
+                    }
+                    lines.push(MeasurementBasisLine {
+                        id: id(&stage.key),
+                        group: stage.group.clone(),
+                        label: stage.label.clone(),
+                        instrument: Some(instrument),
+                        terms: MeasurementTerms::Global {
+                            base: stage.base,
+                            acceptance: stage.acceptance.clone(),
+                            items: stage.items.clone(),
+                        },
+                    });
+                }
+                AmendmentEffect::Cancel {
+                    line,
+                    item,
+                    quantity,
+                    amount,
+                } => self.cancelled.push(CancelledBalance {
+                    line: line.clone(),
+                    item: item.clone(),
+                    quantity: *quantity,
+                    amount: *amount,
+                    instrument,
+                }),
+                _ => return Err(MeasurementError::Supplement),
+            }
+        }
+        self.instruments.push(instrument);
+        self.lines.extend(lines);
+        self.validate_basis()?;
+        self.contracted_total()?;
+        Ok(self)
+    }
+
     /// Percentual informativo para a base vigente. Não altera o percentual
     /// nem o valor exibido no documento definitivo anterior.
     pub fn relative_unit_progress(
@@ -196,7 +317,8 @@ impl MeasurementBasis {
                 && key == service_key
             {
                 found = true;
-                maximum = maximum.checked_add(contracted.value())?;
+                maximum =
+                    maximum.checked_add(self.available_quantity(&row.id, *contracted)?.value())?;
                 if let Some(saved) = history.get(row.id.as_str()) {
                     let current = Quantity::new(saved.current.ok_or(MeasurementError::History)?)?;
                     if current > *contracted
@@ -248,6 +370,16 @@ impl MeasurementBasis {
             .map(|x| (x.id, x))
             .collect::<BTreeMap<_, _>>();
         let mut applied_instruments = BTreeSet::new();
+        for balance in &self.cancelled {
+            if known_instruments.get(&balance.instrument.id) != Some(&&balance.instrument)
+                || !self.lines.iter().any(|line| line.id == balance.line)
+                || balance.amount.value().is_negative()
+                || balance.quantity.is_some() == balance.item.is_some()
+            {
+                return Err(MeasurementError::Supplement);
+            }
+            applied_instruments.insert(balance.instrument.id);
+        }
         for row in &self.lines {
             if !valid_name(&row.id, 1_000)
                 || !valid_name(&row.group, 300)
