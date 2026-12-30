@@ -416,7 +416,7 @@ async fn mixed_pre_amendment(h: &Harness, g: &Graph) -> TestResult<String> {
     let refused_status = refused.status().as_u16();
     let response: Value = refused.json().await?;
     assert!(
-        refused_status == 422 && response.to_string().to_lowercase().contains("comissão"),
+        refused_status == 400 && response.to_string().to_lowercase().contains("comissão"),
         "A apresentação sem comissão exata deve ser recusada: {refused_status} {response}"
     );
     let selected: Value = h

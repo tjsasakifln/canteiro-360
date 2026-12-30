@@ -1673,7 +1673,8 @@ return {batch:f.elements.batch_id.value,hasFile:!!f.elements.csv,scroll:document
                 context: context.clone(),
                 scope_id: budget.clone(),
                 locale: NumberLocale::PtBr,
-                csv: csv.clone(),
+                // O navegador envia o texto do formulário com quebras CRLF.
+                csv: csv.replace('\n', "\r\n"),
             },
         )
         .await?;
