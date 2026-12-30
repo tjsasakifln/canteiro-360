@@ -1,6 +1,7 @@
 //! Servidor HTTP e fronteira de configuração da fundação.
 mod access;
 pub mod auth;
+mod authorized_requests;
 mod calculations;
 mod commercial;
 mod commercial_pages;
@@ -11,10 +12,12 @@ pub mod error;
 mod estimating;
 mod execution_pause;
 mod execution_planning;
+mod finance;
 mod formal_amendments;
 mod forms;
 mod measurement_adjustment;
 mod measurement_book;
+mod measurement_corrections;
 mod measurement_finalization;
 mod measurement_records;
 mod measurement_review;
@@ -70,6 +73,9 @@ pub fn router(config: &Config) -> Router {
         .merge(work_quality::routes())
         .merge(measurement_adjustment::routes())
         .merge(pre_amendments::routes())
+        .merge(authorized_requests::routes())
+        .merge(finance::routes())
+        .merge(measurement_corrections::routes())
         .merge(formal_amendments::routes())
         .merge(measurement_book::routes())
         .merge(measurement_finalization::routes())

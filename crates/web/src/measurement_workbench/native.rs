@@ -1,5 +1,7 @@
 //! Formulário nativo com edição paginada e cálculo provisório opcional no navegador.
-use crate::projects::{context_changed, display_date, hidden, shell_with_browser, text_field};
+use crate::projects::{
+    context_changed, display_date, hidden, shell, shell_with_browser, text_field,
+};
 use canteiro_contracts::{forms::format_decimal_pt_br, measurement_workbench::*};
 use canteiro_domain::{
     decimal::{ExactDecimal, Money},
@@ -419,9 +421,24 @@ pub fn page(
     } else {
         view! {<div>{children}</div>}.into_any()
     };
-    shell_with_browser(
-        &heading,
+    // O navegador não recalcula linhas com correção aprovada. Nesse caso a
+    // página usa somente a conferência do servidor.
+    let corrected = (!workspace.corrections.is_empty()).then(|| {
+        let items = workspace
+            .corrections
+            .iter()
+            .map(|(label, before, after)| view! {<li>{format!("{label}: acumulado de {} para {}", decimal(before), decimal(after))}</li>})
+            .collect_view();
         view! {
+            <section class="foundation-card" aria-label="Correção aprovada neste período">
+                <h2>"Correção de serviço já medido"</h2>
+                <p>"A decisão aprovada integra o cálculo deste período. Ela não reduz o escopo contratado. Salve uma vez para atualizar os totais do rascunho. O período precisa ter também execução nova, conferida na obra, e total positivo."</p>
+                <ul>{items}</ul><p><a href="/privado/correcoes">"Abrir correções"</a></p>
+            </section>
+        }
+    });
+    let plain = corrected.is_some();
+    let body = view! {
             <div id="measurement-workbench">
                 <section class="record-heading"><p class="eyebrow">{company}</p><h1>{heading.clone()}</h1>
                     <p>{period}</p><p>{if definitive {"Esta é a posição consolidada dos serviços, após a conferência técnica. O reajuste, a aprovação e a parcela ficam no cálculo definitivo."} else {"A prévia não consolida a medição, não reconhece valores e não autoriza cobrança. O servidor confere a referência e o cálculo."}}</p>
@@ -436,6 +453,7 @@ pub fn page(
                         <p>{v}</p>
                     </section>
                 })}
+                {corrected}
                 {group_form}
                 {rows}
                 <nav aria-label="Páginas de quantitativos" class="record-navigation">
@@ -444,7 +462,10 @@ pub fn page(
                     {next_link.map(|v|view!{<a href=v>"Próxima página"</a>})}
                 </nav>
             </div>
-        },
-        options,
-    )
+    };
+    if plain {
+        shell(&heading, body)
+    } else {
+        shell_with_browser(&heading, body, options)
+    }
 }

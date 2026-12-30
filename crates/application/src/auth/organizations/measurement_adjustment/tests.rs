@@ -1,9 +1,12 @@
 use super::{
     Fixture, Person, Uuid,
     contract_start_tests::{accepted_pdf, scoped_grant, seed_started_with_adjustment},
+    measurement_corrections_tests::{correction, decide, page as corrections},
     measurement_finalization_tests::seed_final_fixture_with_adjustment,
 };
+use crate::auth::AuthErrorKind;
 use canteiro_contracts::{
+    authorized_requests::CorrectionChange,
     measurement_adjustment::{
         AdjustmentChange, AdjustmentCommand, AdjustmentQuery, DocumentReference,
     },
@@ -542,5 +545,111 @@ async fn measurement_adjustment_only_complements_provisional_amount_after_real_r
         (SELECT count(*) FROM canteiro.measurement_final_releases WHERE tenant_id=$1)")
         .bind(g.tenant).fetch_one(&f.admin).await.unwrap();
     assert_eq!(counts, (1, 1));
+
+    // #43. Só a diferença segue para decisão, e uma única vez.
+    let proof = canteiro_domain::measurement_review::EvidenceDocument {
+        id: document.id,
+        version: canteiro_domain::EntityVersion::INITIAL,
+    };
+    let difference = |value: &str| {
+        correction(
+            &fixture,
+            CorrectionChange::CorrectAdjustment {
+                measurement: target.measurement,
+                measurement_version: final_record.version,
+                expected_difference: value.parse().unwrap(),
+                document: proof,
+            },
+        )
+    };
+    let owner = &g.owner.token;
+    let preview = corrections(&f, &fixture).await.adjustments.remove(0);
+    assert_eq!(
+        preview.preview,
+        Some(("95".parse().unwrap(), "15".parse().unwrap()))
+    );
+    assert_eq!(
+        f.service
+            .correction_execute(owner, difference("95"))
+            .await
+            .unwrap_err()
+            .kind(),
+        AuthErrorKind::Conflict
+    );
+    let request = f
+        .service
+        .correction_execute(owner, difference("15"))
+        .await
+        .unwrap();
+    // Mesmo fato com outra tentativa, ainda pendente.
+    assert!(
+        f.service
+            .correction_execute(owner, difference("15"))
+            .await
+            .is_err()
+    );
+    decide(&f, &fixture, request.id, 0, true).await.unwrap();
+    assert_eq!(
+        f.service
+            .correction_execute(owner, difference("15"))
+            .await
+            .unwrap_err()
+            .kind(),
+        AuthErrorKind::InvalidInput
+    );
+    let financial = |f: &Fixture| {
+        let (pool, tenant) = (f.admin.clone(), g.tenant);
+        async move {
+            sqlx::query_as::<_, (Vec<String>, Vec<String>)>(
+                "SELECT ARRAY(SELECT amount::TEXT FROM canteiro.financial_origins WHERE tenant_id=$1 AND kind='adjustment'),
+                        ARRAY(SELECT amount::TEXT FROM canteiro.financial_credits WHERE tenant_id=$1)",
+            )
+            .bind(tenant)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(financial(&f).await, (vec!["15.00".into()], vec![]));
+
+    // Índice publicado só muda por retificação formal, com novo documento.
+    let mut direct = index(6, competence(g.day), "108", IndexQuality::Published);
+    assert!(
+        f.service
+            .adjustment_execute(owner, direct.clone())
+            .await
+            .is_err()
+    );
+    let AdjustmentChange::Observation {
+        mut input,
+        document,
+    } = direct.change
+    else {
+        unreachable!()
+    };
+    input.published_on = canteiro_domain::calendar::execution_end(g.day, 1).unwrap();
+    direct.change = AdjustmentChange::Revise { input, document };
+    direct.operation_key = operation();
+    f.service.adjustment_execute(owner, direct).await.unwrap();
+    let preview = corrections(&f, &fixture).await.adjustments.remove(0);
+    assert_eq!(preview.recognized, "80".parse().unwrap());
+    assert_eq!(preview.corrected, "15".parse().unwrap());
+    assert_eq!(
+        preview.preview,
+        Some(("64".parse().unwrap(), "-31".parse().unwrap()))
+    );
+    let request = f
+        .service
+        .correction_execute(owner, difference("-31"))
+        .await
+        .unwrap();
+    decide(&f, &fixture, request.id, 1, true).await.unwrap();
+    // Valor menor vira crédito identificado, nunca cobrança positiva.
+    assert_eq!(
+        financial(&f).await,
+        (vec!["15.00".into()], vec!["31.00".into()])
+    );
+    let frozen = f.service.adjustment_page(owner, finalized).await.unwrap();
+    assert_eq!(frozen.calculation.unwrap().amount, "80".parse().unwrap());
     f.close().await;
 }

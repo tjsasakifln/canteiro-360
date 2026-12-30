@@ -57,6 +57,11 @@ pub enum AdjustmentChange {
         input: ObservationInput,
         document: DocumentReference,
     },
+    /// Retifica um índice publicado. Vale para novos cálculos e diferenças.
+    Revise {
+        input: ObservationInput,
+        document: DocumentReference,
+    },
     Allocate {
         line: String,
         parts: Vec<DatedBase>,

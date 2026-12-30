@@ -12,6 +12,9 @@ pub(super) enum Event {
     Observation {
         input: ObservationInput,
     },
+    Revision {
+        input: ObservationInput,
+    },
     Allocation {
         line: String,
         parts: Vec<DatedBase>,
@@ -39,6 +42,7 @@ impl Event {
         match self {
             Self::ServiceSeries { .. } => "service_series",
             Self::Observation { .. } => "observation",
+            Self::Revision { .. } => "revision",
             Self::Allocation { .. } => "allocation",
             Self::Propose { .. } => "propose",
             Self::Approve { .. } => "approve",
@@ -52,6 +56,7 @@ impl Event {
                 "Índice publicado registrado"
             }
             Self::Observation { .. } => "Índice provisório registrado",
+            Self::Revision { .. } => "Índice publicado retificado",
             Self::Allocation { .. } => "Repartição comprovada da execução",
             Self::Propose { .. } => "Valor encaminhado para aprovação",
             Self::Approve { .. } => "Valor autorizado para o cálculo",
@@ -138,7 +143,7 @@ impl Ledger {
                             .source
                             .clone_from(source);
                     }
-                    Event::Observation { input } => {
+                    Event::Observation { input } | Event::Revision { input } => {
                         input.validate().map_err(adjustment_error)?;
                         let reference = (input.source.clone(), input.competence);
                         let snapshot = Observation {
@@ -146,10 +151,11 @@ impl Ledger {
                             revision: row.revision,
                             document: doc_from_row(&row)?,
                         };
-                        if series
+                        let published = series
                             .get(&reference)
-                            .is_some_and(|s| s.value.quality == IndexQuality::Published)
-                        {
+                            .is_some_and(|s| s.value.quality == IndexQuality::Published);
+                        // Só a retificação formal substitui uma publicação.
+                        if published != matches!(event, Event::Revision { .. }) {
                             return Err(AuthError::unavailable());
                         }
                         series.insert(reference, snapshot);
@@ -213,7 +219,13 @@ impl Ledger {
 
     pub fn bases(&self, position: &MeasurementResult) -> Result<Vec<AdjustmentBase>, AuthError> {
         let mut out = Vec::new();
+        let mut corrections = zero();
         for line in &position.lines {
+            if corrected(line) {
+                // Execução corrigida usa a memória da origem, não este ciclo.
+                corrections = add(corrections, line.period_amount).map_err(adjustment_error)?;
+                continue;
+            }
             if line.excluded_current_progress || line.period_amount.value().is_zero() {
                 continue;
             }
@@ -286,7 +298,7 @@ impl Ledger {
         }
         let sum = out
             .iter()
-            .try_fold(zero(), |sum, p| add(sum, p.base))
+            .try_fold(corrections, |sum, p| add(sum, p.base))
             .map_err(adjustment_error)?;
         if sum != position.total {
             return Err(AuthError::unavailable());
@@ -382,6 +394,13 @@ impl Ledger {
             _ => None,
         })
     }
+}
+
+/// Linha com posição fixada por lote aprovado (#41).
+fn corrected(line: &MeasurementLine) -> bool {
+    !matches!(line.terms, MeasurementTerms::Incidence { .. })
+        && !line.technically_assessable
+        && line.difference.is_some_and(|d| !d.is_zero())
 }
 
 pub(super) fn same_position(

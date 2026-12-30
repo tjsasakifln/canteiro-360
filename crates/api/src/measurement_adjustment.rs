@@ -135,19 +135,21 @@ fn parse_command(data: &Fields, query: AdjustmentQuery) -> Result<AdjustmentComm
             source:field(data,"serie").trim().to_owned(),
             document:document()?,
         },
-        "index"=>AdjustmentChange::Observation{
-            input:ObservationInput {
+        "index"=>{
+            let revised=field(data,"qualidade")=="revised";
+            let input=ObservationInput {
                 source:field(data,"serie").trim().to_owned(),
                 competence:parse(&format!("{}-01",field(data,"competencia")),"a competência")?,
                 value:amount(field(data,"indice"),"o valor do índice")?,
                 quality:match field(data,"qualidade"){
-                    "published"=>IndexQuality::Published,
+                    "published"|"revised"=>IndexQuality::Published,
                     "provisional"=>IndexQuality::Provisional,
                     _=>return Err("Indique se o índice é publicado ou provisório.".to_owned()),
                 },
                 published_on:parse(field(data,"publicado_em"),"a data da publicação")?,
-            },
-            document:document()?,
+            };
+            let document=document()?;
+            if revised { AdjustmentChange::Revise{input,document} } else { AdjustmentChange::Observation{input,document} }
         },
         "alloc"=>AdjustmentChange::Allocate{
             line:field(data,"linha").to_owned(),

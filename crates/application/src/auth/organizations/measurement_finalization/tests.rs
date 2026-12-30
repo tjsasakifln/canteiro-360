@@ -233,7 +233,7 @@ impl FinalFixture {
         EntityVersion::new(saved.version).unwrap()
     }
 
-    async fn verify(
+    pub(super) async fn verify(
         &self,
         f: &Fixture,
         target: ReviewTarget,
@@ -254,7 +254,6 @@ impl FinalFixture {
             .unwrap()
             .detail
             .unwrap();
-        let item = available.items[0].id.clone();
         let group = available.items[0].group.clone();
         let photo = match photo_from {
             Some(photo) => photo,
@@ -314,19 +313,18 @@ impl FinalFixture {
             )
         };
         let mut review = None;
-        for change in [
-            ReviewChange::AttachPhoto {
-                photo: photo.clone(),
-            },
-            ReviewChange::Evaluate {
-                item,
-                decision: Decision::Approved,
-                note: "Execução conferida na obra.".into(),
-            },
-            ReviewChange::Validate {
-                note: "Conferência concluída com foto e responsabilidade vigentes.".into(),
-            },
-        ] {
+        let mut changes = vec![ReviewChange::AttachPhoto {
+            photo: photo.clone(),
+        }];
+        changes.extend(available.items.iter().map(|item| ReviewChange::Evaluate {
+            item: item.id.clone(),
+            decision: Decision::Approved,
+            note: "Execução conferida na obra.".into(),
+        }));
+        changes.push(ReviewChange::Validate {
+            note: "Conferência concluída com foto e responsabilidade vigentes.".into(),
+        });
+        for change in changes {
             review = Some(
                 f.service
                     .measurement_review_execute(
@@ -371,6 +369,19 @@ impl FinalFixture {
         EntityVersion,
         canteiro_domain::measurement_review::ReviewPhotoRef,
     ) {
+        let (target, registered) = self.open(f, day, purpose).await;
+        let version = self.calculate(f, target, registered, quantity).await;
+        let photo = self.verify(f, target, version, day, None).await;
+        (target, version, photo)
+    }
+
+    /// Somente a capa financeira, sem quantidade apurada.
+    pub(super) async fn open(
+        &self,
+        f: &Fixture,
+        day: CivilDate,
+        purpose: MeasurementPurpose,
+    ) -> (ReviewTarget, i64) {
         let g = &self.graph;
         let target = ReviewTarget {
             work: g.work,
@@ -409,14 +420,10 @@ impl FinalFixture {
             )
             .await
             .unwrap();
-        let version = self
-            .calculate(f, target, registered.version, quantity)
-            .await;
-        let photo = self.verify(f, target, version, day, None).await;
-        (target, version, photo)
+        (target, registered.version)
     }
 
-    async fn confirmation(
+    pub(super) async fn confirmation(
         &self,
         f: &Fixture,
         target: ReviewTarget,

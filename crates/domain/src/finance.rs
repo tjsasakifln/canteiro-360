@@ -175,6 +175,49 @@ pub fn validate_shares(shares: &[WorkShare]) -> Result<(), FinanceError> {
 }
 
 /// Compra ou despesa de obra que não passa por medição.
+/// Divide um valor por pesos sem perder centavos. A soma das partes é sempre
+/// o valor original, porque cada parte sai do acumulado truncado.
+pub fn split(
+    amount: Money,
+    weights: &[(EntityId, ExactDecimal)],
+) -> Result<Vec<(EntityId, Money)>, FinanceError> {
+    let mut total = ExactDecimal::ZERO;
+    for (_, weight) in weights {
+        total = total.checked_add(*weight)?;
+    }
+    if total <= ExactDecimal::ZERO {
+        return Err(FinanceError::Allocation);
+    }
+    let mut weighed = ExactDecimal::ZERO;
+    let mut assigned = zero();
+    let mut parts = Vec::with_capacity(weights.len());
+    for (work, weight) in weights {
+        weighed = weighed.checked_add(*weight)?;
+        let reached = Money::new(
+            amount
+                .value()
+                .checked_mul(weighed)?
+                .divide_truncated(total, 2)?,
+        )?;
+        parts.push((*work, sub(reached, assigned)?));
+        assigned = reached;
+    }
+    Ok(parts)
+}
+
+/// Rateio declarado, que precisa fechar 100% entre obras distintas.
+pub fn apportion(
+    amount: Money,
+    shares: &[WorkShare],
+) -> Result<Vec<(EntityId, Money)>, FinanceError> {
+    validate_shares(shares)?;
+    let weights = shares
+        .iter()
+        .map(|s| (s.work, s.percent.value()))
+        .collect::<Vec<_>>();
+    split(amount, &weights)
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DirectCommitment {

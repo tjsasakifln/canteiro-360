@@ -14,6 +14,8 @@ use leptos_router::{
 
 mod access;
 mod auth;
+#[cfg(feature = "ssr")]
+pub mod authorized_requests;
 mod calculations;
 #[cfg(feature = "ssr")]
 pub mod commercial;
@@ -26,6 +28,8 @@ pub mod estimating;
 pub mod execution_pause;
 #[cfg(feature = "ssr")]
 pub mod execution_planning;
+#[cfg(feature = "ssr")]
+pub mod finance;
 pub mod form_components;
 #[cfg(feature = "ssr")]
 pub mod formal_amendments;
@@ -34,6 +38,8 @@ mod http;
 pub mod measurement_adjustment;
 #[cfg(feature = "ssr")]
 pub mod measurement_book;
+#[cfg(feature = "ssr")]
+pub mod measurement_corrections;
 #[cfg(feature = "ssr")]
 pub mod measurement_finalization;
 #[cfg(feature = "ssr")]

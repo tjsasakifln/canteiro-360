@@ -453,6 +453,12 @@ pub(super) async fn adjustment_for_consolidation(
     let ledger = read_ledger(tx, c, s, events).await?;
     let calc = ledger.compute(row, Some(review_version), position)?;
     let calc = include_approval(tx, &ledger, row, review_version, calc).await?;
+    let calc = match super::measurement_corrections::lot_for(tx, row).await? {
+        Some((id, lot)) => calc
+            .with_reversals(lot.reversals(id).map_err(|e| invalid(e.to_string()))?)
+            .map_err(adjustment_error)?,
+        None => calc,
+    };
     match calc.status {
         AdjustmentStatus::Pending if !calc.awaiting_allocations.is_empty() => Err(invalid(
             "Comprove a repartição da execução entre os ciclos antes de consolidar.",
@@ -465,6 +471,39 @@ pub(super) async fn adjustment_for_consolidation(
         )),
         _ => Ok(calc),
     }
+}
+
+/// Mesma posição e mesmo período, com os índices publicados até agora.
+pub(super) async fn correction_calculation(
+    tx: &mut AuthTransaction,
+    row: &StoredMeasurementVersion,
+    snapshot: &canteiro_contracts::measurement_finalization::FinalizationSnapshot,
+) -> Result<AdjustmentCalculation, AuthError> {
+    let s = key(row).scope;
+    let c = contract(tx, s, row.contract_version).await?;
+    let events = tx.measurement_adjustment_events(s, Some(row.id)).await?;
+    let ledger = read_ledger(tx, c, s, events).await?;
+    let source = tx
+        .measurement_version(
+            s.tenant,
+            s.contract,
+            s.work,
+            row.id,
+            snapshot.source_version.get(),
+        )
+        .await?
+        .ok_or_else(AuthError::unavailable)?;
+    let calc = ledger.compute(
+        &source,
+        Some(snapshot.review_version.get()),
+        &snapshot.position,
+    )?;
+    if calc.status != AdjustmentStatus::Definitive {
+        return Err(invalid(
+            "Registre os índices publicados desta competência antes de apurar a diferença.",
+        ));
+    }
+    Ok(calc)
 }
 
 #[derive(Deserialize)]
@@ -817,6 +856,29 @@ impl AuthService {
                 }
                 (
                     Event::Observation { input },
+                    proof(&mut tx, s, document).await?,
+                )
+            }
+            AdjustmentChange::Revise { input, document } => {
+                input.validate().map_err(adjustment_error)?;
+                let current = ledger
+                    .series
+                    .get(&(input.source.clone(), input.competence))
+                    .filter(|o| o.value.quality == IndexQuality::Published)
+                    .ok_or_else(|| {
+                        invalid("A retificação substitui um índice já publicado desta série e competência.")
+                    })?;
+                if input.quality != IndexQuality::Published
+                    || input.published_on < current.value.published_on
+                    || input.published_on > today(now.as_datetime())?
+                    || input.value == current.value.value
+                {
+                    return Err(invalid(
+                        "Informe o valor retificado, diferente do anterior, com a data da nova publicação.",
+                    ));
+                }
+                (
+                    Event::Revision { input },
                     proof(&mut tx, s, document).await?,
                 )
             }

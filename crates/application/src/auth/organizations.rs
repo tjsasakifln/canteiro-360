@@ -1281,6 +1281,7 @@ mod finance;
 mod formal_amendments;
 mod measurement_adjustment;
 pub(crate) mod measurement_book;
+mod measurement_corrections;
 mod measurement_finalization;
 mod measurement_records;
 mod measurement_review;

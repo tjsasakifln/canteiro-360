@@ -153,7 +153,7 @@ impl Build<'_> {
         view! {
             <details class="foundation-card">
                 <summary>"Registrar índice de uma competência"</summary>
-                <p>"O mês de execução não troca o índice do aniversário. Registre somente a série e o mês indicados na memória."</p>
+                <p>"O mês de execução não troca o índice do aniversário. Registre somente a série e o mês indicados na memória. A retificação conserva o valor anterior e serve para apurar diferenças em Correções."</p>
                 <form method="post" action=ACTION class="record-form" aria-label="Registrar índice">
                     {self.base("index",1)}{self.sources()}
                     {text_field("Competência do índice","competencia",self.value("index","competencia"),"month",true,7)}
@@ -162,6 +162,7 @@ impl Build<'_> {
                         <option value="">"Selecione"</option>
                         <option selected=q=="published" value="published">"Publicado"</option>
                         <option selected=q=="provisional" value="provisional">"Provisório"</option>
+                        <option selected=q=="revised" value="revised">"Retificação de valor já publicado"</option>
                     </select></label>
                     {text_field("Data da fonte","publicado_em",self.value("index","publicado_em"),"date",true,10)}
                     {self.document("index")}{self.why("index")}
@@ -245,7 +246,7 @@ impl Build<'_> {
                     <dt>"Com índice definitivo"</dt><dd>{money(c.definitive)}</dd>
                     <dt>"Somente a diferença"</dt><dd>{money(c.difference)}</dd>
                 </dl>
-                {c.recorded_revision.map(|r|view!{<p>{format!("Diferença preservada na revisão {r}. Nenhum pagamento foi registrado.")}</p>})}
+                {c.recorded_revision.map(|r|view!{<p>{format!("Diferença preservada na revisão {r}. Nenhum pagamento foi registrado. ")}<a href="/privado/correcoes">"Enviar a diferença para decisão"</a></p>})}
                 {(self.model.may_approve && c.recorded_revision.is_none()).then(||view!{
                     <form method="post" action=ACTION class="record-form" aria-label="Registrar diferença complementar">
                         {self.base("complement",5)}{self.document("complement")}{self.why("complement")}

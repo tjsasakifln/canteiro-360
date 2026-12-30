@@ -75,7 +75,7 @@ pub(super) async fn scoped_grant(
     grant
 }
 
-async fn party(
+pub(super) async fn party(
     f: &Fixture,
     owner: &Person,
     name: &str,
@@ -481,7 +481,7 @@ impl StartGraph {
                 .await
                 .unwrap();
         let signed =
-            CivilDate::from_naive_date(schedule_today - time::SignedDuration::days(14)).unwrap();
+            CivilDate::from_naive_date(schedule_today - time::SignedDuration::days(15)).unwrap();
         let valid_from = execution_end(signed, 3).unwrap();
         let issued = execution_end(signed, 12).unwrap();
         let starts = execution_end(signed, 13).unwrap();

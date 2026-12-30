@@ -568,6 +568,25 @@ impl MeasurementBasis {
         Ok((base, items))
     }
 
+    /// Cópia para exibição, com o saldo contratual já reduzido por aditivos.
+    /// Não serve de referência para novo cálculo nem para conferir histórico.
+    pub fn for_display(&self) -> Result<Self, MeasurementError> {
+        let mut copy = self.clone();
+        for line in &mut copy.lines {
+            match &mut line.terms {
+                MeasurementTerms::Unit { contracted, .. } => {
+                    *contracted = self.available_quantity(&line.id, *contracted)?;
+                }
+                MeasurementTerms::Global { base, items, .. } => {
+                    (*base, *items) = self.available_stage(&line.id, *base, items)?;
+                }
+                MeasurementTerms::Incidence { .. } => {}
+            }
+        }
+        copy.cancelled.clear();
+        Ok(copy)
+    }
+
     /// Valor reconhecido de uma linha em uma posição acumulada, pela mesma
     /// truncagem usada nas medições.
     pub fn amount_at(&self, line: &str, position: ExactDecimal) -> Result<Money, MeasurementError> {

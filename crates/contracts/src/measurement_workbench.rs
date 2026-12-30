@@ -2,7 +2,7 @@
 use crate::{measurement_records::MeasurementScope, reliability::ReliabilityScope};
 use canteiro_domain::{
     CivilDate, EntityId,
-    decimal::Percent,
+    decimal::{ExactDecimal, Percent},
     measurement_calculation::{
         AccumulatedInput, MeasurementBasis, MeasurementInput, MeasurementResult,
     },
@@ -79,4 +79,7 @@ pub struct WorkbenchWorkspace {
     pub basis: MeasurementBasis,
     pub previous: Option<MeasurementResult>,
     pub saved: Option<DraftCalculation>,
+    /// Correções aprovadas neste período: linha, acumulado anterior e novo.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub corrections: Vec<(String, ExactDecimal, ExactDecimal)>,
 }

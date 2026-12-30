@@ -183,3 +183,19 @@ fn statement_requires_identity_and_exact_values() {
     }
     assert!(parse_statement("2027-02-03;A1;TED;1,00").is_err());
 }
+
+#[test]
+fn shares_never_lose_cents_and_reconcile_with_the_total() {
+    let share = |n, p: &str| WorkShare {
+        work: e(n),
+        percent: p.parse().unwrap(),
+    };
+    let parts = apportion(
+        m("100.01"),
+        &[share(1, "33.33"), share(2, "33.33"), share(3, "33.34")],
+    )
+    .unwrap();
+    let total = parts.iter().try_fold(zero(), |s, p| add(s, p.1)).unwrap();
+    assert_eq!(total, m("100.01"));
+    assert!(apportion(m("10"), &[share(1, "60"), share(2, "39")]).is_err());
+}

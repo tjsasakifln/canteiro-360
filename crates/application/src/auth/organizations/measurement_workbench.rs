@@ -14,7 +14,7 @@ use canteiro_domain::{
     formal_amendments::{FormalAmendment, amended_basis},
     measurement_calculation::{
         MeasurementBasis, MeasurementInput, MeasurementInputLine, MeasurementResult,
-        MeasurementTerms,
+        MeasurementTerms, SuppressedPositions,
     },
 };
 use canteiro_persistence::{
@@ -50,7 +50,7 @@ fn saved(row: &StoredMeasurementVersion) -> Result<Option<DraftCalculation>, Aut
     row.calculation.as_deref().map(decode).transpose()
 }
 
-async fn sources(
+pub(super) async fn sources(
     tx: &mut AuthTransaction,
     row: &StoredMeasurementVersion,
 ) -> Result<(MeasurementBasis, Option<MeasurementResult>), AuthError> {
@@ -198,14 +198,21 @@ pub(super) async fn recalculate_review(
         invalid("Calcule e salve os quantitativos desta revisão antes de conferir.")
     })?;
     let (basis, previous) = sources(tx, row).await?;
+    let lot = measurement_corrections::lot_for(tx, row).await?;
+    let positions = lot.map(|(_, lot)| lot.positions()).unwrap_or_default();
     let recalculated = basis
-        .calculate(&draft.input, previous.as_ref())
+        .calculate_corrected(
+            &draft.input,
+            previous.as_ref(),
+            &BTreeSet::new(),
+            &positions,
+        )
         .map_err(|e| invalid(e.to_string()))?;
     if recalculated != draft.result {
         return Err(record_conflict());
     }
     basis
-        .calculate_excluding(&draft.input, previous.as_ref(), glosed)
+        .calculate_corrected(&draft.input, previous.as_ref(), glosed, &positions)
         .map_err(|e| invalid(e.to_string()))
 }
 
@@ -256,6 +263,7 @@ fn apply_edits(
     basis: &MeasurementBasis,
     saved: Option<DraftCalculation>,
     command: &WorkbenchCommand,
+    corrected: &SuppressedPositions,
 ) -> Result<MeasurementInput, AuthError> {
     let mut all = saved
         .into_iter()
@@ -277,7 +285,8 @@ fn apply_edits(
             all.insert(line.id, line.accumulated);
         }
     } else {
-        if command.edits.is_empty() || command.edits.len() > MAX_EDITS {
+        // Com supressão aprovada, salvar sem outra edição reconfere os totais.
+        if (command.edits.is_empty() && corrected.is_empty()) || command.edits.len() > MAX_EDITS {
             return Err(invalid(
                 "Informe entre uma e 200 linhas das páginas exibidas, ou selecione um grupo.",
             ));
@@ -305,6 +314,7 @@ fn apply_edits(
     Ok(MeasurementInput {
         lines: all
             .into_iter()
+            .filter(|(id, _)| !corrected.contains_key(id))
             .map(|(id, accumulated)| MeasurementInputLine { id, accumulated })
             .collect(),
     })
@@ -362,9 +372,20 @@ async fn prepare(
             ));
         }
     }
-    let input = apply_edits(&basis, saved(row)?, command)?;
+    let lot = measurement_corrections::lot_for(tx, row).await?;
+    let positions = lot.map(|(_, lot)| lot.positions()).unwrap_or_default();
+    if command
+        .edits
+        .iter()
+        .any(|edit| edit.accumulated.is_some() && positions.contains_key(&edit.id))
+    {
+        return Err(invalid(
+            "Esta linha tem correção aprovada neste período. Registre nova execução dela na medição seguinte.",
+        ));
+    }
+    let input = apply_edits(&basis, saved(row)?, command, &positions)?;
     let result = basis
-        .calculate(&input, previous.as_ref())
+        .calculate_corrected(&input, previous.as_ref(), &BTreeSet::new(), &positions)
         .map_err(|e| invalid(e.to_string()))?;
     Ok(DraftCalculation { input, result })
 }
@@ -397,6 +418,15 @@ impl AuthService {
             ));
         }
         let (basis, previous) = sources(&mut tx, &row).await?;
+        let correction = measurement_corrections::lot_for(&mut tx, &row)
+            .await?
+            .map(|(_, lot)| {
+                lot.items
+                    .into_iter()
+                    .map(|item| (item.label, item.before, item.after))
+                    .collect::<Vec<_>>()
+            });
+        let basis = basis.for_display().map_err(|e| invalid(e.to_string()))?;
         let mut saved = saved(&row)?;
         let definitive = row.state == "definitive";
         if definitive {
@@ -433,6 +463,7 @@ impl AuthService {
             basis,
             previous,
             saved,
+            corrections: correction.unwrap_or_default(),
         };
         tx.commit().await?;
         Ok(out)
