@@ -11,6 +11,7 @@ pub mod compositions;
 pub mod contract_schedules;
 pub mod contract_services;
 pub mod contract_stages;
+pub mod contract_start_orders;
 pub mod contracts;
 pub mod documents;
 mod error;

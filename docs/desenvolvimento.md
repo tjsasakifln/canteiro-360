@@ -153,6 +153,8 @@ Rode o pacote inteiro (`cargo test --locked -p canteiro-e2e -- --ignored --nocap
 
 O ensaio do cronograma contratual (`tools/e2e/tests/quotations/contract_schedule.rs`, issue 26) é o primeiro a formalizar um contrato: envia o instrumento e o termo aditivo fictícios pela API de documentos (abertura, transferência do conteúdo e inspeção do servidor), registra a assinatura externa e só então segue pela tela. Precisa do armazenamento de documentos configurado como nos ensaios de documentos.
 
+O ensaio da ordem de início (`tools/e2e/tests/quotations/contract_start_order.rs`, issue 27) repete a formalização e a aprovação do cronograma zero pela API, envia a ordem assinada fictícia e só então usa a tela: o gestor prepara e quem formaliza autoriza pelo teclado, com capturas a 360 e 1280 px.
+
 Medidas, imagens e resultados ficam em `target/evidence/`. O workflow preserva esse diretório como artefato associado ao commit. As evidências anteriores da fundação permanecem no [registro da issue 1](validacao/ISSUE-001.md); não substituem a execução da revisão atual.
 
 ## 7. Banco real na integração contínua

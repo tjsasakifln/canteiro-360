@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 mod schedule;
 mod services;
 mod stages;
+mod start_order;
 
 #[derive(Clone, Copy)]
 struct K {
@@ -679,7 +680,7 @@ fn status(d: &ContractDetail) -> AnyView {
     let choices: Vec<Choice> = d
         .events
         .iter()
-        .filter(|e| !e.correction)
+        .filter(|e| e.correctable)
         .map(|e| Choice {
             value: e.id.clone(),
             label: format!(
@@ -730,7 +731,7 @@ fn status(d: &ContractDetail) -> AnyView {
     view! {
         <section class="parties-part" aria-labelledby="ct-status-heading" hidden=d.state != "formalized">
             <h3 id="ct-status-heading">"Situação da execução"</h3>
-            <p>{format!("Situação atual: {}. Ela só muda por evento com data e justificativa. Início, paralisação e conclusão serão registros próprios das próximas etapas.", d.execution_label)}</p>
+            <p>{format!("Situação atual: {}. Ela só muda por evento com data e justificativa. O início vem da ordem de início autorizada; paralisação e conclusão serão registros próprios das próximas etapas.", d.execution_label)}</p>
             <div class="tc-table-wrap" hidden=!has_events><table class="tc-table"><caption class="visually-hidden">"Eventos de situação"</caption>
                 <thead><tr><th scope="col">"Nº"</th><th scope="col">"Tipo"</th><th scope="col">"Mudança"</th><th scope="col">"Data eficaz"</th><th scope="col">"Justificativa"</th><th scope="col">"Registrado por"</th></tr></thead>
                 <tbody>{events}</tbody></table></div>
@@ -806,6 +807,7 @@ fn detail(s: &ContractState, d: &ContractDetail) -> AnyView {
             <h2 id="ct-detail-heading" tabindex="-1">{format!("Contrato {}", d.code)}</h2>
             <p class="status-line">{format!("{}. Situação: {}.", d.state_label, d.execution_label)}{if d.operable { " Pode ser usado nas próximas etapas." } else { " Ainda não autoriza execução, medição nem faturamento." }}</p>
             <p>{d.next_step.clone()}</p>
+            <nav class="ct-jump" aria-label="Seções do contrato" hidden=!d.start_order.available><a href="#ordem-inicio">"Ir para a ordem de início"</a></nav>
             <p id="ct-base-warning" class="ct-warning" role="note" hidden=d.base_warning.is_empty()>{d.base_warning.clone()}</p>
             <p hidden=d.return_reason.is_empty()>{format!("Devolvido ao rascunho: {}", d.return_reason)}</p>
             <p hidden=d.discard_reason.is_empty()>{format!("Descartado: {}", d.discard_reason)}</p>
@@ -816,6 +818,7 @@ fn detail(s: &ContractState, d: &ContractDetail) -> AnyView {
             {services::services(d)}
             {stages::stages(d)}
             {schedule::schedule(d)}
+            {start_order::start_order(d)}
             <section class="parties-part" aria-labelledby="ct-acts-heading" hidden=!(d.can_submit || d.can_formalize || needs_reason || !d.formalize_blocker.is_empty())>
                 <h3 id="ct-acts-heading">"Envio e formalização"</h3>
                 <p hidden=d.formalize_blocker.is_empty()>{d.formalize_blocker.clone()}</p>

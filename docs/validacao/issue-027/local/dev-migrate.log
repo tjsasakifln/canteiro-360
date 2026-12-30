@@ -1,0 +1,13 @@
+# Migração 0051 aplicada ao banco de desenvolvimento local pelo papel de migração
+# (canteiro_development_migrator), com o papel de execução conferido depois.
+# Data (UTC): 2026-12-29T22:59:30Z
+# Base: f610a5b (branch claude/charming-curie-n1nhbt), árvore de trabalho da issue 27.
+$ cargo run --locked -p canteiro-persistence --bin canteiro-db -- migrate
+Migrações verificadas e usuário de execução conferido.
+
+# Registro do sqlx (_sqlx_migrations), versões 50 e 51:
+50|schedule and quotation origin review|t|8c1e6f9b433476c725ac3730a186ffd56ce68a9b689ad394f994d777d79da09327026592f5265fa2ffb31ef4a70fe789
+51|contract start orders|t|2c594dad4ac8ac2a801dbdfd88c16ee9f0ad8d13578e797a92773cb92bf38ad6b50a271898b4e673f4dea0a78b03596b
+
+# SHA-384 do arquivo, igual ao registrado:
+SHA2-384(crates/persistence/migrations/0051_contract_start_orders.sql)= 2c594dad4ac8ac2a801dbdfd88c16ee9f0ad8d13578e797a92773cb92bf38ad6b50a271898b4e673f4dea0a78b03596b

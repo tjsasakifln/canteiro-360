@@ -1436,3 +1436,7 @@ async fn sc3_elapsed(f: &Fixture, d: &Desk2, apr: &Person) {
     assert!(p1.issues.is_empty(), "{:?}", p1.issues);
     f.sc_approve(apr, &c, 1).await.unwrap();
 }
+
+// Issue 27: ordem de início, montada aqui para reaproveitar o contrato com cronograma.
+#[path = "contract_start_orders_tests.rs"]
+mod contract_start_orders_tests;

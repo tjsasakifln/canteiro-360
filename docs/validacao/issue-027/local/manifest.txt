@@ -1,0 +1,6 @@
+Issue 27: autorização de início e ordem de serviço.
+Base: f610a5be54a1dd38b66be63bb3442157efabfaf2 (ramo claude/charming-curie-n1nhbt), com as alterações da issue 27 na árvore de trabalho; o commit da entrega contém este arquivo.
+Migração: crates/persistence/migrations/0051_contract_start_orders.sql, SHA-384 2c594dad4ac8ac2a801dbdfd88c16ee9f0ad8d13578e797a92773cb92bf38ad6b50a271898b4e673f4dea0a78b03596b.
+PostgreSQL local 16.15 (integração contínua: 17.7, não executada aqui). Navegador: Chrome for Testing em /opt/cft/chrome-linux64.
+Conteúdo: dev-migrate.log, regras-desligadas.log, gates/ (registros e horários), capturas/ (360 e 1280 px), SHA256SUMS.
+Dados fictícios; chaves lidas de arquivos locais fora do repositório e não registradas.

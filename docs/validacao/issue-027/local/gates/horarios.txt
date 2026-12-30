@@ -1,0 +1,28 @@
+início dos gates: 2026-12-29T23:37:46Z
+fmt início 2026-12-29T23:37:46Z
+fmt fim 2026-12-29T23:37:49Z
+xtask-check início 2026-12-29T23:37:49Z
+xtask-check fim 2026-12-29T23:37:52Z
+clippy-ssr início 2026-12-29T23:37:52Z
+clippy-ssr fim 2026-12-29T23:38:11Z
+clippy-wasm início 2026-12-29T23:38:11Z
+clippy-wasm fim 2026-12-29T23:38:20Z
+native início 2026-12-29T23:38:20Z
+native fim 2026-12-29T23:42:34Z
+persistence início 2026-12-29T23:42:34Z
+persistence fim 2026-12-29T23:43:32Z
+application início 2026-12-29T23:43:32Z
+application fim 2026-12-30T00:04:27Z
+http início 2026-12-30T00:04:27Z
+http fim 2026-12-30T00:10:23Z
+build início 2026-12-30T00:10:23Z
+build fim 2026-12-30T00:18:28Z
+verificador retirado de target/site antes do orçamento: ls: cannot access 'target/site/pkg/verification': No such file or directory
+budget início 2026-12-30T00:18:28Z
+budget fim 2026-12-30T00:18:28Z
+verifier início 2026-12-30T00:18:28Z
+verifier fim 2026-12-30T00:18:39Z
+e2e início 2026-12-30T00:18:39Z
+e2e fim 2026-12-30T00:35:56Z
+GATES-FIM 2026-12-30T00:35:56Z
+xtask check repetido depois da última mudança da documentação 2026-12-30T00:40:28Z

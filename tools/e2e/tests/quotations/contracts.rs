@@ -288,3 +288,7 @@ mod contract_stages;
 // Issue 26: cronograma contratual e versões de planejamento.
 #[path = "contract_schedule.rs"]
 mod contract_schedule;
+
+// Issue 27: autorização de início e ordem de serviço.
+#[path = "contract_start_order.rs"]
+mod contract_start_order;

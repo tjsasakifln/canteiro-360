@@ -48,6 +48,11 @@ use stages::{Stages, load_stages};
 mod schedules;
 use canteiro_contracts::contracts::ScheduleView;
 use schedules::{Schedules, load_schedules};
+// Issue 27: autorização de início e ordem de serviço.
+#[path = "contract_start_orders.rs"]
+mod start_orders;
+use canteiro_contracts::contracts::StartOrderView;
+use start_orders::{StartOrders, load_start_orders};
 
 fn forbidden(code: &'static str, message: &'static str) -> AuthError {
     AuthError::new(AuthErrorKind::Forbidden, code, message)
@@ -384,6 +389,7 @@ struct Loaded {
     services: Services,
     stages: Stages,
     schedules: Schedules,
+    starts: StartOrders,
 }
 
 async fn load(
@@ -414,6 +420,7 @@ async fn load(
     let services = load_services(tx, tenant, contract).await?;
     let stages = Box::pin(load_stages(tx, tenant, contract)).await?;
     let schedules = Box::pin(load_schedules(tx, tenant, contract)).await?;
+    let starts = Box::pin(load_start_orders(tx, tenant, contract)).await?;
     Ok(Loaded {
         c,
         works,
@@ -428,6 +435,7 @@ async fn load(
         services,
         stages,
         schedules,
+        starts,
     })
 }
 
@@ -958,6 +966,21 @@ async fn contract_state(
     let schedule = l.schedules.view(&l, me.manager, &approval, &|author| {
         see_reasons || me.approve || author == Some(actor.id)
     });
+    let company = state
+        .organization
+        .as_ref()
+        .map(|o| o.name.clone())
+        .unwrap_or_default();
+    let start_order = Box::pin(start_orders::start_order_view(
+        tx,
+        actor,
+        tenant,
+        &l,
+        &me,
+        &company,
+        &|author| see_reasons || author == Some(actor.id),
+    ))
+    .await?;
     let status = status_of(&l.c);
     let c = &l.c;
     let base_warning = if instrument == InstrumentState::Formalized && !l.bases_current {
@@ -1056,13 +1079,20 @@ async fn contract_state(
                 to_label: status_label(&e.to_state),
                 effective_on: br_date(&e.effective_on),
                 justification: reason_text(&e.justification, Some(e.actor_id)),
-                author: manager_label(
-                    e.actor_id,
-                    emails
-                        .get(&e.actor_id)
-                        .map(String::as_str)
-                        .unwrap_or("Gestor do contrato"),
-                ),
+                // Issue 27: o início vem da ordem autorizada por quem formaliza.
+                author: match emails.get(&e.actor_id) {
+                    Some(m) => manager_label(e.actor_id, m),
+                    None if e.from_state == "not_started" && e.to_state == "in_progress" => {
+                        if e.actor_id == actor.id {
+                            actor.email.clone()
+                        } else {
+                            "Quem formaliza o contrato, pela ordem de início".to_owned()
+                        }
+                    }
+                    None => manager_label(e.actor_id, "Gestor do contrato"),
+                },
+                correctable: e.kind == "normal"
+                    && !(e.from_state == "not_started" && e.to_state == "in_progress"),
                 recorded_at: br_time(e.recorded_at),
                 corrects: e.corrects_id.and_then(|t| sequences.get(&t).copied()),
                 effective_now: effective.get(&e.id).map(|d| br_date(d)).unwrap_or_default(),
@@ -1148,6 +1178,7 @@ async fn contract_state(
             &|author| see_reasons || author == Some(actor.id),
         )),
         schedule: Box::new(schedule),
+        start_order: Box::new(start_order),
     });
     Ok(state)
 }
@@ -1175,6 +1206,9 @@ fn act(command: &ContractCommand) -> &'static str {
         ContractCommand::SaveScheduleGroup { .. } => "contracts.save_schedule_group",
         ContractCommand::ApproveSchedule { .. } => "contracts.approve_schedule",
         ContractCommand::DiscardSchedule { .. } => "contracts.discard_schedule",
+        ContractCommand::PrepareStartOrder { .. } => "contracts.prepare_start_order",
+        ContractCommand::AuthorizeStartOrder { .. } => "contracts.authorize_start_order",
+        ContractCommand::DiscardStartOrder { .. } => "contracts.discard_start_order",
     }
 }
 
@@ -1597,12 +1631,24 @@ impl AuthService {
             ContractCommand::ApproveSchedule { .. } if me.manage || me.manager => {
                 return Err(schedules::manager_conflict());
             }
+            // Issue 27 (decisão 0025): autorizar o início é de quem formaliza, com segundo
+            // fator; quem gere o contrato (indicação ou Gerir contrato) não autoriza.
+            ContractCommand::AuthorizeStartOrder { .. } if !me.formalize => {
+                return Err(start_orders::start_denied());
+            }
+            ContractCommand::AuthorizeStartOrder { .. } if !actor.mfa => {
+                return Err(mfa_required());
+            }
+            ContractCommand::AuthorizeStartOrder { .. } if me.manage || me.manager => {
+                return Err(start_orders::start_manager_conflict());
+            }
             ContractCommand::Create { .. }
             | ContractCommand::Formalize { .. }
             | ContractCommand::Return { .. }
             | ContractCommand::CorrectStatus { .. }
             | ContractCommand::AddManager { .. }
-            | ContractCommand::ApproveSchedule { .. } => {}
+            | ContractCommand::ApproveSchedule { .. }
+            | ContractCommand::AuthorizeStartOrder { .. } => {}
             _ if !me.manager => return Err(manage_denied()),
             _ => {}
         }
@@ -1797,6 +1843,15 @@ impl AuthService {
             )
             .await;
         }
+        if matches!(
+            command,
+            ContractCommand::PrepareStartOrder { .. }
+                | ContractCommand::AuthorizeStartOrder { .. }
+                | ContractCommand::DiscardStartOrder { .. }
+        ) {
+            return Box::pin(self.contract_start_apply(tx, actor, tenant, contract, &l, command))
+                .await;
+        }
         if matches!(command, ContractCommand::SaveStageCriterion { .. }) {
             draft_only()?;
             return Box::pin(self.contract_stage_apply(tx, actor, tenant, contract, &l, command))
@@ -1812,7 +1867,10 @@ impl AuthService {
             | ContractCommand::OpenSchedule { .. }
             | ContractCommand::SaveScheduleGroup { .. }
             | ContractCommand::ApproveSchedule { .. }
-            | ContractCommand::DiscardSchedule { .. } => Err(AuthError::unavailable()),
+            | ContractCommand::DiscardSchedule { .. }
+            | ContractCommand::PrepareStartOrder { .. }
+            | ContractCommand::AuthorizeStartOrder { .. }
+            | ContractCommand::DiscardStartOrder { .. } => Err(AuthError::unavailable()),
             ContractCommand::SaveCover {
                 cover: input_cover, ..
             } => {
@@ -2544,6 +2602,13 @@ impl AuthService {
                     .ok_or_else(|| {
                         input("Escolha um evento normal deste contrato para corrigir.")
                     })?;
+                // Issue 27 (decisão 0025): o início vem da ordem de início autorizada.
+                if original.from_state == "not_started" && original.to_state == "in_progress" {
+                    return Err(conflict(
+                        "contract_start_event",
+                        "O início da execução tem a data da ordem de início autorizada e não se corrige por evento. A ordem autorizada é definitiva e esta versão do sistema não corrige a data de início. Nada foi gravado.",
+                    ));
+                }
                 let on = opt_date(effective_on, "Confira a data eficaz corrigida.")?
                     .ok_or_else(|| input("Informe a data eficaz corrigida."))?;
                 if on > l.today {

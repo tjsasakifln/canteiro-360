@@ -245,6 +245,33 @@ pub enum ContractCommand {
         schedule_version: i64,
         reason: String,
     },
+    /// Issue 27: prepara a ordem de início com a data de emissão, o início da execução e o
+    /// documento formal assinado. Prazo, término, escopo, partes e valor vêm do contrato
+    /// formalizado e do cronograma aprovado, gravados pelo banco.
+    PrepareStartOrder {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        issued_on: String,
+        start_date: String,
+        document_id: String,
+    },
+    /// Issue 27: autoriza o início; a situação passa a Em andamento uma única vez.
+    AuthorizeStartOrder {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        order_id: String,
+        order_version: i64,
+    },
+    DiscardStartOrder {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        order_id: String,
+        order_version: i64,
+        reason: String,
+    },
 }
 
 /// Incidência percentual como digitada (taxa e percentuais com ponto decimal).
@@ -296,7 +323,10 @@ impl ContractCommand {
             | Self::OpenSchedule { context, .. }
             | Self::SaveScheduleGroup { context, .. }
             | Self::ApproveSchedule { context, .. }
-            | Self::DiscardSchedule { context, .. } => context,
+            | Self::DiscardSchedule { context, .. }
+            | Self::PrepareStartOrder { context, .. }
+            | Self::AuthorizeStartOrder { context, .. }
+            | Self::DiscardStartOrder { context, .. } => context,
         }
     }
     pub fn contract_id(&self) -> &str {
@@ -321,7 +351,10 @@ impl ContractCommand {
             | Self::OpenSchedule { contract_id, .. }
             | Self::SaveScheduleGroup { contract_id, .. }
             | Self::ApproveSchedule { contract_id, .. }
-            | Self::DiscardSchedule { contract_id, .. } => contract_id,
+            | Self::DiscardSchedule { contract_id, .. }
+            | Self::PrepareStartOrder { contract_id, .. }
+            | Self::AuthorizeStartOrder { contract_id, .. }
+            | Self::DiscardStartOrder { contract_id, .. } => contract_id,
         }
     }
     pub fn expected_version(&self) -> Option<i64> {
@@ -385,6 +418,15 @@ impl ContractCommand {
                 expected_version, ..
             }
             | Self::DiscardSchedule {
+                expected_version, ..
+            }
+            | Self::PrepareStartOrder {
+                expected_version, ..
+            }
+            | Self::AuthorizeStartOrder {
+                expected_version, ..
+            }
+            | Self::DiscardStartOrder {
                 expected_version, ..
             } => Some(*expected_version),
         }
@@ -481,6 +523,9 @@ pub struct StatusEventView {
     pub corrects: Option<i32>,
     /// Data eficaz em vigor, considerando a correção mais recente.
     pub effective_now: String,
+    /// Issue 27: o evento aceita correção (o início pela ordem de início não aceita).
+    #[serde(default)]
+    pub correctable: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -556,6 +601,60 @@ pub struct ContractDetail {
     /// Issue 26: cronograma contratual e versões de planejamento.
     #[serde(default)]
     pub schedule: Box<ScheduleView>,
+    /// Issue 27: ordem de início e autorização da execução.
+    #[serde(default)]
+    pub start_order: Box<StartOrderView>,
+}
+
+/// Ordem de início (issue 27). Datas e valores já formatados; datas do formulário no
+/// formato do calendário (AAAA-MM-DD); os ids servem aos comandos.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct StartOrderView {
+    /// O contrato está formalizado: a ordem de início existe a partir daqui.
+    pub available: bool,
+    pub note: String,
+    pub orders: Vec<StartOrderItemView>,
+    pub can_prepare: bool,
+    /// Por que não dá para preparar agora e como resolver.
+    pub prepare_blocker: String,
+    /// Documentos da categoria Contrato, assinados, que podem sustentar a ordem.
+    pub documents: Vec<DocumentChoice>,
+    /// Prazo pactuado no contrato, como foi escrito.
+    pub term: String,
+    /// Início do cronograma aprovado, sugerido para o início da execução.
+    pub planned_start: String,
+    pub today: String,
+    pub ruleset: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct StartOrderItemView {
+    pub id: String,
+    pub version: i64,
+    pub number: i32,
+    pub title: String,
+    /// draft, authorized, discarded.
+    pub state: String,
+    pub state_label: String,
+    pub issued_on: String,
+    pub start: String,
+    pub end: String,
+    /// Prazo pactuado e dias corridos equivalentes.
+    pub term: String,
+    /// Contrato e cronograma que a ordem autoriza, com código e versão.
+    pub scope: String,
+    pub parties: Vec<String>,
+    pub value: String,
+    pub validity: String,
+    pub document: String,
+    /// O que impede autorizar agora, cada item com a saída real.
+    pub pending: Vec<String>,
+    pub can_authorize: bool,
+    pub authorize_blocker: String,
+    pub can_discard: bool,
+    pub prepared: String,
+    pub decided: String,
+    pub discard_reason: String,
 }
 
 /// Cronograma contratual (issue 26). Valores e datas já formatados; percentuais das células

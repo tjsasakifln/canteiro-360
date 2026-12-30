@@ -1,0 +1,154 @@
+Provas de regra desligada da issue 27. Uma regra por vez, teste rodado com o código e os testes finais (depois do cargo fmt), restauração por cópia do arquivo guardado antes (cp), com SHA-256 conferido igual ao original.
+Uma rodada anterior (23:14 a 23:16 UTC, com a repetição de R1 às 23:25) foi descartada: o cargo fmt mudou depois a formatação dos testes, e nela a primeira versão de R1 desligou só a conferência técnica no início (a de hoje continuou recusando, pela precedência do OR) e o teste passou; R1 abaixo desliga as duas.
+Início: 2026-12-29T23:27:42Z
+Testes finais (SHA-256):
+92459809f826d0ec122cc23f993588420abeea7b15cfb7226b1e7b6e942d036b  crates/application/src/auth/organizations/contract_start_orders_tests.rs
+1db3af35f0da4fa8f1a84bb9255def2e24bb3a790e046c0db23b6b755280345b  crates/persistence/src/contract_start_orders_database_tests.rs
+4ea90ee8b31896a118ae2579f2185c8cc1c0fe5bdd846969a5dbc85d30458113  crates/domain/src/start_order.rs
+Comando (aplicação): CANTEIRO_TEST_DATABASE_URL=postgres://canteiro_test_admin@127.0.0.1:5432/canteiro_test cargo test --locked -p canteiro-application --lib <filtro> -- --ignored --test-threads=1
+
+## R1 Banco: exigência técnica do início da execução no início e hoje (guard_contract_start_order)
+arquivo: crates/persistence/migrations/0051_contract_start_orders.sql
+trecho desligado: '    IF NOT canteiro.contract_start_technical_ok(NEW.tenant_id, NEW.contract_id, OLD.start_date)\n       OR NOT canteiro.contract_start_technical_ok(NEW.tenant_id, NEW.contract_id, today) THEN\n'
+substituído por: '    IF false AND (NOT canteiro.contract_start_technical_ok(NEW.tenant_id, NEW.contract_id, OLD.start_date)\n       OR NOT canteiro.contract_start_technical_ok(NEW.tenant_id, NEW.contract_id, today)) THEN\n'
+SHA-256 original: 41679f1dbe411b005f4425eababd8843a389e582f3203225169a975a11cbd968
+SHA-256 desligado: 3d38b169fd09d39601caa8d15453197ffc9d00dec1c5a20885ff33411a5edbfd
+horário (UTC): 23:27:42
+SHA-256 restaurado: 41679f1dbe411b005f4425eababd8843a389e582f3203225169a975a11cbd968 (igual ao original)
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::start_order_prepares_authorizes_once_and_keeps_the_validity' (31335) panicked at crates/application/src/auth/organizations/contract_start_orders_tests.rs:397:5:
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 226 filtered out; finished in 12.26s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+
+## R2 Banco: gestor ativo com Gerir contrato vigente para iniciar (guard_contract_start_order)
+arquivo: crates/persistence/migrations/0051_contract_start_orders.sql
+trecho desligado: '    IF NOT EXISTS (SELECT 1 FROM canteiro.contract_managers g\n'
+substituído por: '    IF false AND NOT EXISTS (SELECT 1 FROM canteiro.contract_managers g\n'
+SHA-256 original: 41679f1dbe411b005f4425eababd8843a389e582f3203225169a975a11cbd968
+SHA-256 desligado: 91adbfd38857971082f843b10aa2a0acefdaa25ef59f2df29fbd17a17bad340d
+horário (UTC): 23:28:19
+SHA-256 restaurado: 41679f1dbe411b005f4425eababd8843a389e582f3203225169a975a11cbd968 (igual ao original)
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::start_order_prepares_authorizes_once_and_keeps_the_validity' (31805) panicked at crates/application/src/auth/organizations/contract_start_orders_tests.rs:417:5:
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 226 filtered out; finished in 12.86s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+
+## R3 Banco: segregação (quem preparou, gere ou geriu, delegação) na autorização
+arquivo: crates/persistence/migrations/0051_contract_start_orders.sql
+trecho desligado: "    IF actor = ANY(involved) OR holder = ANY(involved) OR canteiro.budget_grant(NEW.contract_id, 'manage_contract')\n"
+substituído por: "    IF false AND (actor = ANY(involved) OR holder = ANY(involved) OR canteiro.budget_grant(NEW.contract_id, 'manage_contract'))\n"
+SHA-256 original: 41679f1dbe411b005f4425eababd8843a389e582f3203225169a975a11cbd968
+SHA-256 desligado: 0a4156350ffb3557bd91d7c63936991f767b3b0fdc66d260c1e9e35f091ee7a9
+horário (UTC): 23:28:37
+SHA-256 restaurado: 41679f1dbe411b005f4425eababd8843a389e582f3203225169a975a11cbd968 (igual ao original)
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::start_order_prepares_authorizes_once_and_keeps_the_validity' (32265) panicked at crates/application/src/auth/organizations/contract_start_orders_tests.rs:438:5:
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 226 filtered out; finished in 13.20s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+
+## R4 Banco: o evento de início não se corrige por evento (guard_contract_status_event)
+arquivo: crates/persistence/migrations/0051_contract_start_orders.sql
+trecho desligado: "        IF target.from_state = 'not_started' AND target.to_state = 'in_progress' THEN\n"
+substituído por: '        IF false THEN\n'
+SHA-256 original: 41679f1dbe411b005f4425eababd8843a389e582f3203225169a975a11cbd968
+SHA-256 desligado: ff02d81db3b682cadc35200f448c050ab7feda9813fd304c6314d645ee3ef9da
+horário (UTC): 23:28:57
+SHA-256 restaurado: 41679f1dbe411b005f4425eababd8843a389e582f3203225169a975a11cbd968 (igual ao original)
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::start_order_prepares_authorizes_once_and_keeps_the_validity' (32723) panicked at crates/application/src/auth/organizations/contract_start_orders_tests.rs:511:5:
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 226 filtered out; finished in 13.76s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+
+## R5 Banco: término pela política (contract_term_end; mês civil, não 30 dias)
+arquivo: crates/persistence/migrations/0051_contract_start_orders.sql
+trecho desligado: "        WHEN p_unit = 'months' AND p_quantity BETWEEN 1 AND 120 THEN (p_start + make_interval(months => p_quantity))::date\n"
+substituído por: "        WHEN p_unit = 'months' AND p_quantity BETWEEN 1 AND 120 THEN p_start + 30 * p_quantity\n"
+SHA-256 original: 41679f1dbe411b005f4425eababd8843a389e582f3203225169a975a11cbd968
+SHA-256 desligado: b9cf3eb6396acb4b7495423cb4c78028cd5af744eca25a66506344ca87960cb1
+horário (UTC): 23:29:17
+SHA-256 restaurado: 41679f1dbe411b005f4425eababd8843a389e582f3203225169a975a11cbd968 (igual ao original)
+saída: 101
+thread 'database_tests::contract_start_orders::start_order_term_matches_the_domain_and_functions_are_not_public' (862) panicked at crates/persistence/src/contract_start_orders_database_tests.rs:40:9:
+assertion `left == right` failed: 2027-01-31 1 months
+  left: Some("2027-03-02")
+ right: Some("2027-02-28")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 110 filtered out; finished in 0.92s
+error: test failed, to rerun pass `-p canteiro-persistence --lib`
+
+## R6 Domínio: execução que passa do fim da vigência
+arquivo: crates/domain/src/start_order.rs
+trecho desligado: '    if t.end > frame.valid_to {\n'
+substituído por: '    if false && t.end > frame.valid_to {\n'
+SHA-256 original: 4ea90ee8b31896a118ae2579f2185c8cc1c0fe5bdd846969a5dbc85d30458113
+SHA-256 desligado: dc5f954ba1330f656b2e6bed6417def2247d63c9bb8089f876a4eec768634818
+horário (UTC): 23:29:28
+SHA-256 restaurado: 4ea90ee8b31896a118ae2579f2185c8cc1c0fe5bdd846969a5dbc85d30458113 (igual ao original)
+saída: 101
+thread 'start_order::tests::execution_outside_validity_is_refused_before_the_schedule' (1144) panicked at crates/domain/src/start_order.rs:251:9:
+assertion `left == right` failed
+  left: Err(AfterSchedule)
+ right: Err(AfterValidity)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 91 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p canteiro-domain --lib`
+
+## R7 Aplicação: exigência técnica pendente recusada antes do banco
+arquivo: crates/application/src/auth/organizations/contract_start_orders.rs
+trecho desligado: '                if !technical.is_empty() {\n'
+substituído por: '                if false && !technical.is_empty() {\n'
+SHA-256 original: b3b79f8b8fba69041313e7148b3c282cb240bd4fd4b212d434492b660f6b50ac
+SHA-256 desligado: 63ef1ac0fb29354f45017cd0a29a6e1b0c8fc3ba370ad9db3036edbec74786b6
+horário (UTC): 23:29:30
+SHA-256 restaurado: b3b79f8b8fba69041313e7148b3c282cb240bd4fd4b212d434492b660f6b50ac (igual ao original)
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::start_order_prepares_authorizes_once_and_keeps_the_validity' (2068) panicked at crates/application/src/auth/organizations/contract_start_orders_tests.rs:378:5:
+assertion `left == right` failed: A autorização foi recusada na conferência final: situação, cronograma, documento, gestão, exigências técnicas, alçada ou segregação mudaram agora. Atualize a página e confira as pendências. Nada foi gravado.
+  left: "contract_start_refused"
+ right: "contract_start_technical"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 226 filtered out; finished in 13.01s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+
+## R8 Aplicação: o evento de início não se corrige por evento
+arquivo: crates/application/src/auth/organizations/contracts.rs
+trecho desligado: '                if original.from_state == "not_started" && original.to_state == "in_progress" {\n'
+substituído por: '                if false && original.from_state == "not_started" && original.to_state == "in_progress" {\n'
+SHA-256 original: 0a53fc1340234589bd211bd47b729db34a737f78444c3a54f1a5789bf3cc3ea0
+SHA-256 desligado: da9aaff3a3ae42f02efe0977d79de080051361e442962e7947247cd4ad4261c3
+horário (UTC): 23:29:54
+SHA-256 restaurado: 0a53fc1340234589bd211bd47b729db34a737f78444c3a54f1a5789bf3cc3ea0 (igual ao original)
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::start_order_prepares_authorizes_once_and_keeps_the_validity' (2382) panicked at crates/application/src/auth/organizations/contract_start_orders_tests.rs:495:5:
+assertion `left == right` failed: A situação do contrato não permite este ato agora. Atualize a página para ver a situação atual. Nada foi gravado.
+  left: "contract_refused"
+ right: "contract_start_event"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 226 filtered out; finished in 14.13s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+
+Fim: 2026-12-29T23:30:15Z . Todas as regras desligadas fizeram o teste falhar; arquivos restaurados.

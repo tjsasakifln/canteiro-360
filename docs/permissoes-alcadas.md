@@ -54,6 +54,8 @@ Os contratos (issue 23) usam dois atos novos, concedidos só na referência de u
 
 O cronograma contratual (issue 26) não cria ato novo. Abrir, distribuir e descartar versão exigem o gestor ativo do contrato (indicação vigente e Gerir contrato). Aprovar exige **Aprovar alteração** vigente na referência do contrato, com verificação em duas etapas; a alçada é conferida sobre zero, porque o cronograma não muda o valor. Quem abriu ou distribuiu a versão, quem é ou foi gestor indicado, quem tem Gerir contrato vigente e quem está ligado a essas pessoas por delegação nesses atos não aprova (opção mais restritiva, pendente de confirmação). O banco repete essas regras. Ver a [decisão 0024](decisoes/0024-cronograma-contratual.md).
 
+A ordem de início (issue 27) não cria ato novo. Preparar e descartar exigem o gestor ativo do contrato (indicação vigente e Gerir contrato). Autorizar exige **Formalizar contrato** vigente na referência do contrato, com alçada para o valor do contrato (e a da origem, quando delegado) e verificação em duas etapas. Quem preparou a ordem, quem é ou foi gestor indicado, quem tem Gerir contrato vigente e quem está ligado a essas pessoas por delegação nesses atos não autoriza (opção mais restritiva, pendente de confirmação). O banco repete vínculo, alçada e segregação; a passagem para Em andamento só acontece pela ordem autorizada. Ver a [decisão 0025](decisoes/0025-ordem-de-inicio.md).
+
 Administrador configura direitos, mas não recebe função técnica ou aprovação financeira automaticamente. A consulta aos valores dos pedidos exige vínculo no escopo exato da obra, do contrato ou do orçamento. Funções distintas exigem vínculos pertinentes; múltiplos papéis não anulam conflito de interesse.
 
 ## Valores, política e conflito

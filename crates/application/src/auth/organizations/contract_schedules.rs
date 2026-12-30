@@ -521,6 +521,20 @@ impl Schedules {
     pub(super) fn draft(&self) -> Option<&StoredSchedule> {
         self.open()
     }
+
+    /// Issue 27: versão aprovada vigente (a de maior número), base da ordem de início.
+    pub(super) fn approved(&self) -> Option<&StoredSchedule> {
+        self.current()
+    }
+
+    /// Issue 27: documentos usados por versões não descartadas do cronograma.
+    pub(super) fn documents_used(&self) -> BTreeSet<Uuid> {
+        self.rows
+            .iter()
+            .filter(|r| r.state != "discarded")
+            .filter_map(|r| r.document_id)
+            .collect()
+    }
 }
 
 fn zero_money() -> Money {

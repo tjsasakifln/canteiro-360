@@ -36,6 +36,8 @@ mod parties;
 #[path = "portfolio_database_tests.rs"]
 mod portfolio;
 
+#[path = "contract_start_orders_database_tests.rs"]
+mod contract_start_orders;
 #[path = "projects_database_tests.rs"]
 mod projects;
 #[path = "technical_database_tests.rs"]
@@ -299,7 +301,7 @@ async fn blank_database_migrates_reproducibly_and_runtime_has_no_ddl_privileges(
         vec![
             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
             25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
-            47, 48, 49, 50
+            47, 48, 49, 50, 51
         ]
     );
     let database = fixture.database(limits()).await;

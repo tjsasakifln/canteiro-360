@@ -2370,6 +2370,17 @@ pub(super) async fn budget_gate(
     gate: Gate,
 ) -> Result<Vec<GateItem>, AuthError> {
     let today = stored_date(&tx.technical_today().await?).ok_or_else(AuthError::unavailable)?;
+    gate_on(tx, tenant, scope, gate, today).await
+}
+
+/// Avaliação na referência exata numa data (issue 27: no início da execução e hoje).
+pub(super) async fn gate_on(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    scope: Uuid,
+    gate: Gate,
+    today: CivilDate,
+) -> Result<Vec<GateItem>, AuthError> {
     let data = Loaded::load(tx, tenant, scope).await?;
     let facts = data.facts();
     let mut out: Vec<GateItem> = rules::evaluate(&facts, gate, today)

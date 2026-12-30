@@ -511,6 +511,16 @@ pub(crate) const ACTION_LABELS: &[(&str, &str)] = &[
         "contract_schedule_exported",
         "Cronograma do contrato exportado",
     ),
+    // Issue 27: ordem de início e autorização da execução.
+    ("contract_start_order_prepared", "Ordem de início preparada"),
+    (
+        "contract_start_order_authorized",
+        "Início da execução autorizado",
+    ),
+    (
+        "contract_start_order_discarded",
+        "Ordem de início descartada",
+    ),
 ];
 
 pub(crate) const FALLBACK_LABEL: &str = "Registro da empresa";
@@ -851,6 +861,16 @@ fn field_label(key: &str) -> String {
         "forma_distribuicao" => "Forma de distribuição".into(),
         "versao_substituida" => "Versão substituída".into(),
         "motivo_descarte_cronograma" => "Motivo do descarte".into(),
+        // Issue 27: ordem de início.
+        "numero_ordem_inicio" => "Ordem de início".into(),
+        "emissao" => "Emissão".into(),
+        "inicio_execucao" => "Início da execução".into(),
+        "termino_execucao" => "Término da execução".into(),
+        "prazo_execucao" => "Prazo pactuado".into(),
+        "cronograma" => "Cronograma".into(),
+        "documento_ordem" => "Documento da ordem".into(),
+        "situacao_execucao" => "Situação de execução".into(),
+        "motivo_descarte_ordem_inicio" => "Motivo do descarte".into(),
         other => other.replace('_', " "),
     }
 }
@@ -1206,6 +1226,8 @@ fn review_role(action: &str) -> Option<&'static str> {
         // exportação, de quem consulta o contrato.
         "contract_schedule_approved" => Some("Quem aprova alterações do contrato"),
         "contract_schedule_exported" => Some("Quem consulta o contrato"),
+        // Issue 27 (decisão 0025): autorizar o início é de quem formaliza o contrato.
+        "contract_start_order_authorized" => Some("Quem formaliza o contrato"),
         a if a.starts_with("contract_") => Some("Gestor do contrato"),
         _ => None,
     }
@@ -1250,6 +1272,8 @@ const FREE_TEXT_KEYS: &[&str] = &[
     "motivo_reprogramacao",
     "memoria_prazo",
     "motivo_descarte_cronograma",
+    // Issue 27: motivo do descarte da ordem de início.
+    "motivo_descarte_ordem_inicio",
 ];
 const REASON_MASK: &str = "Registrado; visível ao administrador";
 const FREE_TEXT_MASK: &str = "Registrado; visível ao administrador e a quem registrou";

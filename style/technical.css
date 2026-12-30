@@ -15,7 +15,9 @@
 .st-stage { border-left: 3px solid var(--border); padding-left: .75rem; margin: 0 0 1rem; }
 #ct-st-heading { margin-top: 1.5rem; }
 /* Issue 26: cronograma contratual. */
-.sc-version { border-top: 1px solid var(--border); padding-top: .75rem; margin-top: 1rem; }
+.sc-version, .so-order { border-top: 1px solid var(--border); padding-top: .75rem; margin-top: 1rem; }
+.so-order[data-state="draft"] .sc-badge { border-style: dashed; }
+.ct-jump { margin: .25rem 0 .75rem; }
 .sc-badge { display: inline-block; margin-left: .5rem; padding: 0 .4rem; border: 1px solid var(--primary); border-radius: .25rem; font-size: .85rem; font-weight: 600; }
 .sc-version[data-role="proposal"] .sc-badge, .sc-version[data-role="zero_draft"] .sc-badge { border-style: dashed; }
 .sc-version[data-role="superseded"] .sc-badge, .sc-version[data-role="discarded"] .sc-badge { border-color: var(--border); }

@@ -1,0 +1,1 @@
+f610a5b f610a5be54a1dd38b66be63bb3442157efabfaf2 (base; alterações da issue 27 ainda não integradas)

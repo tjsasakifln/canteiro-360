@@ -1,7 +1,8 @@
 //! Issue 23 pela fronteira HTTP: origem, CSRF e chave de operação nas mutações, corpo
 //! validado e limitado, e contrato de outra empresa ou inexistente com a mesma resposta.
 //! Desde a issue 24, também os atos de serviços contratados; desde a issue 25, o critério de
-//! entrega da etapa do preço global; desde a issue 26, os atos e a exportação do cronograma.
+//! entrega da etapa do preço global; desde a issue 26, os atos e a exportação do cronograma;
+//! desde a issue 27, os atos da ordem de início.
 use super::*;
 
 #[tokio::test]
@@ -94,6 +95,15 @@ async fn contracts_http_requires_csrf_and_key_and_answers_the_same_outside_acces
         json!({"command":"discard_schedule","context":context(&current),"contract_id":Uuid::new_v4(),
             "expected_version":1,"schedule_id":Uuid::new_v4(),"schedule_version":1,
             "reason":"Proposta fictícia substituída"}),
+        // Issue 27: ordem de início.
+        json!({"command":"prepare_start_order","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1,"issued_on":"2026-03-01","start_date":"2026-03-01",
+            "document_id":Uuid::new_v4()}),
+        json!({"command":"authorize_start_order","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1,"order_id":Uuid::new_v4(),"order_version":1}),
+        json!({"command":"discard_start_order","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1,"order_id":Uuid::new_v4(),"order_version":1,
+            "reason":"Ordem fictícia com data errada"}),
     ] {
         let no_csrf = post(body.to_string(), None, key()).await;
         assert_eq!(no_csrf.status, StatusCode::FORBIDDEN, "{}", no_csrf.text);

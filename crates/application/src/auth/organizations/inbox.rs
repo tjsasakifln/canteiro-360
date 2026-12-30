@@ -123,6 +123,7 @@ fn action_str(action: AccessAction) -> Option<&'static str> {
         AccessAction::ApproveBudget => Some("approve_budget"),
         AccessAction::ApproveSupplierSelection => Some("approve_supplier_selection"),
         AccessAction::FormalizeContract => Some("formalize_contract"),
+        AccessAction::ManageContract => Some("manage_contract"),
         _ => None,
     }
 }
@@ -133,6 +134,7 @@ fn action_parse(value: &str) -> Option<AccessAction> {
         "approve_budget" => Some(AccessAction::ApproveBudget),
         "approve_supplier_selection" => Some(AccessAction::ApproveSupplierSelection),
         "formalize_contract" => Some(AccessAction::FormalizeContract),
+        "manage_contract" => Some(AccessAction::ManageContract),
         _ => None,
     }
 }
@@ -598,6 +600,116 @@ pub(super) async fn contract_settled(
     .await
 }
 
+/// Issue 27: ordem de início preparada. Quem tem Formalizar contrato na referência, com
+/// alçada para o valor, que não preparou a ordem, não gere nem geriu o contrato e não tem
+/// ligação por delegação com essas pessoas, e consulta o contrato, recebe o item. O item
+/// não leva datas, parte, valor nem documento. Devolve quantas pessoas podem autorizar.
+pub(super) async fn start_order_prepared(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    contract: Uuid,
+    order: Uuid,
+    preparer: Uuid,
+    impeded: &[Uuid],
+    value: Money,
+) -> Result<usize, AuthError> {
+    let now = tx.now().await?;
+    let rights = access::rights(tx, tenant).await?;
+    let mut excluded: Vec<Uuid> = impeded.iter().copied().chain([preparer]).collect();
+    excluded.sort();
+    excluded.dedup();
+    let mut people: BTreeSet<Uuid> = rights
+        .holders_up_to(
+            contract,
+            AccessAction::FormalizeContract,
+            value,
+            &excluded,
+            &CONTRACT_VIA,
+            now,
+        )
+        .into_iter()
+        .collect();
+    for p in people.clone() {
+        let acts = access::actions_on(tx, tenant, p, contract, now).await?;
+        // Quem também gere o contrato não autoriza o início (decisão 0025, O7).
+        if !acts.contains(&AccessAction::View) || acts.contains(&AccessAction::ManageContract) {
+            people.remove(&p);
+        }
+    }
+    excluded.truncate(50);
+    raise(
+        tx,
+        tenant,
+        &Duty {
+            duty_key: format!("contract_start:{order}:authorize"),
+            event_key: format!("contract_start:{order}:prepared"),
+            category: Category::Approval,
+            impact: Impact::High,
+            source_type: "contract_start_order",
+            source_id: order,
+            scope_id: Some(contract),
+            required_action: Some(AccessAction::FormalizeContract),
+            excluded: &excluded,
+            admin_only: false,
+            due_on: None,
+        },
+        &people,
+        Some(preparer),
+    )
+    .await?;
+    Ok(people.len())
+}
+
+/// Issue 27: ordem autorizada ou descartada encerra o item de autorização; autorizada,
+/// avisa os gestores ativos de que a execução começou.
+pub(super) async fn start_order_settled(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    contract: Uuid,
+    order: Uuid,
+    managers: &BTreeSet<Uuid>,
+    authorized: bool,
+    actor: Uuid,
+) -> Result<(), AuthError> {
+    let outcome = if authorized {
+        "authorized"
+    } else {
+        "discarded"
+    };
+    settle(
+        tx,
+        tenant,
+        &format!("contract_start:{order}:authorize"),
+        &format!("contract_start:{order}:{outcome}"),
+        authorized,
+        Some(actor),
+    )
+    .await?;
+    if authorized {
+        raise(
+            tx,
+            tenant,
+            &Duty {
+                duty_key: format!("contract_start:{order}:started"),
+                event_key: format!("contract_start:{order}:started"),
+                category: Category::Notice,
+                impact: Impact::Normal,
+                source_type: "contract_start_order",
+                source_id: order,
+                scope_id: Some(contract),
+                required_action: Some(AccessAction::ManageContract),
+                excluded: &[],
+                admin_only: false,
+                due_on: None,
+            },
+            managers,
+            Some(actor),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 /// Escolha decidida, anulada ou cotação cancelada: encerra o item de aprovação.
 pub(super) async fn selection_settled(
     tx: &mut AuthTransaction,
@@ -772,7 +884,7 @@ impl Gate {
                     "technical_exception" => &TECHNICAL_VIA,
                     "budget_revision" => &BUDGET_VIA,
                     "quotation_decision" => &QUOTATION_VIA,
-                    "contract" => &CONTRACT_VIA,
+                    "contract" | "contract_start_order" => &CONTRACT_VIA,
                     _ => &[],
                 };
                 self.rights
@@ -1077,6 +1189,20 @@ async fn view(
             "A gestão do contrato enviou o rascunho para formalização. Você tem Formalizar contrato nesta referência, com alçada para o valor, e não editou nem gere o contrato. Confira o instrumento assinado antes de formalizar.".to_owned(),
             item.scope_id.map(|s| format!("/contratos?contrato={s}")),
             "Abrir Contratos para conferir e formalizar".to_owned(),
+        ),
+        ("contract_start_order", Category::Approval) => (
+            "Ordem de início aguardando sua autorização".to_owned(),
+            scope.clone(),
+            "A gestão do contrato preparou a ordem de início da execução. Você tem Formalizar contrato nesta referência, com alçada para o valor, e não preparou a ordem nem gere o contrato. Confira o resumo, o documento assinado e as pendências antes de autorizar.".to_owned(),
+            item.scope_id.map(|s| format!("/contratos?contrato={s}#ordem-inicio")),
+            "Abrir a ordem de início para conferir e autorizar".to_owned(),
+        ),
+        ("contract_start_order", _) => (
+            "Execução do contrato iniciada".to_owned(),
+            scope.clone(),
+            "A ordem de início foi autorizada e a situação do contrato passou para Em andamento. Você é gestor deste contrato; o início, o término e quem autorizou estão na ordem de início e no histórico.".to_owned(),
+            item.scope_id.map(|s| format!("/contratos?contrato={s}#ordem-inicio")),
+            "Abrir a ordem de início".to_owned(),
         ),
         ("invitation", Category::Notice) => {
             let email = tx
