@@ -167,6 +167,18 @@ fn done(result: Saved) -> Result<(), AuthError> {
     }
 }
 
+/// Passo da revisão: a recusa própria do banco chega com o motivo dele.
+fn stepped(result: (Saved, Option<String>)) -> Result<(), AuthError> {
+    match result {
+        (Saved::Refused, Some(reason)) => Err(err(
+            AuthErrorKind::Conflict,
+            "field_diary_refused",
+            format!("{reason} Atualize a tela e confira. Nada foi gravado."),
+        )),
+        (saved, _) => done(saved),
+    }
+}
+
 fn brasilia(value: DateTime<Utc>) -> String {
     value
         .with_timezone(&chrono_tz::America::Sao_Paulo)
@@ -1191,7 +1203,7 @@ impl AuthService {
                     responsibles: content.responsibles.len(),
                 })
                 .map_err(rule)?;
-                done(
+                stepped(
                     tx.field_diary_step(
                         tenant,
                         last.id,
@@ -1213,7 +1225,7 @@ impl AuthService {
                     ));
                 }
                 let reason = rules::reason(reason).map_err(rule)?;
-                done(
+                stepped(
                     tx.field_diary_step(
                         tenant,
                         last.id,
@@ -1255,7 +1267,7 @@ impl AuthService {
                         "Quem escreveu, abriu ou enviou esta revisão não a confirma. Outra pessoa com Conferir medição na obra precisa conferir. Nada foi gravado.",
                     ));
                 }
-                done(
+                stepped(
                     tx.field_diary_step(
                         tenant,
                         last.id,
@@ -1414,7 +1426,7 @@ impl AuthService {
                     return Err(err(
                         AuthErrorKind::Conflict,
                         "field_diary_photo_reading_changed",
-                        "Esta versão da foto foi registrada antes, em outra folha, com outra leitura dos dados de localização, e a leitura de um arquivo não muda entre folhas. Envie em Documentos uma nova versão desta foto, na categoria Fotografia desta obra, e anexe a nova versão. Nada foi gravado.",
+                        "Esta versão da foto foi registrada antes, em outra folha, com outra leitura dos dados de localização, e a leitura de um arquivo não muda entre folhas. Envie o arquivo em Documentos como novo documento na categoria Fotografia desta obra (uma nova versão do mesmo arquivo é recusada como idêntica) e anexe o novo documento. Nada foi gravado.",
                     ));
                 }
                 done(

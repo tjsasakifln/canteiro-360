@@ -253,7 +253,7 @@ async fn pause_resume_and_adjustment_count_once_and_keep_the_validity_body() {
         "{:?}",
         det.pause
     );
-    assert_eq!(det.pause.ruleset, "C360-PARALISACAO-1");
+    assert_eq!(det.pause.ruleset, "C360-PARALISACAO-2");
     assert_eq!(det.pause.fronts[0].label, "Contrato inteiro");
     assert!(!f.ct_detail(&d.reader, &c).await.pause.can_prepare);
 
@@ -745,12 +745,20 @@ async fn pz1_adjust(f: &Fixture, k: &Pz1) {
     let won = ra.or(rb).unwrap();
     assert!(won.message.contains(&br(&new_end)), "{}", won.message);
     let adj = f.pz_target("contract_term_adjustments", &c).await;
-    pz_code(
-        f.pz_decide(&d.mgr, &c, "apply_adjustment", (&adj.0, adj.1), "")
-            .await,
-        "contract_adjustment_applied",
-        "não soma os dias",
+    let third = f
+        .pz_decide(&d.mgr, &c, "apply_adjustment", (&adj.0, adj.1), "")
+        .await;
+    // Revisão 030, I4: o efeito é conferido antes do código da recusa. Com as defesas
+    // desligadas juntas, a terceira tentativa aplicaria de novo e a contagem chegaria a 2.
+    assert_eq!(
+        f.pz_count(&format!(
+            "SELECT count(*) FROM canteiro.audit_events WHERE entity_id='{c}' AND action='contract_term_adjustment_applied'"
+        ))
+        .await,
+        1,
+        "o registro de ajuste é aplicado uma única vez"
     );
+    pz_code(third, "contract_adjustment_applied", "não soma os dias");
     let det = f.ct_detail(&d.mgr, &c).await;
     let front = &det.pause.fronts[0];
     assert_eq!(
@@ -924,6 +932,33 @@ async fn pz2_validity(f: &Fixture, x: &Field, other: &Field, valid_to: &str) {
     let note = line_of(&front.lines, "Vigência");
     assert!(note.contains("depende de aditivo"), "{note}");
     assert!(note.contains("ainda não existe"), "{note}");
+    // Revisão 030, I3: a frente não oferece "Para retomar" quando retomar hoje é recusado.
+    assert!(
+        front.lines.iter().all(|l| l.label != "Para retomar"),
+        "{front:?}"
+    );
+    let way = line_of(&front.lines, "Retomada");
+    assert!(
+        way.contains("aditivo") && way.contains("etapa posterior"),
+        "{way}"
+    );
+    assert!(!way.contains("issue") && !way.contains("decisão"), "{way}");
+    // Revisão 030, I1: a paralisação do grupo não para o contrato inteiro.
+    let whole = &det.pause.fronts[0];
+    assert_eq!(whole.label, "Contrato inteiro");
+    assert_eq!(whole.state_label, "Em execução", "{whole:?}");
+    assert!(!whole.beyond_validity, "{whole:?}");
+    assert!(
+        whole
+            .lines
+            .iter()
+            .all(|l| l.label != "Paralisação em aberto"),
+        "{whole:?}"
+    );
+    assert_eq!(
+        line_of(&whole.lines, "Dias de paralisação retomados"),
+        "0 dias"
+    );
 
     // Retomada que passaria da vigência: bloqueada na aplicação e no banco.
     let pause = f.pz_target("contract_pauses", &c).await;
@@ -1054,4 +1089,703 @@ async fn pz2_validity(f: &Fixture, x: &Field, other: &Field, valid_to: &str) {
         .await,
         valid_to
     );
+    // Revisão 030, I1: depois da retomada do grupo, o contrato inteiro não soma os dias dele.
+    assert_eq!(
+        line_of(&fronts[0].lines, "Dias de paralisação retomados"),
+        "0 dias"
+    );
+    Box::pin(pz2_reach_group_first(f, x, &group, valid_to)).await;
+}
+
+/// Revisão 030, B1, ordem "grupo primeiro": o grupo já está no fim da vigência pelo próprio
+/// ajuste; a paralisação de 1 dia do contrato inteiro caberia na frente do contrato inteiro,
+/// mas leva o grupo além da vigência. A retomada é recusada na aplicação e no banco, com o
+/// grupo na mensagem.
+async fn pz2_reach_group_first(f: &Fixture, x: &Field, group: &str, valid_to: &str) {
+    let (d, c) = (&x.d, x.c.clone());
+    let s = &d.b.d.s;
+    let t = s.company.clone();
+    let term = f
+        .signed_document(s, "Termo fictício do contrato inteiro", true)
+        .await;
+    let photo = f.pz_photo(s, "Foto fictícia do contrato inteiro").await;
+    f.pz_prepare(x, "", &day(-6), &term, &photo).await.unwrap();
+    let pause = f.pz_target("contract_pauses", &c).await;
+    f.pz_decide(&d.formal, &c, "authorize_pause", (&pause.0, pause.1), "")
+        .await
+        .unwrap();
+    let pause = f.pz_target("contract_pauses", &c).await;
+    let resume_doc = f
+        .signed_document(s, "Retomada fictícia do contrato inteiro", true)
+        .await;
+    let r = f
+        .pz_resume(x, (&pause.0, pause.1), &day(-5), &resume_doc)
+        .await;
+    pz_code(
+        r,
+        "contract_pause_beyond_validity",
+        &format!("do grupo {group}, {}", br(&plus_days(valid_to, 1))),
+    );
+    refused_with(
+        f.ct_statement(
+            &t,
+            &d.mgr,
+            &format!(
+                "INSERT INTO canteiro.contract_resume_orders(tenant_id,id,contract_id,pause_id,number,state,issued_on,resume_on,justification,document_id,document_version_id,document_sha256,contract_version,created_by,updated_by) SELECT '{t}',gen_random_uuid(),'{c}','{1}',0,'draft','{2}','{2}','{RESUME_WHY}',d.id,d.current_version_id,v.sha256,0,'{0}','{0}' FROM canteiro.documents d JOIN canteiro.document_versions v ON v.id=d.current_version_id WHERE d.id='{resume_doc}'",
+                d.mgr.id,
+                pause.0,
+                day(-5)
+            ),
+        )
+        .await,
+        &format!("do grupo {group}"),
+    );
+    // A frente do contrato inteiro, sozinha, caberia: a recusa vem do grupo.
+    let fronts = f.ct_detail(&d.mgr, &c).await.pause.fronts;
+    let item = f.ct_detail(&d.mgr, &c).await.pause.items[0].clone();
+    assert!(!item.can_resume, "{item:?}");
+    assert!(
+        item.resume_blocker.contains(&format!("do grupo {group}")),
+        "{}",
+        item.resume_blocker
+    );
+    assert_eq!(fronts[0].state_label, "Paralisada");
+}
+
+/// Revisão 030: alcance na ordem "contrato inteiro primeiro" (B1), registro aprovado usado
+/// na reprogramação (M1), pendência de aplicar (M7) e segregação real de quem decide (I5).
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn pause_reach_whole_first_segregation_and_used_adjustment() {
+    Box::pin(pause_reach_whole_first_segregation_and_used_adjustment_body()).await;
+}
+
+#[allow(clippy::too_many_lines)]
+async fn pause_reach_whole_first_segregation_and_used_adjustment_body() {
+    let f = Fixture::new(10).await;
+    let x = Box::pin(f.fd_field("pz4", false)).await;
+    let (d, c) = (&x.d, x.c.clone());
+    let s = &d.b.d.s;
+    let t = s.company.clone();
+    let start = CivilDate::from_str(&day(-20)).unwrap().as_naive_date();
+    let exec_end = start
+        .checked_add_months(chrono::Months::new(12))
+        .unwrap()
+        .to_string();
+    let valid_to = plus_days(&exec_end, 2);
+    f.sql(&format!(
+        "UPDATE canteiro.contracts SET valid_to='{valid_to}' WHERE id='{c}'"
+    ))
+    .await;
+    f.fd_start(d, &c, "pz4").await;
+    let group = f.ct_detail(&d.mgr, &c).await.pause.groups[1].value.clone();
+    let photo = f.pz_photo(s, "Foto fictícia pz4").await;
+
+    // I5: pessoas que não decidem, cada uma por um motivo.
+    let both = f.so_authorizer(d, "pz4-gere-e-formaliza").await;
+    f.grant_on(
+        s,
+        &s.contract,
+        &both,
+        Role::Manager,
+        vec![Action::ManageContract],
+        "0",
+    )
+    .await;
+    let former = f.so_authorizer(d, "pz4-geriu").await;
+    f.grant_on(
+        s,
+        &s.contract,
+        &former,
+        Role::Manager,
+        vec![Action::ManageContract],
+        "0",
+    )
+    .await;
+    let manage = f.so_grant(&former, &s.contract, "manage_contract").await;
+    f.sql(&format!(
+        "UPDATE canteiro.access_grants SET revoked_at=clock_timestamp(), version=version+1 WHERE id='{manage}'"
+    ))
+    .await;
+    f.grant_on(
+        s,
+        &s.contract,
+        &d.mgr2,
+        Role::Approver,
+        vec![Action::FormalizeContract],
+        "100000",
+    )
+    .await;
+    let mgr2_grant = f.so_grant(&d.mgr2, &s.contract, "formalize_contract").await;
+    let deputy = f.person("pz4-delegada", true).await;
+    f.join_access_company(&s.admin, &deputy, &s.company).await;
+    f.so_delegate(&d.mgr2, &mgr2_grant, &deputy).await;
+    let deputy_grant = f.so_grant(&deputy, &s.contract, "formalize_contract").await;
+
+    // Revisão 030, I3 e M5: emissão da paralisação antes do início da execução é recusada
+    // na aplicação e no banco, com a data do início.
+    let term = f.signed_document(s, "Termo fictício pz4", true).await;
+    let mut early = f
+        .pz_prepare_cmd(&d.mgr, &c, "", &day(-10), &term, &photo, &d.mgr, "10")
+        .await;
+    if let ContractCommand::PreparePause { pause, .. } = &mut early {
+        pause.issued_on = day(-21);
+    }
+    pz_code(
+        f.ct_x(&d.mgr, early).await,
+        "contract_pause_dates",
+        &format!("não antecede o início da execução, {}", br(&day(-20))),
+    );
+    refused_with(
+        f.ct_statement(
+            &t,
+            &d.mgr,
+            &format!(
+                "INSERT INTO canteiro.contract_pauses(tenant_id,id,contract_id,number,state,group_code,group_title,issued_on,start_on,cause,justification,responsible_id,physical_percent,communication,document_id,document_version_id,document_sha256,contract_version,formal_end_on,valid_to,created_by,updated_by) SELECT '{t}',gen_random_uuid(),'{c}',0,'draft',NULL,NULL,'{1}','{2}','weather','{WHY}','{0}',10,'{TOLD}',d.id,d.current_version_id,v.sha256,0,NULL,NULL,'{0}','{0}' FROM canteiro.documents d JOIN canteiro.document_versions v ON v.id=d.current_version_id WHERE d.id='{term}'",
+                d.mgr.id,
+                day(-21),
+                day(-10)
+            ),
+        )
+        .await,
+        "não antecede o início da execução",
+    );
+    // Paralisação de 1 dia do contrato inteiro.
+    f.pz_prepare(&x, "", &day(-10), &term, &photo)
+        .await
+        .unwrap();
+    // Revisão 030, M2: a preparação registra quem responde pela paralisação.
+    assert_eq!(
+        f.sc_text(&format!(
+            "SELECT after->>'responsavel_paralisacao' FROM canteiro.audit_events WHERE entity_id='{c}' AND action='contract_pause_prepared' ORDER BY sequence DESC LIMIT 1"
+        ))
+        .await,
+        d.mgr.email
+    );
+    let pause = f.pz_target("contract_pauses", &c).await;
+    for p in [&both, &former, &deputy, &d.mgr2] {
+        pz_code(
+            f.pz_decide(p, &c, "authorize_pause", (&pause.0, pause.1), "")
+                .await,
+            "contract_pause_conflict",
+            "geriu",
+        );
+    }
+    // No banco, com o vínculo vigente da pessoa delegada: a segregação recusa.
+    refused_with(
+        f.ct_statement(
+            &t,
+            &deputy,
+            &format!(
+                "UPDATE canteiro.contract_pauses SET state='paused', authorized_by='{0}', authorization_grant_id='{deputy_grant}', authorization_grant_version=(SELECT version FROM canteiro.access_grants WHERE id='{deputy_grant}'), version=version+1, updated_by='{0}' WHERE id='{1}'",
+                deputy.id, pause.0
+            ),
+        )
+        .await,
+        "ligado a essas pessoas por delegação",
+    );
+    refused_with(
+        f.ct_statement(
+            &t,
+            &former,
+            &format!(
+                "UPDATE canteiro.contract_pauses SET state='paused', authorized_by='{0}', authorization_grant_id='{1}', authorization_grant_version=(SELECT version FROM canteiro.access_grants WHERE id='{1}'), version=version+1, updated_by='{0}' WHERE id='{2}'",
+                former.id,
+                f.so_grant(&former, &s.contract, "formalize_contract").await,
+                pause.0
+            ),
+        )
+        .await,
+        "gere ou geriu",
+    );
+    f.pz_decide(&d.formal, &c, "authorize_pause", (&pause.0, pause.1), "")
+        .await
+        .unwrap();
+    let pause = f.pz_target("contract_pauses", &c).await;
+    let resume_doc = f.signed_document(s, "Retomada fictícia pz4", true).await;
+    // I3 e M5: emissão da retomada antes do início da paralisação é recusada.
+    let early = ContractCommand::PrepareResume {
+        context: f.ct_ctx(&d.mgr).await,
+        contract_id: c.clone(),
+        expected_version: f.ct_detail(&d.mgr, &c).await.version,
+        pause_id: pause.0.clone(),
+        pause_version: pause.1,
+        resume: Box::new(ResumeInput {
+            issued_on: day(-11),
+            resume_on: day(-9),
+            justification: RESUME_WHY.into(),
+            document_id: resume_doc.clone(),
+            photos: vec![],
+        }),
+    };
+    pz_code(
+        f.ct_x(&d.mgr, early).await,
+        "contract_pause_input",
+        "entre o início da paralisação e hoje",
+    );
+    refused_with(
+        f.ct_statement(
+            &t,
+            &d.mgr,
+            &format!(
+                "INSERT INTO canteiro.contract_resume_orders(tenant_id,id,contract_id,pause_id,number,state,issued_on,resume_on,justification,document_id,document_version_id,document_sha256,contract_version,created_by,updated_by) SELECT '{t}',gen_random_uuid(),'{c}','{1}',0,'draft','{2}','{3}','{RESUME_WHY}',d.id,d.current_version_id,v.sha256,0,'{0}','{0}' FROM canteiro.documents d JOIN canteiro.document_versions v ON v.id=d.current_version_id WHERE d.id='{resume_doc}'",
+                d.mgr.id,
+                pause.0,
+                day(-11),
+                day(-9)
+            ),
+        )
+        .await,
+        "entre o início da paralisação",
+    );
+    f.pz_resume(&x, (&pause.0, pause.1), &day(-9), &resume_doc)
+        .await
+        .unwrap();
+    let resume = f.pz_target("contract_resume_orders", &c).await;
+    // A pessoa que já geriu também não autoriza a retomada.
+    pz_code(
+        f.pz_decide(&former, &c, "authorize_resume", (&resume.0, resume.1), "")
+            .await,
+        "contract_pause_conflict",
+        "geriu",
+    );
+    f.pz_decide(&d.formal, &c, "authorize_resume", (&resume.0, resume.1), "")
+        .await
+        .unwrap();
+    // Ajuste do contrato inteiro: 1 dia, término formal exec_end + 1.
+    let pause = f.pz_target("contract_pauses", &c).await;
+    let adj_doc = f.signed_document(s, "Ajuste fictício pz4", true).await;
+    f.pz_adjust(&x, (&pause.0, pause.1), &adj_doc)
+        .await
+        .unwrap();
+    let apr = f.sc_approver(d, "pz4-aprova-ajuste", true).await;
+    let adj = f.pz_target("contract_term_adjustments", &c).await;
+    f.pz_decide(&apr, &c, "approve_adjustment", (&adj.0, adj.1), "")
+        .await
+        .unwrap();
+    // M7: a gestão ativa recebe a pendência de aplicar.
+    let task = |who: &Person| {
+        format!(
+            "SELECT count(*) FROM canteiro.inbox_items WHERE source_type='contract_pause' AND category='task' AND status='open' AND recipient_id='{}'",
+            who.id
+        )
+    };
+    assert_eq!(f.pz_count(&task(&d.mgr)).await, 1);
+    assert_eq!(f.pz_count(&task(&apr)).await, 0);
+    let new_end = plus_days(&exec_end, 1);
+    let from = start
+        .checked_add_months(chrono::Months::new(1))
+        .unwrap()
+        .to_string();
+    let addendum = f.signed_document(s, "Instrumento fictício pz4", true).await;
+    f.sc_open(&d.mgr, &c, &new_end, &from, REASON, &addendum, MEMORY)
+        .await
+        .unwrap();
+    f.sc_group(&d.mgr, &c, 1, vec![], true).await.unwrap();
+    f.sc_approve(&apr, &c, 1).await.unwrap();
+    // M1: o registro aprovado que sustentou a reprogramação não é descartado.
+    let adj = f.pz_target("contract_term_adjustments", &c).await;
+    pz_code(
+        f.pz_decide(
+            &d.mgr,
+            &c,
+            "discard_adjustment",
+            (&adj.0, adj.1),
+            "Descarte fictício depois da reprogramação",
+        )
+        .await,
+        "contract_adjustment_used",
+        "Aplique o registro",
+    );
+    refused_with(
+        f.ct_statement(
+            &t,
+            &d.mgr,
+            &format!(
+                "UPDATE canteiro.contract_term_adjustments SET state='discarded', discarded_by='{0}', discard_reason='Descarte fictício direto', version=version+1, updated_by='{0}' WHERE id='{1}'",
+                d.mgr.id, adj.0
+            ),
+        )
+        .await,
+        "não é descartado",
+    );
+    f.pz_decide(&d.mgr, &c, "apply_adjustment", (&adj.0, adj.1), "")
+        .await
+        .unwrap();
+    assert_eq!(f.pz_count(&task(&d.mgr)).await, 0);
+
+    // B1, ordem "contrato inteiro primeiro": o grupo herda o dia do contrato inteiro. Dois
+    // dias no grupo passariam da vigência (recusado, com o grupo); um dia cabe.
+    let term2 = f.signed_document(s, "Termo fictício pz4 grupo", true).await;
+    f.pz_prepare(&x, &group, &day(-8), &term2, &photo)
+        .await
+        .unwrap();
+    let gp = f.pz_target("contract_pauses", &c).await;
+    f.pz_decide(&d.formal, &c, "authorize_pause", (&gp.0, gp.1), "")
+        .await
+        .unwrap();
+    let gp = f.pz_target("contract_pauses", &c).await;
+    let gdoc = f
+        .signed_document(s, "Retomada fictícia pz4 grupo", true)
+        .await;
+    pz_code(
+        f.pz_resume(&x, (&gp.0, gp.1), &day(-6), &gdoc).await,
+        "contract_pause_beyond_validity",
+        &format!("do grupo {group}, {}", br(&plus_days(&exec_end, 3))),
+    );
+    f.pz_resume(&x, (&gp.0, gp.1), &day(-7), &gdoc)
+        .await
+        .unwrap();
+    let fronts = f.ct_detail(&d.mgr, &c).await.pause.fronts;
+    let part = fronts.iter().find(|fr| fr.label.contains(&group)).unwrap();
+    assert_eq!(
+        line_of(&part.lines, "Prazo formal da execução"),
+        br(&new_end)
+    );
+    assert_eq!(fronts[0].state_label, "Em execução");
+    f.close().await;
+}
+
+/// Revisão 030, I6 e I2: serviço executado no diário dentro do intervalo é conferido antes
+/// do banco, com a data e a saída; a recusa própria do banco chega com o motivo; a
+/// confirmação do diário e a autorização da paralisação ao mesmo tempo não deixam execução
+/// confirmada dentro de intervalo autorizado.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn pause_execution_check_database_reason_and_diary_race() {
+    Box::pin(pause_execution_check_database_reason_and_diary_race_body()).await;
+}
+
+async fn pz_diary(f: &Fixture, x: &Field, st: &DiaryStore, on: &str) -> String {
+    let work = x.d.b.d.s.work.clone();
+    let w = f.fd_work(&x.writer, &work, None).await;
+    let diary = f
+        .fd_create(&x.writer, st, &work, on)
+        .await
+        .unwrap()
+        .subject
+        .unwrap();
+    f.fd_save(
+        &x.writer,
+        st,
+        &work,
+        &diary,
+        full(&w, &x.writer, "Dia fictício"),
+    )
+    .await
+    .unwrap();
+    f.fd_step(&x.writer, st, &work, &diary, "submit", "")
+        .await
+        .unwrap();
+    diary
+}
+
+#[allow(clippy::too_many_lines)]
+async fn pause_execution_check_database_reason_and_diary_race_body() {
+    let f = Fixture::new(10).await;
+    let st = DiaryStore::new();
+    let x = Box::pin(f.fd_field("pz6", true)).await;
+    let (d, c) = (&x.d, x.c.clone());
+    let s = &d.b.d.s;
+    let t = s.company.clone();
+    let work = s.work.clone();
+    let photo = f.pz_photo(s, "Foto fictícia pz6").await;
+    let terms: Vec<String> = Box::pin(async {
+        let mut v = vec![];
+        for n in 0..5 {
+            v.push(
+                f.signed_document(s, &format!("Termo fictício pz6 {n}"), true)
+                    .await,
+            );
+        }
+        v
+    })
+    .await;
+    // Folha confirmada de 9 dias atrás com serviço do contrato.
+    let d9 = pz_diary(&f, &x, &st, &day(-9)).await;
+    f.fd_step(&x.reviewer, &st, &work, &d9, "confirm", "")
+        .await
+        .unwrap();
+    // Preparação com início antes dessa folha: recusada antes do banco, com a data e a saída.
+    pz_code(
+        f.pz_prepare(&x, "", &day(-10), &terms[0], &photo).await,
+        "contract_pause_executed",
+        &format!("{}, dentro do intervalo pedido", br(&day(-9))),
+    );
+    pz_code(
+        f.pz_prepare(&x, "", &day(-10), &terms[0], &photo).await,
+        "contract_pause_executed",
+        &format!("Escolha início a partir de {}", br(&day(-8))),
+    );
+
+    // Recusa própria do banco repassada com o motivo: o responsável indicado ainda aparece
+    // como gestor na ficha, mas perdeu o vínculo de Gerir contrato.
+    let mgr2 = f.so_grant(&d.mgr2, &s.contract, "manage_contract").await;
+    f.sql(&format!(
+        "UPDATE canteiro.access_grants SET revoked_at=clock_timestamp(), version=version+1 WHERE id='{mgr2}'"
+    ))
+    .await;
+    let cmd = f
+        .pz_prepare_cmd(&d.mgr, &c, "", &day(-8), &terms[0], &photo, &d.mgr2, "10")
+        .await;
+    let r = f.ct_x(&d.mgr, cmd).await;
+    if let Err(e) = &r {
+        if e.code() == "contract_pause_refused" {
+            assert!(
+                e.message()
+                    .contains("O responsável pela paralisação é gestor ativo do contrato."),
+                "{}",
+                e.message()
+            );
+        } else {
+            assert_eq!(e.code(), "contract_pause_responsible", "{}", e.message());
+        }
+    } else {
+        panic!("o responsável sem vínculo devia ser recusado: {r:?}");
+    }
+
+    // Paralisação em preparação; depois dela, folha confirmada dentro do intervalo: a ficha
+    // mostra a pendência e a autorização é recusada com a data.
+    f.pz_prepare(&x, "", &day(-8), &terms[1], &photo)
+        .await
+        .unwrap();
+    let pause = f.pz_target("contract_pauses", &c).await;
+    let d7 = pz_diary(&f, &x, &st, &day(-7)).await;
+    f.fd_step(&x.reviewer, &st, &work, &d7, "confirm", "")
+        .await
+        .unwrap();
+    let item = f.ct_detail(&d.formal, &c).await.pause.items[0].clone();
+    assert!(
+        item.pending
+            .iter()
+            .any(|p| p.contains(&br(&day(-7)))
+                && p.contains("descartar esta ordem e preparar outra")),
+        "{:?}",
+        item.pending
+    );
+    let button = item
+        .actions
+        .iter()
+        .find(|a| a.act == "authorize_pause")
+        .unwrap();
+    assert!(button.blocker.contains("pendências"), "{}", button.blocker);
+    pz_code(
+        f.pz_decide(&d.formal, &c, "authorize_pause", (&pause.0, pause.1), "")
+            .await,
+        "contract_pause_pending",
+        &br(&day(-7)),
+    );
+    // Pelo banco, com vínculo válido, a mesma recusa com a data.
+    let grant = f
+        .so_grant(&d.formal, &s.contract, "formalize_contract")
+        .await;
+    refused_with(
+        f.ct_statement(
+            &t,
+            &d.formal,
+            &format!(
+                "UPDATE canteiro.contract_pauses SET state='paused', authorized_by='{0}', authorization_grant_id='{grant}', authorization_grant_version=(SELECT version FROM canteiro.access_grants WHERE id='{grant}'), version=version+1, updated_by='{0}' WHERE id='{1}'",
+                d.formal.id, pause.0
+            ),
+        )
+        .await,
+        &format!("Há serviço executado registrado no diário em {}", br(&day(-7))),
+    );
+    f.pz_decide(
+        &d.mgr,
+        &c,
+        "discard_pause",
+        (&pause.0, pause.1),
+        "Execução fictícia registrada no intervalo",
+    )
+    .await
+    .unwrap();
+
+    // Corrida: folha de 5 dias atrás em conferência e paralisação a partir de 6 dias atrás,
+    // confirmadas ao mesmo tempo. Uma vence; a outra é recusada com o motivo.
+    f.pz_prepare(&x, "", &day(-6), &terms[2], &photo)
+        .await
+        .unwrap();
+    let pause = f.pz_target("contract_pauses", &c).await;
+    let d5 = pz_diary(&f, &x, &st, &day(-5)).await;
+    let confirm = f.fd_step(&x.reviewer, &st, &work, &d5, "confirm", "");
+    let authorize = f.pz_decide(&d.formal, &c, "authorize_pause", (&pause.0, pause.1), "");
+    let (rc, ra) = tokio::join!(confirm, authorize);
+    assert_eq!(
+        [rc.is_ok(), ra.is_ok()].iter().filter(|v| **v).count(),
+        1,
+        "{rc:?} {ra:?}"
+    );
+    let confirmed = f
+        .pz_count(&format!(
+            "SELECT count(*) FROM canteiro.field_diary_revisions r JOIN canteiro.field_diaries d ON d.id=r.diary_id WHERE d.id='{d5}' AND r.state='confirmed'"
+        ))
+        .await;
+    let paused = f
+        .pz_count(&format!(
+            "SELECT count(*) FROM canteiro.contract_pauses WHERE id='{}' AND state='paused'",
+            pause.0
+        ))
+        .await;
+    assert_eq!(confirmed + paused, 1, "{rc:?} {ra:?}");
+    if let Err(e) = ra {
+        assert!(
+            ["contract_pause_pending", "contract_pause_refused"].contains(&e.code()),
+            "{}",
+            e.code()
+        );
+        assert!(e.message().contains(&br(&day(-5))), "{}", e.message());
+    }
+    if let Err(e) = rc {
+        assert!(e.message().contains("paralisação nº"), "{}", e.message());
+    }
+    f.close().await;
+}
+
+/// Revisão 030, M4: critério 1 com as datas literais (paralisação em 10/03/2026, retomada
+/// em 13/03/2026, 3 dias) e nova paralisação no dia da retomada, no grupo e no contrato
+/// inteiro, com o diário desse dia aceito antes da autorização e recusado depois.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn pause_literal_dates_and_new_pause_on_the_resume_day() {
+    Box::pin(pause_literal_dates_and_new_pause_on_the_resume_day_body()).await;
+}
+
+#[allow(clippy::too_many_lines)]
+async fn pause_literal_dates_and_new_pause_on_the_resume_day_body() {
+    let f = Fixture::new(10).await;
+    let st = DiaryStore::new();
+    let x = Box::pin(f.fd_field_from("pz7", false, Some("2026-03-02"))).await;
+    let (d, c) = (&x.d, x.c.clone());
+    let s = &d.b.d.s;
+    let work = s.work.clone();
+    let order = f
+        .signed_document(s, "Ordem de início fictícia pz7", true)
+        .await;
+    f.so_prepare(&d.mgr, &c, "2026-03-01", "2026-03-02", &order)
+        .await
+        .unwrap();
+    let auth = f.so_authorizer(d, "pz7-autoriza").await;
+    f.so_authorize(&auth, &c).await.unwrap();
+    let group = f.ct_detail(&d.mgr, &c).await.pause.groups[1].value.clone();
+    let photo = f.pz_photo(s, "Foto fictícia pz7").await;
+    let mut terms = vec![];
+    for n in 0..4 {
+        terms.push(
+            f.signed_document(s, &format!("Termo fictício pz7 {n}"), true)
+                .await,
+        );
+    }
+    f.pz_prepare(&x, "", "2026-03-10", &terms[0], &photo)
+        .await
+        .unwrap();
+    let pause = f.pz_target("contract_pauses", &c).await;
+    f.pz_decide(&d.formal, &c, "authorize_pause", (&pause.0, pause.1), "")
+        .await
+        .unwrap();
+    let pause = f.pz_target("contract_pauses", &c).await;
+    let r = f
+        .pz_resume(&x, (&pause.0, pause.1), "2026-03-13", &terms[1])
+        .await
+        .unwrap();
+    assert!(
+        r.message.contains("com 3 dias de paralisação"),
+        "{}",
+        r.message
+    );
+    let resume = f.pz_target("contract_resume_orders", &c).await;
+    let r = f
+        .pz_decide(&d.formal, &c, "authorize_resume", (&resume.0, resume.1), "")
+        .await
+        .unwrap();
+    assert!(
+        r.message
+            .contains("durou 3 dias corridos, de 10/03/2026 até a véspera de 13/03/2026"),
+        "{}",
+        r.message
+    );
+    assert_eq!(
+        f.pz_count(&format!(
+            "SELECT days::bigint FROM canteiro.contract_resume_orders WHERE id='{}'",
+            resume.0
+        ))
+        .await,
+        3
+    );
+    // Nova paralisação no dia da retomada: adjacente, sem sobreposição, no grupo e no
+    // contrato inteiro.
+    f.pz_prepare(&x, &group, "2026-03-13", &terms[2], &photo)
+        .await
+        .unwrap();
+    let gp = f.pz_target("contract_pauses", &c).await;
+    f.pz_decide(
+        &d.mgr,
+        &c,
+        "discard_pause",
+        (&gp.0, gp.1),
+        "Grupo fictício sem paralisação",
+    )
+    .await
+    .unwrap();
+    f.pz_prepare(&x, "", "2026-03-13", &terms[3], &photo)
+        .await
+        .unwrap();
+    let again = f.pz_target("contract_pauses", &c).await;
+    // Diário do dia da retomada: aceito enquanto a nova paralisação não foi autorizada.
+    let d13 = pz_diary(&f, &x, &st, "2026-03-13").await;
+    f.pz_decide(&d.formal, &c, "authorize_pause", (&again.0, again.1), "")
+        .await
+        .unwrap();
+    fd_code(
+        f.fd_step(&x.reviewer, &st, &work, &d13, "confirm", "")
+            .await,
+        "field_diary_service_paused",
+        "paralisação nº 3",
+    );
+    // Revisão 030, M1 e decisão 0028, P14: o registro aprovado e ainda não usado na
+    // reprogramação é descartado com motivo; a pendência de aplicar é encerrada.
+    let first = f
+        .sc_text(&format!(
+            "SELECT id::text FROM canteiro.contract_pauses WHERE contract_id='{c}' AND number=1"
+        ))
+        .await;
+    let v: i64 = f
+        .pz_count(&format!(
+            "SELECT version FROM canteiro.contract_pauses WHERE id='{first}'"
+        ))
+        .await;
+    let adj_doc = f.signed_document(s, "Ajuste fictício pz7", true).await;
+    f.pz_adjust(&x, (&first, v), &adj_doc).await.unwrap();
+    let apr = f.sc_approver(d, "pz7-aprova-ajuste", true).await;
+    let adj = f.pz_target("contract_term_adjustments", &c).await;
+    f.pz_decide(&apr, &c, "approve_adjustment", (&adj.0, adj.1), "")
+        .await
+        .unwrap();
+    let adj = f.pz_target("contract_term_adjustments", &c).await;
+    f.pz_decide(
+        &d.mgr,
+        &c,
+        "discard_adjustment",
+        (&adj.0, adj.1),
+        "Documento fictício substituído antes da reprogramação",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        f.pz_count(&format!(
+            "SELECT count(*) FROM canteiro.contract_term_adjustments WHERE id='{}' AND state='discarded' AND approved_by IS NOT NULL",
+            adj.0
+        ))
+        .await,
+        1
+    );
+    assert_eq!(
+        f.pz_count(&format!(
+            "SELECT count(*) FROM canteiro.inbox_items WHERE source_type='contract_pause' AND category='task' AND status='open' AND recipient_id='{}'",
+            d.mgr.id
+        ))
+        .await,
+        0
+    );
+    f.close().await;
 }

@@ -98,7 +98,7 @@ Regra CT-05 (Adaptada), com as decisões do produto da [decisão 0025](decisoes/
 
 ## Paralisação, retomada e ajuste de prazo (issue 30)
 
-Regras PA-01 e PA-02 (Adaptadas), com as decisões do produto da [decisão 0028](decisoes/0028-paralisacao-retomada.md), pendentes de confirmação; cálculo na política `C360-PARALISACAO-1` ([cálculos 9.3](regras/calculos.md)).
+Regras PA-01 e PA-02 (Adaptadas), com as decisões do produto da [decisão 0028](decisoes/0028-paralisacao-retomada.md), pendentes de confirmação; cálculo na política `C360-PARALISACAO-2` ([cálculos 9.3](regras/calculos.md)).
 
 - A seção "Paralisação" aparece na ficha do contrato depois da ordem de início, com o atalho "Ir para a paralisação". Antes da ordem de início autorizada, ela explica que a paralisação existe a partir daí.
 - A linha do tempo mostra, para o contrato inteiro e para cada grupo do cronograma aprovado: dias de paralisação retomados, prazo formal da execução, dias ainda não consolidados, paralisação em aberto (com a contagem provisória até hoje e o que falta para retomar: ordem com data, justificativa e termo assinado, preparada pelo gestor e autorizada por quem tem Formalizar contrato), projeção do término e fim da vigência "sem alteração pela paralisação". Quando a projeção passa do fim da vigência, a frente diz que ampliar a vigência depende de aditivo, que ainda não existe nesta versão.

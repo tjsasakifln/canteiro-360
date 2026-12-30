@@ -37,8 +37,16 @@ async fn pause_functions_are_not_public_and_tables_keep_their_records() {
         "canteiro.guard_contract_pause_occurrence()",
         "canteiro.guard_field_diary_pause()",
         "canteiro.contract_document_used(uuid, uuid, uuid)",
+        // Revisão 030 (0058).
+        "canteiro.contract_front_reach(uuid, uuid, text, uuid, integer, boolean)",
+        "canteiro.contract_pause_beyond_front(text, date, date)",
+        "canteiro.guard_contract_pause_issue()",
+        "canteiro.contract_refuse(text)",
     ];
-    let reads = ["canteiro.field_diary_paused(uuid, uuid, date)"];
+    let reads = [
+        "canteiro.field_diary_paused(uuid, uuid, date)",
+        "canteiro.contract_front_executions(uuid, uuid)",
+    ];
     for f in internal.iter().chain(reads.iter()) {
         let public: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT has_function_privilege('public', '{f}', 'EXECUTE')"

@@ -1,0 +1,16 @@
+$ date -u
+2026-12-30T21:08:30Z
+$ CANTEIRO_ENV=development CANTEIRO_DATABASE_URL=postgres://canteiro_development_runtime@127.0.0.1:5432/canteiro_development CANTEIRO_MIGRATION_DATABASE_URL=postgres://canteiro_development_migrator@127.0.0.1:5432/canteiro_development cargo run --locked -p canteiro-persistence --bin canteiro-db -- migrate
+Migrações verificadas e usuário de execução conferido.
+rc=0
+$ psql ... -c "SELECT version, success, encode(checksum,'hex'), installed_on FROM _sqlx_migrations WHERE version>=57"
+57|true|1b7751b3414249dc641e1f0bf53e39f55b6ba4f10d4fff3fc5c91a83bdcb1d8c40135f8538dcf41f5c0e152d36e67f1c|2026-12-30 16:15:11.505215+00
+58|true|e092b52bd3dbb287961c193146c49c2a61c0f9e6b81f93d0cd5010f758a5860244ab380deb36c05aef33d7a1147fa2bf|2026-12-30 21:08:39.380148+00
+$ sha384sum crates/persistence/migrations/0058_pause_and_quality_review.sql
+e092b52bd3dbb287961c193146c49c2a61c0f9e6b81f93d0cd5010f758a5860244ab380deb36c05aef33d7a1147fa2bf  crates/persistence/migrations/0058_pause_and_quality_review.sql
+$ psql ... (cópias de aviso, tentativas e codificação das revisões depois da migração)
+copias=3 max_tentativas=1
+revisao (rascunho)=1
+revisao C360-QUALIDADE-1=2
+revisao C360-QUALIDADE-2=3
+passos_com_responsavel=0 sem=25

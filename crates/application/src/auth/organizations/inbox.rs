@@ -798,6 +798,39 @@ pub(super) async fn pause_settled(
     .await
 }
 
+/// Revisão 030, M7: registro de ajuste aprovado aguarda a aplicação pela gestão ativa do
+/// contrato. A aplicação ou o descarte encerra o item.
+pub(super) async fn adjustment_to_apply(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    contract: Uuid,
+    subject: Uuid,
+    managers: &BTreeSet<Uuid>,
+    actor: Uuid,
+) -> Result<(), AuthError> {
+    raise(
+        tx,
+        tenant,
+        &Duty {
+            duty_key: format!("contract_pause:{subject}:apply"),
+            event_key: format!("contract_pause:{subject}:apply:approved"),
+            category: Category::Task,
+            impact: Impact::High,
+            source_type: "contract_pause",
+            source_id: subject,
+            scope_id: Some(contract),
+            required_action: Some(AccessAction::ManageContract),
+            excluded: &[],
+            admin_only: false,
+            due_on: None,
+        },
+        managers,
+        Some(actor),
+    )
+    .await?;
+    Ok(())
+}
+
 /// Escolha decidida, anulada ou cotação cancelada: encerra o item de aprovação.
 pub(super) async fn selection_settled(
     tx: &mut AuthTransaction,
@@ -1292,6 +1325,13 @@ async fn view(
             "A ordem de início foi autorizada e a situação do contrato passou para Em andamento. Você é gestor deste contrato; o início, o término e quem autorizou estão na ordem de início e no histórico.".to_owned(),
             item.scope_id.map(|s| format!("/contratos?contrato={s}#ordem-inicio")),
             "Abrir a ordem de início".to_owned(),
+        ),
+        ("contract_pause", Category::Task) => (
+            "Registro de ajuste aprovado aguardando aplicação".to_owned(),
+            scope.clone(),
+            "O registro de ajuste de prazo foi aprovado. Você gere este contrato: aplique o registro ao prazo formal quando o cronograma aprovado cobrir o novo término. Até a aplicação, o prazo formal continua o anterior e a vigência não muda.".to_owned(),
+            item.scope_id.map(|s| format!("/contratos?contrato={s}#paralisacao")),
+            "Abrir a paralisação para aplicar o registro".to_owned(),
         ),
         ("contract_pause", _) => (
             "Paralisação do contrato aguardando sua decisão".to_owned(),

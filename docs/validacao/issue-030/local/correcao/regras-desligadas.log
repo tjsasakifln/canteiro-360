@@ -1,0 +1,651 @@
+Issue 30, correção das revisões 029-fix e 030: provas de regra desligada. Cada prova desliga juntas as camadas da mesma regra, roda o teste contra o banco de teste descartável (as migrações entram no binário de teste, recompilado), confere que a falha é a da asserção própria do teste e restaura cada arquivo por cópia de caminho completo, conferindo o SHA-256 antes, desligado e restaurado.
+Limite: a trava compartilhada do diário (030, I2) e a trava da entrega (029-fix, m-1) são de concorrência; sem elas a corrida pode ou não acontecer em uma rodada, então não há prova determinística de regra desligada para elas. O teste de corrida (tokio::join!) fica como verificação positiva.
+
+# Rodada iniciada 2026-12-30T20:49:55Z (HEAD 3daab56 com as alterações da correção)
+SHA-256 testes crates/application/src/auth/organizations/contract_pauses_tests.rs: 6150870dc76eb8d35503d258a35059abe59b6a8493be81ab72d17bfdeb27b873
+SHA-256 testes crates/application/src/auth/organizations/quality_tests.rs: f176b80a8e15226e98f305ff66d272a35693767db8faa40d8f8273394e563c71
+SHA-256 testes crates/domain/src/quality.rs: e5ef7a98bf1988bab1f4b997cda834a25550686acd8fc91915af667c128f0e0f
+
+## C1 030 B1: retomada do contrato inteiro confere o maior término entre as frentes alcançadas, ordem "grupo primeiro" (aplicação e banco desligados juntos)
+Início 2026-12-30T20:51:13Z
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (1x):
+        if front.is_none() {
+Substituído por:
+        if false && front.is_none() {
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (2x):
+WHERE p_group IS NULL AND
+Substituído por:
+WHERE false AND
+crates/application/src/auth/organizations/contract_pauses.rs: SHA-256 original 8e0440590cb4687e5ff186973d698102d58ca8e53315de108469d9089393360e desligado ff8ae5735b556f974a5afc54807fb7d7124a5a503b92a0522ff63fe8612a5e23 restaurado 8e0440590cb4687e5ff186973d698102d58ca8e53315de108469d9089393360e (cópia conferida: True)
+crates/persistence/migrations/0058_pause_and_quality_review.sql: SHA-256 original 616a3c8000880a4a435c3e7a8ff035e290da065e7f8ed3b05a69f56b4fdbfdfd desligado 25b2d041c1d9e0cbd6a3896263a1e562aa24146cb3d3166c06a414e1d95af10c restaurado 616a3c8000880a4a435c3e7a8ff035e290da065e7f8ed3b05a69f56b4fdbfdfd (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 pause_front_validity_company_swap_and_database_guards
+rc=101
+Falha: crates/application/src/auth/organizations/contract_pauses_tests.rs:1111:5:
+o ato devia ser recusado: ContractResponse { state: ContractState { current_user_email: "pz2-gestor-1a913287-aeaa-42ac-99a1-aa18443481a2@example.test", organization: Some(OrganizationSummary { id: "f550c8b2-de3c-4f50-a5bf-210b743e7abe", name: "Construtora Fictícia pz2", role: Member, version: 85, valid_until: None }), context_version: 2, contracts: [ContractSummary { id: "fbb74165-6232-49e6-ab2e-0c984d3c8990", code: "CT-00001/2026", object: "Construção fictícia do bloco A", kind: "Construção", state: "formalized", state_label: "Formalizado", execution_label: "Paralisado", counterparty: "Cliente Fictício Alfa", declared_value: "R$ 532,00" }], creatable: [], selected: Some("fbb74165-6232-49e6- [... cortado]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 27.64s
+resultado: FALHOU (esperado)
+
+## C2 030 I4 (refaz P2): registro de ajuste aplicado uma única vez, com o efeito conferido pela auditoria antes do código (estado e término anterior na aplicação, condição da persistência e as duas defesas do gatilho desligados juntos)
+Início 2026-12-30T20:52:32Z
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (1x):
+                if a.state == "applied" {
+                    return Err(conflict(
+                        "contract_adjustment_applied",
+Substituído por:
+                if false && a.state == "applied" {
+                    return Err(conflict(
+                        "contract_adjustment_applied",
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (1x):
+Act::ApplyAdjustment => a.state == "approved",
+Substituído por:
+Act::ApplyAdjustment => a.state == "approved" || a.state == "applied",
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (2x):
+if formal.map(|f| f.to_string()) != Some(a.previous_end.clone()) {
+Substituído por:
+if false && formal.map(|f| f.to_string()) != Some(a.previous_end.clone()) {
+Arquivo: crates/persistence/src/contract_pauses.rs
+Trecho desligado (1x):
+AND version=$3 AND state='approved'"
+Substituído por:
+AND version=$3 AND state IN ('approved','applied')"
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+    IF OLD.state IN ('applied','discarded') THEN
+        PERFORM canteiro.contract_refuse('Registro de ajuste aplicado
+Substituído por:
+    IF OLD.state IN ('discarded') THEN
+        PERFORM canteiro.contract_refuse('Registro de ajuste aplicado
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+    IF OLD.state = 'approved' AND NEW.state = 'applied' THEN
+Substituído por:
+    IF OLD.state IN ('approved','applied') AND NEW.state = 'applied' THEN
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+    IF formal IS DISTINCT FROM OLD.previous_end THEN
+Substituído por:
+    IF false THEN
+crates/application/src/auth/organizations/contract_pauses.rs: SHA-256 original 8e0440590cb4687e5ff186973d698102d58ca8e53315de108469d9089393360e desligado 53c61cc62a2d89f95938894d51e5019720c63a59c3545cb8a769184505d4818e restaurado 8e0440590cb4687e5ff186973d698102d58ca8e53315de108469d9089393360e (cópia conferida: True)
+crates/persistence/migrations/0058_pause_and_quality_review.sql: SHA-256 original 616a3c8000880a4a435c3e7a8ff035e290da065e7f8ed3b05a69f56b4fdbfdfd desligado 2c99b329fd50620e18be1be903866983b42525d9b235aaa85ed9ad930bbb70a0 restaurado 616a3c8000880a4a435c3e7a8ff035e290da065e7f8ed3b05a69f56b4fdbfdfd (cópia conferida: True)
+crates/persistence/src/contract_pauses.rs: SHA-256 original 996496845b854b17fc2b404c4fa97e15649a5abceb4ca18f0d280b83da7b5718 desligado 492c475854ef555ccb45aac172b8564dabd9faa24487a9d232df557795a63781 restaurado 996496845b854b17fc2b404c4fa97e15649a5abceb4ca18f0d280b83da7b5718 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 pause_resume_and_adjustment_count_once_and_keep_the_validity
+rc=101
+Falha: crates/application/src/auth/organizations/contract_pauses_tests.rs:753:5:
+assertion `left == right` failed: o registro de ajuste é aplicado uma única vez
+  left: 2
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 28.90s
+resultado: FALHOU (esperado)
+
+## C3 030 I5: quem gere ou geriu, quem gere e formaliza e quem recebeu delegação de gestor não decidem (conferência prévia, impedidos da aplicação e decisor do banco desligados juntos)
+Início 2026-12-30T20:53:46Z
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (2x):
+            } else if me.manage || me.manager {
+Substituído por:
+            } else if false {
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (1x):
+    let blocked = impeded(tx, tenant, l, preparers).await?;
+Substituído por:
+    let blocked: Vec<Uuid> = impeded(tx, tenant, l, preparers).await.map(|_| Vec::new())?;
+Arquivo: crates/persistence/migrations/0057_contract_pauses.sql
+Trecho desligado (1x):
+    IF actor = ANY(involved) OR holder = ANY(involved) OR canteiro.budget_grant(p_contract, 'manage_contract')
+       OR actor = ANY(canteiro.delegation_peers(p_tenant, p_contract, involved, ARRAY['manage_contract', p_action])) THEN
+Substituído por:
+    IF false THEN
+crates/application/src/auth/organizations/contract_pauses.rs: SHA-256 original 8e0440590cb4687e5ff186973d698102d58ca8e53315de108469d9089393360e desligado 3efd604cbc75bc029d1f005b14a964d8c023da322bf70d3d8d8eb44794651b01 restaurado 8e0440590cb4687e5ff186973d698102d58ca8e53315de108469d9089393360e (cópia conferida: True)
+crates/persistence/migrations/0057_contract_pauses.sql: SHA-256 original f23fdeef321c57431e0cf1b5a360dd3735bfa1bfc2179ec9d5e34f1613ded647 desligado 01eb197cc1b0bc6a6556223cf673652b467c4cb085182f1d8003733985937612 restaurado f23fdeef321c57431e0cf1b5a360dd3735bfa1bfc2179ec9d5e34f1613ded647 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 pause_reach_whole_first_segregation_and_used_adjustment
+rc=101
+Falha: crates/application/src/auth/organizations/contract_pauses_tests.rs:1234:9:
+o ato devia ser recusado: ContractResponse { state: ContractState { current_user_email: "pz4-gere-e-formaliza-8a3e7597-91c3-47db-b2fc-f38274804638@example.test", organization: Some(OrganizationSummary { id: "9e9bf8f3-ad5b-4f36-905a-c11f443c226c", name: "Construtora Fictícia pz4", role: Member, version: 94, valid_until: None }), context_version: 2, contracts: [ContractSummary { id: "9c4091a2-9c8f-4ce2-ba68-41e84ff3326b", code: "CT-00001/2026", object: "Construção fictícia do bloco A", kind: "Construção", state: "formalized", state_label: "Formalizado", execution_label: "Paralisado", counterparty: "Cliente Fictício Alfa", declared_value: "R$ 532,00" }], creatable: [], selected: Some("9c4091a2- [... cortado]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 17.20s
+resultado: FALHOU (esperado)
+
+## C4 030 I6: serviço executado no intervalo é conferido antes do banco, na preparação e na autorização (aplicação e os dois pontos do gatilho desligados juntos)
+Início 2026-12-30T20:54:52Z
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (1x):
+if let Some(last) = pauses.last_execution(front_code).filter(|d| *d >= start) {
+Substituído por:
+if let Some(last) = pauses.last_execution(front_code).filter(|d| *d >= start).filter(|_| false) {
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (1x):
+        .filter(|d| civil(&p.start_on).is_some_and(|s| *d >= s))
+
+Substituído por:
+        .filter(|d| civil(&p.start_on).is_some_and(|s| *d >= s))
+        .filter(|_| false)
+
+Arquivo: crates/persistence/migrations/0057_contract_pauses.sql
+Trecho desligado (2x):
+IF executed IS NOT NULL AND executed >= 
+Substituído por:
+IF false AND executed >= 
+crates/application/src/auth/organizations/contract_pauses.rs: SHA-256 original 8e0440590cb4687e5ff186973d698102d58ca8e53315de108469d9089393360e desligado fafa7cb8fe4bf254eeee8f15436d6c7964b5e47dec99416568cf6d3cc40276d6 restaurado 8e0440590cb4687e5ff186973d698102d58ca8e53315de108469d9089393360e (cópia conferida: True)
+crates/persistence/migrations/0057_contract_pauses.sql: SHA-256 original f23fdeef321c57431e0cf1b5a360dd3735bfa1bfc2179ec9d5e34f1613ded647 desligado 4054f27859f4214e7c233b05826e79a55241ab4d9ce3a469410112863b9fdd4f restaurado f23fdeef321c57431e0cf1b5a360dd3735bfa1bfc2179ec9d5e34f1613ded647 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 pause_execution_check_database_reason_and_diary_race
+rc=101
+Falha: crates/application/src/auth/organizations/contract_pauses_tests.rs:1459:5:
+o ato devia ser recusado: ContractResponse { state: ContractState { current_user_email: "pz6-gestor-36cb0bdc-5b90-4ba5-a79f-c0eaf03174af@example.test", organization: Some(OrganizationSummary { id: "3dd8bfb5-cbf5-45d3-9137-12721a01565d", name: "Construtora Fictícia pz6", role: Member, version: 82, valid_until: None }), context_version: 2, contracts: [ContractSummary { id: "f099a583-4488-49e5-9dc8-513eaea2d90f", code: "CT-00001/2026", object: "Construção fictícia do bloco A", kind: "Construção", state: "formalized", state_label: "Formalizado", execution_label: "Em andamento", counterparty: "Cliente Fictício Alfa", declared_value: "R$ 532,00" }], creatable: [], selected: Some("f099a583-4488-49e [... cortado]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 15.24s
+resultado: FALHOU (esperado)
+
+## C5 030 M1: registro aprovado que sustentou a reprogramação não é descartado (aplicação e banco desligados juntos)
+Início 2026-12-30T20:56:05Z
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (1x):
+.filter(|_| a.state == "approved")
+                        .and_then(|at| l.schedules.approved_since(&a.new_end, at))
+Substituído por:
+.filter(|_| false)
+                        .and_then(|at| l.schedules.approved_since(&a.new_end, at))
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+        IF used IS NOT NULL THEN
+Substituído por:
+        IF false THEN
+crates/application/src/auth/organizations/contract_pauses.rs: SHA-256 original 8e0440590cb4687e5ff186973d698102d58ca8e53315de108469d9089393360e desligado 36dac978339c7dbac895391b8dcc0bf527477e51136aac9b5f6d8a46e6fe5b58 restaurado 8e0440590cb4687e5ff186973d698102d58ca8e53315de108469d9089393360e (cópia conferida: True)
+crates/persistence/migrations/0058_pause_and_quality_review.sql: SHA-256 original 616a3c8000880a4a435c3e7a8ff035e290da065e7f8ed3b05a69f56b4fdbfdfd desligado 4572b9d2d98ce7f75fe797355357072f1e6671663909a2a08d66f39e7cc515a5 restaurado 616a3c8000880a4a435c3e7a8ff035e290da065e7f8ed3b05a69f56b4fdbfdfd (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 pause_reach_whole_first_segregation_and_used_adjustment
+rc=101
+Falha: crates/application/src/auth/organizations/contract_pauses_tests.rs:1353:5:
+assertion `left == right` failed: O descarte foi recusada na conferência final: situação, gestão, datas, sobreposição de paralisações, documento, fotos, alçada ou segregação mudaram agora, ou há serviço executado registrado no diário dentro do intervalo. Atualize a página e confira as pendências. Nada foi gravado.
+  left: "contract_pause_refused"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 21.53s
+resultado: FALHOU (esperado)
+
+## C6 030 I3 e M5: emissão da retomada não antecede o início da paralisação (domínio e banco desligados juntos)
+Início 2026-12-30T20:57:41Z
+Arquivo: crates/domain/src/pause.rs
+Trecho desligado (1x):
+if issued_on > today || issued_on > resume || issued_on < start {
+Substituído por:
+if issued_on > today || issued_on > resume {
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+NEW.issued_on > today OR NEW.issued_on < p.start_on OR
+Substituído por:
+NEW.issued_on > today OR
+crates/domain/src/pause.rs: SHA-256 original 46db73d9b429cfefc1aac81844ad2837dc5ad3681e30b9783935c3cfab973bb6 desligado 3523c5fa5f3352eac92adeca2da8f9ec06e24ef81a91fa750adc4517317d9821 restaurado 46db73d9b429cfefc1aac81844ad2837dc5ad3681e30b9783935c3cfab973bb6 (cópia conferida: True)
+crates/persistence/migrations/0058_pause_and_quality_review.sql: SHA-256 original 616a3c8000880a4a435c3e7a8ff035e290da065e7f8ed3b05a69f56b4fdbfdfd desligado 54068234525aaf1feae2f909c04c1020938531f32ed97e056bf91154cc7d9712 restaurado 616a3c8000880a4a435c3e7a8ff035e290da065e7f8ed3b05a69f56b4fdbfdfd (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 pause_reach_whole_first_segregation_and_used_adjustment
+rc=101
+Falha: crates/application/src/auth/organizations/contract_pauses_tests.rs:1288:5:
+o ato devia ser recusado: ContractResponse { state: ContractState { current_user_email: "pz4-gestor-5350d361-22e0-4ad7-a3f3-6670dadc561d@example.test", organization: Some(OrganizationSummary { id: "52142c9f-d0ae-4313-940d-05cc5311d682", name: "Construtora Fictícia pz4", role: Member, version: 94, valid_until: None }), context_version: 2, contracts: [ContractSummary { id: "c2fc7681-914d-48d5-84e2-f846105e26d4", code: "CT-00001/2026", object: "Construção fictícia do bloco A", kind: "Construção", state: "formalized", state_label: "Formalizado", execution_label: "Paralisado", counterparty: "Cliente Fictício Alfa", declared_value: "R$ 532,00" }], creatable: [], selected: Some("c2fc7681-914d-48d5- [... cortado]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 19.82s
+resultado: FALHOU (esperado)
+
+## C7 030 I3 e M5: emissão da paralisação não antecede o início da execução (aplicação e gatilho do banco desligados juntos)
+Início 2026-12-30T20:59:08Z
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (1x):
+                if issued < exec_start {
+Substituído por:
+                if false && issued < exec_start {
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+    IF started IS NULL OR NEW.issued_on < started THEN
+Substituído por:
+    IF false THEN
+crates/application/src/auth/organizations/contract_pauses.rs: SHA-256 original 8e0440590cb4687e5ff186973d698102d58ca8e53315de108469d9089393360e desligado 9c479e147044c38daf3502f0cea3e94087fda0b30a723d6541fe9ec652006c54 restaurado 8e0440590cb4687e5ff186973d698102d58ca8e53315de108469d9089393360e (cópia conferida: True)
+crates/persistence/migrations/0058_pause_and_quality_review.sql: SHA-256 original 616a3c8000880a4a435c3e7a8ff035e290da065e7f8ed3b05a69f56b4fdbfdfd desligado a61ff74281ae39680f35b67d3759f6f97d1bfc09e6430886cfdba99877a7416a restaurado 616a3c8000880a4a435c3e7a8ff035e290da065e7f8ed3b05a69f56b4fdbfdfd (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 pause_reach_whole_first_segregation_and_used_adjustment
+rc=101
+Falha: crates/application/src/auth/organizations/contract_pauses_tests.rs:1203:5:
+o ato devia ser recusado: ContractResponse { state: ContractState { current_user_email: "pz4-gestor-9135dfba-c61b-47d8-9a01-76f810e1c16b@example.test", organization: Some(OrganizationSummary { id: "b2a89f89-c6e3-4bcb-aa82-c459740de716", name: "Construtora Fictícia pz4", role: Member, version: 94, valid_until: None }), context_version: 2, contracts: [ContractSummary { id: "3ad6284e-1da6-4d18-b829-bbced01f1e6e", code: "CT-00001/2026", object: "Construção fictícia do bloco A", kind: "Construção", state: "formalized", state_label: "Formalizado", execution_label: "Em andamento", counterparty: "Cliente Fictício Alfa", declared_value: "R$ 532,00" }], creatable: [], selected: Some("3ad6284e-1da6-4d1 [... cortado]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 16.05s
+resultado: FALHOU (esperado)
+
+## C8 029-fix I-1: código de acesso sai antes das cópias de aviso, mesmo pedido depois (camada única: ordem da fila de e-mail)
+Início 2026-12-30T21:00:19Z
+Arquivo: crates/persistence/src/auth.rs
+Trecho desligado (1x):
+ORDER BY (m.token_id IS NULL), m.created_at
+Substituído por:
+ORDER BY m.created_at
+crates/persistence/src/auth.rs: SHA-256 original 38011d33d8aecb32c4973bc19ea3fe9dc2a76e9210c691ec26ab7958b451c56a desligado 08e04eff605161cabdb579cd0dd5ad2f498c32bbf7201aa7a82ce989fd7079e2 restaurado 38011d33d8aecb32c4973bc19ea3fe9dc2a76e9210c691ec26ab7958b451c56a (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 quality_old_revision_is_not_delivered_and_mail_follows_the_notice_once
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:2380:5:
+assertion `left == right` failed: o código de acesso vai antes das cópias
+  left: 16eafcb5-0f00-400c-a6c7-f737f174393c
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 20.91s
+resultado: FALHOU (esperado)
+
+## C9 029-fix I-1: cópia de aviso tem limite de 5 tentativas (fila de e-mail e restrição do banco desligadas juntas)
+Início 2026-12-30T21:01:20Z
+Arquivo: crates/persistence/src/auth.rs
+Trecho desligado (1x):
+ OR (attempts>=5 AND (lease_until IS NULL OR lease_until<=clock_timestamp()))
+Substituído por:
+
+Arquivo: crates/persistence/src/auth.rs
+Trecho desligado (1x):
+(m.token_id IS NULL AND m.released_at IS NOT NULL AND m.attempts<5)
+Substituído por:
+(m.token_id IS NULL AND m.released_at IS NOT NULL)
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+    CHECK (token_id IS NOT NULL OR attempts <= 5);
+Substituído por:
+    CHECK (true);
+crates/persistence/migrations/0058_pause_and_quality_review.sql: SHA-256 original 616a3c8000880a4a435c3e7a8ff035e290da065e7f8ed3b05a69f56b4fdbfdfd desligado 4dc48224d5a816a27f8507c0ae669c24b0a4e75a052aeae14bda76a57e34ada8 restaurado 616a3c8000880a4a435c3e7a8ff035e290da065e7f8ed3b05a69f56b4fdbfdfd (cópia conferida: True)
+crates/persistence/src/auth.rs: SHA-256 original 38011d33d8aecb32c4973bc19ea3fe9dc2a76e9210c691ec26ab7958b451c56a desligado 3b1c9aad7e55f47c378ddd4650433a06d6360ba8e2449b7abb1301b4cdf7c5d6 restaurado 38011d33d8aecb32c4973bc19ea3fe9dc2a76e9210c691ec26ab7958b451c56a (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 quality_old_revision_is_not_delivered_and_mail_follows_the_notice_once
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:2407:5:
+[101e328c-ccb4-41a3-935f-6b0817f92c27]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 15.67s
+resultado: FALHOU (esperado)
+
+## C10 029-fix I-2: passo da troca guarda o responsável anterior e o novo (gatilho e restrição do banco desligados juntos)
+Início 2026-12-30T21:02:22Z
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+before_id := OLD.responsible_id; after_id := NEW.responsible_id;
+Substituído por:
+before_id := NULL; after_id := NULL;
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+kind := 'opened'; body := NEW.finding; after_id := NEW.responsible_id;
+Substituído por:
+kind := 'opened'; body := NEW.finding;
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+ALTER TABLE canteiro.quality_nc_steps ADD CONSTRAINT quality_nc_steps_responsible
+    CHECK (
+Substituído por:
+ALTER TABLE canteiro.quality_nc_steps ADD CONSTRAINT quality_nc_steps_responsible
+    CHECK (true OR 
+crates/persistence/migrations/0058_pause_and_quality_review.sql: SHA-256 original 616a3c8000880a4a435c3e7a8ff035e290da065e7f8ed3b05a69f56b4fdbfdfd desligado 5564a17d0d22ba6f82161ac79c99cfaf014eb38f157ac356eed7245c2bd1221f restaurado 616a3c8000880a4a435c3e7a8ff035e290da065e7f8ed3b05a69f56b4fdbfdfd (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 quality_refusals_have_a_real_exit
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:2757:5:
+assertion `left == right` failed: ["30/12/2026 18:02 Aberta, ciclo 1, por você (qa-saidas-confere-b56aa6d3-0c59-4a2c-b42f-12e53aaae1aa@example.test): Constatação: texto fictício suficiente para o registro de qualidade. Prazo: 04/01/2027.", "30/12/2026 18:02 Responsável trocado, ciclo 1, por você (qa-saidas-confere-b56aa6d3-0c59-4a2c-b42f-12e53aaae1aa@example.test): Responsável saiu da obra: texto fictício suficiente para o registro de qualidade.", "30/12/2026 18:02 Responsável trocado, ciclo 1, por você (qa-saidas-confere-b56aa6d3-0c59-4a2c-b42f-12e53aaae1aa@example.test): Responsável voltou para a obra: texto fictício suficiente para o registro de qualidade."]
+  left: 0
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 14.29s
+resultado: FALHOU (esperado)
+
+## C11 029-fix m-4: lista do que pode ficar na imagem servida sem metadados (camada única: domínio)
+Início 2026-12-30T21:02:27Z
+Arquivo: crates/domain/src/quality.rs
+Trecho desligado (1x):
+        0xdb | 0xc4 | 0xcc | 0xdd | 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => true,
+        _ => false,
+Substituído por:
+        0xdb | 0xc4 | 0xcc | 0xdd | 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => true,
+        0xe1 | 0xed => false,
+        _ => true,
+crates/domain/src/quality.rs: SHA-256 original e5ef7a98bf1988bab1f4b997cda834a25550686acd8fc91915af667c128f0e0f desligado 4406afdb6dce9cb7778cae41228f6cd094998c80f7dbf7c4dbaa0d157fa319b1 restaurado e5ef7a98bf1988bab1f4b997cda834a25550686acd8fc91915af667c128f0e0f (cópia conferida: True)
+$ cargo test --locked -p canteiro-domain --lib -- quality::tests::metadata_outside_the_allowlist_is_removed
+rc=101
+Falha: crates/domain/src/quality.rs:473:9:
+assertion `left == right` failed
+  left: [255, 216, 255, 235, 0, 38, 74, 80, 0, 1, 106, 117, 109, 98, 32, 99, 50, 112, 97, 32, 115, 116, 100, 115, 46, 101, 120, 105, 102, 32, 71, 80, 83, 32, 102, 105, 99, 116, 105, 99, 105, 111, 255, 254, 0, 31, 99, 111, 109, 101, 110, 116, 97, 114, 105, 111, 32, 102, 105, 99, 116, 105, 99, 105, 111, 32, 99, 111, 109, 32, 108, 111, 99, 97, 108, 255, 226, 0, 20, 73, 67, 67, 95, 80, 82, 79, 70, 73, 76, 69, 0, 112, 101, 114, 102, 105, 108, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 255, 192, 0, 11, 8, 0, 8, 0, 8, 1, 1, 17, 0, 255, 218, 0, 8, 1, 1, 0, 0, 63, 0, 18, 52, 255, 0, 86, 255, 217]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 115 filtered out; finished in 0.00s
+resultado: FALHOU (esperado)
+Fim: 2026-12-30T21:02:27Z
+
+Rodada anterior (acima) descartada: em C5 o descarte do registro aprovado parou numa restrição da 0057 (campos de aprovação vazios no descartado), não na regra desligada. Isso mostrou que a 0057 impedia todo descarte do registro aprovado, ao contrário da decisão 0028, P14, e a aplicação oferecia o descarte com recusa genérica; a 0058 passou a permitir o descarte do aprovado ainda não usado e a recusar o usado na reprogramação, com teste positivo. Depois dela também mudaram o texto da recusa final da paralisação ("não passou na conferência final"), as instruções diretas dos testes de R2 e R6 (029-fix, m-3) e a formatação. Esta rodada é a vigente, com o código final.
+
+# Rodada iniciada 2026-12-30T21:11:21Z (HEAD 3daab56 com as alterações da correção)
+SHA-256 testes crates/application/src/auth/organizations/contract_pauses_tests.rs: c5737e7d6f3614915dce49a52d8ef1c6198d85db2649a736d867b2677863446a
+SHA-256 testes crates/application/src/auth/organizations/quality_tests.rs: 459a0e1eefe34e94bdfa775776c1edff04f1012fe7fe98ba7f3a74141a3f7197
+SHA-256 testes crates/domain/src/quality.rs: 7afb7c55c6bfc8ce8a6035bb07075d71eebdac641e9003d391e702c9842f1caa
+
+## C1 030 B1: retomada do contrato inteiro confere o maior término entre as frentes alcançadas, ordem "grupo primeiro" (aplicação e banco desligados juntos)
+Início 2026-12-30T21:12:44Z
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (1x):
+        if front.is_none() {
+Substituído por:
+        if false && front.is_none() {
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (2x):
+WHERE p_group IS NULL AND
+Substituído por:
+WHERE false AND
+crates/application/src/auth/organizations/contract_pauses.rs: SHA-256 original f8c810d22634aed092ddbefe270ca86fa2c288f5fad34ab4f45ea4172da3ff58 desligado 3f40578284a3d0410d833ac7eaba3a236a8149c6559fbd2014734fd702520fbb restaurado f8c810d22634aed092ddbefe270ca86fa2c288f5fad34ab4f45ea4172da3ff58 (cópia conferida: True)
+crates/persistence/migrations/0058_pause_and_quality_review.sql: SHA-256 original bc9dc09ccdce78cf119fa55f66754ffc8b86f9b14b3ef41137eee2cbf78a6546 desligado c2d0decec2b4dd8dd713912391d508c8a60f8222b559973daf29a521116c5e99 restaurado bc9dc09ccdce78cf119fa55f66754ffc8b86f9b14b3ef41137eee2cbf78a6546 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 pause_front_validity_company_swap_and_database_guards
+rc=101
+Falha: crates/application/src/auth/organizations/contract_pauses_tests.rs:1124:5:
+o ato devia ser recusado: ContractResponse { state: ContractState { current_user_email: "pz2-gestor-77ad1f99-36c7-45ed-b90c-75b9e8c93951@example.test", organization: Some(OrganizationSummary { id: "63c82ad7-cfa5-4837-8ae4-77d02b4b88ff", name: "Construtora Fictícia pz2", role: Member, version: 85, valid_until: None }), context_version: 2, contracts: [ContractSummary { id: "de1bfe87-effe-4553-bf90-e85aef2f88be", code: "CT-00001/2026", object: "Construção fictícia do bloco A", kind: "Construção", state: "formalized", state_label: "Formalizado", execution_label: "Paralisado", counterparty: "Cliente Fictício Alfa", declared_value: "R$ 532,00" }], creatable: [], selected: Some("de1bfe87-effe-4553- [... cortado]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 24.72s
+resultado: FALHOU (esperado)
+
+## C2 030 I4 (refaz P2): registro de ajuste aplicado uma única vez, com o efeito conferido pela auditoria antes do código (estado e término anterior na aplicação, condição da persistência e as duas defesas do gatilho desligados juntos)
+Início 2026-12-30T21:13:54Z
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (1x):
+                if a.state == "applied" {
+                    return Err(conflict(
+                        "contract_adjustment_applied",
+Substituído por:
+                if false && a.state == "applied" {
+                    return Err(conflict(
+                        "contract_adjustment_applied",
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (1x):
+Act::ApplyAdjustment => a.state == "approved",
+Substituído por:
+Act::ApplyAdjustment => a.state == "approved" || a.state == "applied",
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (2x):
+if formal.map(|f| f.to_string()) != Some(a.previous_end.clone()) {
+Substituído por:
+if false && formal.map(|f| f.to_string()) != Some(a.previous_end.clone()) {
+Arquivo: crates/persistence/src/contract_pauses.rs
+Trecho desligado (1x):
+AND version=$3 AND state='approved'"
+Substituído por:
+AND version=$3 AND state IN ('approved','applied')"
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+    IF OLD.state IN ('applied','discarded') THEN
+        PERFORM canteiro.contract_refuse('Registro de ajuste aplicado
+Substituído por:
+    IF OLD.state IN ('discarded') THEN
+        PERFORM canteiro.contract_refuse('Registro de ajuste aplicado
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+    IF OLD.state = 'approved' AND NEW.state = 'applied' THEN
+Substituído por:
+    IF OLD.state IN ('approved','applied') AND NEW.state = 'applied' THEN
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+    IF formal IS DISTINCT FROM OLD.previous_end THEN
+Substituído por:
+    IF false THEN
+crates/application/src/auth/organizations/contract_pauses.rs: SHA-256 original f8c810d22634aed092ddbefe270ca86fa2c288f5fad34ab4f45ea4172da3ff58 desligado f6c855a58693ccfe936352b360dfee896d63ca152461e132655861e7e1a6e5d9 restaurado f8c810d22634aed092ddbefe270ca86fa2c288f5fad34ab4f45ea4172da3ff58 (cópia conferida: True)
+crates/persistence/migrations/0058_pause_and_quality_review.sql: SHA-256 original bc9dc09ccdce78cf119fa55f66754ffc8b86f9b14b3ef41137eee2cbf78a6546 desligado 0420f9b4dd6e356d6b86832eb2ee74a73d172841befe834c979a192bb3872187 restaurado bc9dc09ccdce78cf119fa55f66754ffc8b86f9b14b3ef41137eee2cbf78a6546 (cópia conferida: True)
+crates/persistence/src/contract_pauses.rs: SHA-256 original 996496845b854b17fc2b404c4fa97e15649a5abceb4ca18f0d280b83da7b5718 desligado 492c475854ef555ccb45aac172b8564dabd9faa24487a9d232df557795a63781 restaurado 996496845b854b17fc2b404c4fa97e15649a5abceb4ca18f0d280b83da7b5718 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 pause_resume_and_adjustment_count_once_and_keep_the_validity
+rc=101
+Falha: crates/application/src/auth/organizations/contract_pauses_tests.rs:753:5:
+assertion `left == right` failed: o registro de ajuste é aplicado uma única vez
+  left: 2
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 25.46s
+resultado: FALHOU (esperado)
+
+## C3 030 I5: quem gere ou geriu, quem gere e formaliza e quem recebeu delegação de gestor não decidem (conferência prévia, impedidos da aplicação e decisor do banco desligados juntos)
+Início 2026-12-30T21:14:51Z
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (2x):
+            } else if me.manage || me.manager {
+Substituído por:
+            } else if false {
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (1x):
+    let blocked = impeded(tx, tenant, l, preparers).await?;
+Substituído por:
+    let blocked: Vec<Uuid> = impeded(tx, tenant, l, preparers).await.map(|_| Vec::new())?;
+Arquivo: crates/persistence/migrations/0057_contract_pauses.sql
+Trecho desligado (1x):
+    IF actor = ANY(involved) OR holder = ANY(involved) OR canteiro.budget_grant(p_contract, 'manage_contract')
+       OR actor = ANY(canteiro.delegation_peers(p_tenant, p_contract, involved, ARRAY['manage_contract', p_action])) THEN
+Substituído por:
+    IF false THEN
+crates/application/src/auth/organizations/contract_pauses.rs: SHA-256 original f8c810d22634aed092ddbefe270ca86fa2c288f5fad34ab4f45ea4172da3ff58 desligado 02976ec45cafbcaa9cb40c51a6fa983c276b6b8fdcdbf5a881f60d1298ec38e1 restaurado f8c810d22634aed092ddbefe270ca86fa2c288f5fad34ab4f45ea4172da3ff58 (cópia conferida: True)
+crates/persistence/migrations/0057_contract_pauses.sql: SHA-256 original f23fdeef321c57431e0cf1b5a360dd3735bfa1bfc2179ec9d5e34f1613ded647 desligado 01eb197cc1b0bc6a6556223cf673652b467c4cb085182f1d8003733985937612 restaurado f23fdeef321c57431e0cf1b5a360dd3735bfa1bfc2179ec9d5e34f1613ded647 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 pause_reach_whole_first_segregation_and_used_adjustment
+rc=101
+Falha: crates/application/src/auth/organizations/contract_pauses_tests.rs:1267:9:
+o ato devia ser recusado: ContractResponse { state: ContractState { current_user_email: "pz4-gere-e-formaliza-d3c0eb18-5b24-44ff-b939-6309fe62aea9@example.test", organization: Some(OrganizationSummary { id: "32a8e056-0185-4cd9-a787-ab0ac8c0fc2e", name: "Construtora Fictícia pz4", role: Member, version: 94, valid_until: None }), context_version: 2, contracts: [ContractSummary { id: "f8e2a497-9358-4ec0-8125-aa2e1795e8b0", code: "CT-00001/2026", object: "Construção fictícia do bloco A", kind: "Construção", state: "formalized", state_label: "Formalizado", execution_label: "Paralisado", counterparty: "Cliente Fictício Alfa", declared_value: "R$ 532,00" }], creatable: [], selected: Some("f8e2a497- [... cortado]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 12.64s
+resultado: FALHOU (esperado)
+
+## C4 030 I6: serviço executado no intervalo é conferido antes do banco, na preparação e na autorização (aplicação e os dois pontos do gatilho desligados juntos)
+Início 2026-12-30T21:15:47Z
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (1x):
+if let Some(last) = pauses.last_execution(front_code).filter(|d| *d >= start) {
+Substituído por:
+if let Some(last) = pauses.last_execution(front_code).filter(|d| *d >= start).filter(|_| false) {
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (1x):
+        .filter(|d| civil(&p.start_on).is_some_and(|s| *d >= s))
+
+Substituído por:
+        .filter(|d| civil(&p.start_on).is_some_and(|s| *d >= s))
+        .filter(|_| false)
+
+Arquivo: crates/persistence/migrations/0057_contract_pauses.sql
+Trecho desligado (2x):
+IF executed IS NOT NULL AND executed >= 
+Substituído por:
+IF false AND executed >= 
+crates/application/src/auth/organizations/contract_pauses.rs: SHA-256 original f8c810d22634aed092ddbefe270ca86fa2c288f5fad34ab4f45ea4172da3ff58 desligado bfdea605cdc0da336ff9ff1c19ff4893334feb64caea1469e8e01a346cdb44df restaurado f8c810d22634aed092ddbefe270ca86fa2c288f5fad34ab4f45ea4172da3ff58 (cópia conferida: True)
+crates/persistence/migrations/0057_contract_pauses.sql: SHA-256 original f23fdeef321c57431e0cf1b5a360dd3735bfa1bfc2179ec9d5e34f1613ded647 desligado 4054f27859f4214e7c233b05826e79a55241ab4d9ce3a469410112863b9fdd4f restaurado f23fdeef321c57431e0cf1b5a360dd3735bfa1bfc2179ec9d5e34f1613ded647 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 pause_execution_check_database_reason_and_diary_race
+rc=101
+Falha: crates/application/src/auth/organizations/contract_pauses_tests.rs:1510:5:
+o ato devia ser recusado: ContractResponse { state: ContractState { current_user_email: "pz6-gestor-2c940e6a-169b-4f2f-9843-39d97439a74a@example.test", organization: Some(OrganizationSummary { id: "2ad3d792-9f87-4c00-82ef-dcdfa285dbc5", name: "Construtora Fictícia pz6", role: Member, version: 82, valid_until: None }), context_version: 2, contracts: [ContractSummary { id: "9f9240db-a6fa-4f58-b7f5-d2da4a570519", code: "CT-00001/2026", object: "Construção fictícia do bloco A", kind: "Construção", state: "formalized", state_label: "Formalizado", execution_label: "Em andamento", counterparty: "Cliente Fictício Alfa", declared_value: "R$ 532,00" }], creatable: [], selected: Some("9f9240db-a6fa-4f5 [... cortado]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 12.13s
+resultado: FALHOU (esperado)
+
+## C5 030 M1: registro aprovado que sustentou a reprogramação não é descartado (aplicação e banco desligados juntos)
+Início 2026-12-30T21:16:45Z
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (1x):
+.filter(|_| a.state == "approved")
+                        .and_then(|at| l.schedules.approved_since(&a.new_end, at))
+Substituído por:
+.filter(|_| false)
+                        .and_then(|at| l.schedules.approved_since(&a.new_end, at))
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+        IF used IS NOT NULL THEN
+Substituído por:
+        IF false THEN
+crates/application/src/auth/organizations/contract_pauses.rs: SHA-256 original f8c810d22634aed092ddbefe270ca86fa2c288f5fad34ab4f45ea4172da3ff58 desligado e642cf77916963964417f7532ee0d5bcb8a8266356586683c379710bba835287 restaurado f8c810d22634aed092ddbefe270ca86fa2c288f5fad34ab4f45ea4172da3ff58 (cópia conferida: True)
+crates/persistence/migrations/0058_pause_and_quality_review.sql: SHA-256 original bc9dc09ccdce78cf119fa55f66754ffc8b86f9b14b3ef41137eee2cbf78a6546 desligado 7fa65ff0cf0c63a95e77f1883bb237a4c418f1d24941bf7dd5967a65e9ed81d2 restaurado bc9dc09ccdce78cf119fa55f66754ffc8b86f9b14b3ef41137eee2cbf78a6546 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 pause_reach_whole_first_segregation_and_used_adjustment
+rc=101
+Falha: crates/application/src/auth/organizations/contract_pauses_tests.rs:1388:5:
+o ato devia ser recusado: ContractResponse { state: ContractState { current_user_email: "pz4-gestor-28d176ef-7583-488b-a473-79cc4fa899b0@example.test", organization: Some(OrganizationSummary { id: "e03eecb1-6738-470e-a496-8ca8c6ac841f", name: "Construtora Fictícia pz4", role: Member, version: 97, valid_until: None }), context_version: 2, contracts: [ContractSummary { id: "852cbbd8-bf3c-4fa2-a45d-ed3ffde073db", code: "CT-00001/2026", object: "Construção fictícia do bloco A", kind: "Construção", state: "formalized", state_label: "Formalizado", execution_label: "Em andamento", counterparty: "Cliente Fictício Alfa", declared_value: "R$ 532,00" }], creatable: [], selected: Some("852cbbd8-bf3c-4fa [... cortado]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 15.26s
+resultado: FALHOU (esperado)
+
+## C6 030 I3 e M5: emissão da retomada não antecede o início da paralisação (domínio e banco desligados juntos)
+Início 2026-12-30T21:17:52Z
+Arquivo: crates/domain/src/pause.rs
+Trecho desligado (1x):
+if issued_on > today || issued_on > resume || issued_on < start {
+Substituído por:
+if issued_on > today || issued_on > resume {
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+NEW.issued_on > today OR NEW.issued_on < p.start_on OR
+Substituído por:
+NEW.issued_on > today OR
+crates/domain/src/pause.rs: SHA-256 original 46db73d9b429cfefc1aac81844ad2837dc5ad3681e30b9783935c3cfab973bb6 desligado 3523c5fa5f3352eac92adeca2da8f9ec06e24ef81a91fa750adc4517317d9821 restaurado 46db73d9b429cfefc1aac81844ad2837dc5ad3681e30b9783935c3cfab973bb6 (cópia conferida: True)
+crates/persistence/migrations/0058_pause_and_quality_review.sql: SHA-256 original bc9dc09ccdce78cf119fa55f66754ffc8b86f9b14b3ef41137eee2cbf78a6546 desligado 7d5b94cb17709d812735bc4766862467339e6abdda0df979ff497e6382c3fa0a restaurado bc9dc09ccdce78cf119fa55f66754ffc8b86f9b14b3ef41137eee2cbf78a6546 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 pause_reach_whole_first_segregation_and_used_adjustment
+rc=101
+Falha: crates/application/src/auth/organizations/contract_pauses_tests.rs:1321:5:
+o ato devia ser recusado: ContractResponse { state: ContractState { current_user_email: "pz4-gestor-3ae38462-868b-4450-b283-5dac04569069@example.test", organization: Some(OrganizationSummary { id: "b369b230-2ae1-4e0c-8bea-3d3a69be6da6", name: "Construtora Fictícia pz4", role: Member, version: 94, valid_until: None }), context_version: 2, contracts: [ContractSummary { id: "4d50f473-8efd-473d-a1a1-50059d68c35e", code: "CT-00001/2026", object: "Construção fictícia do bloco A", kind: "Construção", state: "formalized", state_label: "Formalizado", execution_label: "Paralisado", counterparty: "Cliente Fictício Alfa", declared_value: "R$ 532,00" }], creatable: [], selected: Some("4d50f473-8efd-473d- [... cortado]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 13.15s
+resultado: FALHOU (esperado)
+
+## C7 030 I3 e M5: emissão da paralisação não antecede o início da execução (aplicação e gatilho do banco desligados juntos)
+Início 2026-12-30T21:19:02Z
+Arquivo: crates/application/src/auth/organizations/contract_pauses.rs
+Trecho desligado (1x):
+                if issued < exec_start {
+Substituído por:
+                if false && issued < exec_start {
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+    IF started IS NULL OR NEW.issued_on < started THEN
+Substituído por:
+    IF false THEN
+crates/application/src/auth/organizations/contract_pauses.rs: SHA-256 original f8c810d22634aed092ddbefe270ca86fa2c288f5fad34ab4f45ea4172da3ff58 desligado f035e2378a32a4e65fbd7484ab8fe5748b50657f8514f92d5aa66a1c29638291 restaurado f8c810d22634aed092ddbefe270ca86fa2c288f5fad34ab4f45ea4172da3ff58 (cópia conferida: True)
+crates/persistence/migrations/0058_pause_and_quality_review.sql: SHA-256 original bc9dc09ccdce78cf119fa55f66754ffc8b86f9b14b3ef41137eee2cbf78a6546 desligado 3438e6ac5e1f46473ed460204b14b6aa7db149cf34b641ffc0e6ba1ca536168f restaurado bc9dc09ccdce78cf119fa55f66754ffc8b86f9b14b3ef41137eee2cbf78a6546 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 pause_reach_whole_first_segregation_and_used_adjustment
+rc=101
+Falha: crates/application/src/auth/organizations/contract_pauses_tests.rs:1234:5:
+o ato devia ser recusado: ContractResponse { state: ContractState { current_user_email: "pz4-gestor-a3b20311-99a1-4283-bf20-4d9820a6e2ef@example.test", organization: Some(OrganizationSummary { id: "e9124ca5-ff1a-443e-bfc1-11b31ac0ba41", name: "Construtora Fictícia pz4", role: Member, version: 94, valid_until: None }), context_version: 2, contracts: [ContractSummary { id: "9501963e-9d1f-4b6f-bcf6-78f27ba76b42", code: "CT-00001/2026", object: "Construção fictícia do bloco A", kind: "Construção", state: "formalized", state_label: "Formalizado", execution_label: "Em andamento", counterparty: "Cliente Fictício Alfa", declared_value: "R$ 532,00" }], creatable: [], selected: Some("9501963e-9d1f-4b6 [... cortado]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 12.55s
+resultado: FALHOU (esperado)
+
+## C8 029-fix I-1: código de acesso sai antes das cópias de aviso, mesmo pedido depois (camada única: ordem da fila de e-mail)
+Início 2026-12-30T21:20:07Z
+Arquivo: crates/persistence/src/auth.rs
+Trecho desligado (1x):
+ORDER BY (m.token_id IS NULL), m.created_at
+Substituído por:
+ORDER BY m.created_at
+crates/persistence/src/auth.rs: SHA-256 original 38011d33d8aecb32c4973bc19ea3fe9dc2a76e9210c691ec26ab7958b451c56a desligado 08e04eff605161cabdb579cd0dd5ad2f498c32bbf7201aa7a82ce989fd7079e2 restaurado 38011d33d8aecb32c4973bc19ea3fe9dc2a76e9210c691ec26ab7958b451c56a (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 quality_old_revision_is_not_delivered_and_mail_follows_the_notice_once
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:2390:5:
+assertion `left == right` failed: o código de acesso vai antes das cópias
+  left: 448ff5bd-1035-402b-a66e-998d6badf79b
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 21.00s
+resultado: FALHOU (esperado)
+
+## C9 029-fix I-1: cópia de aviso tem limite de 5 tentativas (fila de e-mail e restrição do banco desligadas juntas)
+Início 2026-12-30T21:21:09Z
+Arquivo: crates/persistence/src/auth.rs
+Trecho desligado (1x):
+ OR (attempts>=5 AND (lease_until IS NULL OR lease_until<=clock_timestamp()))
+Substituído por:
+
+Arquivo: crates/persistence/src/auth.rs
+Trecho desligado (1x):
+(m.token_id IS NULL AND m.released_at IS NOT NULL AND m.attempts<5)
+Substituído por:
+(m.token_id IS NULL AND m.released_at IS NOT NULL)
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+    CHECK (token_id IS NOT NULL OR attempts <= 5);
+Substituído por:
+    CHECK (true);
+crates/persistence/migrations/0058_pause_and_quality_review.sql: SHA-256 original bc9dc09ccdce78cf119fa55f66754ffc8b86f9b14b3ef41137eee2cbf78a6546 desligado dda22dbbabcc16a0f28202c7c84e38ab6637951cbdaeca737f66435f81920f66 restaurado bc9dc09ccdce78cf119fa55f66754ffc8b86f9b14b3ef41137eee2cbf78a6546 (cópia conferida: True)
+crates/persistence/src/auth.rs: SHA-256 original 38011d33d8aecb32c4973bc19ea3fe9dc2a76e9210c691ec26ab7958b451c56a desligado 3b1c9aad7e55f47c378ddd4650433a06d6360ba8e2449b7abb1301b4cdf7c5d6 restaurado 38011d33d8aecb32c4973bc19ea3fe9dc2a76e9210c691ec26ab7958b451c56a (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 quality_old_revision_is_not_delivered_and_mail_follows_the_notice_once
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:2417:5:
+[139410dc-5501-42a2-82c9-ed5539a84312]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 15.62s
+resultado: FALHOU (esperado)
+
+## C10 029-fix I-2: passo da troca guarda o responsável anterior e o novo (gatilho e restrição do banco desligados juntos)
+Início 2026-12-30T21:22:08Z
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+before_id := OLD.responsible_id; after_id := NEW.responsible_id;
+Substituído por:
+before_id := NULL; after_id := NULL;
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+kind := 'opened'; body := NEW.finding; after_id := NEW.responsible_id;
+Substituído por:
+kind := 'opened'; body := NEW.finding;
+Arquivo: crates/persistence/migrations/0058_pause_and_quality_review.sql
+Trecho desligado (1x):
+ALTER TABLE canteiro.quality_nc_steps ADD CONSTRAINT quality_nc_steps_responsible
+    CHECK (
+Substituído por:
+ALTER TABLE canteiro.quality_nc_steps ADD CONSTRAINT quality_nc_steps_responsible
+    CHECK (true OR 
+crates/persistence/migrations/0058_pause_and_quality_review.sql: SHA-256 original bc9dc09ccdce78cf119fa55f66754ffc8b86f9b14b3ef41137eee2cbf78a6546 desligado 953cc3b74f04dd98ab3d0d96e095a55d158f5c717f0b92d91b941ab519a2073e restaurado bc9dc09ccdce78cf119fa55f66754ffc8b86f9b14b3ef41137eee2cbf78a6546 (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 quality_refusals_have_a_real_exit
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:2770:5:
+assertion `left == right` failed: ["30/12/2026 18:22 Aberta, ciclo 1, por você (qa-saidas-confere-fabd717a-9c77-4f64-a36e-0808f61d2195@example.test): Constatação: texto fictício suficiente para o registro de qualidade. Prazo: 04/01/2027.", "30/12/2026 18:22 Responsável trocado, ciclo 1, por você (qa-saidas-confere-fabd717a-9c77-4f64-a36e-0808f61d2195@example.test): Responsável saiu da obra: texto fictício suficiente para o registro de qualidade.", "30/12/2026 18:22 Responsável trocado, ciclo 1, por você (qa-saidas-confere-fabd717a-9c77-4f64-a36e-0808f61d2195@example.test): Responsável voltou para a obra: texto fictício suficiente para o registro de qualidade."]
+  left: 0
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 13.76s
+resultado: FALHOU (esperado)
+
+## C11 029-fix m-4: lista do que pode ficar na imagem servida sem metadados (camada única: domínio)
+Início 2026-12-30T21:22:14Z
+Arquivo: crates/domain/src/quality.rs
+Trecho desligado (1x):
+        0xdb | 0xc4 | 0xcc | 0xdd | 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => true,
+        _ => false,
+Substituído por:
+        0xdb | 0xc4 | 0xcc | 0xdd | 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => true,
+        0xe1 | 0xed => false,
+        _ => true,
+crates/domain/src/quality.rs: SHA-256 original 7afb7c55c6bfc8ce8a6035bb07075d71eebdac641e9003d391e702c9842f1caa desligado 246012b5175859566e749aaa4b790c6a9a44bdf05371b65d6ef0a714527f68b0 restaurado 7afb7c55c6bfc8ce8a6035bb07075d71eebdac641e9003d391e702c9842f1caa (cópia conferida: True)
+$ cargo test --locked -p canteiro-domain --lib -- quality::tests::metadata_outside_the_allowlist_is_removed
+rc=101
+Falha: crates/domain/src/quality.rs:482:9:
+assertion `left == right` failed
+  left: [255, 216, 255, 235, 0, 38, 74, 80, 0, 1, 106, 117, 109, 98, 32, 99, 50, 112, 97, 32, 115, 116, 100, 115, 46, 101, 120, 105, 102, 32, 71, 80, 83, 32, 102, 105, 99, 116, 105, 99, 105, 111, 255, 254, 0, 31, 99, 111, 109, 101, 110, 116, 97, 114, 105, 111, 32, 102, 105, 99, 116, 105, 99, 105, 111, 32, 99, 111, 109, 32, 108, 111, 99, 97, 108, 255, 226, 0, 20, 73, 67, 67, 95, 80, 82, 79, 70, 73, 76, 69, 0, 112, 101, 114, 102, 105, 108, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 255, 192, 0, 11, 8, 0, 8, 0, 8, 1, 1, 17, 0, 255, 218, 0, 8, 1, 1, 0, 0, 63, 0, 18, 52, 255, 0, 86, 255, 217]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 115 filtered out; finished in 0.00s
+resultado: FALHOU (esperado)
+
+## C12 029-fix m-3 (refaz R2): resultado de cada tentativa só de inclusão, com alteração que nenhuma outra restrição barra (gatilhos do banco e privilégio do papel de execução desligados juntos)
+Início 2026-12-30T21:23:30Z
+Arquivo: crates/persistence/migrations/0056_quality_review.sql
+Trecho desligado (1x):
+CREATE TRIGGER quality_warning_send_events_immutable BEFORE UPDATE OR DELETE ON canteiro.quality_warning_send_events
+    FOR EACH ROW EXECUTE FUNCTION canteiro.reject_history_change();
+CREATE TRIGGER quality_warning_send_events_no_truncate BEFORE TRUNCATE ON canteiro.quality_warning_send_events
+    FOR EACH STATEMENT EXECUTE FUNCTION canteiro.reject_history_change();
+Substituído por:
+-- gatilhos desligados para a prova
+Arquivo: crates/persistence/src/migration.rs
+Trecho desligado (1x):
+REVOKE INSERT, UPDATE, DELETE ON canteiro.quality_warning_send_events FROM {role}; \
+Substituído por:
+GRANT UPDATE, DELETE ON canteiro.quality_warning_send_events TO {role}; \
+crates/persistence/migrations/0056_quality_review.sql: SHA-256 original 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 desligado ed704246fb1fa443adef9bb299475ce857f3a704ab84f0e85f42f734f967c5ce restaurado 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 (cópia conferida: True)
+crates/persistence/src/migration.rs: SHA-256 original 59bc3384de3e55a1512d87313239e8177b70ce1673597e0c1294e59fe999d09e desligado b9a96c598149e391d718a7db2d15a39e1dd82f33f3e0897f6bdd292cd8dfcbdb restaurado 59bc3384de3e55a1512d87313239e8177b70ce1673597e0c1294e59fe999d09e (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 quality_send_proof_is_immutable_and_generic_retry_is_refused
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:2105:9:
+UPDATE canteiro.quality_warning_send_events SET code=code: None
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 20.27s
+resultado: FALHOU (esperado)
+
+## C13 029-fix m-3 (refaz R6): envio registrado não muda, com a reescrita do destinatário antes da exclusão (gatilho do banco e privilégio do papel de execução desligados juntos)
+Início 2026-12-30T21:24:30Z
+Arquivo: crates/persistence/migrations/0056_quality_review.sql
+Trecho desligado (1x):
+    IF TG_OP <> 'INSERT' THEN
+        PERFORM canteiro.contract_refuse('Envio registrado é comprovante: não muda nem é apagado.');
+    END IF;
+Substituído por:
+    IF TG_OP <> 'INSERT' THEN
+        RETURN coalesce(NEW, OLD);
+    END IF;
+Arquivo: crates/persistence/src/migration.rs
+Trecho desligado (1x):
+GRANT SELECT ON canteiro.quality_warning_send_events TO {role}; \
+Substituído por:
+GRANT SELECT ON canteiro.quality_warning_send_events TO {role}; GRANT UPDATE, DELETE ON canteiro.quality_warning_sends TO {role}; \
+crates/persistence/migrations/0056_quality_review.sql: SHA-256 original 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 desligado e586c8ad15e99ad57ff686c10be4c1a7bc6058ff92a680fd913e874fbf397183 restaurado 3ce701f86379ad68a3ef08bcb941e8f98c7b016af797cc3a3d7363490719b487 (cópia conferida: True)
+crates/persistence/src/migration.rs: SHA-256 original 59bc3384de3e55a1512d87313239e8177b70ce1673597e0c1294e59fe999d09e desligado 6b3108152299c9ff5fda6a533c56f6294f29a31afc7c74abcf727c82ce57544a restaurado 59bc3384de3e55a1512d87313239e8177b70ce1673597e0c1294e59fe999d09e (cópia conferida: True)
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 quality_warning_change_after_sending_creates_revision_and_keeps_previous_proof
+rc=101
+Falha: crates/application/src/auth/organizations/quality_tests.rs:1015:9:
+UPDATE canteiro.quality_warning_sends SET recipient_email='outra@example.test' WHERE warning_id='89d09a8d-49bd-4029-8837-a80825053704': None
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 15.43s
+resultado: FALHOU (esperado)
+Fim: 2026-12-30T21:24:30Z

@@ -669,6 +669,8 @@ async fn nc_detail(
     let review = acts.contains(&AccessAction::ReviewMeasurement);
     let record = acts.contains(&AccessAction::RecordExecution);
     let people = People::load(tx, tenant, actor).await?;
+    // Revisão 029 (I7): o e-mail só para o administrador e para a própria pessoa.
+    let responsible = |id: Uuid, role: &str| people.name(id, role);
     let state = NcState::parse(&n.state).unwrap_or(NcState::Open);
     let evidence = tx.quality_nc_evidence(tenant, n.id).await?;
     let steps = tx.quality_nc_steps(tenant, n.id).await?;
@@ -679,7 +681,7 @@ async fn nc_detail(
         format!("Constatação: {}", n.finding),
         format!(
             "Responsável pela correção: {}.",
-            people.name(n.responsible_id, "pessoa indicada por quem confere")
+            responsible(n.responsible_id, "pessoa indicada por quem confere")
         ),
         format!(
             "Prazo da correção: {} ({}).",
@@ -745,8 +747,23 @@ async fn nc_detail(
                 .as_deref()
                 .map(|d| format!(" Prazo: {}.", show_date(d)))
                 .unwrap_or_default();
+            // Revisão 029-fix, I-2: quem respondia pela correção antes e depois da troca.
+            let who = match (s.kind.as_str(), s.previous_responsible, s.responsible) {
+                ("reassigned", Some(from), Some(to)) => format!(
+                    " De {} para {}.",
+                    responsible(from, "responsável anterior"),
+                    responsible(to, "novo responsável")
+                ),
+                ("opened", _, Some(to)) => {
+                    format!(
+                        " Responsável: {}.",
+                        responsible(to, "responsável pela correção")
+                    )
+                }
+                _ => String::new(),
+            };
             format!(
-                "{} {}, ciclo {}, por {}: {}{due}",
+                "{} {}, ciclo {}, por {}: {}{due}{who}",
                 brasilia(s.occurred_at),
                 what,
                 s.cycle,
@@ -1020,8 +1037,10 @@ async fn warning_detail(
                 people.name(by, "gestor do contrato"),
                 brasilia(at)
             ));
+            // Revisão 029-fix, m-7: a codificação gravada na emissão, não a vigente.
             lines.push(format!(
-                "Resumo do conteúdo emitido (SHA-256): {}",
+                "Resumo do conteúdo emitido (SHA-256, codificação {}): {}",
+                r.summary_ruleset.as_deref().unwrap_or(rules::RULESET),
                 digest(r)
             ));
         }
@@ -1054,6 +1073,7 @@ async fn warning_detail(
                 "discarded" => {
                     " Cópia por e-mail não enviada, porque o aviso não foi entregue.".into()
                 }
+                "unsent" => " O e-mail não pôde ser enviado; o aviso está na caixa de avisos do destinatário.".into(),
                 _ => String::new(),
             };
             lines.push(format!(
@@ -1688,6 +1708,8 @@ impl AuthService {
                     (
                         "Responsável trocado. A nova pessoa anexa a evidência da correção e informa a correção no prazo que já valia. A troca e o motivo ficam no histórico.".to_owned(),
                         audit("quality_nc_reassigned", nc)
+                            .before("responsavel", n.responsible_id.to_string())
+                            .after("responsavel", to.to_string())
                             .after("ciclo", n.cycle)
                             .reason(&reason)
                             .after("motivo_qualidade", reason.clone()),

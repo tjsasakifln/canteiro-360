@@ -1525,6 +1525,35 @@ fn changes(event: &StoredAuditEvent, reader: &Reader) -> Vec<ChangeView> {
             }
         }
     }
+    // Revisão 030, M2: o responsável indicado na paralisação, como o gestor do contrato.
+    if event.action == "contract_pause_prepared" && !reader.full && !reader.contract_party(event) {
+        for side in [&mut before, &mut after] {
+            if side.contains_key("responsavel_paralisacao") {
+                side.insert(
+                    "responsavel_paralisacao".into(),
+                    Value::String("Gestor do contrato".into()),
+                );
+            }
+        }
+    }
+    // Revisão 029-fix, I-2: responsável anterior e novo da NC; o e-mail só para o
+    // administrador com segundo fator e para a própria pessoa (D22), os demais leem a função.
+    if event.action == "quality_nc_reassigned" {
+        for side in [&mut before, &mut after] {
+            if let Some(Value::String(raw)) = side.remove("responsavel") {
+                let id = Uuid::parse_str(&raw).ok();
+                let shown = match id {
+                    Some(u) if reader.full || u == reader.actor => reader
+                        .emails
+                        .get(&u)
+                        .cloned()
+                        .unwrap_or_else(|| "Pessoa sem vínculo com a empresa".into()),
+                    _ => "Responsável pela correção".into(),
+                };
+                side.insert("responsavel".into(), Value::String(shown));
+            }
+        }
+    }
     // Revisão 022, I6: nenhum identificador interno nos eventos de cotação.
     if event.action.starts_with("quotation_")
         || event.action.starts_with("contract_")

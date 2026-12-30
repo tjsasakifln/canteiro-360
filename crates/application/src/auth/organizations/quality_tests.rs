@@ -1003,14 +1003,19 @@ async fn quality_warning_change_after_sending_creates_revision_and_keeps_previou
         format!(
             "DELETE FROM canteiro.quality_warning_attachments WHERE revision_id IN (SELECT id FROM canteiro.quality_warning_revisions WHERE warning_id='{w}')"
         ),
-        format!("DELETE FROM canteiro.quality_warning_sends WHERE warning_id='{w}'"),
+        // Revisão 029-fix, m-3: a reescrita do comprovante vem antes da exclusão, que a chave
+        // estrangeira do registro de resultados também barraria.
         format!(
             "UPDATE canteiro.quality_warning_sends SET recipient_email='outra@example.test' WHERE warning_id='{w}'"
         ),
+        format!("DELETE FROM canteiro.quality_warning_sends WHERE warning_id='{w}'"),
     ] {
-        let direct = f.ct_statement(&q.t, mgr, &sql).await.unwrap();
+        let direct = f.ct_statement(&q.t, mgr, &sql).await;
         // Recusa do guarda (definitiva) ou falta de permissão do papel de execução.
-        assert!(direct.starts_with("42501"), "{sql}: {direct}");
+        assert!(
+            direct.as_deref().is_some_and(|d| d.starts_with("42501")),
+            "{sql}: {direct:?}"
+        );
     }
     qa_code(
         f.qa_simple(&q, mgr, &w, "warning_revise", &[("reason", "curto")])
@@ -2090,12 +2095,17 @@ async fn quality_send_proof_is_immutable_and_generic_retry_is_refused() {
     .unwrap_err();
     assert!(owner.to_string().contains("não volta à fila"), "{owner}");
     // O resultado gravado é só de inclusão.
+    // Revisão 029-fix, m-3: alterações que nenhuma outra restrição barra (sem mudar o
+    // resultado final, que o índice único também protegeria).
     for sql in [
-        "UPDATE canteiro.quality_warning_send_events SET outcome='delivered', code=NULL",
+        "UPDATE canteiro.quality_warning_send_events SET code=code",
         "DELETE FROM canteiro.quality_warning_send_events",
     ] {
-        let direct = f.ct_statement(&q.t, mgr, sql).await.unwrap();
-        assert!(direct.starts_with("42501"), "{direct}");
+        let direct = f.ct_statement(&q.t, mgr, sql).await;
+        assert!(
+            direct.as_deref().is_some_and(|d| d.starts_with("42501")),
+            "{sql}: {direct:?}"
+        );
         let owner = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
             .execute(&f.admin)
             .await
@@ -2249,6 +2259,28 @@ async fn quality_old_revision_is_not_delivered_and_mail_follows_the_notice_once(
         "{:?}",
         d.sections
     );
+    // Revisão 029-fix, m-2: a cópia da revisão superada aparece como não enviada porque o
+    // aviso não foi entregue; m-7: cada revisão mostra a codificação do próprio resumo.
+    assert!(
+        section(&d, "Revisão 1")
+            .lines
+            .iter()
+            .any(|l| l.contains("Cópia por e-mail não enviada, porque o aviso não foi entregue")),
+        "{:?}",
+        d.sections
+    );
+    for title in ["Revisão 1", "Revisão 2"] {
+        assert!(
+            section(&d, title).lines.iter().any(|l| l
+                .contains("Resumo do conteúdo emitido (SHA-256, codificação C360-QUALIDADE-2)")),
+            "{:?}",
+            d.sections
+        );
+    }
+    assert_eq!(
+        f.qa_count(&format!("SELECT count(*) FROM canteiro.quality_warning_revisions WHERE warning_id='{w}' AND summary_ruleset='C360-QUALIDADE-2'")).await,
+        2
+    );
     // Cópia da revisão anterior descartada; a da revisão 2 liberada uma vez.
     assert_eq!(
         f.qa_count(&format!("SELECT count(*) FROM canteiro_auth.mail_outbox WHERE source_id='{o1}' AND discarded_at IS NOT NULL")).await,
@@ -2321,6 +2353,86 @@ async fn quality_old_revision_is_not_delivered_and_mail_follows_the_notice_once(
         orphan.as_database_error().unwrap().code().as_deref(),
         Some("23514")
     );
+    Box::pin(codes_go_before_copies(&f, &q)).await;
+}
+
+/// Revisão 029-fix, I-1: código de acesso pedido depois de muitas cópias liberadas sai
+/// primeiro; cópia tem limite de tentativas (repetido no banco) e de retenção.
+async fn codes_go_before_copies(f: &Fixture, q: &Qa) {
+    let tenant = Uuid::parse_str(&q.t).unwrap();
+    let store = canteiro_persistence::auth::AuthStore::new(f.database.clone());
+    // 30 cópias fictícias liberadas e criadas antes do código.
+    for _ in 0..30 {
+        sqlx::query("INSERT INTO canteiro_auth.mail_outbox(id,source_tenant,source_id,payload,released_at,created_at) VALUES(gen_random_uuid(),$1,gen_random_uuid(),'\\x00'::bytea,clock_timestamp(),clock_timestamp()-interval '1 hour')")
+            .bind(tenant)
+            .execute(&f.admin)
+            .await
+            .unwrap();
+    }
+    let token = Uuid::new_v4();
+    sqlx::query("INSERT INTO canteiro_auth.tokens(id,user_id,purpose,token_hash,expires_at) VALUES($1,$2,'reset_password',sha256($1::text::bytea),clock_timestamp()+interval '30 minutes')")
+        .bind(token)
+        .bind(q.supplier.id)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    let code = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO canteiro_auth.mail_outbox(id,token_id,payload) VALUES($1,$2,'\\x00'::bytea)",
+    )
+    .bind(code)
+    .bind(token)
+    .execute(&f.admin)
+    .await
+    .unwrap();
+    let first = store.claim_mail(1).await.unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].id, code, "o código de acesso vai antes das cópias");
+    let clean = "UPDATE canteiro_auth.mail_outbox SET discarded_at=clock_timestamp(),payload='\\x'::bytea WHERE delivered_at IS NULL AND discarded_at IS NULL AND octet_length(payload)=1";
+    sqlx::query(clean).execute(&f.admin).await.unwrap();
+    // Tentativas: a cópia que já tentou 5 vezes não é mais pega e é descartada; o banco
+    // recusa cópia com mais de 5 tentativas.
+    let tired = Uuid::new_v4();
+    sqlx::query("INSERT INTO canteiro_auth.mail_outbox(id,source_tenant,source_id,payload,released_at,attempts) VALUES($1,$2,gen_random_uuid(),'\\x00'::bytea,clock_timestamp(),5)")
+        .bind(tired)
+        .bind(tenant)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    // Retenção: cópia liberada há mais de 24 horas é descartada sem sair.
+    let old = Uuid::new_v4();
+    sqlx::query("INSERT INTO canteiro_auth.mail_outbox(id,source_tenant,source_id,payload,released_at,created_at) VALUES($1,$2,gen_random_uuid(),'\\x00'::bytea,clock_timestamp()-interval '25 hours',clock_timestamp()-interval '25 hours')")
+        .bind(old)
+        .bind(tenant)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    let taken: Vec<Uuid> = store
+        .claim_mail(25)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
+    assert!(
+        !taken.contains(&tired) && !taken.contains(&old),
+        "{taken:?}"
+    );
+    assert_eq!(
+        f.qa_count(&format!("SELECT count(*) FROM canteiro_auth.mail_outbox WHERE id IN ('{tired}','{old}') AND discarded_at IS NOT NULL AND octet_length(payload)=0")).await,
+        2
+    );
+    let over = sqlx::query("UPDATE canteiro_auth.mail_outbox SET attempts=6 WHERE id=$1")
+        .bind(tired)
+        .execute(&f.admin)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        over.as_database_error().unwrap().code().as_deref(),
+        Some("23514")
+    );
+    // Limpeza das cópias fictícias, para não chegarem a outro consumidor do teste.
+    sqlx::query(clean).execute(&f.admin).await.unwrap();
 }
 
 /// Revisão 029, I3: quem consulta a obra só como Fornecedor vê as NCs de que é
@@ -2640,6 +2752,58 @@ async fn quality_refusals_have_a_real_exit() {
         f.qa_count(&format!("SELECT count(*) FROM canteiro.audit_events WHERE action='quality_nc_reassigned' AND entity_id='{nc}'")).await,
         1
     );
+    // Revisão 029-fix, I-2: segunda troca, de volta para quem registra; cada passo guarda
+    // de quem para quem, na ficha, no passo e na auditoria.
+    let back = long("Responsável voltou para a obra");
+    f.qa_step(
+        &q,
+        reviewer,
+        &nc,
+        "nc_reassign",
+        &[("responsible", &writer.id.to_string()), ("reason", &back)],
+    )
+    .await
+    .unwrap();
+    // Quem confere lê os papéis (revisão 029, I7); o administrador lê os e-mails.
+    let d = f.qa_detail(reviewer, &q.work, Some(&nc), None).await;
+    let trail = &section(&d, "Histórico da não conformidade").lines;
+    assert_eq!(
+        trail
+            .iter()
+            .filter(|l| l.contains("De responsável anterior para novo responsável."))
+            .count(),
+        2,
+        "{trail:?}"
+    );
+    assert!(trail.iter().all(|l| !l.contains(&w2)), "{trail:?}");
+    // A própria pessoa lê o próprio e-mail na troca que a indicou.
+    let d = f.qa_detail(writer, &q.work, Some(&nc), None).await;
+    let trail = &section(&d, "Histórico da não conformidade").lines;
+    let second = format!("De responsável anterior para você ({}).", writer.email);
+    assert!(
+        trail
+            .iter()
+            .any(|l| l.contains("Responsável trocado") && l.contains(&second)),
+        "{trail:?}"
+    );
+    assert_eq!(
+        f.qa_count(&format!("SELECT count(*) FROM canteiro.quality_nc_steps WHERE nc_id='{nc}' AND kind='reassigned' AND previous_responsible='{w2}' AND responsible='{}'", writer.id)).await,
+        1
+    );
+    assert_eq!(
+        f.qa_count(&format!("SELECT count(*) FROM canteiro.audit_events WHERE action='quality_nc_reassigned' AND entity_id='{nc}' AND before->>'responsavel'='{w2}' AND after->>'responsavel'='{}'", writer.id)).await,
+        1
+    );
+    // Volta para quem enviará as evidências a seguir.
+    f.qa_step(
+        &q,
+        reviewer,
+        &nc,
+        "nc_reassign",
+        &[("responsible", &w2), ("reason", &reason)],
+    )
+    .await
+    .unwrap();
 
     // I6: limite de 20 evidências por ciclo e tipo, com a saída; o outro tipo continua.
     let (t, a, work) = (&q.t, s.admin.id, &q.work);

@@ -567,10 +567,11 @@ impl OutboxWorker {
         Ok(changed)
     }
 
-    /// Descarta a cópia por e-mail de um aviso que não foi entregue.
+    /// Descarta a cópia por e-mail de um aviso que não foi entregue. Cópia já liberada (o
+    /// aviso foi entregue por outra execução) não é descartada (revisão 029-fix, m-2).
     pub async fn discard_mail(&self, tenant: Uuid, source_id: Uuid) -> Result<(), AuthStoreError> {
         let mut tx = self.begin(tenant).await?;
-        sqlx::query("UPDATE canteiro_auth.mail_outbox SET payload='\\x'::bytea,discarded_at=clock_timestamp() WHERE source_tenant=$1 AND source_id=$2 AND delivered_at IS NULL AND discarded_at IS NULL")
+        sqlx::query("UPDATE canteiro_auth.mail_outbox SET payload='\\x'::bytea,discarded_at=clock_timestamp() WHERE source_tenant=$1 AND source_id=$2 AND delivered_at IS NULL AND discarded_at IS NULL AND released_at IS NULL")
             .bind(tenant)
             .bind(source_id)
             .execute(&mut *tx.tx)

@@ -1,0 +1,6 @@
+Correção das revisões 029-fix e 030 (paralisação, retomada, registro de ajuste e qualidade).
+Base: 3daab56 (ramo claude/charming-curie-n1nhbt), com as alterações da correção na árvore de trabalho; o commit da correção contém este arquivo.
+Migração: crates/persistence/migrations/0058_pause_and_quality_review.sql, SHA-384 e092b52bd3dbb287961c193146c49c2a61c0f9e6b81f93d0cd5010f758a5860244ab380deb36c05aef33d7a1147fa2bf.
+PostgreSQL local 16.15 (integração contínua: 17.7, não executada aqui). Navegador: Chrome for Testing em /opt/cft/chrome-linux64.
+Conteúdo: dev-migrate.log, regras-desligadas.log (duas rodadas; a primeira descartada, com o motivo no registro), gates/ (registros, horários e SHA-256 do código no início e no fim, iguais), capturas/ (360 e 1280 px), SHA256SUMS.
+Os registros contêm só o comando que lê as chaves de arquivo fora do repositório, nunca o valor. Dados fictícios em todos os testes.

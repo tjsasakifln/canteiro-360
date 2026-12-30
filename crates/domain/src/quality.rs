@@ -222,61 +222,107 @@ pub fn failure_label(code: &str) -> &'static str {
     }
 }
 
-/// Cópia da imagem sem metadados de localização: JPEG sem segmentos APP1 (EXIF e XMP) e
-/// APP13; PNG sem blocos `eXIf` e de texto. A imagem em si fica intacta. Arquivo que não
-/// se deixa percorrer devolve `None` (não é servido). PDF não passa por aqui.
+/// Cópia da imagem sem metadados: lista do que pode ficar (revisão 029-fix, m-4). No JPEG,
+/// ficam JFIF (APP0), perfil de cor ICC (APP2), Adobe (APP14), tabelas de quantização e de
+/// Huffman, quadro (SOFn), intervalo de reinício e a varredura até o fim; tudo o mais sai,
+/// inclusive EXIF e XMP (APP1), JUMBF e C2PA (APP11), APP13 e comentários. Bytes de
+/// enchimento e marcadores isolados antes da varredura são pulados, como na validação do
+/// envio. No PNG, ficam só os blocos críticos e os de cor e densidade (`PLTE`, `tRNS`,
+/// `gAMA`, `cHRM`, `sRGB`, `iCCP`, `pHYs`); saem `eXIf`, texto, `caBX` e blocos privados.
+/// A imagem em si fica intacta. Arquivo que não se deixa percorrer devolve `None` (não é
+/// servido). PDF não passa por aqui.
 pub fn without_location(bytes: &[u8]) -> Option<Vec<u8>> {
     if bytes.starts_with(&[0xff, 0xd8]) {
-        let mut out = Vec::with_capacity(bytes.len());
-        out.extend_from_slice(&bytes[..2]);
-        let mut at = 2usize;
-        for _ in 0..4096 {
-            if *bytes.get(at)? != 0xff {
-                return None;
-            }
-            let marker = *bytes.get(at + 1)?;
-            if marker == 0xda {
-                out.extend_from_slice(bytes.get(at..)?);
-                return Some(out);
-            }
-            if marker == 0xd9 {
-                return None;
-            }
-            let length = usize::from(u16::from_be_bytes([
-                *bytes.get(at + 2)?,
-                *bytes.get(at + 3)?,
-            ]));
-            if length < 2 {
-                return None;
-            }
-            let end = at.checked_add(2)?.checked_add(length)?;
-            let segment = bytes.get(at..end)?;
-            if !matches!(marker, 0xe1 | 0xed) {
-                out.extend_from_slice(segment);
-            }
-            at = end;
-        }
-        None
+        jpeg_kept(bytes)
     } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        let mut out = bytes[..8].to_vec();
-        let mut at = 8usize;
-        for _ in 0..100_000 {
-            let length = u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize;
-            let kind: [u8; 4] = bytes.get(at + 4..at + 8)?.try_into().ok()?;
-            let end = at.checked_add(12)?.checked_add(length)?;
-            let chunk = bytes.get(at..end)?;
-            if !matches!(&kind, b"eXIf" | b"tEXt" | b"zTXt" | b"iTXt") {
-                out.extend_from_slice(chunk);
-            }
-            if &kind == b"IEND" {
-                return Some(out);
-            }
-            at = end;
-        }
-        None
+        png_kept(bytes)
     } else {
         None
     }
+}
+
+fn jpeg_segment_kept(marker: u8, body: &[u8]) -> bool {
+    match marker {
+        0xe0 => body.starts_with(b"JFIF\0"),
+        0xe2 => body.starts_with(b"ICC_PROFILE\0"),
+        0xee => body.starts_with(b"Adobe"),
+        // DQT, DHT, DAC, DRI e quadros SOFn.
+        0xdb | 0xc4 | 0xcc | 0xdd | 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => true,
+        _ => false,
+    }
+}
+
+fn jpeg_kept(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(bytes.len());
+    out.extend_from_slice(&bytes[..2]);
+    let mut at = 2usize;
+    for _ in 0..4096 {
+        if *bytes.get(at)? != 0xff {
+            return None;
+        }
+        // Enchimento: vários 0xFF antes do marcador.
+        while bytes.get(at + 1) == Some(&0xff) {
+            at += 1;
+        }
+        let marker = *bytes.get(at + 1)?;
+        match marker {
+            0xda => {
+                out.extend_from_slice(bytes.get(at..)?);
+                return Some(out);
+            }
+            0xd9 | 0x00 | 0xd8 => return None,
+            0x01 | 0xd0..=0xd7 => {
+                at += 2;
+                continue;
+            }
+            _ => {}
+        }
+        let length = usize::from(u16::from_be_bytes([
+            *bytes.get(at + 2)?,
+            *bytes.get(at + 3)?,
+        ]));
+        if length < 2 {
+            return None;
+        }
+        let end = at.checked_add(2)?.checked_add(length)?;
+        let segment = bytes.get(at..end)?;
+        if jpeg_segment_kept(marker, &segment[4..]) {
+            out.extend_from_slice(segment);
+        }
+        at = end;
+    }
+    None
+}
+
+fn png_kept(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut out = bytes[..8].to_vec();
+    let mut at = 8usize;
+    for _ in 0..100_000 {
+        let length = u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize;
+        let kind: [u8; 4] = bytes.get(at + 4..at + 8)?.try_into().ok()?;
+        let end = at.checked_add(12)?.checked_add(length)?;
+        let chunk = bytes.get(at..end)?;
+        if matches!(
+            &kind,
+            b"IHDR"
+                | b"PLTE"
+                | b"IDAT"
+                | b"IEND"
+                | b"tRNS"
+                | b"gAMA"
+                | b"cHRM"
+                | b"sRGB"
+                | b"iCCP"
+                | b"pHYs"
+        ) {
+            out.extend_from_slice(chunk);
+        }
+        if &kind == b"IEND" {
+            return Some(out);
+        }
+        at = end;
+    }
+    None
 }
 
 #[cfg(test)]
@@ -404,5 +450,60 @@ mod tests {
         assert_eq!(without_location(&tagged).unwrap(), png);
         assert!(without_location(b"%PDF-1.7").is_none());
         assert!(without_location(&jpeg[..20]).is_none());
+    }
+
+    /// Segmento JPEG fictício com marcador e corpo.
+    fn segment(marker: u8, body: &[u8]) -> Vec<u8> {
+        let mut out = vec![0xff, marker];
+        out.extend_from_slice(&u16::try_from(body.len() + 2).unwrap().to_be_bytes());
+        out.extend_from_slice(body);
+        out
+    }
+
+    /// Revisão 029-fix, m-4: lista do que pode ficar, com JUMBF/C2PA (APP11), comentário,
+    /// APP2 que não é perfil de cor, enchimento e marcador isolado, em arquivos fictícios.
+    #[test]
+    fn metadata_outside_the_allowlist_is_removed() {
+        let jpeg = samples::jpeg_with_exif(&samples::sea());
+        let clean = without_location(&jpeg).unwrap();
+        let mut dirty = jpeg[..2].to_vec();
+        dirty.extend(segment(0xeb, b"JP\0\x01jumb c2pa stds.exif GPS ficticio"));
+        dirty.extend(segment(0xfe, b"comentario ficticio com local"));
+        dirty.extend(segment(0xe2, b"MPF\0 dados ficticios"));
+        dirty.extend(segment(0xe2, b"ICC_PROFILE\0perfil"));
+        dirty.extend([0xff, 0xff, 0xff]);
+        dirty.extend([0xff, 0xd0]);
+        dirty.extend_from_slice(&jpeg[2..]);
+        let out = without_location(&dirty).unwrap();
+        let mut expected = jpeg[..2].to_vec();
+        expected.extend(segment(0xe2, b"ICC_PROFILE\0perfil"));
+        expected.extend_from_slice(&clean[2..]);
+        assert_eq!(out, expected);
+        for needle in [&b"c2pa"[..], b"comentario", b"MPF\0"] {
+            assert!(!out.windows(needle.len()).any(|w| w == needle));
+        }
+        // Enchimento seguido de APP1: o APP1 sai inteiro, não é copiado como corpo.
+        let mut padded = jpeg[..2].to_vec();
+        padded.extend([0xff, 0xff]);
+        padded.extend_from_slice(&jpeg[2..]);
+        assert_eq!(without_location(&padded).unwrap(), clean);
+
+        let png = crate::documents::samples::png(4, 4);
+        let chunk = |kind: &[u8; 4], body: &[u8]| {
+            let mut c = u32::try_from(body.len()).unwrap().to_be_bytes().to_vec();
+            c.extend_from_slice(kind);
+            c.extend_from_slice(body);
+            c.extend_from_slice(&[0, 0, 0, 0]);
+            c
+        };
+        let mut tagged = png[..33].to_vec();
+        tagged.extend(chunk(b"caBX", b"manifesto c2pa ficticio"));
+        tagged.extend(chunk(b"prVt", b"bloco privado ficticio"));
+        tagged.extend(chunk(b"pHYs", &[0, 0, 11, 19, 0, 0, 11, 19, 1]));
+        tagged.extend_from_slice(&png[33..]);
+        let mut kept = png[..33].to_vec();
+        kept.extend(chunk(b"pHYs", &[0, 0, 11, 19, 0, 0, 11, 19, 1]));
+        kept.extend_from_slice(&png[33..]);
+        assert_eq!(without_location(&tagged).unwrap(), kept);
     }
 }

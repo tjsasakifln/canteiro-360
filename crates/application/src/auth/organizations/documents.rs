@@ -345,7 +345,7 @@ fn location_unclean() -> AuthError {
     AuthError::new(
         AuthErrorKind::Conflict,
         "document_location_unclean",
-        "Esta imagem não pôde ser preparada sem os dados de localização e não é entregue a quem só consulta. Peça a quem registra a execução ou confere nesta obra que abra o arquivo, ou que envie nova versão em PNG ou JPEG comum.",
+        "Esta imagem não pôde ser preparada sem os dados de localização e não é entregue a quem só consulta. Peça a quem envia arquivos neste local que envie a imagem de novo, exportada em PNG ou JPEG comum, como novo documento.",
     )
 }
 
@@ -3305,6 +3305,23 @@ impl DocumentWorker {
 #[cfg(test)]
 mod unit {
     use super::*;
+
+    /// Revisão 029-fix, m-5: a recusa da imagem que não pode ser limpa dá saída a quem
+    /// consulta, sem supor que o documento é da obra.
+    #[test]
+    fn unclean_image_refusal_names_a_real_exit() {
+        let e = location_unclean();
+        assert_eq!(e.code(), "document_location_unclean");
+        assert!(
+            e.message()
+                .contains("Peça a quem envia arquivos neste local que envie a imagem de novo"),
+            "{}",
+            e.message()
+        );
+        assert!(e.message().contains("PNG ou JPEG comum"), "{}", e.message());
+        assert!(!e.message().contains("abra o arquivo"), "{}", e.message());
+        assert!(!e.message().contains("nesta obra"), "{}", e.message());
+    }
 
     #[test]
     fn link_is_bound_to_version_company_session_mode_and_deadline() {

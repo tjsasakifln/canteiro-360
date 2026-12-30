@@ -16,12 +16,14 @@ async fn quality_review_functions_and_privileges_are_narrow() {
         "canteiro.guard_quality_outbox()",
         "canteiro.quality_correction_authors(uuid, uuid, integer)",
         "canteiro.quality_warning_digest(uuid, uuid)",
+        "canteiro.guard_quality_warning_revision_summary()",
     ];
     let reads = [
         "canteiro.quality_nc_open_to(uuid, uuid, uuid, uuid)",
         "canteiro.quality_send_event_reader(uuid, uuid)",
         "canteiro.quality_nc_reader(uuid, uuid)",
         "canteiro.quality_warning_delivery(uuid, uuid)",
+        "canteiro.quality_warning_delivery_locked(uuid, uuid)",
     ];
     let check = |sql: String| {
         let pool = fixture.admin.clone();

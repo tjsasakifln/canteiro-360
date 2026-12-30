@@ -520,7 +520,7 @@ impl AuthTransaction {
         version: i64,
         step: &RevisionStep<'_>,
         actor: Uuid,
-    ) -> Result<Saved, AuthStoreError> {
+    ) -> Result<(Saved, Option<String>), AuthStoreError> {
         let q = match step {
             RevisionStep::Submit => sqlx::query("UPDATE canteiro.field_diary_revisions SET state='in_review', submitted_by=$4, version=version+1, updated_by=$4 WHERE tenant_id=$1 AND id=$2 AND version=$3 AND state='draft'")
                 .bind(tenant).bind(revision).bind(version).bind(actor),
@@ -529,7 +529,16 @@ impl AuthTransaction {
             RevisionStep::Confirm => sqlx::query("UPDATE canteiro.field_diary_revisions SET state='confirmed', confirmed_by=$4, version=version+1, updated_by=$4 WHERE tenant_id=$1 AND id=$2 AND version=$3 AND state='in_review'")
                 .bind(tenant).bind(revision).bind(version).bind(actor),
         };
-        saved(q.execute(&mut *self.tx).await)
+        // Revisão 030, I2: a recusa própria do banco (frente paralisada autorizada ao mesmo
+        // tempo) volta com o motivo, para a tela explicar o que fazer.
+        match q.execute(&mut *self.tx).await {
+            Err(sqlx::Error::Database(db))
+                if crate::contract_pauses::refusal(db.as_ref()).is_some() =>
+            {
+                Ok((Saved::Refused, crate::contract_pauses::refusal(db.as_ref())))
+            }
+            other => saved(other).map(|s| (s, None)),
+        }
     }
 
     pub async fn field_diary_photo_insert(

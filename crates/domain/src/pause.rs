@@ -17,7 +17,7 @@ use crate::calendar::{days_between, execution_end};
 use crate::decimal::ExactDecimal;
 
 /// Versão das regras gravada na auditoria e na ficha.
-pub const RULESET: &str = "C360-PARALISACAO-1";
+pub const RULESET: &str = "C360-PARALISACAO-2";
 /// Limites também conferidos no banco.
 pub const MAX_PAUSES: i32 = 99;
 pub const JUSTIFICATION_MIN: usize = 20;
@@ -48,7 +48,9 @@ pub enum PauseError {
         "A retomada fica depois do início da paralisação: o dia do início já conta como parado."
     )]
     ResumeNotAfterStart,
-    #[error("A data de emissão da retomada não pode estar no futuro nem depois da retomada.")]
+    #[error(
+        "A data de emissão da retomada fica entre o início da paralisação e hoje, e não depois da retomada."
+    )]
     ResumeIssue,
     #[error(
         "O percentual físico executado vai de 0 a 100, com até duas casas decimais, como 42,50."
@@ -202,9 +204,15 @@ pub struct Interval {
 }
 
 impl Interval {
-    /// O dia está parado nesta frente: `início <= dia < retomada`.
+    /// O dia está parado nesta frente: `início <= dia < retomada` (revisão 030, I1: uma
+    /// paralisação de grupo não para o contrato inteiro).
     pub fn covers(&self, front: Option<&str>, day: CivilDate) -> bool {
-        self.reaches(front) && day >= self.start && self.resume.is_none_or(|r| day < r)
+        self.affects(front) && day >= self.start && self.resume.is_none_or(|r| day < r)
+    }
+    /// A paralisação afeta a frente: a do contrato inteiro afeta todas; a de um grupo, só o
+    /// próprio grupo (revisão 030, I1). Para conflito, vale [`Interval::reaches`].
+    pub fn affects(&self, front: Option<&str>) -> bool {
+        self.front.is_none() || self.front.as_deref() == front
     }
     /// A paralisação alcança a frente: contrato inteiro alcança todas; um grupo, o mesmo
     /// grupo e o contrato inteiro.
@@ -271,14 +279,15 @@ pub fn check_order(
     Ok(())
 }
 
-/// Datas da ordem de retomada.
+/// Datas da ordem de retomada: emissão entre o início da paralisação e hoje, até a
+/// retomada (revisão 030, I3 e M5; decisão 0028, P7, pendente de confirmação).
 pub fn check_resume(
     issued_on: CivilDate,
     resume: CivilDate,
     start: CivilDate,
     today: CivilDate,
 ) -> Result<u32, PauseError> {
-    if issued_on > today || issued_on > resume {
+    if issued_on > today || issued_on > resume || issued_on < start {
         return Err(PauseError::ResumeIssue);
     }
     days(start, resume)
@@ -384,7 +393,10 @@ mod tests {
         assert!(i.covers(Some("G1"), d("2026-03-12")));
         assert!(!i.covers(Some("G1"), d("2026-03-13")));
         assert!(!i.covers(Some("G2"), d("2026-03-11")));
-        assert!(i.covers(None, d("2026-03-11")));
+        // Revisão 030, I1: a paralisação do grupo não para o contrato inteiro, mas ocupa a
+        // frente para conflito.
+        assert!(!i.covers(None, d("2026-03-11")));
+        assert!(!i.affects(None) && i.affects(Some("G1")) && i.reaches(None));
         let whole = Interval {
             front: None,
             ..i.clone()
@@ -475,6 +487,15 @@ mod tests {
         assert_eq!(
             check_resume(d("2026-03-13"), d("2026-03-13"), d("2026-03-10"), today),
             Ok(3)
+        );
+        // Emissão anterior ao início da paralisação: retroação além do intervalo.
+        assert_eq!(
+            check_resume(d("2026-03-09"), d("2026-03-13"), d("2026-03-10"), today),
+            Err(PauseError::ResumeIssue)
+        );
+        assert_eq!(
+            check_resume(d("2026-03-10"), d("2026-03-11"), d("2026-03-10"), today),
+            Ok(1)
         );
     }
 

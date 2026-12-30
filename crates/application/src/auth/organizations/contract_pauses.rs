@@ -27,6 +27,8 @@ pub(super) struct Pauses {
     occurrences: Vec<StoredOccurrence>,
     photo_docs: Vec<ContractPhoto>,
     evidence: Vec<ContractEvidence>,
+    /// Último serviço executado por grupo, em diário confirmado (revisão 030, I6).
+    executions: Vec<FrontExecution>,
 }
 
 pub(super) async fn load_pauses(
@@ -42,6 +44,7 @@ pub(super) async fn load_pauses(
         occurrences: tx.contract_pause_occurrences(tenant, contract).await?,
         photo_docs: tx.contract_photo_documents(tenant, contract).await?,
         evidence: tx.contract_evidence_documents(tenant, contract).await?,
+        executions: tx.contract_front_executions(tenant, contract).await?,
     })
 }
 
@@ -91,27 +94,62 @@ fn stale() -> AuthError {
         "O registro foi alterado por outra pessoa depois que você abriu a tela. O que você digitou continua na tela; atualize para conferir e envie de novo. Nada foi gravado.",
     )
 }
-fn final_refusal(what: &str) -> AuthError {
-    conflict(
-        "contract_pause_refused",
-        &format!(
-            "{what} foi recusada na conferência final: situação, gestão, datas, sobreposição de paralisações, documento, fotos, alçada ou segregação mudaram agora, ou há serviço executado registrado no diário dentro do intervalo. Atualize a página e confira as pendências. Nada foi gravado."
+/// Recusa na conferência final do banco. Com o motivo próprio do banco (revisão 030, I6),
+/// a mensagem diz qual foi; sem ele, as causas possíveis.
+fn final_refusal(what: &str, saved: PauseSaved) -> AuthError {
+    match saved {
+        PauseSaved::Refused(Some(why)) => conflict(
+            "contract_pause_refused",
+            &format!(
+                "{what} não passou na conferência final: {why} Atualize a página e confira as pendências. Nada foi gravado."
+            ),
         ),
-    )
+        _ => conflict(
+            "contract_pause_refused",
+            &format!(
+                "{what} não passou na conferência final: situação, gestão, datas, sobreposição de paralisações, documento, fotos, alçada ou segregação mudaram agora, ou há serviço executado registrado no diário dentro do intervalo. Atualize a página e confira as pendências. Nada foi gravado."
+            ),
+        ),
+    }
+}
+/// Serviço executado registrado no diário dentro do intervalo pedido (revisão 030, I6).
+fn executed_text(last: CivilDate, prepared: bool) -> String {
+    if prepared {
+        format!(
+            "Há serviço executado registrado em diário confirmado em {}, dentro do intervalo da paralisação. A gestão precisa descartar esta ordem e preparar outra com início depois desse dia.",
+            show(last)
+        )
+    } else {
+        format!(
+            "Há serviço executado registrado em diário confirmado em {}, dentro do intervalo pedido: a paralisação começa depois do último registro de execução da frente. Escolha início a partir de {}.",
+            show(last),
+            plus(last, 1).map(show).unwrap_or_default()
+        )
+    }
 }
 /// Mensagem da contenção pela vigência (cálculos 9): sem saída que o sistema recuse.
-fn beyond_text(end: CivilDate, valid_to: CivilDate) -> String {
+/// A frente aparece quando é um grupo (revisão 030, B1), como no banco.
+fn beyond_text(front: Option<&str>, end: CivilDate, valid_to: CivilDate) -> String {
     format!(
-        "A projeção do término da execução, {}, passa do fim da vigência, {}. A retomada e a consolidação com esse prazo ficam bloqueadas: ampliar a vigência depende de aditivo, que ainda não existe nesta versão.",
+        "A projeção do término da execução{}, {}, passa do fim da vigência, {}. A retomada e a consolidação com esse prazo ficam bloqueadas: ampliar a vigência depende de aditivo, que ainda não existe nesta versão.",
+        front.map(|g| format!(" do grupo {g}")).unwrap_or_default(),
         show(end),
         show(valid_to)
     )
 }
-fn beyond(end: CivilDate, valid_to: CivilDate) -> AuthError {
+fn beyond(front: Option<&str>, end: CivilDate, valid_to: CivilDate) -> AuthError {
     conflict(
         "contract_pause_beyond_validity",
-        &format!("{} Nada foi gravado.", beyond_text(end, valid_to)),
+        &format!("{} Nada foi gravado.", beyond_text(front, end, valid_to)),
     )
+}
+/// Projeção da retomada: a da própria frente, gravada na ordem, e o maior término entre
+/// as frentes alcançadas, conferido contra a vigência (revisão 030, B1).
+struct Reach {
+    own: CivilDate,
+    front: Option<String>,
+    end: CivilDate,
+    fits: bool,
 }
 pub(super) const PAUSE_CONFLICT: &str = "Você preparou este ato, gere ou geriu este contrato, ou tem ligação por delegação com quem preparou ou gere. Outra pessoa com o vínculo exigido precisa decidir.";
 pub(super) fn pause_denied() -> AuthError {
@@ -282,6 +320,53 @@ impl Pauses {
             })
             .sum()
     }
+    /// Maior término entre as frentes alcançadas pelo ato (revisão 030, B1): para um grupo,
+    /// o próprio grupo; para o contrato inteiro, ele e cada grupo do cronograma aprovado ou
+    /// com paralisação. Prazo formal da frente, mais os dias pendentes dela fora a
+    /// paralisação do ato quando pedido, mais os dias do ato. Em empate, o contrato inteiro
+    /// e depois o menor código, como no banco.
+    fn reach(
+        &self,
+        l: &Loaded,
+        front: Option<&str>,
+        except: Option<Uuid>,
+        days: u32,
+        pending: bool,
+    ) -> Option<(Option<String>, CivilDate)> {
+        let mut fronts: Vec<Option<String>> = vec![front.map(str::to_owned)];
+        if front.is_none() {
+            let mut codes: BTreeSet<String> = groups(l).into_iter().map(|(c, _)| c).collect();
+            codes.extend(
+                self.pauses
+                    .iter()
+                    .filter(|p| p.state != "discarded")
+                    .filter_map(|p| p.group_code.clone()),
+            );
+            fronts.extend(codes.into_iter().map(Some));
+        }
+        let mut best: Option<(Option<String>, CivilDate)> = None;
+        for f in fronts {
+            let extra = if pending {
+                self.pending_days(f.as_deref(), except)
+            } else {
+                0
+            };
+            let end = plus(self.formal_end(l, f.as_deref())?, extra.checked_add(days)?)?;
+            if best.as_ref().is_none_or(|(_, b)| end > *b) {
+                best = Some((f, end));
+            }
+        }
+        best
+    }
+    /// Último dia com serviço executado em diário confirmado que alcança a frente: no
+    /// contrato inteiro, qualquer grupo (revisão 030, I6).
+    fn last_execution(&self, front: Option<&str>) -> Option<CivilDate> {
+        self.executions
+            .iter()
+            .filter(|e| front.is_none_or(|g| e.group_code == g))
+            .filter_map(|e| civil(&e.last_on))
+            .max()
+    }
     fn photo_choices(&self) -> Vec<DocumentChoice> {
         self.photo_docs
             .iter()
@@ -419,7 +504,7 @@ fn authority_text(a: &access::Authority) -> String {
 }
 
 /// Pendências da paralisação em preparação, para qualquer pessoa.
-fn pause_pending(l: &Loaded, p: &StoredPause) -> Vec<String> {
+fn pause_pending(l: &Loaded, pauses: &Pauses, p: &StoredPause) -> Vec<String> {
     let mut out = Vec::new();
     match l.c.execution_status.as_deref() {
         Some("in_progress") => {}
@@ -441,21 +526,42 @@ fn pause_pending(l: &Loaded, p: &StoredPause) -> Vec<String> {
     if !active_manager(l, p.responsible_id) {
         out.push("O responsável indicado deixou de ser gestor ativo do contrato. A gestão precisa descartar esta ordem e preparar outra.".into());
     }
+    if let Some(last) = pauses
+        .last_execution(p.group_code.as_deref())
+        .filter(|d| civil(&p.start_on).is_some_and(|s| *d >= s))
+    {
+        out.push(executed_text(last, true));
+    }
     out
 }
 
 /// Projeção do término da frente com a retomada pedida.
-fn projection(
-    l: &Loaded,
-    pauses: &Pauses,
-    p: &StoredPause,
-    days: u32,
-) -> Result<(CivilDate, bool), AuthError> {
+fn projection(l: &Loaded, pauses: &Pauses, p: &StoredPause, days: u32) -> Result<Reach, AuthError> {
     let formal = pauses
         .formal_end(l, p.group_code.as_deref())
         .ok_or_else(AuthError::unavailable)?;
     let pending = pauses.pending_days(p.group_code.as_deref(), Some(p.id));
-    pz::project(formal, pending, days, valid_to(l)?).map_err(rule)
+    let to = valid_to(l)?;
+    let (own, _) = pz::project(formal, pending, days, to).map_err(rule)?;
+    let (front, end) = pauses
+        .reach(l, p.group_code.as_deref(), Some(p.id), days, true)
+        .ok_or_else(|| rule(PauseError::DateRange))?;
+    Ok(Reach {
+        own,
+        front,
+        end,
+        fits: end <= to,
+    })
+}
+/// Novo término de cada frente alcançada pelo registro de ajuste, conferido contra a
+/// vigência (revisão 030, B1). `None` quando cabe.
+fn adjustment_beyond(l: &Loaded, pauses: &Pauses, p: &StoredPause, days: u32) -> Option<String> {
+    let to = valid_to(l).ok()?;
+    match pauses.reach(l, p.group_code.as_deref(), None, days, false) {
+        Some((front, end)) if end > to => Some(beyond_text(front.as_deref(), end, to)),
+        Some(_) => None,
+        None => Some("O prazo formal da frente não está disponível.".into()),
+    }
 }
 
 fn resume_pending(l: &Loaded, pauses: &Pauses, p: &StoredPause, r: &StoredResume) -> Vec<String> {
@@ -477,8 +583,10 @@ fn resume_pending(l: &Loaded, pauses: &Pauses, p: &StoredPause, r: &StoredResume
             show(d)
         ));
     }
-    if let (Ok((end, false)), Ok(v)) = (projection(l, pauses, p, days_u32(r.days)), valid_to(l)) {
-        out.push(beyond_text(end, v));
+    if let (Ok(x), Ok(v)) = (projection(l, pauses, p, days_u32(r.days)), valid_to(l))
+        && !x.fits
+    {
+        out.push(beyond_text(x.front.as_deref(), x.end, v));
     }
     if !r.document_signed {
         out.push("O documento da retomada deixou de estar assinado na versão vigente. A gestão precisa descartar esta ordem e preparar outra.".into());
@@ -494,6 +602,12 @@ fn adjustment_pending(l: &Loaded, pauses: &Pauses, a: &StoredAdjustment) -> Vec<
     }
     if !a.document_signed {
         out.push("O documento do registro de ajuste deixou de estar assinado na versão vigente. A gestão precisa descartar este registro e preparar outro.".into());
+    }
+    if let Some(text) = pauses
+        .find(a.pause_id)
+        .and_then(|p| adjustment_beyond(l, pauses, p, days_u32(a.days)))
+    {
+        out.push(text);
     }
     if a.state == "approved" {
         let end = l.schedules.approved().map(|s| s.end_date.clone());
@@ -575,7 +689,7 @@ pub(super) async fn pause_view(
         let pending = pz_.pending_days(front, None);
         let open = intervals
             .iter()
-            .filter(|i| i.resume.is_none() && i.reaches(front))
+            .filter(|i| i.resume.is_none() && i.affects(front))
             .filter(|i| {
                 pz_.pauses
                     .iter()
@@ -587,7 +701,7 @@ pub(super) async fn pause_view(
         });
         let closed: u32 = intervals
             .iter()
-            .filter(|i| i.reaches(front))
+            .filter(|i| i.affects(front))
             .filter(|i| {
                 pz_.pauses
                     .iter()
@@ -597,6 +711,8 @@ pub(super) async fn pause_view(
             .sum();
         let projected = formal.and_then(|f| plus(f, pending + open_days));
         let beyond = projected.is_some_and(|p| p > to);
+        // Revisão 030, I3: com a projeção além da vigência, a retomada com a data de hoje é
+        // recusada; a frente não oferece o caminho bloqueado.
         let mut lines = vec![
             line("Dias de paralisação retomados", format!("{closed} dias")),
             line(
@@ -614,10 +730,17 @@ pub(super) async fn pause_view(
                     show(i.start)
                 ),
             ));
-            lines.push(line(
-                "Para retomar",
-                "Ordem de retomada com data, justificativa e termo assinado próprio, preparada pelo gestor e autorizada por quem tem Formalizar contrato e não gere o contrato",
-            ));
+            if beyond {
+                lines.push(line(
+                    "Retomada",
+                    "Retomar com a data de hoje passa do fim da vigência e é recusado. Só é aceita a retomada cuja projeção caiba na vigência, com emissão a partir do início da paralisação, conforme o documento assinado. Ampliar a vigência depende de aditivo, que esta versão do sistema ainda não registra e que virá em etapa posterior; até lá, a frente segue parada no sistema e a pendência fica com quem responde pelo produto.",
+                ));
+            } else {
+                lines.push(line(
+                    "Para retomar",
+                    "Ordem de retomada com data, justificativa e termo assinado próprio, preparada pelo gestor e autorizada por quem tem Formalizar contrato e não gere o contrato",
+                ));
+            }
         }
         lines.push(line(
             "Projeção do término",
@@ -638,7 +761,9 @@ pub(super) async fn pause_view(
         if beyond {
             lines.push(line(
                 "Vigência",
-                projected.map(|p| beyond_text(p, to)).unwrap_or_default(),
+                projected
+                    .map(|p| beyond_text(front, p, to))
+                    .unwrap_or_default(),
             ));
         }
         let covered_today = intervals.iter().any(|i| i.covers(front, l.today));
@@ -790,7 +915,7 @@ pub(super) async fn pause_view(
         let mut actions = Vec::new();
         let mut pending = Vec::new();
         if state == State::Draft {
-            pending = pause_pending(l, p);
+            pending = pause_pending(l, pz_, p);
             let blocker = if me.manage || me.manager || p.created_by == actor.id {
                 "Você preparou esta ordem ou gere este contrato. Outra pessoa com Formalizar contrato, que não gere o contrato, precisa autorizar.".to_owned()
             } else if !me.formalize {
@@ -1107,7 +1232,7 @@ pub(super) async fn pause_view(
                 .and_then(|s| pz::days(s, l.today.max(plus(s, 1).unwrap_or(s))).ok())
                 .map(|d| projection(l, pz_, p, d))
             {
-                Some(Ok((end, false))) => beyond_text(end, to),
+                Some(Ok(x)) if !x.fits => beyond_text(x.front.as_deref(), x.end, to),
                 _ => String::new(),
             }
         };
@@ -1121,16 +1246,11 @@ pub(super) async fn pause_view(
         } else if documents.is_empty() {
             "Nenhum documento assinado disponível para o registro. Envie em Documentos, na categoria Contrato, o registro de ajuste assinado e registre a assinatura.".into()
         } else {
-            let formal = pz_.formal_end(l, p.group_code.as_deref());
             let days = civil(&p.start_on)
                 .zip(p.resumed_on.as_deref().and_then(civil))
                 .and_then(|(s, r)| pz::days(s, r).ok())
                 .unwrap_or(0);
-            match formal.and_then(|f| plus(f, days)) {
-                Some(end) if end > to => beyond_text(end, to),
-                Some(_) => String::new(),
-                None => "O prazo formal da frente não está disponível.".into(),
-            }
+            adjustment_beyond(l, pz_, p, days).unwrap_or_default()
         };
         let irregular_blocker = if !matches!(state, State::Paused | State::Resumed) {
             String::new()
@@ -1430,6 +1550,17 @@ impl AuthService {
                         ),
                     ));
                 }
+                // Revisão 030, I3 e M5: a emissão não retrocede antes do início da execução.
+                if issued < exec_start {
+                    return Err(AuthError::new(
+                        AuthErrorKind::InvalidInput,
+                        "contract_pause_dates",
+                        format!(
+                            "A emissão da ordem de paralisação não antecede o início da execução, {}. Confira a data no termo assinado. Nada foi gravado.",
+                            show(exec_start)
+                        ),
+                    ));
+                }
                 if let Some(last) = last_status_on(l).filter(|d| start < *d) {
                     return Err(AuthError::new(
                         AuthErrorKind::InvalidInput,
@@ -1454,6 +1585,13 @@ impl AuthService {
                                 |r| format!(" a {}", show(r))
                             )
                         ),
+                    ));
+                }
+                // Revisão 030, I6: conferido antes do banco, com a data e a saída.
+                if let Some(last) = pauses.last_execution(front_code).filter(|d| *d >= start) {
+                    return Err(conflict(
+                        "contract_pause_executed",
+                        &format!("{} Nada foi gravado.", executed_text(last, false)),
                     ));
                 }
                 let cause = Cause::parse(cause.trim()).ok_or_else(|| rule(PauseError::Cause))?;
@@ -1505,14 +1643,14 @@ impl AuthService {
                     )
                     .await?
                 {
-                    Saved::Done => {}
-                    Saved::Duplicate => {
+                    PauseSaved::Done => {}
+                    PauseSaved::Duplicate => {
                         return Err(conflict(
                             "contract_pause_open",
                             "Outra paralisação desta frente, ou com este termo, foi preparada agora. Atualize a página. Nada foi gravado.",
                         ));
                     }
-                    _ => return Err(final_refusal("A preparação")),
+                    other => return Err(final_refusal("A preparação", other)),
                 }
                 for (n, (d, caption, taken)) in shots.iter().enumerate() {
                     let t = taken.to_string();
@@ -1532,8 +1670,8 @@ impl AuthService {
                         )
                         .await?
                     {
-                        Saved::Done => {}
-                        _ => return Err(final_refusal("A foto histórica")),
+                        PauseSaved::Done => {}
+                        other => return Err(final_refusal("A foto histórica", other)),
                     }
                 }
                 let saved = tx
@@ -1563,6 +1701,15 @@ impl AuthService {
                         .after("causa", cause.label())
                         .after("justificativa_paralisacao", justification.clone())
                         .after("percentual_fisico", pz::percent_label(&percent))
+                        // Revisão 030, M2: o responsável indicado (PA-01).
+                        .after(
+                            "responsavel_paralisacao",
+                            l.managers
+                                .iter()
+                                .find(|m| m.user_id == responsible)
+                                .map(|m| m.email.clone())
+                                .unwrap_or_default(),
+                        )
                         .after("comunicacao", communication.clone())
                         .after(
                             "documento_paralisacao",
@@ -1645,10 +1792,11 @@ impl AuthService {
                     .ok_or_else(|| input("Informe o dia da retomada, como está no documento assinado. Nada foi gravado."))?;
                 let start = civil(&p.start_on).ok_or_else(AuthError::unavailable)?;
                 let days = pz::check_resume(issued, resume, start, l.today).map_err(rule)?;
-                let (end, fits) = projection(l, pauses, p, days)?;
-                if !fits {
-                    return Err(beyond(end, to));
+                let reach = projection(l, pauses, p, days)?;
+                if !reach.fits {
+                    return Err(beyond(reach.front.as_deref(), reach.end, to));
                 }
+                let end = reach.own;
                 let justification = pz::justification(justification).map_err(rule)?;
                 let doc = pick_document(document_id, "A ordem de retomada")?;
                 let shots = photos_of(
@@ -1674,14 +1822,14 @@ impl AuthService {
                     )
                     .await?
                 {
-                    Saved::Done => {}
-                    Saved::Duplicate => {
+                    PauseSaved::Done => {}
+                    PauseSaved::Duplicate => {
                         return Err(conflict(
                             "contract_resume_open",
                             "Outra ordem de retomada desta paralisação, ou com este documento, foi preparada agora. Atualize a página. Nada foi gravado.",
                         ));
                     }
-                    _ => return Err(final_refusal("A preparação da retomada")),
+                    other => return Err(final_refusal("A preparação da retomada", other)),
                 }
                 for (n, (d, caption, taken)) in shots.iter().enumerate() {
                     let t = taken.to_string();
@@ -1701,8 +1849,8 @@ impl AuthService {
                         )
                         .await?
                     {
-                        Saved::Done => {}
-                        _ => return Err(final_refusal("A foto de vistoria")),
+                        PauseSaved::Done => {}
+                        other => return Err(final_refusal("A foto de vistoria", other)),
                     }
                 }
                 let saved = tx
@@ -1793,7 +1941,13 @@ impl AuthService {
                     .ok_or_else(AuthError::unavailable)?;
                 let new_end = plus(previous, days).ok_or_else(|| rule(PauseError::DateRange))?;
                 if new_end > to {
-                    return Err(beyond(new_end, to));
+                    return Err(beyond(p.group_code.as_deref(), new_end, to));
+                }
+                if let Some(text) = adjustment_beyond(l, pauses, p, days) {
+                    return Err(conflict(
+                        "contract_pause_beyond_validity",
+                        &format!("{text} Nada foi gravado."),
+                    ));
                 }
                 let so = l.starts.authorized().ok_or_else(AuthError::unavailable)?;
                 let so_end = civil(&so.end_date).ok_or_else(AuthError::unavailable)?;
@@ -1826,14 +1980,16 @@ impl AuthService {
                     )
                     .await?
                 {
-                    Saved::Done => {}
-                    Saved::Duplicate => {
+                    PauseSaved::Done => {}
+                    PauseSaved::Duplicate => {
                         return Err(conflict(
                             "contract_adjustment_open",
                             "Outro registro de ajuste desta paralisação, ou com este documento, foi preparado agora: aplicar de novo não soma os dias. Atualize a página. Nada foi gravado.",
                         ));
                     }
-                    _ => return Err(final_refusal("A preparação do registro de ajuste")),
+                    other => {
+                        return Err(final_refusal("A preparação do registro de ajuste", other));
+                    }
                 }
                 let saved = tx
                     .contract_adjustments(tenant, contract)
@@ -1939,8 +2095,8 @@ impl AuthService {
                     )
                     .await?
                 {
-                    Saved::Done => {}
-                    _ => return Err(final_refusal("A ocorrência")),
+                    PauseSaved::Done => {}
+                    other => return Err(final_refusal("A ocorrência", other)),
                 }
                 protection::record(
                     tx,
@@ -2007,10 +2163,10 @@ impl AuthService {
                 .after("regras", pz::RULESET)
         };
         let to = valid_to(l)?;
-        let saved_or = |s: Saved, what: &str| match s {
-            Saved::Done => Ok(()),
-            Saved::Stale => Err(stale()),
-            _ => Err(final_refusal(what)),
+        let saved_or = |s: PauseSaved, what: &str| match s {
+            PauseSaved::Done => Ok(()),
+            PauseSaved::Stale => Err(stale()),
+            other => Err(final_refusal(what, other)),
         };
         match act {
             Act::AuthorizePause | Act::DiscardPause => {
@@ -2060,7 +2216,7 @@ impl AuthService {
                         pause_title(p.number)
                     ));
                 }
-                let pending = pause_pending(l, p);
+                let pending = pause_pending(l, pauses, p);
                 if !pending.is_empty() {
                     return Err(conflict(
                         "contract_pause_pending",
@@ -2194,8 +2350,10 @@ impl AuthService {
                     ));
                 }
                 let pending = resume_pending(l, pauses, p, r);
-                if let Ok((end, false)) = projection(l, pauses, p, days_u32(r.days)) {
-                    return Err(beyond(end, to));
+                if let Ok(x) = projection(l, pauses, p, days_u32(r.days))
+                    && !x.fits
+                {
+                    return Err(beyond(x.front.as_deref(), x.end, to));
                 }
                 if !pending.is_empty() {
                     return Err(conflict(
@@ -2300,6 +2458,20 @@ impl AuthService {
                 let p = pauses.find(a.pause_id).ok_or_else(AuthError::unavailable)?;
                 if act == Act::DiscardAdjustment {
                     let why = pz::discard_reason(reason).map_err(rule)?;
+                    // Revisão 030, M1: o aprovado que sustentou a reprogramação não é descartado.
+                    if let Some(n) = a
+                        .approved_at
+                        .filter(|_| a.state == "approved")
+                        .and_then(|at| l.schedules.approved_since(&a.new_end, at))
+                    {
+                        return Err(conflict(
+                            "contract_adjustment_used",
+                            &format!(
+                                "O registro aprovado já sustenta a reprogramação nº {n} do cronograma, aprovada com o novo término, {}: não é descartado. Aplique o registro ao prazo formal. Nada foi gravado.",
+                                br_date(&a.new_end)
+                            ),
+                        ));
+                    }
                     saved_or(
                         tx.contract_pause_update(
                             tenant,
@@ -2336,6 +2508,17 @@ impl AuthService {
                             actor.id,
                         )
                         .await?;
+                    } else {
+                        inbox::pause_settled(
+                            tx,
+                            tenant,
+                            tid,
+                            "apply",
+                            "discarded",
+                            false,
+                            actor.id,
+                        )
+                        .await?;
                     }
                     return Ok(format!(
                         "Registro de ajuste nº {} descartado. O prazo formal não mudou; nada foi apagado.",
@@ -2351,7 +2534,13 @@ impl AuthService {
                 }
                 let new_end = civil(&a.new_end).ok_or_else(AuthError::unavailable)?;
                 if new_end > to {
-                    return Err(beyond(new_end, to));
+                    return Err(beyond(a.group_code.as_deref(), new_end, to));
+                }
+                if let Some(text) = adjustment_beyond(l, pauses, p, days_u32(a.days)) {
+                    return Err(conflict(
+                        "contract_pause_beyond_validity",
+                        &format!("{text} Nada foi gravado."),
+                    ));
                 }
                 if !a.document_signed {
                     return Err(conflict(
@@ -2406,6 +2595,15 @@ impl AuthService {
                     .await?;
                     inbox::pause_settled(tx, tenant, tid, "adjustment", "approved", true, actor.id)
                         .await?;
+                    // Revisão 030, M7: a gestão ativa recebe a pendência de aplicar.
+                    let managers: BTreeSet<Uuid> = l
+                        .managers
+                        .iter()
+                        .filter(|m| m.inactivated_at.is_none())
+                        .map(|m| m.user_id)
+                        .collect();
+                    inbox::adjustment_to_apply(tx, tenant, contract, tid, &managers, actor.id)
+                        .await?;
                     return Ok(format!(
                         "Registro de ajuste nº {} aprovado. O prazo formal muda quando a gestão aplicar o registro, com o cronograma aprovado cobrindo o novo término, {}.",
                         a.number,
@@ -2459,6 +2657,7 @@ impl AuthService {
                         ),
                 )
                 .await?;
+                inbox::pause_settled(tx, tenant, tid, "apply", "applied", true, actor.id).await?;
                 Ok(format!(
                     "Registro de ajuste nº {} aplicado: o término formal da execução passou de {} para {}. Aplicar de novo não soma os dias. A vigência não mudou.",
                     a.number,

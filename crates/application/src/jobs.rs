@@ -10,7 +10,7 @@
 //!   a mensagem fica como não entregue e a falha é auditada separadamente do fato.
 use crate::auth::organizations::{InboxGate, notice_body, notice_title, sweep_tenant};
 use canteiro_persistence::{
-    auth::AuthStoreError,
+    auth::{AuthStoreError, AuthTransaction},
     history::{ClaimedMessage, OutboxWorker},
 };
 use serde::Deserialize;
@@ -291,10 +291,16 @@ impl<C: Courier> Dispatcher<C> {
     ) -> Result<(), AuthStoreError> {
         let (tenant, id, lease) = (message.tenant_id, message.id, message.lease_id);
         if message.kind == "quality_warning" {
-            return match self.quality_check(&message).await? {
+            // Revisão 029-fix, m-1: a conferência da revisão superada e a entrega ficam sob
+            // a trava compartilhada da advertência, mantida até o fim desta transação. A
+            // emissão de nova revisão trava a advertência para atualização e espera.
+            let mut guard = self.worker.transaction(tenant).await?;
+            let result = match self.quality_check(&message, &mut guard).await? {
                 QualityCheck::Send(notice) => self.deliver(&message, notice, summary).await,
                 QualityCheck::Refuse(code) => self.refuse(&message, code, summary).await,
             };
+            guard.commit().await?;
+            return result;
         }
         if message.kind == "inbox_notice" {
             return match self.inbox_check(&message).await? {
@@ -358,6 +364,7 @@ impl<C: Courier> Dispatcher<C> {
     async fn quality_check(
         &self,
         message: &ClaimedMessage,
+        guard: &mut AuthTransaction,
     ) -> Result<QualityCheck, AuthStoreError> {
         let tenant = message.tenant_id;
         let Ok(payload) = serde_json::from_str::<QualityNotice>(&message.payload) else {
@@ -366,9 +373,9 @@ impl<C: Courier> Dispatcher<C> {
         let Some(organization) = self.worker.organization_name(tenant).await? else {
             return Ok(QualityCheck::Refuse("rejected"));
         };
-        let mut tx = self.worker.transaction(tenant).await?;
-        let delivery = tx.quality_delivery(tenant, payload.send_id).await?;
-        tx.commit().await?;
+        let delivery = guard
+            .quality_delivery_locked(tenant, payload.send_id)
+            .await?;
         let Some(d) = delivery else {
             return Ok(QualityCheck::Refuse("rejected"));
         };
@@ -421,17 +428,19 @@ impl<C: Courier> Dispatcher<C> {
         code: &str,
         summary: &mut RunSummary,
     ) -> Result<(), AuthStoreError> {
-        if message.kind == "quality_warning" {
-            // A cópia por e-mail só sai com o aviso entregue.
-            self.worker
-                .discard_mail(message.tenant_id, message.id)
-                .await?;
-        }
         if self
             .worker
             .fail(message.tenant_id, message.id, message.lease_id, code, None)
             .await?
         {
+            // A cópia por e-mail só sai com o aviso entregue. Descartada depois da falha
+            // gravada com a reserva própria, e nunca se já foi liberada (revisão 029-fix,
+            // m-2).
+            if message.kind == "quality_warning" {
+                self.worker
+                    .discard_mail(message.tenant_id, message.id)
+                    .await?;
+            }
             summary.failed += 1;
         } else {
             summary.skipped += 1;
@@ -453,13 +462,9 @@ impl<C: Courier> Dispatcher<C> {
             // liberação, que não muda nada na segunda vez.
             self.worker.release_mail(tenant, id).await?;
         }
-        if quality
-            && (matches!(outcome, Err(DeliveryFailure::Rejected))
-                || (matches!(outcome, Err(DeliveryFailure::Unavailable))
-                    && message.attempts >= self.config.max_attempts))
-        {
-            self.worker.discard_mail(tenant, id).await?;
-        }
+        let final_failure = matches!(outcome, Err(DeliveryFailure::Rejected))
+            || (matches!(outcome, Err(DeliveryFailure::Unavailable))
+                && message.attempts >= self.config.max_attempts);
         let changed = match outcome {
             Ok(()) => {
                 let done = self.worker.complete(tenant, id, lease).await?;
@@ -495,6 +500,10 @@ impl<C: Courier> Dispatcher<C> {
                 done
             }
         };
+        if changed && quality && final_failure {
+            // Revisão 029-fix, m-2: só depois da falha definitiva gravada com a própria reserva.
+            self.worker.discard_mail(tenant, id).await?;
+        }
         if !changed {
             // A reserva venceu antes da confirmação; outra execução decide, sem duplicar.
             summary.skipped += 1;

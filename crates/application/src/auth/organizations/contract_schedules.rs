@@ -553,6 +553,21 @@ impl Schedules {
         self.current()
     }
 
+    /// Revisão 030, M1: número da versão aprovada com este término, aprovada a partir do
+    /// instante dado (a reprogramação sustentada por um registro de ajuste aprovado).
+    pub(super) fn approved_since(
+        &self,
+        end: &str,
+        since: chrono::DateTime<chrono::Utc>,
+    ) -> Option<i32> {
+        self.rows
+            .iter()
+            .filter(|r| r.state == "approved" && r.end_date == end)
+            .filter(|r| r.approved_at.is_some_and(|a| a >= since))
+            .map(|r| r.number)
+            .max()
+    }
+
     /// Issue 27: documentos usados por versões não descartadas do cronograma.
     pub(super) fn documents_used(&self) -> BTreeSet<Uuid> {
         self.rows

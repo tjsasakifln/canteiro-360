@@ -74,9 +74,24 @@ impl Fixture {
         p
     }
     async fn fd_field(&self, label: &str, start: bool) -> Field {
+        Box::pin(self.fd_field_from(label, start, None)).await
+    }
+    /// Frente de campo com início da execução informado (datas literais, revisão 030, M4).
+    async fn fd_field_from(&self, label: &str, start: bool, from: Option<&str>) -> Field {
         let d = Box::pin(self.contract_desk(label)).await;
         let apr = self.sc_approver(&d, &format!("{label}-aprova"), true).await;
-        let cover = self.ready_cover(&d, "532.00").await;
+        let mut cover = self.ready_cover(&d, "532.00").await;
+        if let Some(from) = from {
+            let at = |days: i64| {
+                (CivilDate::from_str(from).unwrap().as_naive_date() + chrono::Duration::days(days))
+                    .to_string()
+            };
+            cover.proposal_date = at(-20);
+            cover.signature_date = at(-10);
+            cover.valid_from = at(-10);
+            cover.execution_start = from.to_owned();
+            cover.readjust_base_date = at(-20);
+        }
         let c = Box::pin(self.so_ready(&d, &apr, cover)).await;
         let writer = self
             .fd_person(
@@ -1352,7 +1367,7 @@ async fn field_diary_company_version_retries_and_concurrency_body() {
     fd_code(
         f.fd_x(&x.writer, &st, cmd).await,
         "field_diary_photo_reading_changed",
-        "Envie em Documentos uma nova versão desta foto",
+        "como novo documento na categoria Fotografia desta obra",
     );
     // Sem armazenamento configurado, a foto não é anexada e a mensagem diz por quê.
     let p3 = f

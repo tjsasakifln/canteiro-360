@@ -75,6 +75,10 @@ pub struct StoredStep {
     pub due_date: Option<String>,
     pub actor_id: Uuid,
     pub occurred_at: DateTime<Utc>,
+    /// Responsável antes e depois da troca; na abertura, só o primeiro (revisão 029-fix,
+    /// I-2). Vazios nos passos gravados antes da migração 0058.
+    pub previous_responsible: Option<Uuid>,
+    pub responsible: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]
@@ -111,6 +115,8 @@ pub struct StoredWarningRevision {
     pub issued_by: Option<Uuid>,
     pub issued_at: Option<DateTime<Utc>>,
     pub version: i64,
+    /// Codificação do resumo gravada na emissão (revisão 029-fix, m-7).
+    pub summary_ruleset: Option<String>,
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]
@@ -144,8 +150,9 @@ pub struct StoredSend {
     pub result_at: Option<DateTime<Utc>>,
     /// Falhas temporárias já registradas (revisão 029, M6).
     pub retries: i64,
-    /// Cópia por e-mail: `none`, `held` (aguarda a entrega do aviso), `queued`, `sent` ou
-    /// `discarded` (revisão 029, I1).
+    /// Cópia por e-mail: `none`, `held` (aguarda a entrega do aviso), `queued`, `sent`,
+    /// `discarded` (aviso não entregue; revisão 029, I1) ou `unsent` (liberada, mas o e-mail
+    /// não saiu no prazo ou nas tentativas; revisão 029-fix, I-1 e m-2).
     pub mail_state: String,
     pub mail_at: Option<DateTime<Utc>>,
 }
@@ -233,7 +240,7 @@ pub enum NcStep<'a> {
 const NC_COLUMNS: &str = "id, work_id, number, requirement, finding, contract_id, service_id, project_id, diary_id, responsible_id, to_char(due_date,'YYYY-MM-DD') AS due_date, state, cycle, correction, corrected_by, return_reason, closing_note, closed_by, closed_at, created_by, created_at, version";
 const WARNING_COLUMNS: &str =
     "id, work_id, contract_id, contract_code, number, last_number, created_at, version";
-const REVISION_COLUMNS: &str = "id, warning_id, number, state, subject, facts, reason, service_id, project_id, diary_id, nc_id, recipient_id, recipient_email, content_sha256, editors, created_by, created_at, issued_by, issued_at, version";
+const REVISION_COLUMNS: &str = "id, warning_id, number, state, subject, facts, reason, service_id, project_id, diary_id, nc_id, recipient_id, recipient_email, content_sha256, editors, created_by, created_at, issued_by, issued_at, version, summary_ruleset";
 
 impl AuthTransaction {
     pub async fn quality_ncs(
@@ -352,7 +359,7 @@ impl AuthTransaction {
         tenant: Uuid,
         nc: Uuid,
     ) -> Result<Vec<StoredStep>, AuthStoreError> {
-        Ok(sqlx::query_as("SELECT sequence, cycle, kind, text, to_char(due_date,'YYYY-MM-DD') AS due_date, actor_id, occurred_at FROM canteiro.quality_nc_steps WHERE tenant_id=$1 AND nc_id=$2 ORDER BY sequence")
+        Ok(sqlx::query_as("SELECT sequence, cycle, kind, text, to_char(due_date,'YYYY-MM-DD') AS due_date, actor_id, occurred_at, previous_responsible, responsible FROM canteiro.quality_nc_steps WHERE tenant_id=$1 AND nc_id=$2 ORDER BY sequence")
             .bind(tenant).bind(nc).fetch_all(&mut *self.tx).await?)
     }
 
@@ -560,7 +567,7 @@ impl AuthTransaction {
         tenant: Uuid,
         warning: Uuid,
     ) -> Result<Vec<StoredSend>, AuthStoreError> {
-        Ok(sqlx::query_as("SELECT s.id, s.revision_id, r.number AS revision_number, s.attempt, s.recipient_id, s.recipient_email, s.content_sha256, s.requested_by, s.requested_at, s.outbox_id, coalesce(f.outcome, 'pending') AS status, f.code AS last_error, f.occurred_at AS result_at, (SELECT count(*) FROM canteiro.quality_warning_send_events e WHERE e.tenant_id=s.tenant_id AND e.send_id=s.id AND e.outcome='retrying') AS retries, CASE WHEN m.id IS NULL THEN 'none' WHEN m.delivered_at IS NOT NULL THEN 'sent' WHEN m.discarded_at IS NOT NULL THEN 'discarded' WHEN m.released_at IS NOT NULL THEN 'queued' ELSE 'held' END AS mail_state, m.delivered_at AS mail_at FROM canteiro.quality_warning_sends s JOIN canteiro.quality_warning_revisions r ON r.tenant_id=s.tenant_id AND r.id=s.revision_id LEFT JOIN canteiro.quality_warning_send_events f ON f.tenant_id=s.tenant_id AND f.send_id=s.id AND f.outcome IN ('delivered','failed') LEFT JOIN canteiro_auth.mail_outbox m ON m.source_tenant=s.tenant_id AND m.source_id=s.outbox_id WHERE s.tenant_id=$1 AND s.warning_id=$2 ORDER BY r.number, s.attempt")
+        Ok(sqlx::query_as("SELECT s.id, s.revision_id, r.number AS revision_number, s.attempt, s.recipient_id, s.recipient_email, s.content_sha256, s.requested_by, s.requested_at, s.outbox_id, coalesce(f.outcome, 'pending') AS status, f.code AS last_error, f.occurred_at AS result_at, (SELECT count(*) FROM canteiro.quality_warning_send_events e WHERE e.tenant_id=s.tenant_id AND e.send_id=s.id AND e.outcome='retrying') AS retries, CASE WHEN m.id IS NULL THEN 'none' WHEN m.delivered_at IS NOT NULL THEN 'sent' WHEN m.discarded_at IS NOT NULL AND m.released_at IS NOT NULL THEN 'unsent' WHEN m.discarded_at IS NOT NULL THEN 'discarded' WHEN m.released_at IS NOT NULL THEN 'queued' ELSE 'held' END AS mail_state, m.delivered_at AS mail_at FROM canteiro.quality_warning_sends s JOIN canteiro.quality_warning_revisions r ON r.tenant_id=s.tenant_id AND r.id=s.revision_id LEFT JOIN canteiro.quality_warning_send_events f ON f.tenant_id=s.tenant_id AND f.send_id=s.id AND f.outcome IN ('delivered','failed') LEFT JOIN canteiro_auth.mail_outbox m ON m.source_tenant=s.tenant_id AND m.source_id=s.outbox_id WHERE s.tenant_id=$1 AND s.warning_id=$2 ORDER BY r.number, s.attempt")
             .bind(tenant).bind(warning).fetch_all(&mut *self.tx).await?)
     }
 
@@ -699,6 +706,17 @@ impl AuthTransaction {
         send: Uuid,
     ) -> Result<Option<QualityDelivery>, AuthStoreError> {
         Ok(sqlx::query_as("SELECT recipient_id, contract_code, warning_number, revision_number, deliverable, superseded FROM canteiro.quality_warning_delivery($1,$2)")
+            .bind(tenant).bind(send).fetch_optional(&mut *self.tx).await?)
+    }
+
+    /// Como [`Self::quality_delivery`], com a advertência travada para compartilhamento até o
+    /// fim da transação: a emissão de nova revisão espera (revisão 029-fix, m-1).
+    pub async fn quality_delivery_locked(
+        &mut self,
+        tenant: Uuid,
+        send: Uuid,
+    ) -> Result<Option<QualityDelivery>, AuthStoreError> {
+        Ok(sqlx::query_as("SELECT recipient_id, contract_code, warning_number, revision_number, deliverable, superseded FROM canteiro.quality_warning_delivery_locked($1,$2)")
             .bind(tenant).bind(send).fetch_optional(&mut *self.tx).await?)
     }
 }

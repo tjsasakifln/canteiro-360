@@ -3,25 +3,51 @@
 //! a aplicação prepara, autoriza, decide e descarta. O banco repete autoria, gestão, frente,
 //! sobreposição, datas, documento, fotos, alçada, segregação e vigência.
 use crate::auth::{AuthStoreError, AuthTransaction};
-use crate::catalogs::Saved;
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
+/// Resultado de uma gravação da paralisação. A recusa traz o motivo quando o banco recusou
+/// com mensagem própria (revisão 030, I6); recusas de privilégio, segurança por linha ou
+/// formato não trazem texto, porque podem citar estruturas internas.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PauseSaved {
+    Done,
+    Stale,
+    Duplicate,
+    Refused(Option<String>),
+}
+
+/// Marca das recusas com mensagem própria (`canteiro.contract_refuse`, migração 0058).
+pub const REFUSAL_HINT: &str = "canteiro:recusa";
+
+/// Motivo próprio de uma recusa do banco (`canteiro.contract_refuse`, com a dica fixa).
+pub fn refusal(db: &dyn sqlx::error::DatabaseError) -> Option<String> {
+    let pg = db.try_downcast_ref::<sqlx::postgres::PgDatabaseError>()?;
+    (pg.code() == "42501" && pg.hint() == Some(REFUSAL_HINT)).then(|| pg.message().to_owned())
+}
+
 fn saved(
     result: Result<sqlx::postgres::PgQueryResult, sqlx::Error>,
-) -> Result<Saved, AuthStoreError> {
+) -> Result<PauseSaved, AuthStoreError> {
     match result {
-        Ok(done) if done.rows_affected() >= 1 => Ok(Saved::Done),
-        Ok(_) => Ok(Saved::Stale),
+        Ok(done) if done.rows_affected() >= 1 => Ok(PauseSaved::Done),
+        Ok(_) => Ok(PauseSaved::Stale),
         Err(sqlx::Error::Database(db)) => match db.code().as_deref() {
-            Some("23505") => Ok(Saved::Duplicate),
+            Some("23505") => Ok(PauseSaved::Duplicate),
             Some("23514" | "42501" | "23503" | "23502" | "22P02" | "22007" | "22008") => {
-                Ok(Saved::Refused)
+                Ok(PauseSaved::Refused(refusal(db.as_ref())))
             }
             _ => Err(sqlx::Error::Database(db).into()),
         },
         Err(error) => Err(error.into()),
     }
+}
+
+/// Último dia com serviço executado em diário confirmado, por grupo (revisão 030, I6).
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct FrontExecution {
+    pub group_code: String,
+    pub last_on: String,
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]
@@ -186,6 +212,16 @@ pub enum PauseChange<'a> {
 }
 
 impl AuthTransaction {
+    /// Último serviço executado por grupo (vazio sem acesso de consulta ao contrato).
+    pub async fn contract_front_executions(
+        &mut self,
+        tenant: Uuid,
+        contract: Uuid,
+    ) -> Result<Vec<FrontExecution>, AuthStoreError> {
+        Ok(sqlx::query_as("SELECT group_code, to_char(last_on,'YYYY-MM-DD') AS last_on FROM canteiro.contract_front_executions($1,$2) ORDER BY group_code")
+            .bind(tenant).bind(contract).fetch_all(&mut *self.tx).await?)
+    }
+
     pub async fn contract_pauses(
         &mut self,
         tenant: Uuid,
@@ -283,7 +319,7 @@ impl AuthTransaction {
         contract: Uuid,
         p: &NewPause<'_>,
         actor: Uuid,
-    ) -> Result<Saved, AuthStoreError> {
+    ) -> Result<PauseSaved, AuthStoreError> {
         saved(sqlx::query("INSERT INTO canteiro.contract_pauses(tenant_id, id, contract_id, number, state, group_code, group_title, issued_on, start_on, estimated_resume_on, cause, justification, responsible_id, physical_percent, communication, document_id, document_version_id, document_sha256, contract_version, formal_end_on, valid_to, created_by, updated_by) VALUES ($1,$2,$3,0,'draft',$4,$4,$5::date,$6::date,$7::date,$8,$9,$10,$11::numeric,$12,$13,$14,$15,0,NULL,NULL,$16,$16)")
             .bind(tenant).bind(p.id).bind(contract).bind(p.group_code).bind(p.issued_on).bind(p.start_on)
             .bind(p.estimated_resume_on).bind(p.cause).bind(p.justification).bind(p.responsible_id)
@@ -301,7 +337,7 @@ impl AuthTransaction {
         resume: Option<Uuid>,
         photo: &NewPhoto<'_>,
         actor: Uuid,
-    ) -> Result<Saved, AuthStoreError> {
+    ) -> Result<PauseSaved, AuthStoreError> {
         saved(sqlx::query("INSERT INTO canteiro.contract_pause_photos(tenant_id, id, contract_id, pause_id, resume_id, position, purpose, document_id, document_version_id, sha256, caption, taken_on, created_by) VALUES ($1,$2,$3,$4,$5,$6,CASE WHEN $5::uuid IS NULL THEN 'historical' ELSE 'inspection' END,$7,$8,$9,$10,$11::date,$12)")
             .bind(tenant).bind(Uuid::new_v4()).bind(contract).bind(pause).bind(resume).bind(photo.position)
             .bind(photo.document.0).bind(photo.document.1).bind(photo.document.2).bind(photo.caption)
@@ -321,7 +357,7 @@ impl AuthTransaction {
         justification: &str,
         document: (Uuid, Uuid, &[u8]),
         actor: Uuid,
-    ) -> Result<Saved, AuthStoreError> {
+    ) -> Result<PauseSaved, AuthStoreError> {
         saved(sqlx::query("INSERT INTO canteiro.contract_resume_orders(tenant_id, id, contract_id, pause_id, number, state, issued_on, resume_on, justification, document_id, document_version_id, document_sha256, contract_version, days, projected_end, valid_to, created_by, updated_by) VALUES ($1,$2,$3,$4,0,'draft',$5::date,$6::date,$7,$8,$9,$10,0,NULL,NULL,NULL,$11,$11)")
             .bind(tenant).bind(id).bind(contract).bind(pause).bind(issued_on).bind(resume_on)
             .bind(justification).bind(document.0).bind(document.1).bind(document.2).bind(actor)
@@ -339,7 +375,7 @@ impl AuthTransaction {
         memory: &str,
         document: (Uuid, Uuid, &[u8]),
         actor: Uuid,
-    ) -> Result<Saved, AuthStoreError> {
+    ) -> Result<PauseSaved, AuthStoreError> {
         saved(sqlx::query("INSERT INTO canteiro.contract_term_adjustments(tenant_id, id, contract_id, pause_id, number, state, group_code, days, original_days, accumulated_before, previous_end, new_end, valid_to, justification, memory, document_id, document_version_id, document_sha256, created_by, updated_by) VALUES ($1,$2,$3,$4,0,'draft',NULL,NULL,NULL,NULL,NULL,NULL,NULL,$5,$6,$7,$8,$9,$10,$10)")
             .bind(tenant).bind(id).bind(contract).bind(pause).bind(justification).bind(memory)
             .bind(document.0).bind(document.1).bind(document.2).bind(actor)
@@ -356,7 +392,7 @@ impl AuthTransaction {
         description: &str,
         document: Option<(Uuid, Uuid)>,
         actor: Uuid,
-    ) -> Result<Saved, AuthStoreError> {
+    ) -> Result<PauseSaved, AuthStoreError> {
         saved(sqlx::query("INSERT INTO canteiro.contract_pause_occurrences(tenant_id, id, contract_id, pause_id, number, occurred_on, description, document_id, document_version_id, created_by) VALUES ($1,$2,$3,$4,0,$5::date,$6,$7,$8,$9)")
             .bind(tenant).bind(Uuid::new_v4()).bind(contract).bind(pause).bind(occurred_on)
             .bind(description).bind(document.map(|d| d.0)).bind(document.map(|d| d.1)).bind(actor)
@@ -371,7 +407,7 @@ impl AuthTransaction {
         version: i64,
         change: &PauseChange<'_>,
         actor: Uuid,
-    ) -> Result<Saved, AuthStoreError> {
+    ) -> Result<PauseSaved, AuthStoreError> {
         let sql = match (table, change) {
             (PauseTable::Pause, PauseChange::Authorize { .. }) => {
                 "UPDATE canteiro.contract_pauses SET state='paused', authorized_by=$4, authorization_grant_id=$5, authorization_grant_version=$6, version=version+1, updated_by=$4 WHERE tenant_id=$1 AND id=$2 AND version=$3 AND state='draft'"
@@ -394,7 +430,7 @@ impl AuthTransaction {
             (PauseTable::Adjustment, PauseChange::Discard(_)) => {
                 "UPDATE canteiro.contract_term_adjustments SET state='discarded', discarded_by=$4, discard_reason=$5, version=version+1, updated_by=$4 WHERE tenant_id=$1 AND id=$2 AND version=$3 AND state IN ('draft','approved')"
             }
-            _ => return Ok(Saved::Refused),
+            _ => return Ok(PauseSaved::Refused(None)),
         };
         let q = sqlx::query(sql)
             .bind(tenant)
