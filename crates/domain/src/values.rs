@@ -1,6 +1,7 @@
-use chrono::{DateTime, Datelike, NaiveDate, SecondsFormat, Utc};
+use crate::temporal::{parse_rfc3339, write_rfc3339};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 use std::{fmt, str::FromStr};
+use time::{Date, OffsetDateTime, UtcOffset, macros::format_description};
 use uuid::Uuid;
 
 /// Falha de validação sem conservar a entrada, documentos ou identificadores pessoais.
@@ -96,17 +97,17 @@ identifier!(
 
 /// Data civil sem horário nem fuso. Não convertê-la em um instante à meia-noite.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct CivilDate(NaiveDate);
+pub struct CivilDate(Date);
 
 impl CivilDate {
-    pub fn from_naive_date(value: NaiveDate) -> Result<Self, InvalidValue> {
+    pub fn from_naive_date(value: Date) -> Result<Self, InvalidValue> {
         if !(1..=9999).contains(&value.year()) {
             return Err(InvalidValue::CivilDate);
         }
         Ok(Self(value))
     }
 
-    pub fn as_naive_date(self) -> NaiveDate {
+    pub fn as_naive_date(self) -> Date {
         self.0
     }
 }
@@ -128,7 +129,7 @@ impl FromStr for CivilDate {
         {
             return Err(InvalidValue::CivilDate);
         }
-        NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        Date::parse(value, &format_description!("[year]-[month]-[day]"))
             .map_err(|_| InvalidValue::CivilDate)
             .and_then(Self::from_naive_date)
     }
@@ -136,7 +137,13 @@ impl FromStr for CivilDate {
 
 impl fmt::Display for CivilDate {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.format("%Y-%m-%d").fmt(f)
+        write!(
+            f,
+            "{:04}-{:02}-{:02}",
+            self.0.year(),
+            self.0.month() as u8,
+            self.0.day()
+        )
     }
 }
 
@@ -156,21 +163,20 @@ impl<'de> Deserialize<'de> for CivilDate {
 
 /// Instante UTC compatível com `TIMESTAMPTZ(6)`, sem truncagem implícita.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct UtcInstant(DateTime<Utc>);
+pub struct UtcInstant(OffsetDateTime);
 
 impl UtcInstant {
-    pub fn from_datetime(value: DateTime<Utc>) -> Result<Self, InvalidValue> {
-        let nanoseconds = value.timestamp_subsec_nanos();
-        if !(1..=9999).contains(&value.year())
-            || nanoseconds >= 1_000_000_000
-            || !nanoseconds.is_multiple_of(1_000)
-        {
+    pub fn from_datetime(value: OffsetDateTime) -> Result<Self, InvalidValue> {
+        let value = value
+            .checked_to_offset(UtcOffset::UTC)
+            .ok_or(InvalidValue::Instant)?;
+        if !(1..=9999).contains(&value.year()) || !value.nanosecond().is_multiple_of(1_000) {
             return Err(InvalidValue::Instant);
         }
         Ok(Self(value))
     }
 
-    pub fn as_datetime(self) -> DateTime<Utc> {
+    pub fn as_datetime(self) -> OffsetDateTime {
         self.0
     }
 }
@@ -187,15 +193,15 @@ impl FromStr for UtcInstant {
                 return Err(InvalidValue::Instant);
             }
         }
-        DateTime::parse_from_rfc3339(value)
+        parse_rfc3339(value)
             .map_err(|_| InvalidValue::Instant)
-            .and_then(|instant| Self::from_datetime(instant.with_timezone(&Utc)))
+            .and_then(Self::from_datetime)
     }
 }
 
 impl fmt::Display for UtcInstant {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.to_rfc3339_opts(SecondsFormat::Micros, true).fmt(f)
+        write_rfc3339(f, self.0, Some(6), true)
     }
 }
 
@@ -334,7 +340,7 @@ mod tests {
         ] {
             assert!(date.parse::<CivilDate>().is_err(), "{date}");
         }
-        assert!(CivilDate::from_naive_date(NaiveDate::from_ymd_opt(0, 1, 1).unwrap()).is_err());
+        assert!(CivilDate::from_naive_date(time::macros::date!(0000 - 01 - 01)).is_err());
         assert!(serde_json::from_str::<CivilDate>("\"2023-02-29\"").is_err());
     }
 

@@ -1,12 +1,39 @@
 //! Servidor HTTP e fronteira de configuração da fundação.
 mod access;
 pub mod auth;
+mod authorized_requests;
 mod calculations;
+mod commercial;
+mod commercial_pages;
 pub mod config;
+mod contract_start;
+mod documents;
 pub mod error;
+mod estimating;
+mod execution_pause;
+mod execution_planning;
+mod finance;
+mod formal_amendments;
 mod forms;
+mod measurement_adjustment;
+mod measurement_book;
+mod measurement_corrections;
+mod measurement_finalization;
+mod measurement_records;
+mod measurement_review;
+mod measurement_workbench;
+mod notifications;
+mod obligations;
 mod organizations;
+mod parties;
+mod portfolio;
+mod pre_amendments;
+mod projects;
+mod record_form;
 mod reliability;
+mod work_diary;
+mod work_quality;
+mod work_receptions;
 
 use axum::{
     Json, Router,
@@ -34,6 +61,31 @@ pub fn router(config: &Config) -> Router {
         .merge(organizations::routes())
         .merge(access::routes())
         .merge(reliability::routes())
+        .merge(documents::routes())
+        .merge(parties::routes())
+        .merge(portfolio::routes())
+        .merge(projects::routes())
+        .merge(obligations::routes())
+        .merge(notifications::routes())
+        .merge(estimating::routes())
+        .merge(commercial::routes())
+        .merge(contract_start::routes())
+        .merge(work_diary::routes())
+        .merge(work_quality::routes())
+        .merge(measurement_adjustment::routes())
+        .merge(pre_amendments::routes())
+        .merge(authorized_requests::routes())
+        .merge(finance::routes())
+        .merge(measurement_corrections::routes())
+        .merge(work_receptions::routes())
+        .merge(formal_amendments::routes())
+        .merge(measurement_book::routes())
+        .merge(measurement_finalization::routes())
+        .merge(measurement_records::routes())
+        .merge(measurement_review::routes())
+        .merge(measurement_workbench::routes(options.clone()))
+        .merge(execution_pause::routes())
+        .merge(execution_planning::routes())
         .route(
             "/api/prototipo/calculos/rateio",
             axum::routing::post(calculations::allocation)
@@ -84,7 +136,7 @@ pub fn router(config: &Config) -> Router {
             header::X_FRAME_OPTIONS,
             HeaderValue::from_static("DENY"),
         ))
-        .layer(SetResponseHeaderLayer::overriding(
+        .layer(SetResponseHeaderLayer::if_not_present(
             header::REFERRER_POLICY,
             HeaderValue::from_static("no-referrer"),
         ))

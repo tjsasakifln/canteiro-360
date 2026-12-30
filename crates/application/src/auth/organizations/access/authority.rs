@@ -53,7 +53,7 @@ impl ProposalFields {
         actor: Uuid,
         scope: Uuid,
         approval_action: AccessAction,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> Result<(), AuthError> {
         if !data.permits(
             actor,
@@ -187,7 +187,7 @@ fn response_message(event: &StoredAuthorityEvent) -> &'static str {
     }
 }
 
-fn require_effective_member(member: &StoredMember, now: DateTime<Utc>) -> Result<(), AuthError> {
+fn require_effective_member(member: &StoredMember, now: OffsetDateTime) -> Result<(), AuthError> {
     if member.valid_until.is_some_and(|end| end <= now) {
         return Err(access_denied());
     }
@@ -426,7 +426,7 @@ async fn propose(
     scope: Uuid,
     action: AccessAction,
     fields: ProposalFields,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<Mutation, AuthError> {
     if data.requests.len() >= 1000 {
         return Err(invalid(
@@ -488,7 +488,7 @@ async fn revise(
     request_id: Uuid,
     expected_version: i64,
     fields: ProposalFields,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<Mutation, AuthError> {
     let before = data
         .requests
@@ -540,7 +540,7 @@ async fn decide(
     actor: &Actor,
     data: &Snapshot,
     decision: Decision,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<Mutation, AuthError> {
     require_mfa(actor)?;
     let Decision {

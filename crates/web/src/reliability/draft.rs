@@ -2,7 +2,11 @@ use canteiro_contracts::{
     forms::parse_date_pt_br,
     reliability::{ContractSummary, ReliabilityCommand, ReliabilityScope},
 };
-use chrono::{NaiveDate, NaiveTime, TimeZone};
+use canteiro_domain::{
+    CivilDate,
+    temporal::{Rfc3339Text as _, display_sao_paulo, sao_paulo_local},
+};
+use time::{Time, macros::format_description};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Confirmation {
@@ -104,28 +108,25 @@ fn local_instant(value: &str) -> Option<String> {
     let date = parse_date_pt_br(date)
         .ok()?
         .canonical
-        .parse::<NaiveDate>()
+        .parse::<CivilDate>()
         .ok()?;
-    let pattern = match time.len() {
-        5 => "%H:%M",
-        8 => "%H:%M:%S",
+    let time = match time.len() {
+        5 => Time::parse(time, &format_description!("[hour]:[minute]")),
+        8 => Time::parse(time, &format_description!("[hour]:[minute]:[second]")),
         _ => return None,
-    };
-    let time = NaiveTime::parse_from_str(time, pattern).ok()?;
-    chrono_tz::America::Sao_Paulo
-        .from_local_datetime(&date.and_time(time))
-        .single()
+    }
+    .ok()?;
+    sao_paulo_local(date.as_naive_date().with_time(time))
+        .ok()
         .map(|date| date.to_rfc3339())
 }
 
 pub(super) fn instant(value: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .map(|date| {
-            date.with_timezone(&chrono_tz::America::Sao_Paulo)
-                .format("%d/%m/%Y às %H:%M:%S")
-                .to_string()
-        })
-        .unwrap_or_else(|_| "Data indisponível".into())
+    display_sao_paulo(
+        value,
+        &format_description!("[day]/[month]/[year] às [hour]:[minute]:[second]"),
+    )
+    .unwrap_or_else(|| "Data indisponível".into())
 }
 
 #[derive(Debug)]

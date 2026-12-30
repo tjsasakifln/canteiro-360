@@ -113,11 +113,63 @@ async fn validate_runtime(
                        AND (has_table_privilege(current_user,oid,'UPDATE,DELETE,TRUNCATE') \
                             OR has_any_column_privilege(current_user,oid,'UPDATE'))) \
          AND NOT EXISTS (SELECT 1 FROM pg_class WHERE oid IN ('canteiro.contract_history'::regclass, \
-                       'canteiro.contract_notifications'::regclass) \
+                       'canteiro.contract_notifications'::regclass, 'canteiro.contract_budget_bindings'::regclass, \
+                       'canteiro.quote_attachment_privacy'::regclass) \
                        AND has_any_column_privilege(current_user,oid,'INSERT')) \
          AND NOT has_table_privilege(current_user,'canteiro_meta.contract_notification_outbox','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') \
          AND NOT has_any_column_privilege(current_user,'canteiro_meta.contract_notification_outbox','SELECT,INSERT,UPDATE,REFERENCES') \
          AND NOT has_function_privilege(current_user,'canteiro_meta.enqueue_contract_notification(uuid,uuid)','EXECUTE') \
+         AND NOT has_table_privilege(current_user,'canteiro_meta.user_notice_queue','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') \
+         AND NOT has_any_column_privilege(current_user,'canteiro_meta.user_notice_queue','SELECT,INSERT,UPDATE,REFERENCES') \
+         AND NOT has_function_privilege(current_user,'canteiro_meta.enqueue_user_notice()','EXECUTE') \
+         AND NOT has_table_privilege(current_user,'canteiro_meta.invitation_mail_history','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') \
+         AND NOT has_any_column_privilege(current_user,'canteiro_meta.invitation_mail_history','SELECT,INSERT,UPDATE,REFERENCES') \
+         AND NOT has_function_privilege(current_user,'canteiro_meta.record_invitation_mail_history()','EXECUTE') \
+         AND NOT EXISTS (SELECT 1 FROM pg_class WHERE oid IN ('canteiro.document_versions'::regclass, 'canteiro.document_signatures'::regclass, 'canteiro.document_history'::regclass, \
+                       'canteiro.party_history'::regclass, 'canteiro.party_bank_versions'::regclass, 'canteiro.registry_operations'::regclass, 'canteiro.portfolio_history'::regclass, \
+                       'canteiro.project_versions'::regclass, 'canteiro.project_party_links'::regclass, 'canteiro.project_work_links'::regclass, 'canteiro.obligation_versions'::regclass, 'canteiro.obligation_replacements'::regclass, 'canteiro.user_notice_delivery_history'::regclass, \
+                       'canteiro.commercial_versions'::regclass, 'canteiro.contract_budget_bindings'::regclass, 'canteiro.budget_versions'::regclass, 'canteiro.quote_attachment_privacy'::regclass) \
+                       AND (has_table_privilege(current_user,oid,'UPDATE,DELETE,TRUNCATE') OR has_any_column_privilege(current_user,oid,'UPDATE'))) \
+         AND NOT EXISTS (SELECT 1 FROM pg_class WHERE oid IN ('canteiro.contract_global_plans'::regclass, 'canteiro.contract_execution_schedules'::regclass, \
+                       'canteiro.contract_execution_schedule_approvals'::regclass, 'canteiro.contract_planning_operations'::regclass, \
+                       'canteiro.contract_start_orders'::regclass, 'canteiro.contract_start_order_works'::regclass, \
+                       'canteiro.work_diary_versions'::regclass, 'canteiro.work_diary_photo_links'::regclass, \
+                       'canteiro.work_quality_versions'::regclass, 'canteiro.work_quality_operations'::regclass, \
+                       'canteiro.work_quality_dispatches'::regclass, 'canteiro.work_quality_answers'::regclass, \
+                       'canteiro.work_quality_delivery_attempts'::regclass) \
+                       AND (has_table_privilege(current_user,oid,'UPDATE,DELETE,TRUNCATE') OR has_any_column_privilege(current_user,oid,'UPDATE'))) \
+         AND NOT has_table_privilege(current_user,'canteiro_meta.work_quality_mail_queue','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') \
+         AND NOT has_any_column_privilege(current_user,'canteiro_meta.work_quality_mail_queue','SELECT,INSERT,UPDATE,REFERENCES') \
+         AND NOT has_function_privilege(current_user,'canteiro_meta.enqueue_work_quality_mail()','EXECUTE') \
+         AND NOT EXISTS (SELECT 1 FROM pg_class WHERE oid IN ('canteiro.execution_pause_events'::regclass,'canteiro.execution_pause_facts'::regclass, \
+                       'canteiro.measurement_versions'::regclass,'canteiro.measurement_diary_refs'::regclass, \
+                       'canteiro.measurement_operations'::regclass,'canteiro.measurement_dependents'::regclass, \
+                       'canteiro.measurement_commission_versions'::regclass,'canteiro.measurement_review_events'::regclass, \
+                       'canteiro.measurement_technical_positions'::regclass, \
+                       'canteiro.measurement_adjustment_events'::regclass,'canteiro.measurement_finalizations'::regclass, \
+                       'canteiro.measurement_final_decisions'::regclass,'canteiro.measurement_final_releases'::regclass, \
+                       'canteiro.measurement_final_operations'::regclass,'canteiro.pre_amendment_versions'::regclass, \
+                       'canteiro.pre_amendment_policies'::regclass,'canteiro.measurement_book_jobs'::regclass, \
+                       'canteiro.measurement_book_operations'::regclass,'canteiro.measurement_book_events'::regclass, \
+                       'canteiro.measurement_book_artifacts'::regclass, \
+                       'canteiro.contract_amendments'::regclass,'canteiro.contract_amendment_deadlines'::regclass, \
+                       'canteiro.authorized_requests'::regclass,'canteiro.authorized_decisions'::regclass, \
+                       'canteiro.financial_origins'::regclass,'canteiro.financial_credits'::regclass, \
+                       'canteiro.financial_titles'::regclass,'canteiro.financial_title_events'::regclass, \
+                       'canteiro.financial_title_allocations'::regclass,'canteiro.financial_title_deductions'::regclass, \
+                       'canteiro.financial_documents'::regclass,'canteiro.financial_document_titles'::regclass, \
+                       'canteiro.financial_document_annulments'::regclass,'canteiro.financial_accounts'::regclass, \
+                       'canteiro.financial_statement_entries'::regclass,'canteiro.financial_settlements'::regclass, \
+                       'canteiro.financial_reconciliations'::regclass,'canteiro.work_cost_estimates'::regclass, \
+                       'canteiro.financial_operations'::regclass,'canteiro.work_technical_closures'::regclass, \
+                       'canteiro.work_receptions'::regclass,'canteiro.work_delivery_events'::regclass) \
+                       AND (has_table_privilege(current_user,oid,'UPDATE,DELETE,TRUNCATE') OR has_any_column_privilege(current_user,oid,'UPDATE'))) \
+         AND NOT has_any_column_privilege(current_user,'canteiro.measurement_book_events','INSERT') \
+         AND NOT has_any_column_privilege(current_user,'canteiro.measurement_book_artifacts','INSERT') \
+         AND NOT has_table_privilege(current_user,'canteiro_meta.measurement_book_queue','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') \
+         AND NOT has_any_column_privilege(current_user,'canteiro_meta.measurement_book_queue','SELECT,INSERT,UPDATE,REFERENCES') \
+         AND NOT has_function_privilege(current_user,'canteiro_meta.enqueue_measurement_book()','EXECUTE') \
+         AND NOT has_any_column_privilege(current_user,'canteiro.measurement_dependents','INSERT') \
          AND NOT has_any_column_privilege(current_user, 'canteiro.access_scopes', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.access_grants', 'user_id', 'UPDATE') \
          AND NOT has_column_privilege(current_user, 'canteiro.access_grants', 'scope_id', 'UPDATE') \

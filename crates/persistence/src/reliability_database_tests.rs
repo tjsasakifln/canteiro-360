@@ -1,5 +1,6 @@
 //! Compatibilidade com dados da #8 e proteção de histórico no PostgreSQL real.
 use super::*;
+use canteiro_domain::temporal::parse_rfc3339;
 
 #[tokio::test]
 #[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
@@ -14,9 +15,9 @@ async fn contract_history_backfills_original_authors_in_two_tenants_and_is_appen
     MIGRATOR.run_to(5, &mut migrator).await.unwrap();
     drop(migrator);
     let contract = Uuid::new_v4();
-    let occurred = chrono::DateTime::parse_from_rfc3339("2025-10-01T13:00:00Z")
+    let occurred = parse_rfc3339("2025-10-01T13:00:00Z")
         .unwrap()
-        .with_timezone(&chrono::Utc);
+        .to_offset(time::UtcOffset::UTC);
     let mut companies = Vec::new();
     for label in ["Primeira empresa", "Segunda empresa"] {
         let tenant = Uuid::new_v4();

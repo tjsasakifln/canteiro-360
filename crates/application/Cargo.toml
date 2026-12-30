@@ -7,6 +7,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+lopdf = { version = "=0.47.0", default-features = false }
 canteiro-domain = { path = "../domain" }
 canteiro-contracts = { path = "../contracts" }
 
@@ -21,10 +22,11 @@ data-encoding = "=2.9.0"
 zeroize = "=1.9.1"
 subtle = "=2.6.1"
 base64.workspace = true
+flate2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-chrono.workspace = true
+time.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 thiserror.workspace = true
 
@@ -33,3 +35,4 @@ sqlx.workspace = true
 
 [lints]
 workspace = true
+

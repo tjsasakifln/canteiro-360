@@ -1,6 +1,6 @@
 //! Recibos duráveis, histórico contratual e reserva de edição no PostgreSQL.
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(sqlx::FromRow)]
@@ -24,8 +24,8 @@ pub struct StoredContractHistory {
     pub before_title: Option<String>,
     pub after_title: String,
     pub reason: String,
-    pub occurred_at: DateTime<Utc>,
-    pub recorded_at: DateTime<Utc>,
+    pub occurred_at: OffsetDateTime,
+    pub recorded_at: OffsetDateTime,
 }
 
 pub struct EditLease {
@@ -41,7 +41,7 @@ pub struct ContractRevision<'a> {
     pub expected_version: i64,
     pub title: &'a str,
     pub reason: &'a str,
-    pub occurred_at: Option<DateTime<Utc>>,
+    pub occurred_at: Option<OffsetDateTime>,
 }
 
 impl AuthTransaction {
@@ -133,7 +133,7 @@ impl AuthTransaction {
         &mut self,
         tenant: Uuid,
         contract: Uuid,
-    ) -> Result<Option<DateTime<Utc>>, AuthStoreError> {
+    ) -> Result<Option<OffsetDateTime>, AuthStoreError> {
         Ok(sqlx::query_scalar(
             "SELECT e.expires_at FROM canteiro.contract_edit_leases e JOIN canteiro_auth.sessions s
                ON s.id=e.session_id AND s.user_id=e.actor_id
@@ -149,7 +149,7 @@ impl AuthTransaction {
     pub async fn acquire_contract_lease(
         &mut self,
         l: &EditLease,
-    ) -> Result<Option<DateTime<Utc>>, AuthStoreError> {
+    ) -> Result<Option<OffsetDateTime>, AuthStoreError> {
         Ok(sqlx::query_scalar(
             "INSERT INTO canteiro.contract_edit_leases AS e
                (tenant_id,contract_id,actor_id,session_id,lease_id,expires_at)
@@ -177,7 +177,7 @@ impl AuthTransaction {
     pub async fn renew_contract_lease(
         &mut self,
         l: &EditLease,
-    ) -> Result<Option<DateTime<Utc>>, AuthStoreError> {
+    ) -> Result<Option<OffsetDateTime>, AuthStoreError> {
         Ok(sqlx::query_scalar(
             "UPDATE canteiro.contract_edit_leases SET expires_at=clock_timestamp()+interval '2 minutes'
              WHERE tenant_id=$1 AND contract_id=$2 AND actor_id=$3 AND session_id=$4 AND lease_id=$5

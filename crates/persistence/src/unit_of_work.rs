@@ -2,8 +2,8 @@ use crate::{Database, PersistenceError, PersistenceErrorKind, error::operation_i
 use canteiro_domain::{
     ActorId, CivilDate, EntityId, EntityVersion, OperationId, TenantId, UtcInstant,
 };
-use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::{Postgres, Transaction, postgres::PgArguments, query::Query};
+use time::{Date, OffsetDateTime};
 use tokio::time::{Instant, timeout, timeout_at};
 use uuid::Uuid;
 
@@ -194,10 +194,10 @@ impl UnitOfWork {
             Uuid,
             Option<Uuid>,
             String,
-            Option<NaiveDate>,
+            Option<Date>,
             i64,
-            DateTime<Utc>,
-            DateTime<Utc>,
+            OffsetDateTime,
+            OffsetDateTime,
             Uuid,
             Uuid,
         );

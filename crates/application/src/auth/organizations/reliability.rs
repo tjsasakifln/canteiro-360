@@ -5,13 +5,14 @@ use super::{
 };
 use canteiro_contracts::access::{AccessAction, ScopeKind};
 use canteiro_contracts::reliability::*;
+use canteiro_domain::temporal::Rfc3339Text as _;
 use canteiro_domain::{EntityVersion, UtcInstant};
 use canteiro_persistence::{
     access::StoredScope,
     auth::AuthTransaction,
     reliability::{ContractRevision, EditLease, OperationReceipt, StoredContractHistory},
 };
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use uuid::{Uuid, Version};
 
 const RENAME: &str = "contract_reference_rename";
@@ -68,7 +69,7 @@ fn permits(
     actor: &Actor,
     scope: Uuid,
     action: AccessAction,
-    at: DateTime<Utc>,
+    at: OffsetDateTime,
 ) -> bool {
     snapshot.permits(actor.id, scope, action, zero(), at)
 }
@@ -106,7 +107,7 @@ struct ContractAccess {
     actor: Actor,
     contract: Uuid,
     summary: ContractSummary,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 }
 
 impl ContractAccess {
@@ -408,7 +409,7 @@ struct ContractSave<'a> {
     expected: EntityVersion,
     title: &'a str,
     reason: &'a str,
-    occurred_at: Option<DateTime<Utc>>,
+    occurred_at: Option<OffsetDateTime>,
 }
 
 impl<'a> ContractSave<'a> {
@@ -461,7 +462,8 @@ impl<'a> ContractSave<'a> {
             self.expected.get(),
             self.title,
             self.reason,
-            self.occurred_at.map(|value| value.timestamp_micros()),
+            self.occurred_at
+                .map(|value| value.unix_timestamp() * 1_000_000 + i64::from(value.microsecond())),
         ))
         .map_err(|_| AuthError::unavailable())?;
         Ok(crypto::hash(RENAME, &canonical))

@@ -4,9 +4,9 @@
 //! atuais dentro da mesma transação da operação. Participar de uma organização
 //! não é uma concessão e não autoriza nenhum dos atos definidos aqui.
 use crate::decimal::Money;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -77,7 +77,14 @@ impl AccessRole {
         }
         match self {
             Self::Viewer | Self::Client | Self::Support => false,
-            Self::Manager => matches!(action, A::ProposeChange | A::EditContractRecord),
+            Self::Manager => matches!(
+                action,
+                A::ProposeChange
+                    | A::EditContractRecord
+                    | A::ManagePortfolio
+                    | A::EditProject
+                    | A::ManageTechnicalObligations
+            ),
             Self::Budgeter => {
                 matches!(action, A::EditBudget | A::ReviewBudget | A::ProposeChange)
             }
@@ -87,11 +94,22 @@ impl AccessRole {
             ),
             Self::TechnicalResponsible => matches!(
                 action,
-                A::RecordExecution | A::ReviewMeasurement | A::ProposeChange | A::TechnicalAccept
+                A::RecordExecution
+                    | A::ReviewMeasurement
+                    | A::ProposeChange
+                    | A::TechnicalAccept
+                    | A::EditProject
+                    | A::ManageTechnicalObligations
             ),
             Self::Approver => matches!(
                 action,
-                A::ApproveBudget | A::ApproveChange | A::AuthorizePayment
+                A::ApproveBudget
+                    | A::ApproveChange
+                    | A::AuthorizePayment
+                    | A::ApproveProjectScope
+                    | A::ApproveTechnicalException
+                    | A::AuthorizeContractStart
+                    | A::ApproveMeasurement
             ),
             Self::Finance => matches!(action, A::RecordPayment),
             Self::Supplier => matches!(action, A::RecordExecution | A::ProposeChange),
@@ -114,10 +132,17 @@ pub enum AccessAction {
     RecordPayment,
     TechnicalAccept,
     EditContractRecord,
+    ManagePortfolio,
+    EditProject,
+    ApproveProjectScope,
+    ManageTechnicalObligations,
+    ApproveTechnicalException,
+    AuthorizeContractStart,
+    ApproveMeasurement,
 }
 
 impl AccessAction {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 19] = [
         Self::View,
         Self::EditBudget,
         Self::ReviewBudget,
@@ -130,6 +155,13 @@ impl AccessAction {
         Self::RecordPayment,
         Self::TechnicalAccept,
         Self::EditContractRecord,
+        Self::ManagePortfolio,
+        Self::EditProject,
+        Self::ApproveProjectScope,
+        Self::ManageTechnicalObligations,
+        Self::ApproveTechnicalException,
+        Self::AuthorizeContractStart,
+        Self::ApproveMeasurement,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -146,6 +178,13 @@ impl AccessAction {
             Self::RecordPayment => "record_payment",
             Self::TechnicalAccept => "technical_accept",
             Self::EditContractRecord => "edit_contract_record",
+            Self::ManagePortfolio => "manage_portfolio",
+            Self::EditProject => "edit_project",
+            Self::ApproveProjectScope => "approve_project_scope",
+            Self::ManageTechnicalObligations => "manage_technical_obligations",
+            Self::ApproveTechnicalException => "approve_technical_exception",
+            Self::AuthorizeContractStart => "authorize_contract_start",
+            Self::ApproveMeasurement => "approve_measurement",
         }
     }
 
@@ -163,6 +202,13 @@ impl AccessAction {
             Self::RecordPayment => "Registrar pagamento",
             Self::TechnicalAccept => "Dar aceite técnico",
             Self::EditContractRecord => "Editar referência do contrato",
+            Self::ManagePortfolio => "Gerir carteira",
+            Self::EditProject => "Gerir projeto",
+            Self::ApproveProjectScope => "Aprovar escopo",
+            Self::ManageTechnicalObligations => "Gerir obrigações técnicas",
+            Self::ApproveTechnicalException => "Aprovar exceção técnica",
+            Self::AuthorizeContractStart => "Autorizar início do contrato",
+            Self::ApproveMeasurement => "Aprovar medição definitiva",
         }
     }
 
@@ -173,7 +219,23 @@ impl AccessAction {
                 | Self::ApproveChange
                 | Self::AuthorizePayment
                 | Self::TechnicalAccept
+                | Self::ApproveProjectScope
+                | Self::ApproveTechnicalException
+                | Self::ApproveMeasurement
         )
+    }
+
+    /// Restringe os novos atos ao tipo de registro que lhes dá sentido.
+    /// Um vínculo concedido em uma obra nunca libera outro escopo por herança.
+    pub const fn applies_to(self, kind: ScopeKind) -> bool {
+        match self {
+            Self::EditContractRecord | Self::AuthorizeContractStart => {
+                matches!(kind, ScopeKind::Contract)
+            }
+            Self::ManagePortfolio | Self::ApproveMeasurement => matches!(kind, ScopeKind::Work),
+            Self::EditProject | Self::ApproveProjectScope => matches!(kind, ScopeKind::Project),
+            _ => true,
+        }
     }
 }
 
@@ -183,6 +245,7 @@ pub enum ScopeKind {
     Work,
     Contract,
     Budget,
+    Project,
 }
 
 impl ScopeKind {
@@ -191,6 +254,7 @@ impl ScopeKind {
             Self::Work => "work",
             Self::Contract => "contract",
             Self::Budget => "budget",
+            Self::Project => "project",
         }
     }
 
@@ -199,6 +263,7 @@ impl ScopeKind {
             Self::Work => "Obra",
             Self::Contract => "Contrato",
             Self::Budget => "Orçamento",
+            Self::Project => "Projeto",
         }
     }
 }
@@ -363,8 +428,10 @@ pub struct AccessGrant {
     pub scope: AccessScope,
     pub role: AccessRole,
     pub actions: Vec<AccessAction>,
-    pub valid_from: DateTime<Utc>,
-    pub valid_until: Option<DateTime<Utc>>,
+    #[serde(with = "crate::temporal::serde_utc")]
+    pub valid_from: OffsetDateTime,
+    #[serde(default, with = "crate::temporal::serde_utc::option")]
+    pub valid_until: Option<OffsetDateTime>,
     pub max_amount: Money,
     pub revoked: bool,
     pub source_grant_id: Option<Uuid>,
@@ -384,11 +451,10 @@ pub fn validate_grant(grant: &AccessGrant) -> Result<(), AccessError> {
     let distinct: BTreeSet<_> = grant.actions.iter().copied().collect();
     if distinct.is_empty()
         || distinct.len() != grant.actions.len()
-        || grant.actions.iter().any(|action| {
-            !grant.role.permits(*action)
-                || (*action == AccessAction::EditContractRecord
-                    && grant.scope.kind != ScopeKind::Contract)
-        })
+        || grant
+            .actions
+            .iter()
+            .any(|action| !grant.role.permits(*action) || !action.applies_to(grant.scope.kind))
     {
         return Err(AccessError::InvalidGrant);
     }
@@ -401,7 +467,7 @@ pub fn validate_grant(grant: &AccessGrant) -> Result<(), AccessError> {
     Ok(())
 }
 
-fn effective(grant: &AccessGrant, at: DateTime<Utc>) -> Result<(), AccessError> {
+fn effective(grant: &AccessGrant, at: OffsetDateTime) -> Result<(), AccessError> {
     if grant.revoked {
         return Err(AccessError::Revoked);
     }
@@ -418,7 +484,7 @@ fn effective(grant: &AccessGrant, at: DateTime<Utc>) -> Result<(), AccessError> 
 pub fn validate_delegation(
     delegated: &AccessGrant,
     source: &AccessGrant,
-    at: DateTime<Utc>,
+    at: OffsetDateTime,
 ) -> Result<(), AccessError> {
     validate_grant(delegated)?;
     validate_grant(source)?;
@@ -462,7 +528,7 @@ pub struct PermissionRequest {
     pub scope: AccessScope,
     pub action: AccessAction,
     pub amount: Money,
-    pub at: DateTime<Utc>,
+    pub at: OffsetDateTime,
 }
 
 /// Resultado efêmero de uma decisão, sem desserialização de entradas externas.
@@ -561,7 +627,7 @@ pub fn authorize_approval(
     grant: &AccessGrant,
     source: Option<&AccessGrant>,
     actor_id: Uuid,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<AuthorizedAccess, AccessError> {
     context.validate()?;
     let permitted = authorize(
@@ -609,7 +675,7 @@ pub fn approval_quorum(
     context: &ApprovalContext,
     approvals: &[RecordedApproval],
     grants: &[AccessGrant],
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<ApprovalQuorum, AccessError> {
     context.validate()?;
     let required = context.rule.required_approvals(context.impact)?;

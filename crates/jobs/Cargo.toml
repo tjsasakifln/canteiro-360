@@ -7,6 +7,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+canteiro-application = { path = "../application" }
 canteiro-persistence = { path = "../persistence" }
 tokio.workspace = true
 tracing.workspace = true

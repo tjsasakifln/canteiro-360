@@ -1,0 +1,28 @@
+{
+  "browser": "156.0.8078.80",
+  "scope": "SSR do diário autêntico com servidor sintético, sem sessão, API ou gravação",
+  "viewports": [
+    {
+      "width": 360,
+      "scrollWidth": 345,
+      "multipartViaKeyboard": true,
+      "conflictFieldsPreservedWithVersion": 2,
+      "reportRevision": 3,
+      "stickyWorkAndDate": true,
+      "optionalFieldsCollapsed": true,
+      "image": "diario-foto-360.png",
+      "sha256": "fd4f8913168ae7ef07032705864f48bea4dd7b6c21f7dd5772c4df398301d3a1"
+    },
+    {
+      "width": 1280,
+      "scrollWidth": 1265,
+      "multipartViaKeyboard": true,
+      "conflictFieldsPreservedWithVersion": 2,
+      "reportRevision": 3,
+      "stickyWorkAndDate": true,
+      "optionalFieldsCollapsed": true,
+      "image": "diario-foto-1280.png",
+      "sha256": "5793255e3c2666ea26e83e7c08abb7f6f23b26c4a02ea29966ce6117d60a34a9"
+    }
+  ]
+}

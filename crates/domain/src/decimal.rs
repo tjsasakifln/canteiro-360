@@ -196,6 +196,19 @@ impl ExactDecimal {
         Self::from_parts(round_ratio(numerator, denominator), scale)
     }
 
+    /// Divide e trunca uma vez, sem arredondamento intermediário.
+    pub fn divide_truncated(self, rhs: Self, scale: u32) -> Result<Self, DecimalError> {
+        if scale > 28 {
+            return Err(DecimalError::Scale);
+        }
+        if rhs.is_zero() {
+            return Err(DecimalError::DivisionByZero);
+        }
+        let numerator = self.coefficient() * ten(rhs.scale() + scale);
+        let denominator = rhs.coefficient() * ten(self.scale());
+        Self::from_parts(numerator / denominator, scale)
+    }
+
     /// Discards fractional places in the direction of zero, including credits.
     pub fn truncate(self, scale: u32) -> Result<Self, DecimalError> {
         if scale > 28 {

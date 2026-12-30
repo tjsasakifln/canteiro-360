@@ -3,29 +3,24 @@ use super::{
     network, select_code,
 };
 use canteiro_contracts::organizations::*;
+use canteiro_domain::temporal::display_sao_paulo;
 use leptos::prelude::*;
+use time::macros::format_description;
 
 fn use_organizations() -> Organizations {
     expect_context::<Organizations>()
 }
 
 fn instant(value: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .map(|date| {
-            date.with_timezone(&chrono_tz::America::Sao_Paulo)
-                .format("%d/%m/%Y às %H:%M")
-                .to_string()
-        })
-        .unwrap_or_else(|_| "Data indisponível".into())
+    display_sao_paulo(
+        value,
+        &format_description!("[day]/[month]/[year] às [hour]:[minute]"),
+    )
+    .unwrap_or_else(|| "Data indisponível".into())
 }
 fn civil_date(value: Option<&str>) -> String {
     value
-        .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
-        .map(|date| {
-            date.with_timezone(&chrono_tz::America::Sao_Paulo)
-                .format("%Y-%m-%d")
-                .to_string()
-        })
+        .and_then(|value| display_sao_paulo(value, &format_description!("[year]-[month]-[day]")))
         .unwrap_or_default()
 }
 fn role_description(value: OrganizationRole) -> &'static str {

@@ -1,6 +1,6 @@
 //! Persistência de alçadas. Identidade, papel e escopo são revalidados pela aplicação na mesma transação.
 use crate::auth::{AuthStoreError, AuthTransaction};
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Clone, sqlx::FromRow)]
@@ -20,15 +20,15 @@ pub struct StoredGrant {
     pub role: String,
     pub actions: Vec<String>,
     pub max_amount: String,
-    pub valid_from: DateTime<Utc>,
-    pub valid_until: Option<DateTime<Utc>>,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub valid_from: OffsetDateTime,
+    pub valid_until: Option<OffsetDateTime>,
+    pub revoked_at: Option<OffsetDateTime>,
     pub source_grant_id: Option<Uuid>,
     pub substitution: bool,
     pub reason: String,
     pub version: i64,
     pub member_effective: bool,
-    pub member_valid_until: Option<DateTime<Utc>>,
+    pub member_valid_until: Option<OffsetDateTime>,
     pub required: bool,
 }
 #[derive(Clone, sqlx::FromRow)]
@@ -68,7 +68,7 @@ pub struct StoredApproval {
     pub grant_id: Uuid,
     pub grant_version: i64,
     pub approved: bool,
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
 }
 
 impl AuthTransaction {

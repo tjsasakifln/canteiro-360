@@ -3,13 +3,23 @@
 use super::{AuthError, AuthErrorKind, AuthService, crypto};
 use crate::organization_resources::{ResourceBoundary, ResourceKind};
 use canteiro_contracts::organizations::*;
+use canteiro_domain::temporal::{Rfc3339Text as _, parse_utc_rfc3339};
 use canteiro_persistence::{
     auth::AuthTransaction,
     organizations::{StoredInvite, StoredMember, StoredOrganization},
 };
-use chrono::{DateTime, Duration, Utc};
+use time::{OffsetDateTime, SignedDuration};
 use uuid::Uuid;
 mod access;
+mod commercial;
+mod contract_start;
+pub mod documents;
+mod estimating;
+mod notifications;
+mod obligations;
+mod parties;
+mod portfolio;
+mod projects;
 mod reliability;
 
 struct Actor {
@@ -19,7 +29,7 @@ struct Actor {
     mfa: bool,
 }
 
-fn invalid(message: &'static str) -> AuthError {
+fn invalid(message: impl Into<String>) -> AuthError {
     AuthError::new(AuthErrorKind::InvalidInput, "invalid_input", message)
 }
 fn denied() -> AuthError {
@@ -97,8 +107,8 @@ fn name(value: &str) -> Result<String, AuthError> {
 fn deadline(
     value: Option<&str>,
     member_role: OrganizationRole,
-    now: DateTime<Utc>,
-) -> Result<Option<DateTime<Utc>>, AuthError> {
+    now: OffsetDateTime,
+) -> Result<Option<OffsetDateTime>, AuthError> {
     if member_role == OrganizationRole::Administrator && value.is_some() {
         return Err(invalid(
             "Administradores não têm expiração automática. Transfira a administração antes de encerrar o vínculo.",
@@ -106,9 +116,9 @@ fn deadline(
     }
     value
         .map(|v| {
-            let date = DateTime::parse_from_rfc3339(v)
-                .map_err(|_| invalid("Informe uma data de validade com horário e fuso válidos."))?
-                .with_timezone(&Utc);
+            let date = parse_utc_rfc3339(v).ok_or_else(|| {
+                invalid("Informe uma data de validade com horário e fuso válidos.")
+            })?;
             if date <= now {
                 return Err(invalid("A validade do vínculo deve terminar no futuro."));
             }
@@ -383,11 +393,26 @@ impl AuthService {
                     &email,
                     invited_role.as_str(),
                     &crypto::hash("organization-invitation", &invite),
-                    now + Duration::hours(i64::from(valid_for_hours)),
+                    now + SignedDuration::hours(i64::from(valid_for_hours)),
                     valid_until,
                     actor.id,
                 )
                 .await?;
+                let payload = super::Zeroizing::new(
+                    serde_json::to_vec(&super::MailPayload {
+                        email,
+                        kind: "organization_invitation".into(),
+                        token: invite.clone(),
+                    })
+                    .map_err(|_| AuthError::unavailable())?,
+                );
+                let ciphertext = crypto::seal(
+                    self.key.as_ref(),
+                    &format!("mail:{invitation_id}:v1"),
+                    &payload,
+                )?;
+                tx.enqueue_invitation_mail(org.tenant_id, invitation_id, &ciphertext)
+                    .await?;
                 finish(
                     &mut tx,
                     &actor,
@@ -398,7 +423,7 @@ impl AuthService {
                 )
                 .await?;
                 invitation_code = Some(invite);
-                "Convite criado. Copie o código e envie-o ao e-mail informado. A pessoa precisa entrar com esse mesmo e-mail e aceitar o acesso. Nenhuma mensagem foi enviada automaticamente."
+                "Convite criado e registrado na fila de e-mail, ainda sem confirmação de entrega. Você também pode compartilhar o código diretamente. A pessoa precisa entrar com o mesmo e-mail e aceitar o acesso."
             }
             OrganizationCommand::RevokeInvite {
                 scope,
@@ -1245,3 +1270,22 @@ fn tsv(value: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+mod execution_planning;
+
+mod work_diary;
+
+mod authorized_requests;
+mod execution_pause;
+mod finance;
+mod formal_amendments;
+mod measurement_adjustment;
+pub(crate) mod measurement_book;
+mod measurement_corrections;
+mod measurement_finalization;
+mod measurement_records;
+mod measurement_review;
+mod measurement_workbench;
+mod pre_amendments;
+mod work_quality;
+mod work_receptions;

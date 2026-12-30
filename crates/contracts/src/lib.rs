@@ -22,3 +22,33 @@ pub mod access;
 pub mod auth;
 pub mod organizations;
 pub mod reliability;
+
+pub mod documents;
+pub mod obligations;
+pub mod parties;
+pub mod portfolio;
+pub mod projects;
+
+pub mod notifications;
+
+pub mod estimating;
+
+pub mod commercial;
+pub mod contract_start;
+pub mod execution_planning;
+
+pub mod work_diary;
+
+pub mod authorized_requests;
+pub mod execution_pause;
+pub mod finance;
+pub mod formal_amendments;
+pub mod measurement_adjustment;
+pub mod measurement_book;
+pub mod measurement_finalization;
+pub mod measurement_records;
+pub mod measurement_review;
+pub mod measurement_workbench;
+pub mod pre_amendments;
+pub mod work_quality;
+pub mod work_receptions;

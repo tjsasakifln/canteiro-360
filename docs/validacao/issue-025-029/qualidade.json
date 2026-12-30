@@ -1,0 +1,24 @@
+{
+  "browser": "156.0.8078.80",
+  "scope": "SSR do componente real com dados sintéticos e POST local simulado. Sem autenticação, base ou envio de e-mail neste ensaio visual.",
+  "viewports": [
+    {
+      "width": 360,
+      "scrollWidth": 345,
+      "namedControls": true,
+      "keyboardNativeDispatch": true,
+      "staleContextPreserved": true,
+      "image": "qualidade-360.png",
+      "sha256": "9f146ca630f2007edeef9167b131c49732c26bcabdedb4c614b6a3782db56c79"
+    },
+    {
+      "width": 1280,
+      "scrollWidth": 1265,
+      "namedControls": true,
+      "keyboardNativeDispatch": true,
+      "staleContextPreserved": true,
+      "image": "qualidade-1280.png",
+      "sha256": "5949a8e8bba62287121f4ef20b9e231121e0a87f07b43b66cd1688dc125fd416"
+    }
+  ]
+}

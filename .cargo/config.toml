@@ -3,3 +3,6 @@ xtask = "run --locked --package xtask --"
 
 [build]
 jobs = 2
+# Vistas do Leptos com tipo apagado. Servidor e navegador precisam da mesma
+# opção para a hidratação coincidir. Reduz o WASM servido quase à metade.
+rustflags = ["--cfg", "erase_components"]

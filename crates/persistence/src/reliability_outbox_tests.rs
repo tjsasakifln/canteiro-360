@@ -278,7 +278,7 @@ async fn acknowledgement_failure_is_deferred_and_a_redelivered_row_cannot_duplic
         db.consume_contract_notification().await.unwrap(),
         NotificationStep::Delivered
     );
-    let delivered_at: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+    let delivered_at: time::OffsetDateTime = sqlx::query_scalar(
         "SELECT delivered_at FROM canteiro.contract_notifications WHERE event_id=$1",
     )
     .bind(first_event)
@@ -297,7 +297,7 @@ async fn acknowledgement_failure_is_deferred_and_a_redelivered_row_cannot_duplic
         db.consume_contract_notification().await.unwrap(),
         NotificationStep::Delivered
     );
-    let after_retry: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+    let after_retry: time::OffsetDateTime = sqlx::query_scalar(
         "SELECT delivered_at FROM canteiro.contract_notifications WHERE event_id=$1",
     )
     .bind(first_event)

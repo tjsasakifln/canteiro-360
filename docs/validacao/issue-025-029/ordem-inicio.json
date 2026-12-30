@@ -1,0 +1,30 @@
+{
+  "browser": "156.0.8078.80",
+  "scope": "SSR do componente com dados sintéticos, sem autenticação, API ou gravação",
+  "viewports": [
+    {
+      "width": 360,
+      "scrollWidth": 345,
+      "focus": [
+        "preview",
+        "authorize"
+      ],
+      "nativeDefaultEnter": "preview",
+      "invalidRetainsInput": true,
+      "image": "ordem-inicio-360.png",
+      "sha256": "b8bb2e66ae74982d151675c33942bdfadf068e63878e2bdecc6b86807c696113"
+    },
+    {
+      "width": 1280,
+      "scrollWidth": 1265,
+      "focus": [
+        "preview",
+        "authorize"
+      ],
+      "nativeDefaultEnter": "preview",
+      "invalidRetainsInput": true,
+      "image": "ordem-inicio-1280.png",
+      "sha256": "7b69268185301262d95243283348c914118a9795c68ead7880261298685e4a65"
+    }
+  ]
+}

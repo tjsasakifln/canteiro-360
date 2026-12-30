@@ -56,9 +56,49 @@ pub async fn migrate(
         GRANT SELECT, INSERT ON canteiro.organization_audit TO {role}; \
         GRANT SELECT, INSERT ON canteiro.access_scopes, canteiro.access_grants, canteiro.access_requirements, canteiro.access_policies, canteiro.access_requests, canteiro.access_request_versions, canteiro.access_approvals TO {role}; \
         GRANT SELECT, INSERT ON canteiro.operation_receipts, canteiro.authority_history TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.documents, canteiro.document_versions, canteiro.document_uploads, canteiro.document_signatures, canteiro.document_download_tickets, canteiro.document_history TO {role}; \
+        GRANT UPDATE (active_version) ON canteiro.documents TO {role}; \
+        GRANT UPDATE (status, reason, content, result_document, result_version) ON canteiro.document_uploads TO {role}; \
+        GRANT DELETE ON canteiro.document_download_tickets TO {role}; \
+        GRANT SELECT ON canteiro.quote_attachment_privacy TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.quote_attachment_visible(UUID,UUID), canteiro.quote_attachment_buyer_readable(UUID,UUID,BIGINT), canteiro.protect_quote_attachment(UUID,UUID,BIGINT,UUID), canteiro.read_quote_attachment_for_buyer(UUID,UUID,UUID,UUID,BIGINT) TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.parties, canteiro.party_history, canteiro.party_bank_versions, canteiro.registry_operations, canteiro.portfolio_works, canteiro.portfolio_history TO {role}; \
+        GRANT UPDATE (kind, tax_id, name, customer, supplier, professional, active, council, registration, uf, valid_from, valid_until, data, version) ON canteiro.parties TO {role}; \
+        GRANT SELECT, INSERT, DELETE ON canteiro.portfolio_contract_links TO {role}; \
+        GRANT UPDATE (title, status, data, version) ON canteiro.portfolio_works TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.projects, canteiro.project_versions, canteiro.project_party_links, canteiro.project_work_links, canteiro.technical_obligations, canteiro.obligation_versions, canteiro.obligation_replacements TO {role}; \
+        GRANT UPDATE (current_version) ON canteiro.projects, canteiro.technical_obligations TO {role}; \
         GRANT SELECT ON canteiro.contract_history, canteiro.contract_notifications TO {role}; \
+        GRANT SELECT, INSERT, UPDATE ON canteiro.user_notice_preferences, canteiro.user_notices, canteiro.user_notice_outbox TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.user_notice_delivery_history TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.cost_catalogs, canteiro.cost_composition_versions, canteiro.cost_composition_catalog_bindings, canteiro.budget_versions TO {role}; \
+        GRANT SELECT, INSERT, UPDATE ON canteiro.cost_catalog_editions, canteiro.cost_compositions, canteiro.budget_records, canteiro.budget_import_batches TO {role}; \
+        GRANT SELECT, INSERT, UPDATE, DELETE ON canteiro.cost_catalog_items, canteiro.budget_edit_leases TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.commercial_records, canteiro.commercial_versions TO {role}; \
+        GRANT UPDATE (current_version) ON canteiro.commercial_records TO {role}; \
+        GRANT SELECT ON canteiro.contract_budget_bindings TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro_meta.claim_work_quality_mail(), canteiro_meta.work_quality_mail_ready(UUID,UUID,UUID), canteiro_meta.finish_work_quality_mail(UUID,UUID,UUID,TEXT,TEXT) TO {role}; \
+        GRANT SELECT ON canteiro.work_quality_delivery_attempts TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.work_quality_versions, canteiro.work_quality_operations, canteiro.work_quality_dispatches, canteiro.work_quality_answers TO {role}; \
+        GRANT UPDATE (current_version) ON canteiro.work_diaries TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.work_diaries, canteiro.work_diary_versions, canteiro.work_diary_photo_links TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.contract_global_plans, canteiro.contract_execution_schedules, canteiro.contract_execution_schedule_approvals, canteiro.contract_planning_operations TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.contract_start_orders, canteiro.contract_start_order_works TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.execution_pause_events, canteiro.execution_pause_facts TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.execution_period_blocked(UUID,UUID,UUID,DATE,DATE), canteiro.execution_window_end(UUID,UUID,UUID) TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.measurement_records, canteiro.measurement_versions, canteiro.measurement_diary_refs, canteiro.measurement_operations TO {role}; \
+        GRANT UPDATE (current_version) ON canteiro.measurement_records TO {role}; \
+        GRANT SELECT ON canteiro.measurement_dependents TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.measurement_commission_versions, canteiro.measurement_review_events, canteiro.measurement_technical_positions TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.measurement_adjustment_events, canteiro.measurement_finalizations, canteiro.measurement_final_decisions, canteiro.measurement_final_releases, canteiro.measurement_final_operations, canteiro.pre_amendment_versions, canteiro.pre_amendment_policies, canteiro.measurement_book_jobs, canteiro.measurement_book_operations TO {role}; \
+        GRANT SELECT ON canteiro.measurement_book_events, canteiro.measurement_book_artifacts TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.contract_amendments, canteiro.contract_amendment_deadlines, canteiro.authorized_requests, canteiro.authorized_decisions, canteiro.financial_origins, canteiro.financial_credits, canteiro.financial_titles, canteiro.financial_title_events, canteiro.financial_title_allocations, canteiro.financial_title_deductions, canteiro.financial_documents, canteiro.financial_document_titles, canteiro.financial_document_annulments, canteiro.financial_accounts, canteiro.financial_statement_entries, canteiro.financial_settlements, canteiro.financial_reconciliations, canteiro.work_cost_estimates, canteiro.financial_operations, canteiro.work_technical_closures, canteiro.work_receptions, canteiro.work_delivery_events TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.contract_valid_until(UUID,UUID,BIGINT), canteiro.financial_lock(UUID), canteiro.request_outcome(UUID,UUID), canteiro.suppression_active(UUID,UUID), canteiro.title_active(UUID,UUID), canteiro.title_settled(UUID,UUID), canteiro.origin_open(UUID,UUID), canteiro.credit_open(UUID,UUID), canteiro.retention_open(UUID,UUID), canteiro.reception_current(UUID,UUID,UUID), canteiro.provisional_reception_covers(UUID,UUID,UUID,UUID) TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro_meta.claim_measurement_book(), canteiro_meta.finish_measurement_book(UUID,UUID,UUID,BYTEA,BYTEA,TEXT) TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.measurement_chain_lock(UUID,UUID,UUID), canteiro.frozen_global_measurement_plan(UUID,UUID) TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.add_contract_budget_binding(UUID,UUID,UUID,BIGINT,UUID,UUID,BIGINT,TEXT,UUID,TEXT) TO {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON canteiro.contract_edit_leases TO {role}; \
-        GRANT EXECUTE ON FUNCTION canteiro.rename_contract_reference(UUID,UUID,UUID,UUID,UUID,BIGINT,TEXT,TEXT,TIMESTAMPTZ), canteiro_meta.consume_contract_notification() TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.rename_contract_reference(UUID,UUID,UUID,UUID,UUID,BIGINT,TEXT,TEXT,TIMESTAMPTZ), canteiro_meta.consume_contract_notification(), canteiro_meta.consume_user_notice() TO {role}; \
         GRANT UPDATE (revoked_at, version) ON canteiro.access_grants TO {role}; \
         GRANT UPDATE (min_amount) ON canteiro.access_requirements TO {role}; \
         GRANT UPDATE (threshold, approvals_above_threshold, segregate_proposer, version) ON canteiro.access_policies TO {role}; \

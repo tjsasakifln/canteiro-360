@@ -65,6 +65,14 @@ pub(super) enum Reservation {
     Release,
 }
 
+#[derive(Clone)]
+struct Resume {
+    selection: String,
+    opened: Option<String>,
+    previous: Option<ReliabilityContext>,
+    mine: Option<String>,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct History {
     pub context: RwSignal<Option<ReliabilityContext>>,
@@ -76,6 +84,10 @@ pub(super) struct History {
     pub invalid_field: RwSignal<Option<&'static str>>,
     pub message: RwSignal<String>,
     mine: RwSignal<Option<String>>,
+    /// O que estava aberto antes da conferência de acesso em andamento. A tela
+    /// é ocultada enquanto o servidor responde; sem este retrato, uma segunda
+    /// conferência iniciada nesse intervalo esqueceria o contrato escolhido.
+    resume: RwSignal<Option<Resume>>,
     active_id: RwSignal<Option<String>>,
     store: DraftStore,
     active: StoredValue<Arc<AtomicBool>>,
@@ -102,6 +114,7 @@ impl History {
             invalid_field: RwSignal::new(None),
             message: RwSignal::new(String::new()),
             mine: RwSignal::new(None),
+            resume: RwSignal::new(None),
             active_id: RwSignal::new(None),
             store: expect_context(),
             active: StoredValue::new(active),
@@ -149,6 +162,7 @@ impl History {
         self.generation
             .update(|value| *value = value.wrapping_add(1));
         self.busy.set(false);
+        self.resume.set(None);
         self.hide_private();
         self.error.set(None);
         self.message.set(String::new());
@@ -163,19 +177,29 @@ impl History {
     }
 
     pub fn load(self) {
-        let selection = self.selection.get_untracked();
-        let opened = self.active_id.get_untracked();
-        let previous = self.context.get_untracked();
-        let mine = self.mine.get_untracked();
         let Some(ticket) = self.begin() else {
             return;
         };
+        let resume = self.resume.get_untracked().unwrap_or_else(|| Resume {
+            selection: self.selection.get_untracked(),
+            opened: self.active_id.get_untracked(),
+            previous: self.context.get_untracked(),
+            mine: self.mine.get_untracked(),
+        });
+        self.resume.set(Some(resume.clone()));
+        let Resume {
+            selection,
+            opened,
+            previous,
+            mine,
+        } = resume;
         self.hide_private();
         leptos::task::spawn_local(async move {
             let response = network::context().await;
             if !self.current(&ticket) {
                 return;
             }
+            self.resume.set(None);
             match response {
                 Ok(context) => {
                     self.store.0.update(|store| store.bind(&context.actor_id));

@@ -14,12 +14,61 @@ use leptos_router::{
 
 mod access;
 mod auth;
+#[cfg(feature = "ssr")]
+pub mod authorized_requests;
 mod calculations;
+#[cfg(feature = "ssr")]
+pub mod commercial;
+#[cfg(feature = "ssr")]
+pub mod contract_start;
+mod documents;
+#[cfg(feature = "ssr")]
+pub mod estimating;
+#[cfg(feature = "ssr")]
+pub mod execution_pause;
+#[cfg(feature = "ssr")]
+pub mod execution_planning;
+#[cfg(feature = "ssr")]
+pub mod finance;
 pub mod form_components;
+#[cfg(feature = "ssr")]
+pub mod formal_amendments;
 mod http;
+#[cfg(feature = "ssr")]
+pub mod measurement_adjustment;
+#[cfg(feature = "ssr")]
+pub mod measurement_book;
+#[cfg(feature = "ssr")]
+pub mod measurement_corrections;
+#[cfg(feature = "ssr")]
+pub mod measurement_finalization;
+#[cfg(feature = "ssr")]
+pub mod measurement_records;
+#[cfg(feature = "ssr")]
+pub mod measurement_review;
+#[cfg(any(feature = "ssr", feature = "hydrate"))]
+pub mod measurement_workbench;
+#[cfg(feature = "ssr")]
+pub mod notifications;
+#[cfg(feature = "ssr")]
+pub mod obligations;
 mod organizations;
+mod parties;
+mod portfolio;
+#[cfg(feature = "ssr")]
+pub mod pre_amendments;
+#[cfg(feature = "ssr")]
+pub mod projects;
 mod prototype;
+#[cfg(feature = "ssr")]
+pub mod record_form;
 mod reliability;
+#[cfg(feature = "ssr")]
+pub mod work_diary;
+#[cfg(feature = "ssr")]
+pub mod work_quality;
+#[cfg(feature = "ssr")]
+pub mod work_receptions;
 pub use prototype::is_supported_prototype_route;
 
 /// Complete document rendered by the server. Only Leptos generates bootstrap JS.
@@ -68,6 +117,13 @@ pub fn App() -> impl IntoView {
                     <nav class="site-account-nav" aria-label="Conta"><a class="account-link" href="/organizacoes">"Empresas"</a><a class="account-link" href="/permissoes">"Permissões"</a><a class="account-link" href="/historico">"Histórico"</a><a class="account-link" href="/acesso">"Entrar"</a><span class="environment-label">"Em desenvolvimento"</span></nav>
                 </div>
             </header>
+            <nav class="page-width workspace-navigation" aria-label="Rotina da empresa">
+                <a href="/carteira">"Carteira de obras"</a>
+                <a href="/projetos" rel="external">"Projetos e entregas"</a>
+                <a href="/documentos">"Documentos"</a>
+                <a href="/obrigacoes" rel="external">"Obrigações técnicas"</a>
+                <a href="/cadastros">"Pessoas e empresas"</a>
+            </nav>
             <main id="conteudo" class="page-width main-content" tabindex="-1">
                 <Routes fallback=NotFoundPage>
                     <Route path=path!("/") view=HomePage/>
@@ -75,6 +131,9 @@ pub fn App() -> impl IntoView {
                     <Route path=path!("/organizacoes") view=organizations::OrganizationsPage/>
                     <Route path=path!("/permissoes") view=access::PermissionsPage/>
                     <Route path=path!("/historico") view=reliability::HistoryPage/>
+                    <Route path=path!("/documentos") view=documents::DocumentsPage/>
+                    <Route path=path!("/cadastros") view=parties::PartiesPage/>
+                    <Route path=path!("/carteira") view=portfolio::PortfolioPage/>
                     <Route path=path!("/conferencia") view=calculations::CalculationPage/>
                     // Resolve the page on the server before emitting its HTML.
                     // OutOfOrder streaming places suspended rows in an inert
@@ -203,5 +262,7 @@ fn NotFoundPage() -> impl IntoView {
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn hydrate() {
     console_error_panic_hook::set_once();
-    leptos::mount::hydrate_body(App);
+    if !measurement_workbench::activate() {
+        leptos::mount::hydrate_body(App);
+    }
 }

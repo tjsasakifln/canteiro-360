@@ -1,0 +1,16 @@
+{
+  "360": {
+    "document_px": 360,
+    "table_content_px": 602,
+    "keyboard_opened_graph": true,
+    "keyboard_reached_table": true,
+    "invalid_form_retained": true
+  },
+  "1280": {
+    "document_px": 1280,
+    "table_content_px": 954,
+    "keyboard_opened_graph": true,
+    "keyboard_reached_table": true,
+    "invalid_form_retained": true
+  }
+}

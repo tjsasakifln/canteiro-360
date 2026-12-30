@@ -4,7 +4,7 @@ use crate::{
     auth::{AuthStoreError, AuthTransaction},
     error::operation_id,
 };
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use tokio::time::timeout;
 use uuid::Uuid;
 
@@ -12,7 +12,7 @@ use uuid::Uuid;
 pub struct StoredContractNotification {
     pub event_id: Uuid,
     pub version: i64,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: OffsetDateTime,
 }
 
 impl AuthTransaction {

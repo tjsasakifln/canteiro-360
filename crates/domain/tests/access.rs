@@ -1,3 +1,4 @@
+use canteiro_domain::temporal::parse_rfc3339;
 use canteiro_domain::{
     access::{
         AccessAction as Action, AccessError, AccessGrant, AccessRole as Role, AccessScope,
@@ -7,7 +8,7 @@ use canteiro_domain::{
     },
     decimal::Money,
 };
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 fn id(value: u128) -> Uuid {
@@ -16,12 +17,12 @@ fn id(value: u128) -> Uuid {
 fn money(value: &str) -> Money {
     value.parse().unwrap()
 }
-fn time(value: &str) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339(value)
+fn time(value: &str) -> OffsetDateTime {
+    parse_rfc3339(value)
         .unwrap()
-        .with_timezone(&Utc)
+        .to_offset(time::UtcOffset::UTC)
 }
-fn now() -> DateTime<Utc> {
+fn now() -> OffsetDateTime {
     time("2026-06-01T12:00:00Z")
 }
 fn scope() -> AccessScope {
@@ -39,7 +40,7 @@ fn grant(number: u128, user: u128, role: Role) -> AccessGrant {
         role,
         actions: Action::ALL
             .into_iter()
-            .filter(|action| role.permits(*action))
+            .filter(|action| role.permits(*action) && action.applies_to(scope().kind))
             .collect(),
         valid_from: time("2026-01-01T00:00:00Z"),
         valid_until: Some(time("2027-01-01T00:00:00Z")),
@@ -100,7 +101,12 @@ fn wire_names_remain_stable_and_distinguish_technical_and_financial_roles() {
         assert_eq!(serde_json::to_value(action).unwrap(), action.as_str());
         assert!(!action.label().is_empty());
     }
-    for kind in [ScopeKind::Work, ScopeKind::Contract, ScopeKind::Budget] {
+    for kind in [
+        ScopeKind::Work,
+        ScopeKind::Contract,
+        ScopeKind::Budget,
+        ScopeKind::Project,
+    ] {
         assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
         assert!(!kind.label().is_empty());
     }
@@ -370,7 +376,7 @@ fn grants_have_inclusive_start_exclusive_end_and_immediate_revocation() {
             &approver,
             None,
             &PermissionRequest {
-                at: approver.valid_from - chrono::Duration::seconds(1),
+                at: approver.valid_from - time::SignedDuration::seconds(1),
                 ..query.clone()
             }
         ),
@@ -469,7 +475,7 @@ fn delegated_authority_is_bounded_by_act_amount_period_and_scope() {
         Err(AccessError::DelegationExceedsAuthority)
     );
     let mut more = delegated.clone();
-    more.valid_from -= chrono::Duration::seconds(1);
+    more.valid_from -= time::SignedDuration::seconds(1);
     assert_eq!(
         validate_delegation(&more, &source, now()),
         Err(AccessError::DelegationExceedsAuthority)
@@ -477,7 +483,7 @@ fn delegated_authority_is_bounded_by_act_amount_period_and_scope() {
     let mut more = delegated.clone();
     more.valid_until = more
         .valid_until
-        .map(|date| date + chrono::Duration::seconds(1));
+        .map(|date| date + time::SignedDuration::seconds(1));
     assert_eq!(
         validate_delegation(&more, &source, now()),
         Err(AccessError::DelegationExceedsAuthority)

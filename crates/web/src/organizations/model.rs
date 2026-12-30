@@ -1,5 +1,9 @@
 use super::{close_dialog, focus, network, open_dialog};
 use canteiro_contracts::{auth::AuthFailure, organizations::*};
+use canteiro_domain::{
+    CivilDate,
+    temporal::{Rfc3339Text as _, sao_paulo_local},
+};
 use leptos::prelude::*;
 use std::collections::BTreeMap;
 use std::sync::{
@@ -667,16 +671,13 @@ pub(super) fn end_of_day(value: &str) -> Option<String> {
     if value.trim().is_empty() {
         return None;
     }
-    use chrono::TimeZone;
     Some(
-        chrono::NaiveDate::parse_from_str(value.trim(), "%Y-%m-%d")
+        value
+            .trim()
+            .parse::<CivilDate>()
             .ok()
-            .and_then(|date| date.and_hms_opt(23, 59, 59))
-            .and_then(|date| {
-                chrono_tz::America::Sao_Paulo
-                    .from_local_datetime(&date)
-                    .single()
-            })
+            .and_then(|date| date.as_naive_date().with_hms(23, 59, 59).ok())
+            .and_then(|date| sao_paulo_local(date).ok())
             .map(|date| date.to_rfc3339())
             .unwrap_or_else(|| value.to_owned()),
     )

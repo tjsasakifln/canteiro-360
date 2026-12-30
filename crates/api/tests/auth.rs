@@ -1,6 +1,8 @@
 //! Exercita a fronteira HTTP real com PostgreSQL, cookies e origens distintas.
 #[path = "auth/access.rs"]
 mod access;
+#[path = "auth/native_forms.rs"]
+mod native_forms;
 #[path = "auth/organizations.rs"]
 mod organizations;
 #[path = "auth/reliability.rs"]
@@ -161,7 +163,10 @@ impl Fixture {
             if message.email == email && message.kind == purpose {
                 selected = Some(message.token.clone());
             }
-            self.service.mark_mail_delivered(&message.id).await.unwrap();
+            self.service
+                .mark_mail_delivered(&message.id, "fixture")
+                .await
+                .unwrap();
         }
         selected.expect("encrypted notification delivered to controlled fixture")
     }
