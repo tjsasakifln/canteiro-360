@@ -64,6 +64,8 @@ pub mod pre_amendments;
 #[cfg(feature = "ssr")]
 pub mod project_control;
 #[cfg(feature = "ssr")]
+pub mod project_schedule;
+#[cfg(feature = "ssr")]
 pub mod projects;
 mod prototype;
 #[cfg(feature = "ssr")]

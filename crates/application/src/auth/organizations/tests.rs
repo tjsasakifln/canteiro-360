@@ -1442,5 +1442,7 @@ mod maintenance_tests;
 mod measurement_corrections_tests;
 #[path = "project_control/tests.rs"]
 mod project_control_tests;
+#[path = "project_schedule/tests.rs"]
+mod project_schedule_tests;
 #[path = "work_receptions/tests.rs"]
 mod work_receptions_tests;

@@ -31,6 +31,7 @@ mod parties;
 mod portfolio;
 mod pre_amendments;
 mod project_control;
+mod project_schedule;
 mod projects;
 mod record_form;
 mod record_page;
@@ -84,6 +85,7 @@ pub fn router(config: &Config) -> Router {
         .merge(contract_closure::routes())
         .merge(maintenance::routes())
         .merge(project_control::routes())
+        .merge(project_schedule::routes())
         .merge(work_receptions::routes())
         .merge(formal_amendments::routes())
         .merge(measurement_book::routes())

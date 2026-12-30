@@ -28,6 +28,7 @@ pub mod obligations;
 pub mod parties;
 pub mod portfolio;
 pub mod project_control;
+pub mod project_schedule;
 pub mod projects;
 
 pub mod notifications;
