@@ -74,6 +74,8 @@ mod prototype;
 pub mod record_form;
 mod reliability;
 #[cfg(feature = "ssr")]
+pub mod reports;
+#[cfg(feature = "ssr")]
 pub mod work_diary;
 #[cfg(feature = "ssr")]
 pub mod work_quality;

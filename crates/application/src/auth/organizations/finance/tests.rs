@@ -217,7 +217,11 @@ impl Finance<'_> {
     }
 }
 
-async fn released<'a>(f: &'a Fixture, x: &'a FinalFixture, quantity: &str) -> Finance<'a> {
+pub(super) async fn released<'a>(
+    f: &'a Fixture,
+    x: &'a FinalFixture,
+    quantity: &str,
+) -> Finance<'a> {
     let (target, version) = x
         .ready(f, x.graph.day, MeasurementPurpose::Partial, quantity)
         .await;

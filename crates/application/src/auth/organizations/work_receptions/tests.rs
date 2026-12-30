@@ -373,5 +373,11 @@ async fn fully_measured_work_closes_without_new_charge_and_keeps_open_balances()
     let page = d.page().await;
     assert_eq!(page.done.len(), 1);
     assert!(page.calls[0].done.is_some());
+    super::reports_tests::assert_listed(
+        &f,
+        &x.graph.owner,
+        &[canteiro_domain::reports::ReportKind::Receptions],
+    )
+    .await;
     f.close().await;
 }

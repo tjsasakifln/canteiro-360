@@ -39,6 +39,10 @@ impl AuthError {
             message: message.into(),
         }
     }
+    /// Preenchimento recusado antes de chegar ao serviço.
+    pub fn refused_input(message: impl Into<String>) -> Self {
+        Self::new(AuthErrorKind::InvalidInput, "invalid_input", message)
+    }
     fn unavailable() -> Self {
         Self::new(
             AuthErrorKind::Unavailable,

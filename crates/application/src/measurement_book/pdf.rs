@@ -268,7 +268,87 @@ fn line(ops: &mut Vec<Operation>, text: &str, size: i64, x: i64, y: i64, font: &
 }
 
 pub(super) fn write(data: &BookSource, sheets: &[Sheet]) -> Result<Vec<u8>, RenderError> {
-    let plan = pages(data, sheets)?;
+    let footer = format!(
+        "Medição {} · revisão {}",
+        data.snapshot.sequence, data.snapshot.definitive_version
+    );
+    let title = format!(
+        "Caderno | Medicao {} revisao {}",
+        data.snapshot.sequence, data.snapshot.definitive_version
+    );
+    emit(
+        &pages(data, sheets)?,
+        &data.images,
+        "EXECUÇÃO",
+        &footer,
+        &title,
+    )
+}
+
+/// Uma linha por registro, com o nome de cada coluna. Nada é cortado.
+pub(super) fn listing(title: &str, footer: &str, sheets: &[Sheet]) -> Result<Vec<u8>, RenderError> {
+    let mut lines = Vec::new();
+    for sheet in sheets {
+        lines.push(Line::default());
+        wrap(&mut lines, sheet.title, true);
+        if sheet.rows.is_empty() {
+            wrap(&mut lines, "Nenhum registro.", false);
+        }
+        for row in &sheet.rows {
+            if row.len() != sheet.cols.len() {
+                return Err(RenderError::Snapshot);
+            }
+            let filled = sheet
+                .cols
+                .iter()
+                .zip(row)
+                .filter(|(_, cell)| !cell.raw().is_empty())
+                .map(|(name, cell)| (*name, cell.shown()))
+                .collect::<Vec<_>>();
+            if sheet.cols.len() == 2 {
+                wrap(
+                    &mut lines,
+                    &format!("{}: {}", row[0].shown(), row[1].shown()),
+                    false,
+                );
+                continue;
+            }
+            for (i, (name, value)) in filled.iter().enumerate() {
+                if i == 0 {
+                    wrap(&mut lines, value, true);
+                } else {
+                    wrap(&mut lines, &format!("  {name}: {value}"), false);
+                }
+            }
+        }
+    }
+    let plan = lines
+        .chunks_mut(PAGE_LINES)
+        .map(|part| Page {
+            title: title.to_owned(),
+            lines: part.iter_mut().map(std::mem::take).collect(),
+            photo: None,
+        })
+        .collect::<Vec<_>>();
+    if plan.len() > 6_500 {
+        return Err(RenderError::Limit);
+    }
+    emit(
+        &plan,
+        &[],
+        "RELATÓRIOS",
+        footer,
+        &canteiro_domain::reports::folded(title),
+    )
+}
+
+fn emit(
+    plan: &[Page],
+    images: &[super::BookImage],
+    area: &str,
+    footer: &str,
+    name: &str,
+) -> Result<Vec<u8>, RenderError> {
     let mut pdf = Document::with_version("1.4");
     pdf.reference_table.cross_reference_type = lopdf::xref::XrefType::CrossReferenceTable;
     let pages_id = pdf.new_object_id();
@@ -289,7 +369,14 @@ pub(super) fn write(data: &BookSource, sheets: &[Sheet]) -> Result<Vec<u8>, Rend
             op("f", vec![]),
             op("g", vec![1.into()]),
         ];
-        line(&mut ops, "CANTEIRO 360  /  EXECUÇÃO", 11, 36, 811, b"F3");
+        line(
+            &mut ops,
+            &format!("CANTEIRO 360  /  {area}"),
+            11,
+            36,
+            811,
+            b"F3",
+        );
         line(&mut ops, &page.title, 18, 36, 786, b"F2");
         ops.push(op(
             "rg",
@@ -308,9 +395,7 @@ pub(super) fn write(data: &BookSource, sheets: &[Sheet]) -> Result<Vec<u8>, Rend
         line(
             &mut ops,
             &format!(
-                "Medição {} · revisão {}                          Página {} / {}",
-                data.snapshot.sequence,
-                data.snapshot.definitive_version,
+                "{footer}                          Página {} / {}",
                 i + 1,
                 plan.len()
             ),
@@ -321,7 +406,7 @@ pub(super) fn write(data: &BookSource, sheets: &[Sheet]) -> Result<Vec<u8>, Rend
         );
         let mut resources = dictionary! {"Font"=>fonts.clone()};
         if let Some(index) = page.photo {
-            let visual = image::prepare(&data.images[index], &mut decompression_budget)?;
+            let visual = image::prepare(&images[index], &mut decompression_budget)?;
             embedded_bytes = embedded_bytes
                 .checked_add(visual.stream.content.len())
                 .ok_or(RenderError::Limit)?;
@@ -366,7 +451,7 @@ pub(super) fn write(data: &BookSource, sheets: &[Sheet]) -> Result<Vec<u8>, Rend
     let root: ObjectId = pdf.add_object(
         dictionary! {"Type"=>"Catalog","Pages"=>pages_id,"Lang"=>Object::string_literal("pt-BR")},
     );
-    let info=pdf.add_object(dictionary! {"Title"=>Object::string_literal(format!("Caderno | Medicao {} revisao {}",data.snapshot.sequence,data.snapshot.definitive_version))});
+    let info = pdf.add_object(dictionary! {"Title"=>Object::string_literal(name)});
     pdf.trailer.set("Root", root);
     pdf.trailer.set("Info", info);
     pdf.compress();

@@ -30,7 +30,7 @@ fn file_link(d: &ControlDetail, r: &ControlRecord) -> AnyView {
         .unwrap_or_default();
     view! {<a href=href>{format!("Baixar arquivo: {name}")}</a>}.into_any()
 }
-fn current<'a>(d: &'a ControlDetail, design: EntityId) -> Option<&'a ControlRecord> {
+fn current(d: &ControlDetail, design: EntityId) -> Option<&ControlRecord> {
     d.children(design, RecordKind::Revision)
         .find(|r| r.state == RecordState::Issued)
 }

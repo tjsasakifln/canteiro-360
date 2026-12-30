@@ -85,6 +85,24 @@ fn can_staff(a: &RecordAccess, s: WorkQualityScope, now: OffsetDateTime) -> bool
         ))
 }
 
+/// Relatórios usam a mesma regra da página de qualidade.
+pub(super) fn reads_quality(
+    a: &RecordAccess,
+    work: Uuid,
+    contract: Uuid,
+    now: OffsetDateTime,
+) -> bool {
+    can_staff(
+        a,
+        WorkQualityScope {
+            work,
+            contract,
+            tenant: a.tenant,
+        },
+        now,
+    )
+}
+
 fn can_record(snapshot: &Snapshot, actor: Uuid, s: WorkQualityScope, now: OffsetDateTime) -> bool {
     matches_role(
         snapshot,

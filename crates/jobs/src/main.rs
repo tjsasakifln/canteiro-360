@@ -1,5 +1,5 @@
 //! Consumidores independentes de notificações e cadernos de medição.
-use canteiro_application::measurement_book;
+use canteiro_application::{measurement_book, report_queue};
 use canteiro_persistence::{
     Database, DatabaseEnvironment, DatabaseSettings, TransactionLimits,
     reliability_outbox::NotificationStep,
@@ -35,6 +35,7 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     tokio::select! {
         _ = run(&database) => {},
         _ = run_measurement_books(&database) => {},
+        _ = run_reports(&database) => {},
         _ = shutdown() => {},
     }
     database.close().await;
@@ -97,6 +98,26 @@ async fn run_measurement_books(database: &Database) {
                 {
                     tracing::warn!("Não foi possível avançar a fila de cadernos de medição.");
                     last_warning = Some(now);
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+    }
+}
+
+async fn run_reports(database: &Database) {
+    let mut last_warning: Option<Instant> = None;
+    loop {
+        match report_queue::run_next(database).await {
+            Ok(true) => {
+                last_warning = None;
+                tokio::task::yield_now().await;
+            }
+            Ok(false) => tokio::time::sleep(Duration::from_secs(1)).await,
+            Err(_) => {
+                if last_warning.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+                    tracing::warn!("Não foi possível avançar a fila de relatórios.");
+                    last_warning = Some(Instant::now());
                 }
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }

@@ -27,6 +27,7 @@ pub mod documents;
 pub mod parties;
 pub mod portal;
 pub mod portfolio;
+pub mod reports;
 
 pub mod projects;
 

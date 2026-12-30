@@ -22,6 +22,7 @@ pub mod portfolio;
 pub mod project_control;
 pub mod project_schedule;
 pub mod projects;
+pub mod reports;
 
 pub mod budget_csv;
 pub mod budget_lifecycle;

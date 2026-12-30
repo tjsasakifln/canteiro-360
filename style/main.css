@@ -479,3 +479,14 @@ h3 {
   }
 }
 
+
+.saved-list, .portal-list, .report-chart ul { display: grid; gap: .75rem; margin: 0; padding: 0; list-style: none; }
+.saved-list li, .portal-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.saved-list a, .portal-list a, .report-pages a { display: inline-flex; align-items: center; min-height: 44px; }
+.saved-list form { display: inline-flex; margin: 0 0 0 auto; }
+.saved-list form .primary-button { min-height: 44px; border: 1px solid currentColor; background: transparent; color: inherit; }
+.report-chart li { display: grid; grid-template-columns: minmax(8rem, 16rem) minmax(4rem, 1fr) auto; align-items: center; gap: .5rem 1rem; }
+.report-chart svg { width: 100%; height: 1rem; }
+.report-chart rect { fill: #1f6f5c; }
+.report-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; margin-block: 1rem; }
+@media (max-width: 640px) { .report-chart li { grid-template-columns: 1fr auto; } .report-chart svg { grid-column: 1 / -1; grid-row: 2; } }

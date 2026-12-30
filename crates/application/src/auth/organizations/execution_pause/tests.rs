@@ -438,5 +438,11 @@ async fn execution_pause_half_open_irregular_and_adjustment_are_independently_au
         "SELECT COUNT(*) FROM canteiro.execution_pause_events WHERE tenant_id=$1 AND action='apply'"
     ).bind(g.tenant).fetch_one(&f.admin).await.unwrap();
     assert_eq!(persisted, 1);
+    super::reports_tests::assert_listed(
+        &f,
+        &g.approver,
+        &[canteiro_domain::reports::ReportKind::Pauses],
+    )
+    .await;
     f.close().await;
 }

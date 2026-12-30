@@ -23,7 +23,7 @@ pub fn portal_link(share: EntityId) -> String {
 
 fn purposes() -> Vec<(String, String)> {
     SharePurpose::ALL
-        .into_iter()
+        .iter()
         .map(|p| (p.key().into(), p.label().into()))
         .collect()
 }

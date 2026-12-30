@@ -1292,5 +1292,6 @@ mod portal;
 mod pre_amendments;
 mod project_control;
 mod project_schedule;
+pub(crate) mod reports;
 mod work_quality;
 mod work_receptions;

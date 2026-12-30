@@ -10,3 +10,8 @@ pub fn liveness() -> Liveness {
         status: ProcessStatus::Running,
     }
 }
+
+/// Fila de relatórios pedidos pelas pessoas.
+pub mod report_queue {
+    pub use crate::auth::organizations::reports::{ReportWorkerError, run_next};
+}

@@ -1446,5 +1446,7 @@ mod portal_tests;
 mod project_control_tests;
 #[path = "project_schedule/tests.rs"]
 mod project_schedule_tests;
+#[path = "reports/tests.rs"]
+mod reports_tests;
 #[path = "work_receptions/tests.rs"]
 mod work_receptions_tests;

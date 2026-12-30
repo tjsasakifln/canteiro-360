@@ -37,6 +37,7 @@ mod projects;
 mod record_form;
 mod record_page;
 mod reliability;
+mod reports;
 mod work_diary;
 mod work_quality;
 mod work_receptions;
@@ -104,6 +105,7 @@ pub fn router(config: &Config) -> Router {
         .merge(contract_closure::routes())
         .merge(maintenance::routes())
         .merge(portal::routes())
+        .merge(reports::routes())
         .merge(project_control::routes())
         .merge(project_schedule::routes())
         .merge(work_receptions::routes())

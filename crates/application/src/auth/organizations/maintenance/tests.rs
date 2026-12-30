@@ -944,5 +944,11 @@ async fn reserve_execution_measure_and_billing_debit_the_limit_only_once() {
         (totals.executed, totals.measured, totals.billed),
         (money("50"), money("50"), money("50"))
     );
+    super::reports_tests::assert_listed(
+        &f,
+        &x.graph.owner,
+        &[canteiro_domain::reports::ReportKind::Maintenance],
+    )
+    .await;
     f.close().await;
 }
