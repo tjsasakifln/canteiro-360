@@ -87,6 +87,20 @@ fn allowed(a: &RecordAccess, kind: ReportKind, now: OffsetDateTime) -> BTreeSet<
     match kind {
         // A obra aparece na carteira pelo papel financeiro em um dos contratos.
         ReportKind::Receivables | ReportKind::Payables => finance,
+        // Motivos internos e autores ficam com quem gere ou decide no registro.
+        ReportKind::History => view
+            .into_iter()
+            .filter(|s| {
+                finance.contains(s)
+                    || [
+                        AccessAction::ManagePortfolio,
+                        AccessAction::ApproveChange,
+                        AccessAction::TechnicalAccept,
+                    ]
+                    .into_iter()
+                    .any(|act| a.permits(*s, act, now))
+            })
+            .collect(),
         _ => view,
     }
     .into_iter()
@@ -194,7 +208,7 @@ async fn economic_rows(
             rows.push(ReportRow {
                 scopes: vec![work.work],
                 cells,
-                link: format!("/privado/financeiro?registro={}", work.work),
+                link: finance_link(a, work.work, now),
             });
             continue;
         }
@@ -229,7 +243,7 @@ async fn economic_rows(
                 rows.push(ReportRow {
                     scopes: vec![work.work],
                     cells,
-                    link: format!("/privado/financeiro?registro={}", work.work),
+                    link: finance_link(a, work.work, now),
                 });
                 continue;
             }
@@ -270,6 +284,16 @@ fn encoded(value: &str) -> String {
         }
         out
     })
+}
+
+/// O registro da obra só abre no financeiro com papel nela. Sem isso, o quadro
+/// geral mostra a mesma obra, vista pelo contrato.
+fn finance_link(a: &RecordAccess, work: EntityId, now: OffsetDateTime) -> String {
+    if may_read(a, work.as_uuid(), now) {
+        format!("/privado/financeiro?registro={work}")
+    } else {
+        "/privado/financeiro".to_owned()
+    }
 }
 
 /// Divergências de valor, visíveis só para quem já consulta esses valores.
@@ -313,7 +337,7 @@ async fn value_checks(
                     ReportCell::Text(title.into()),
                     ReportCell::Text(if bad { detail } else { "Registrado" }.into()),
                 ],
-                link: format!("/privado/financeiro?registro={}", w.work),
+                link: finance_link(a, w.work, now),
             });
         }
         if w.estimate_version == 0 {
@@ -327,7 +351,7 @@ async fn value_checks(
                         "Sem estimativa, o custo final previsto considera só o comprometido".into(),
                     ),
                 ],
-                link: format!("/privado/financeiro?registro={}", w.work),
+                link: finance_link(a, w.work, now),
             });
         }
     }
@@ -551,7 +575,7 @@ fn cover(d: &ReportDocument) -> Vec<(String, String)> {
     out
 }
 
-fn files(d: &ReportDocument) -> Result<(Vec<u8>, Vec<u8>), RenderError> {
+pub(super) fn files(d: &ReportDocument) -> Result<(Vec<u8>, Vec<u8>), RenderError> {
     let footer = format!(
         "{} · corte {}",
         d.filter.kind.label(),
@@ -594,7 +618,7 @@ fn csv_field(cell: &ReportCell) -> String {
     }
     format!("\"{}\"", value.replace('"', "\"\""))
 }
-fn csv(d: &ReportDocument) -> Vec<u8> {
+pub(super) fn csv(d: &ReportDocument) -> Vec<u8> {
     let quoted = |v: &str| csv_field(&ReportCell::Text(v.to_owned()));
     let mut out = String::from("\u{feff}");
     let mut line = |cells: Vec<String>| {

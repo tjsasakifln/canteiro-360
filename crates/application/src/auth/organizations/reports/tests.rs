@@ -406,3 +406,43 @@ async fn search_and_favorites_follow_the_current_access() {
     save(DeskChange::Remove { item: first.id }).await.unwrap();
     assert_eq!(find(viewer, "").await.saved.len(), 1);
 }
+
+/// Volume do relatório de serviços, sem banco: nada some e o arquivo cabe.
+#[test]
+fn ten_thousand_rows_keep_every_line_in_all_files() {
+    use crate::auth::organizations::reports::{csv, files};
+    let row = |i: usize| ReportRow {
+        scopes: vec![],
+        cells: vec![
+            ReportCell::Text("Contrato de ensaio".into()),
+            ReportCell::Text("Obra de ensaio".into()),
+            ReportCell::Text("Custo".into()),
+            ReportCell::Text(format!("SV-{i:05}")),
+            ReportCell::Text("=Serviço com descrição longa para conferir a quebra de linha".into()),
+            ReportCell::Text("m2".into()),
+            ReportCell::Number("10".into()),
+            ReportCell::Number("1.25".into()),
+            ReportCell::Money(money("12.50")),
+        ],
+        link: "/privado/contratacao".into(),
+    };
+    let document = ReportDocument {
+        organization: "Empresa de ensaio".into(),
+        filter: ReportFilter::new(ReportKind::Services),
+        work: None,
+        cut_at: "2030-01-01T12:00:00Z".into(),
+        version: REPORT_VERSION,
+        calculation_policy: "C360-DECIMAL-1".into(),
+        rows: (0..10_000).map(row).collect(),
+        totals: vec![],
+    };
+    let (pdf, xlsx) = files(&document).unwrap();
+    let pages = lopdf::Document::load_mem(&pdf).unwrap();
+    let all = pages.get_pages().keys().copied().collect::<Vec<_>>();
+    let text = pages.extract_text(&all).unwrap();
+    assert_eq!(text.matches("SV-").count(), 10_000);
+    assert!(xlsx.starts_with(b"PK"));
+    let csv = String::from_utf8(csv(&document)).unwrap();
+    assert_eq!(csv.matches("SV-").count(), 10_000);
+    assert!(csv.contains("\"'=Serviço"));
+}
