@@ -25,6 +25,7 @@ mod database_tests;
 
 pub mod documents;
 pub mod parties;
+pub mod portal;
 pub mod portfolio;
 
 pub mod projects;

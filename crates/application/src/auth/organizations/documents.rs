@@ -89,16 +89,20 @@ struct DocumentAccess {
     edit: bool,
     /// Papel vigente na manutenção deste ativo, que permite enviar fotos.
     linked: bool,
+    /// Item de portal ativo que pede um arquivo. Não permite ler o registro.
+    invited: bool,
 }
 
 impl DocumentAccess {
     fn permitted(&self, now: OffsetDateTime) -> bool {
         self.member_until.is_none_or(|end| end > now)
-            && self
+            && (self
                 .rights
                 .permits(self.actor.id, self.scope, AccessAction::View, zero(), now)
+                || (self.edit && self.invited))
             && (!self.edit
                 || self.linked
+                || self.invited
                 || edit_permitted(&self.rights, self.actor.id, self.scope, &self.kind, now))
     }
     /// O papel de manutenção só permite acrescentar imagens de evidência.
@@ -172,8 +176,10 @@ impl AuthService {
                 .maintenance_roles(tenant, resource, actor.id)
                 .await?
                 .is_empty();
+        let invited = edit && tx.portal_may_upload(tenant, resource, actor.id).await?;
         let access = DocumentAccess {
             linked,
+            invited,
             tenant,
             actor,
             scope: resource,
@@ -322,7 +328,7 @@ impl AuthService {
         let limited = access.only_linked(tx.now().await?);
         if limited && (input.category != "evidence" || input.document_id.is_some()) {
             return Err(invalid(
-                "Seu vínculo de manutenção permite enviar fotos novas, na categoria Evidência.",
+                "Seu acesso permite enviar arquivos novos, na categoria Evidência.",
             ));
         }
         let field_photo = input.category == "field_photo";
@@ -339,7 +345,7 @@ impl AuthService {
             invalid("O envio está incompleto. Selecione o arquivo e tente novamente.")
         })?;
         let format = inspect_content(&input.file_name, &bytes).map_err(content_error)?;
-        if (field_photo || limited)
+        if (field_photo || (limited && !access.invited))
             && !matches!(
                 format,
                 canteiro_domain::documents::DocumentFormat::Jpeg

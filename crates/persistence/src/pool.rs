@@ -179,7 +179,8 @@ async fn validate_runtime(
                        'canteiro.maintenance_measurement_versions'::regclass, \
                        'canteiro.maintenance_measurement_reports'::regclass, \
                        'canteiro.project_records'::regclass,'canteiro.project_revision_links'::regclass, \
-                       'canteiro.project_schedule_versions'::regclass,'canteiro.project_schedule_baselines'::regclass) \
+                       'canteiro.project_schedule_versions'::regclass,'canteiro.project_schedule_baselines'::regclass, \
+                       'canteiro.portal_shares'::regclass,'canteiro.portal_events'::regclass) \
                        AND (has_table_privilege(current_user,oid,'UPDATE,DELETE,TRUNCATE') OR has_any_column_privilege(current_user,oid,'UPDATE'))) \
          AND NOT has_any_column_privilege(current_user,'canteiro.measurement_book_events','INSERT') \
          AND NOT has_any_column_privilege(current_user,'canteiro.measurement_book_artifacts','INSERT') \

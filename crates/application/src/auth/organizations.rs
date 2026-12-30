@@ -1291,5 +1291,6 @@ mod measurement_workbench;
 mod pre_amendments;
 mod project_control;
 mod project_schedule;
+mod portal;
 mod work_quality;
 mod work_receptions;

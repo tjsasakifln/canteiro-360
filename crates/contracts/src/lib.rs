@@ -26,6 +26,7 @@ pub mod reliability;
 pub mod documents;
 pub mod obligations;
 pub mod parties;
+pub mod portal;
 pub mod portfolio;
 pub mod project_control;
 pub mod project_schedule;
