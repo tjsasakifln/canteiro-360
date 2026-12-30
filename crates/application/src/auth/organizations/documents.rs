@@ -87,6 +87,8 @@ struct DocumentAccess {
     rights: Snapshot,
     member_until: Option<OffsetDateTime>,
     edit: bool,
+    /// Papel vigente na manutenção deste ativo, que permite enviar fotos.
+    linked: bool,
 }
 
 impl DocumentAccess {
@@ -96,7 +98,12 @@ impl DocumentAccess {
                 .rights
                 .permits(self.actor.id, self.scope, AccessAction::View, zero(), now)
             && (!self.edit
+                || self.linked
                 || edit_permitted(&self.rights, self.actor.id, self.scope, &self.kind, now))
+    }
+    /// O papel de manutenção só permite acrescentar imagens de evidência.
+    fn only_linked(&self, now: OffsetDateTime) -> bool {
+        !edit_permitted(&self.rights, self.actor.id, self.scope, &self.kind, now)
     }
     fn owns_upload(&self, upload: &StoredDocumentUpload) -> Result<(), AuthError> {
         if upload.scope_id != self.scope || upload.actor_id != self.actor.id {
@@ -159,7 +166,14 @@ impl AuthService {
             .find(|s| s.id == resource)
             .map(|s| s.kind.clone())
             .ok_or_else(unavailable_document)?;
+        let linked = edit
+            && kind == "work"
+            && !tx
+                .maintenance_roles(tenant, resource, actor.id)
+                .await?
+                .is_empty();
         let access = DocumentAccess {
+            linked,
             tenant,
             actor,
             scope: resource,
@@ -204,6 +218,7 @@ impl AuthService {
             if member.valid_until.is_some_and(|until| until <= now) {
                 return Err(unavailable_document());
             }
+            let linked = tx.maintenance_linked_works(tenant, actor.id).await?;
             result.organization_id = Some(tenant.to_string());
             result.organization_name = Some(organization.name);
             result.scopes = rights
@@ -214,7 +229,8 @@ impl AuthService {
                     id: s.id.to_string(),
                     title: s.name.clone(),
                     kind: s.kind.clone(),
-                    can_upload: edit_permitted(&rights, actor.id, s.id, &s.kind, now),
+                    can_upload: linked.contains(&s.id)
+                        || edit_permitted(&rights, actor.id, s.id, &s.kind, now),
                 })
                 .collect();
         }
@@ -302,7 +318,13 @@ impl AuthService {
         self.limit("documents-upload", token, 30, 60).await?;
         // Autorizar antes de decodificar ou analisar conteúdo controlado pelo cliente.
         // A transação é encerrada para não bloquear a organização durante a análise.
-        let (tx, access) = self.document_access(token, &input.scope, true).await?;
+        let (mut tx, access) = self.document_access(token, &input.scope, true).await?;
+        let limited = access.only_linked(tx.now().await?);
+        if limited && (input.category != "evidence" || input.document_id.is_some()) {
+            return Err(invalid(
+                "Seu vínculo de manutenção permite enviar fotos novas, na categoria Evidência.",
+            ));
+        }
         let field_photo = input.category == "field_photo";
         if field_photo && (access.kind != "work" || input.document_id.is_some()) {
             return Err(invalid(
@@ -317,7 +339,7 @@ impl AuthService {
             invalid("O envio está incompleto. Selecione o arquivo e tente novamente.")
         })?;
         let format = inspect_content(&input.file_name, &bytes).map_err(content_error)?;
-        if field_photo
+        if (field_photo || limited)
             && !matches!(
                 format,
                 canteiro_domain::documents::DocumentFormat::Jpeg
@@ -632,6 +654,9 @@ impl AuthService {
     ) -> Result<(), AuthError> {
         self.limit("documents-signature", token, 30, 60).await?;
         let (mut tx, access) = self.document_access(token, &input.scope, true).await?;
+        if access.only_linked(tx.now().await?) {
+            return Err(unavailable_document());
+        }
         let document = id(&input.document_id)?;
         let row = tx
             .document_version(access.tenant, document, input.version)

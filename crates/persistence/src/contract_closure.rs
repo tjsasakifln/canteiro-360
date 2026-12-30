@@ -81,6 +81,23 @@ impl AuthTransaction {
         )
     }
 
+    /// Fim da vigência, já com os aditivos.
+    pub async fn contract_valid_until(
+        &mut self,
+        tenant: Uuid,
+        contract: Uuid,
+        version: i64,
+    ) -> Result<Option<Date>, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT canteiro.contract_valid_until($1,$2,$3)")
+                .bind(tenant)
+                .bind(contract)
+                .bind(version)
+                .fetch_one(&mut *self.tx)
+                .await?,
+        )
+    }
+
     pub async fn contract_closures(
         &mut self,
         tenant: Uuid,

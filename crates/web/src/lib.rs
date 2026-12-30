@@ -37,6 +37,8 @@ pub mod form_components;
 pub mod formal_amendments;
 mod http;
 #[cfg(feature = "ssr")]
+pub mod maintenance;
+#[cfg(feature = "ssr")]
 pub mod measurement_adjustment;
 #[cfg(feature = "ssr")]
 pub mod measurement_book;

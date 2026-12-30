@@ -16,6 +16,7 @@ mod execution_planning;
 mod finance;
 mod formal_amendments;
 mod forms;
+mod maintenance;
 mod measurement_adjustment;
 mod measurement_book;
 mod measurement_corrections;
@@ -31,6 +32,7 @@ mod portfolio;
 mod pre_amendments;
 mod projects;
 mod record_form;
+mod record_page;
 mod reliability;
 mod work_diary;
 mod work_quality;
@@ -79,6 +81,7 @@ pub fn router(config: &Config) -> Router {
         .merge(finance::routes())
         .merge(measurement_corrections::routes())
         .merge(contract_closure::routes())
+        .merge(maintenance::routes())
         .merge(work_receptions::routes())
         .merge(formal_amendments::routes())
         .merge(measurement_book::routes())

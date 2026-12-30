@@ -109,10 +109,22 @@ pub(super) async fn repeated_request(
 pub(super) async fn propose(
     tx: &mut AuthTransaction,
     a: &RecordAccess,
-    mut p: Proposal,
+    p: Proposal,
     why: &str,
     operation: Uuid,
     fingerprint: &[u8],
+) -> Result<RequestReceipt, AuthError> {
+    propose_as(tx, a, Uuid::new_v4(), p, why, (operation, fingerprint)).await
+}
+
+/// Pedido com identidade definida por quem o vincula a outro registro.
+pub(super) async fn propose_as(
+    tx: &mut AuthTransaction,
+    a: &RecordAccess,
+    id: Uuid,
+    mut p: Proposal,
+    why: &str,
+    (operation, fingerprint): (Uuid, &[u8]),
 ) -> Result<RequestReceipt, AuthError> {
     let act = action(p.kind);
     let policy = tx
@@ -136,7 +148,6 @@ pub(super) async fn propose(
     p.conflicted.insert(a.actor.id);
     let conflicted = p.conflicted.into_iter().collect::<Vec<_>>();
     let payload = serde_json::to_string(&p.memory).map_err(|_| AuthError::unavailable())?;
-    let id = Uuid::new_v4();
     tx.authorized_request_insert(AuthorizedRequestWrite {
         tenant: a.tenant,
         id,

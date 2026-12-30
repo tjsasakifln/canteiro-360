@@ -1436,6 +1436,8 @@ mod contract_closure_tests;
 mod finance_tests;
 #[path = "formal_amendments/tests.rs"]
 mod formal_amendments_tests;
+#[path = "maintenance/tests.rs"]
+mod maintenance_tests;
 #[path = "measurement_corrections/tests.rs"]
 mod measurement_corrections_tests;
 #[path = "work_receptions/tests.rs"]

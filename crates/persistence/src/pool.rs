@@ -163,7 +163,21 @@ async fn validate_runtime(
                        'canteiro.financial_reconciliations'::regclass,'canteiro.work_cost_estimates'::regclass, \
                        'canteiro.financial_operations'::regclass,'canteiro.work_technical_closures'::regclass, \
                        'canteiro.work_receptions'::regclass,'canteiro.work_delivery_events'::regclass, \
-                       'canteiro.contract_closures'::regclass) \
+                       'canteiro.contract_closures'::regclass, \
+                       'canteiro.maintenance_lot_versions'::regclass, \
+                       'canteiro.maintenance_catalog_loads'::regclass, \
+                       'canteiro.maintenance_catalog_items'::regclass, \
+                       'canteiro.maintenance_links'::regclass, \
+                       'canteiro.maintenance_link_ends'::regclass, \
+                       'canteiro.maintenance_request_versions'::regclass, \
+                       'canteiro.maintenance_order_versions'::regclass, \
+                       'canteiro.maintenance_order_items'::regclass, \
+                       'canteiro.maintenance_consumptions'::regclass, \
+                       'canteiro.maintenance_reports'::regclass, \
+                       'canteiro.maintenance_report_items'::regclass, \
+                       'canteiro.maintenance_report_decisions'::regclass, \
+                       'canteiro.maintenance_measurement_versions'::regclass, \
+                       'canteiro.maintenance_measurement_reports'::regclass) \
                        AND (has_table_privilege(current_user,oid,'UPDATE,DELETE,TRUNCATE') OR has_any_column_privilege(current_user,oid,'UPDATE'))) \
          AND NOT has_any_column_privilege(current_user,'canteiro.measurement_book_events','INSERT') \
          AND NOT has_any_column_privilege(current_user,'canteiro.measurement_book_artifacts','INSERT') \

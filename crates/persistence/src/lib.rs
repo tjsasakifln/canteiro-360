@@ -48,6 +48,7 @@ pub mod contract_closure;
 pub mod execution_pause;
 pub mod finance;
 pub mod formal_amendments;
+pub mod maintenance;
 pub mod measurement_adjustment;
 pub mod measurement_book;
 pub mod measurement_finalization;

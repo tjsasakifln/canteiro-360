@@ -39,6 +39,7 @@ pub mod work_diary;
 pub mod execution_pause;
 pub mod finance;
 pub mod formal_amendments;
+pub mod maintenance;
 pub mod measurement_adjustment;
 pub mod measurement_calculation;
 pub mod measurement_finalization;

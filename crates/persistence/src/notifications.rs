@@ -131,6 +131,35 @@ impl AuthTransaction {
         }
         Ok(inserted)
     }
+    /// Comunica um fato novo a outra pessoa, sem ler a caixa dela.
+    pub async fn user_notice_send(&mut self, notice: &NewNotice<'_>) -> Result<(), AuthStoreError> {
+        sqlx::query(
+            "INSERT INTO canteiro.user_notices
+               (tenant_id,recipient_id,event_id,kind,scope_id,target_id,due_on,essential)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
+        )
+        .bind(notice.tenant)
+        .bind(notice.recipient)
+        .bind(notice.event)
+        .bind(notice.kind)
+        .bind(notice.scope)
+        .bind(notice.target)
+        .bind(notice.due)
+        .bind(notice.essential)
+        .execute(&mut *self.tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO canteiro.user_notice_outbox(tenant_id,recipient_id,event_id,kind,channel)
+             VALUES($1,$2,$3,$4,'internal')",
+        )
+        .bind(notice.tenant)
+        .bind(notice.recipient)
+        .bind(notice.event)
+        .bind(notice.kind)
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
+    }
     /// Uma confirmação válida resolve os avisos da obrigação para o autor.
     pub async fn user_notice_resolve_for_target(
         &mut self,
