@@ -23,6 +23,7 @@ pub mod notifications;
 pub mod parties;
 pub mod portfolio;
 pub mod projects;
+pub mod quality;
 pub mod quotation;
 pub mod start_order;
 pub mod technical;

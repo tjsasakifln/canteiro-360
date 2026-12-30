@@ -24,6 +24,7 @@ pub mod parties;
 mod pool;
 pub mod portfolio;
 pub mod projects;
+pub mod quality;
 pub mod quotations;
 mod settings;
 pub mod technical;

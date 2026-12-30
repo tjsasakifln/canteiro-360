@@ -126,6 +126,12 @@ enum InboxCheck {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct QualityNotice {
+    send_id: Uuid,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct MemberNotice {
     recipient_id: Uuid,
     topic: String,
@@ -240,6 +246,13 @@ impl<C: Courier> Dispatcher<C> {
         summary: &mut RunSummary,
     ) -> Result<(), AuthStoreError> {
         let (tenant, id, lease) = (message.tenant_id, message.id, message.lease_id);
+        if message.kind == "quality_warning" {
+            return match self.quality_check(&message).await? {
+                InboxCheck::Send(notice) => self.deliver(&message, notice, summary).await,
+                InboxCheck::NotPending => self.refuse(&message, "recipient_missing", summary).await,
+                InboxCheck::Malformed => self.refuse(&message, "rejected", summary).await,
+            };
+        }
         if message.kind == "inbox_notice" {
             return match self.inbox_check(&message).await? {
                 InboxCheck::Send(notice) => self.deliver(&message, notice, summary).await,
@@ -289,6 +302,39 @@ impl<C: Courier> Dispatcher<C> {
             return Ok(());
         }
         self.deliver(&message, notice, summary).await
+    }
+
+    /// Advertência de qualidade (issue 29): revalida, no contexto da empresa, que o envio
+    /// existe e que o destinatário ainda tem o vínculo de Fornecedor no contrato. A entrega
+    /// usa a identificação da mensagem como origem: repetir não cria novo aviso nem nova
+    /// advertência.
+    async fn quality_check(&self, message: &ClaimedMessage) -> Result<InboxCheck, AuthStoreError> {
+        let tenant = message.tenant_id;
+        let Ok(payload) = serde_json::from_str::<QualityNotice>(&message.payload) else {
+            return Ok(InboxCheck::Malformed);
+        };
+        let Some(organization) = self.worker.organization_name(tenant).await? else {
+            return Ok(InboxCheck::Malformed);
+        };
+        let mut tx = self.worker.transaction(tenant).await?;
+        let delivery = tx.quality_delivery(tenant, payload.send_id).await?;
+        tx.commit().await?;
+        let Some(d) = delivery else {
+            return Ok(InboxCheck::Malformed);
+        };
+        if !d.deliverable || !self.worker.recipient_active(tenant, d.recipient_id).await? {
+            return Ok(InboxCheck::NotPending);
+        }
+        Ok(InboxCheck::Send(Notice {
+            tenant,
+            message_id: message.id,
+            recipient: d.recipient_id,
+            title: format!("Advertência do contrato {}", d.contract_code),
+            body: format!(
+                "{organization} emitiu a advertência nº {}, revisão {}, no contrato {}. Abra Qualidade para ler os fatos, os anexos e responder.",
+                d.warning_number, d.revision_number, d.contract_code
+            ),
+        }))
     }
 
     /// Revalida o item da caixa no contexto da empresa antes de comunicar.

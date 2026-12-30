@@ -1,0 +1,3 @@
+$ cargo fmt --all -- --check && git status --short | wc -l
+33
+rc=0

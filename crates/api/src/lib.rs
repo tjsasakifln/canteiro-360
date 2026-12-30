@@ -17,6 +17,7 @@ mod organizations;
 mod parties;
 mod portfolio;
 mod projects;
+mod quality;
 mod quotations;
 mod technical;
 
@@ -48,6 +49,7 @@ pub fn router(config: &Config) -> Router {
         .merge(history::routes())
         .merge(documents::routes())
         .merge(field_diary::routes())
+        .merge(quality::routes())
         .merge(parties::routes())
         .merge(portfolio::routes())
         .merge(projects::routes())

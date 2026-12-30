@@ -1689,3 +1689,6 @@ async fn field_diary_database_guards_refuse_direct_instructions_body() {
     assert_eq!(f.ct_seen(&t, &x.viewer, &format!("SELECT count(*) FROM (SELECT canteiro.field_diary_start('{t}','{work}') AS d) s WHERE d IS NOT NULL")).await, 1);
     f.close().await;
 }
+
+#[path = "quality_tests.rs"]
+mod quality_tests;

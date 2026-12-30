@@ -26,6 +26,7 @@ mod inbox;
 mod parties;
 mod portfolio;
 mod projects;
+mod quality;
 mod quotations;
 mod technical;
 pub use budgets::{BudgetQuery, BudgetSheetWorker, SheetExportFile, SheetReadSummary};
@@ -42,6 +43,7 @@ pub(crate) use inbox::{Gate as InboxGate, notice_body, notice_title, sweep_tenan
 pub use parties::{PARTIES_PAGE, PartiesQuery};
 pub use portfolio::{PORTFOLIO_PAGE, PortfolioQuery};
 pub use projects::ProjectQuery;
+pub use quality::{QualityFileTarget, QualityQuery};
 pub use quotations::{QuotationQuery, QuotationSheetFile};
 pub use technical::TechnicalQuery;
 

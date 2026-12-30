@@ -139,8 +139,14 @@ pub(super) struct Ready {
     pub order_doc: String,
 }
 
-#[allow(clippy::too_many_lines)]
 pub(super) async fn ready(h: &Harness) -> TestResult<Ready> {
+    Box::pin(ready_as(h, "revenue")).await
+}
+
+/// Contrato formalizado da obra. Em `expense` a empresa contrata (issue 29: advertência ao
+/// fornecedor); a outra parte do cadastro é então também fornecedora.
+#[allow(clippy::too_many_lines)]
+pub(super) async fn ready_as(h: &Harness, perspective: &str) -> TestResult<Ready> {
     let a = account(h, "admin", true).await?;
     let e = account(h, "editor", true).await?;
     let c = account(h, "conf", true).await?;
@@ -296,7 +302,7 @@ pub(super) async fn ready(h: &Harness) -> TestResult<Ready> {
                 party: PartyInput {
                     name: "Cliente Fictício Ordem de Início".into(),
                     client: true,
-                    supplier: false,
+                    supplier: perspective == "expense",
                     ..PartyInput::default()
                 },
             },
@@ -547,7 +553,7 @@ pub(super) async fn ready(h: &Harness) -> TestResult<Ready> {
         ContractCommand::Create {
             context: cctx(h, &m).await?,
             contract_id: contract.clone(),
-            perspective: "revenue".into(),
+            perspective: perspective.into(),
             kind: "construction".into(),
             regime: "unit_price".into(),
             object: "Reforma fictícia com cronograma".into(),
@@ -577,7 +583,7 @@ pub(super) async fn ready(h: &Harness) -> TestResult<Ready> {
     .await?;
     let d = detail(h, &m, &contract).await?;
     let cover = CoverInput {
-        perspective: "revenue".into(),
+        perspective: perspective.into(),
         kind: "construction".into(),
         regime: "unit_price".into(),
         object: "Reforma fictícia com cronograma".into(),
@@ -843,3 +849,5 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
 // Issue 28: diário de obra, fotos e registros de campo.
 #[path = "field_diary.rs"]
 mod field_diary;
+#[path = "quality.rs"]
+mod quality;

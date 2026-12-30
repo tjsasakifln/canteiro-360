@@ -1,0 +1,3 @@
+$ cargo clippy --locked --workspace --all-targets -- -D warnings
+    Finished `dev` profile [unoptimized] target(s) in 0.26s
+rc=0

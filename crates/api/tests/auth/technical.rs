@@ -340,3 +340,6 @@ mod catalogs;
 
 #[path = "field_diary.rs"]
 mod field_diary;
+
+#[path = "quality.rs"]
+mod quality;

@@ -1,0 +1,81 @@
+Issue 29: provas de regra desligada. Cada prova desliga juntas as camadas da mesma regra (aplicação e banco), roda o teste da aplicação contra o banco de teste descartável (a migração entra no binário de teste, recompilado) e restaura por cópia, conferindo o SHA-256.
+Testes: crates/application/src/auth/organizations/quality_tests.rs sha256 3df554de58f5d37c9a5aab4d2c79ac4cd98ccf88b828d9832c5cb34fa2ed9063
+Rodada anterior, antes de cargo fmt (só espaços mudaram), descartada: P2 falhava na asserção certa com quality_refused porque o ramo de emissão do gatilho ainda recusava; a prova passou a desligar também essa camada (o bloco da revisão emitida devolve a linha sem recusa). Esta rodada é a vigente, com o código formatado.
+
+== P1 correção só com evidência da correção do ciclo (critério 2)
+regra: Informar a correção exige evidência da correção do ciclo atual; aplicação e gatilho do banco desligados juntos
+teste: auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::quality_tests::quality_nc_closes_only_with_current_evidence_and_competent_acceptance
+desligado: crates/application/src/auth/organizations/quality.rs sha256 antes b1a4f6251d4883af098912d048a3c885a7d6a2185c0f5337fccb9999f3b1d601 depois cd493c519dc571af819510d7ac8ab85bb33a0665dfabe2bd464b99277860b6fb
+trecho original: if authors.is_empty() {                         return Err(rule(QualityError::NoEvidence));                     }
+trecho desligado: if false && authors.is_empty() {                         return Err(rule(QualityError::NoEvidence));                     }
+desligado: crates/persistence/migrations/0055_quality.sql sha256 antes e17665a880c1ab4d9527b25a652b4c50937f902073961b4c11b99e5a8d3a1e0b depois faf205b3ed7dc3f9b3a6398120e4fa4b08ae7353fa6af51c46b894e186d29d39
+trecho original: IF cardinality(canteiro.quality_correction_authors(NEW.tenant_id, NEW.id, NEW.cycle)) = 0 THEN             PERFORM canteiro.contract_refuse('A correção é informada com ao menos uma evidência da correção deste ciclo.');
+trecho desligado: IF false AND cardinality(canteiro.quality_correction_authors(NEW.tenant_id, NEW.id, NEW.cycle)) = 0 THEN             PERFORM canteiro.contract_refuse('A correção é informada com ao menos uma evidência da correção deste ciclo.');
+restaurado por cópia: crates/application/src/auth/organizations/quality.rs sha256 b1a4f6251d4883af098912d048a3c885a7d6a2185c0f5337fccb9999f3b1d601 igual ao original: True
+restaurado por cópia: crates/persistence/migrations/0055_quality.sql sha256 e17665a880c1ab4d9527b25a652b4c50937f902073961b4c11b99e5a8d3a1e0b igual ao original: True
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 --exact quality_nc_closes_only_with_current_evidence_and_competent_acceptance
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::quality_tests::quality_nc_closes_only_with_current_evidence_and_competent_acceptance' (15024) panicked at crates/application/src/auth/organizations/quality_tests.rs:447:5:
+o ato devia ser recusado: evidência da correção
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 243 filtered out; finished in 13.26s
+resultado: FALHOU (esperado)
+
+== P2 revisão emitida é definitiva (critério 1)
+regra: Alterar advertência emitida exige nova revisão; aplicação (draft_only) e gatilho do banco desligados juntos. No banco, o bloco da revisão emitida passa a devolver a linha sem recusa, o que também desliga a conferência de conteúdo do ramo de emissão (segunda camada da mesma regra)
+teste: auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::quality_tests::quality_warning_change_after_sending_creates_revision_and_keeps_previous_proof
+desligado: crates/application/src/auth/organizations/quality.rs sha256 antes b1a4f6251d4883af098912d048a3c885a7d6a2185c0f5337fccb9999f3b1d601 depois 0e40286bb0fe3c05bdeb5ebbcff9ecdcde5fcbc8bb870569a05a9283a9137eec
+trecho original: let draft_only = || {             if last.state == "draft" {
+trecho desligado: let draft_only = || {             if true || last.state == "draft" {
+desligado: crates/persistence/migrations/0055_quality.sql sha256 antes e17665a880c1ab4d9527b25a652b4c50937f902073961b4c11b99e5a8d3a1e0b depois 3f2c6d3ddd260d37d0ecaff72db951a2f615f371261cdd42e557c9c3181f9607
+trecho original: IF TG_OP = 'UPDATE' AND OLD.state = 'issued' THEN         PERFORM canteiro.contract_refuse('Revisão emitida da advertência é definitiva: nada muda. Para alterar, abra nova revisão com motivo; a anterior e seus comprovantes ficam preservados.');     END IF;
+trecho desligado: IF TG_OP = 'UPDATE' AND OLD.state = 'issued' THEN         RETURN NEW;     END IF;
+restaurado por cópia: crates/application/src/auth/organizations/quality.rs sha256 b1a4f6251d4883af098912d048a3c885a7d6a2185c0f5337fccb9999f3b1d601 igual ao original: True
+restaurado por cópia: crates/persistence/migrations/0055_quality.sql sha256 e17665a880c1ab4d9527b25a652b4c50937f902073961b4c11b99e5a8d3a1e0b igual ao original: True
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 --exact quality_warning_change_after_sending_creates_revision_and_keeps_previous_proof
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::quality_tests::quality_warning_change_after_sending_creates_revision_and_keeps_previous_proof' (16295) panicked at crates/application/src/auth/organizations/quality_tests.rs:957:5:
+o ato devia ser recusado: abra nova revisão com motivo
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 243 filtered out; finished in 15.33s
+resultado: FALHOU (esperado)
+
+== P3 nova tentativa só depois de falha (critério 3)
+regra: Repetir o envio não cria nova comunicação enquanto a anterior não falhou; aplicação e gatilho do banco desligados juntos
+teste: auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::quality_tests::quality_queue_repetition_does_not_create_new_warning_and_failure_is_visible
+desligado: crates/application/src/auth/organizations/quality.rs sha256 antes b1a4f6251d4883af098912d048a3c885a7d6a2185c0f5337fccb9999f3b1d601 depois 281a436fc65d81c495463a5f363f7a72ea1da44919bc4f4bc840b0f69f582a34
+trecho original: if !previous.is_some_and(|s| s.status == "failed") {
+trecho desligado: if false && !previous.is_some_and(|s| s.status == "failed") {
+desligado: crates/persistence/migrations/0055_quality.sql sha256 antes e17665a880c1ab4d9527b25a652b4c50937f902073961b4c11b99e5a8d3a1e0b depois f1d8e9d32c05df038e23c7f6178652854f9bf399856c5c2b5c7a00656cf8e2e0
+trecho original: IF last_status IS DISTINCT FROM 'failed' THEN
+trecho desligado: IF false AND last_status IS DISTINCT FROM 'failed' THEN
+restaurado por cópia: crates/application/src/auth/organizations/quality.rs sha256 b1a4f6251d4883af098912d048a3c885a7d6a2185c0f5337fccb9999f3b1d601 igual ao original: True
+restaurado por cópia: crates/persistence/migrations/0055_quality.sql sha256 e17665a880c1ab4d9527b25a652b4c50937f902073961b4c11b99e5a8d3a1e0b igual ao original: True
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 --exact quality_queue_repetition_does_not_create_new_warning_and_failure_is_visible
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::quality_tests::quality_queue_repetition_does_not_create_new_warning_and_failure_is_visible' (17160) panicked at crates/application/src/auth/organizations/quality_tests.rs:1128:5:
+o ato devia ser recusado: depois de falha
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 243 filtered out; finished in 16.19s
+resultado: FALHOU (esperado)
+
+== P4 rascunho e anexo de rascunho fora do alcance do fornecedor (critério 4)
+regra: Revisão em rascunho (e seus anexos) só para gestor ativo; filtro da aplicação e leitor do banco desligados juntos
+teste: auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::quality_tests::quality_restricted_supplier_sees_neither_other_work_nor_attachment_out_of_scope
+desligado: crates/application/src/auth/organizations/quality.rs sha256 antes b1a4f6251d4883af098912d048a3c885a7d6a2185c0f5337fccb9999f3b1d601 depois dba301840dd2192b598cce3921136b98d565a9946cc8b0f8c6c375cd949f5579
+trecho original: .filter(|r| manager || r.state == "issued")
+trecho desligado: .filter(|r| true || manager || r.state == "issued")
+desligado: crates/persistence/migrations/0055_quality.sql sha256 antes e17665a880c1ab4d9527b25a652b4c50937f902073961b4c11b99e5a8d3a1e0b depois a8f4890a12f72e13d69653e8ee5c7fc824dd3238c2d68f9028562e81dd026a1c
+trecho original: OR (r.state = 'issued' AND canteiro.field_diary_can(p_tenant, w.contract_id, 'view'))))
+trecho desligado: OR (canteiro.field_diary_can(p_tenant, w.contract_id, 'view'))))
+restaurado por cópia: crates/application/src/auth/organizations/quality.rs sha256 b1a4f6251d4883af098912d048a3c885a7d6a2185c0f5337fccb9999f3b1d601 igual ao original: True
+restaurado por cópia: crates/persistence/migrations/0055_quality.sql sha256 e17665a880c1ab4d9527b25a652b4c50937f902073961b4c11b99e5a8d3a1e0b igual ao original: True
+$ cargo test --locked -p canteiro-application -- --ignored --test-threads=1 --exact quality_restricted_supplier_sees_neither_other_work_nor_attachment_out_of_scope
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::quality_tests::quality_restricted_supplier_sees_neither_other_work_nor_attachment_out_of_scope' (18041) panicked at crates/application/src/auth/organizations/quality_tests.rs:1436:5:
+rascunho escondido
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 243 filtered out; finished in 15.10s
+resultado: FALHOU (esperado)
+
+Depois das provas, o arquivo de testes mudou só na linha da inserção repetida na fila (format! sem argumentos trocado pelo texto, aviso do clippy); sha256 atual fd1b63a5daaee1a0fce5d74885d17c57f0dd592a4bbefff6b366ce851bdc7836. O código da aplicação e a migração são os das provas.

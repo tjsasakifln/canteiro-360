@@ -1,0 +1,5 @@
+Issue 29: qualidade, advertências e ações corretivas.
+Base: 29dea3b90be84b5447bf31b7de6e2837d56fc745 (ramo claude/charming-curie-n1nhbt), com as alterações da issue 29 na árvore de trabalho; o commit da entrega contém este arquivo.
+Migração: crates/persistence/migrations/0055_quality.sql, SHA-384 66bc33e48c1cb128bd2535bdf45b9e3f1ddaf0bc69e78889cbb2ca30116c00aa6c72fb11c1b1017be23394b97f4a9da6.
+PostgreSQL local 16.15 (integração contínua: 17.7, não executada aqui). Navegador: Chrome for Testing em /opt/cft/chrome-linux64.
+Conteúdo: dev-migrate.log, regras-desligadas.log, codigo-sha256-inicio.txt e codigo-sha256-fim.txt (iguais), gates/ (registros e horários), capturas/ (360 e 1280 px), SHA256SUMS.

@@ -185,6 +185,15 @@ pub async fn migrate(
         GRANT EXECUTE ON FUNCTION canteiro.field_diary_start(uuid, uuid), canteiro.field_diary_services(uuid, uuid), canteiro.field_diary_can(uuid, uuid, text), canteiro.field_diary_reader(uuid, uuid) TO {role}; \
         REVOKE EXECUTE ON FUNCTION canteiro.field_diary_contracts(uuid, uuid), canteiro.field_diary_first_start(uuid, uuid), canteiro.field_diary_linked(uuid, uuid, uuid), canteiro.field_diary_revision_work(uuid, uuid), canteiro.field_diary_ready(uuid, uuid) FROM {role}; \
         REVOKE EXECUTE ON FUNCTION canteiro.contract_last_status_on(uuid, uuid) FROM {role}; \
+        GRANT SELECT, INSERT ON canteiro.quality_nonconformities, canteiro.quality_nc_evidence, canteiro.quality_warnings, canteiro.quality_warning_revisions, canteiro.quality_warning_attachments, canteiro.quality_warning_sends, canteiro.quality_warning_responses TO {role}; \
+        GRANT SELECT ON canteiro.quality_nc_steps TO {role}; \
+        REVOKE INSERT, UPDATE, DELETE ON canteiro.quality_nc_steps FROM {role}; \
+        GRANT UPDATE (state, due_date, cycle, correction, corrected_by, return_reason, closing_note, closed_by, version, updated_by) ON canteiro.quality_nonconformities TO {role}; \
+        GRANT UPDATE (last_number, version, updated_by) ON canteiro.quality_warnings TO {role}; \
+        GRANT UPDATE (state, subject, facts, service_id, project_id, diary_id, nc_id, recipient_id, issued_by, version, updated_by) ON canteiro.quality_warning_revisions TO {role}; \
+        GRANT DELETE ON canteiro.quality_warning_attachments TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.quality_nc_reader(uuid, uuid), canteiro.quality_revision_reader(uuid, uuid), canteiro.quality_send_reader(uuid, uuid, uuid), canteiro.quality_warning_reader(uuid, uuid), canteiro.quality_recipients(uuid, uuid), canteiro.quality_contracts(uuid, uuid), canteiro.quality_recipient_self(uuid, uuid), canteiro.quality_warning_delivery(uuid, uuid) TO {role}; \
+        REVOKE EXECUTE ON FUNCTION canteiro.quality_person_has(uuid, uuid, uuid, text, text), canteiro.quality_manager(uuid, uuid), canteiro.quality_recipient_ok(uuid, uuid, uuid), canteiro.quality_document_ok(uuid, uuid[], uuid, uuid, bytea), canteiro.quality_correction_authors(uuid, uuid, integer), canteiro.quality_nc_refs_ok(uuid, uuid, uuid, uuid, uuid, uuid), canteiro.quality_warning_contract(uuid, uuid), canteiro.quality_warning_digest(uuid, uuid) FROM {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \

@@ -552,6 +552,41 @@ pub(crate) const ACTION_LABELS: &[(&str, &str)] = &[
         "field_diary_report_exported",
         "Relatório do diário de obra emitido",
     ),
+    // Issue 29: qualidade, advertências e ações corretivas.
+    ("quality_nc_opened", "Não conformidade aberta"),
+    (
+        "quality_nc_evidence_added",
+        "Evidência anexada à não conformidade",
+    ),
+    (
+        "quality_nc_correction_informed",
+        "Correção da não conformidade informada",
+    ),
+    (
+        "quality_nc_returned",
+        "Correção da não conformidade devolvida",
+    ),
+    ("quality_nc_closed", "Não conformidade encerrada com aceite"),
+    ("quality_warning_created", "Advertência preparada"),
+    ("quality_warning_saved", "Rascunho da advertência gravado"),
+    (
+        "quality_warning_attachment_added",
+        "Anexo incluído no rascunho da advertência",
+    ),
+    (
+        "quality_warning_attachment_removed",
+        "Anexo retirado do rascunho da advertência",
+    ),
+    ("quality_warning_issued", "Advertência emitida e enviada"),
+    ("quality_warning_resent", "Advertência enviada de novo"),
+    (
+        "quality_warning_revised",
+        "Nova revisão da advertência aberta",
+    ),
+    (
+        "quality_warning_responded",
+        "Resposta do fornecedor à advertência",
+    ),
 ];
 
 pub(crate) const FALLBACK_LABEL: &str = "Registro da empresa";
@@ -614,6 +649,8 @@ fn entity_label(entity: &str) -> &'static str {
         "quotation_invitation" => "Convite de cotação",
         "contract" => "Contrato",
         "field_diary" => "Diário de obra",
+        "quality_nc" => "Não conformidade",
+        "quality_warning" => "Advertência",
         _ => "Registro",
     }
 }
@@ -903,6 +940,15 @@ fn field_label(key: &str) -> String {
         "impedimentos" => "Impedimentos".into(),
         "responsaveis" => "Responsáveis".into(),
         "motivo_diario" => "Motivo".into(),
+        // Issue 29: qualidade, advertências e ações corretivas.
+        "numero_nc" => "Não conformidade".into(),
+        "prazo_correcao" => "Prazo da correção".into(),
+        "tipo_evidencia" => "Tipo de evidência".into(),
+        "ciclo" => "Ciclo da correção".into(),
+        "evidencias_correcao" => "Evidências da correção".into(),
+        "numero_advertencia" => "Advertência".into(),
+        "revisao_advertencia" => "Revisão da advertência".into(),
+        "motivo_qualidade" => "Motivo".into(),
         "origem_coordenada_foto" => "Origem da coordenada da foto".into(),
         "emissao" => "Emissão".into(),
         "inicio_execucao" => "Início da execução".into(),
@@ -1154,6 +1200,9 @@ fn field_value(key: &str, value: Option<&Value>, contract_link: bool, reader: &R
             "origem_coordenada" => CoordinateOrigin::parse(t).map(|v| v.label().to_owned()),
             "origem_coordenada_foto" => canteiro_domain::field_diary::CoordinateSource::parse(t)
                 .map(|v| v.label().to_owned()),
+            "tipo_evidencia" => {
+                canteiro_domain::quality::EvidenceKind::parse(t).map(|v| v.label().to_owned())
+            }
             "categoria" => {
                 canteiro_domain::notifications::Category::parse(t).map(|v| v.label().to_owned())
             }
@@ -1277,6 +1326,14 @@ fn review_role(action: &str) -> Option<&'static str> {
         "field_diary_returned" => Some("Quem registra ou confere o diário da obra"),
         "field_diary_report_exported" => Some("Quem consulta a obra"),
         a if a.starts_with("field_diary_") => Some("Quem registra o diário da obra"),
+        // Issue 29 (decisão 0027): na qualidade, a função no lugar do e-mail.
+        "quality_nc_opened" | "quality_nc_returned" | "quality_nc_closed" => {
+            Some("Quem confere a qualidade da obra")
+        }
+        "quality_nc_evidence_added" => Some("Equipe da obra"),
+        "quality_nc_correction_informed" => Some("Responsável pela correção"),
+        "quality_warning_responded" => Some("Fornecedor do contrato"),
+        a if a.starts_with("quality_warning_") => Some("Gestor do contrato"),
         _ => None,
     }
 }
@@ -1298,7 +1355,8 @@ pub(crate) fn classified(action: &str) -> bool {
         && (!(action.starts_with("budget_")
             || action.starts_with("quotation_")
             || action.starts_with("contract_")
-            || action.starts_with("field_diary_"))
+            || action.starts_with("field_diary_")
+            || action.starts_with("quality_"))
             || manager_act(action)
             || review_role(action).is_some()
             || EMAIL_AUTHOR.contains(&action))
@@ -1325,6 +1383,8 @@ const FREE_TEXT_KEYS: &[&str] = &[
     "motivo_descarte_ordem_inicio",
     // Issue 28: motivo da revisão e da devolução do diário de obra.
     "motivo_diario",
+    // Issue 29: motivo da devolução da correção e da nova revisão da advertência.
+    "motivo_qualidade",
 ];
 const REASON_MASK: &str = "Registrado; visível ao administrador";
 const FREE_TEXT_MASK: &str = "Registrado; visível ao administrador e a quem registrou";
@@ -1392,6 +1452,7 @@ fn changes(event: &StoredAuditEvent, reader: &Reader) -> Vec<ChangeView> {
     if event.action.starts_with("quotation_")
         || event.action.starts_with("contract_")
         || event.action.starts_with("field_diary_")
+        || event.action.starts_with("quality_")
     {
         for side in [&mut before, &mut after] {
             side.retain(|_, v| v.as_str().is_none_or(|t| Uuid::parse_str(t).is_err()));
@@ -1444,7 +1505,8 @@ fn event_view(event: &StoredAuditEvent, reader: &Reader) -> AuditEventView {
             REASON_MASK.into()
         } else if (event.action.starts_with("quotation_")
             || event.action.starts_with("contract_")
-            || event.action.starts_with("field_diary_"))
+            || event.action.starts_with("field_diary_")
+            || event.action.starts_with("quality_"))
             && !reader.full
             && event.actor_id != Some(reader.actor)
             && !reader.contract_party(event)
@@ -1476,6 +1538,8 @@ fn communication_view(message: StoredOutbox) -> CommunicationView {
         id: message.id.to_string(),
         topic: if message.kind == "inbox_notice" {
             "Aviso da caixa de pendências".into()
+        } else if message.kind == "quality_warning" {
+            "Advertência de qualidade".into()
         } else {
             crate::jobs::topic_title(&topic).into()
         },
@@ -1490,6 +1554,9 @@ fn communication_view(message: StoredOutbox) -> CommunicationView {
         attempts: message.attempts,
         error_label: message.last_error.as_deref().map(|code| {
             match code {
+                "recipient_missing" if message.kind == "quality_warning" => {
+                    "O destinatário perdeu o vínculo com o contrato ou com a empresa antes da entrega."
+                }
                 "recipient_missing" => "A pessoa não tem mais vínculo com a empresa.",
                 "rejected" => "O aviso foi recusado pelo destino.",
                 "not_pending" => {

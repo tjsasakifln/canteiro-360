@@ -1,0 +1,5 @@
+$ CANTEIRO_ENV=development CANTEIRO_DATABASE_URL=postgres://canteiro_development_runtime@127.0.0.1:5432/canteiro_development CANTEIRO_MIGRATION_DATABASE_URL=postgres://canteiro_development_migrator@127.0.0.1:5432/canteiro_development cargo run --locked -q -p canteiro-persistence --bin canteiro-db -- migrate && psql -h 127.0.0.1 -U canteiro_test_admin -d canteiro_development -Atc "SELECT version, encode(checksum,'hex'), installed_on FROM _sqlx_migrations WHERE version=55" && sha384sum crates/persistence/migrations/0055_quality.sql
+Migrações verificadas e usuário de execução conferido.
+55|66bc33e48c1cb128bd2535bdf45b9e3f1ddaf0bc69e78889cbb2ca30116c00aa6c72fb11c1b1017be23394b97f4a9da6|2026-12-30 08:54:50.08995+00
+66bc33e48c1cb128bd2535bdf45b9e3f1ddaf0bc69e78889cbb2ca30116c00aa6c72fb11c1b1017be23394b97f4a9da6  crates/persistence/migrations/0055_quality.sql
+rc=0

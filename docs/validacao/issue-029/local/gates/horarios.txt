@@ -1,0 +1,33 @@
+09:35:52 início fmt
+09:35:55 fim fmt rc=0
+09:35:55 início xtask-check
+09:35:58 fim xtask-check rc=0
+09:35:58 início clippy-ssr
+09:35:59 fim clippy-ssr rc=0
+09:35:59 início clippy-wasm
+09:36:22 fim clippy-wasm rc=0
+09:36:22 início native
+09:40:34 fim native rc=0
+09:40:34 início persistence
+09:41:40 fim persistence rc=0
+09:41:40 início application
+10:07:34 fim application rc=0
+10:07:34 início dev-migrate
+10:07:40 fim dev-migrate rc=0
+10:07:40 início rate-limits-http
+10:07:40 fim rate-limits-http rc=0
+10:07:40 início http
+10:14:34 fim http rc=0
+10:14:34 início build
+10:24:31 fim build rc=0
+10:24:31 início verifier-removed
+10:24:31 fim verifier-removed rc=0
+10:24:31 início budget
+10:24:31 fim budget rc=0
+10:24:31 início verifier
+10:24:46 fim verifier rc=0
+10:24:46 início rate-limits-e2e
+10:24:46 fim rate-limits-e2e rc=0
+10:24:46 início e2e
+10:45:52 fim e2e rc=0
+10:45:52 rodada concluída
