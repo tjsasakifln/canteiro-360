@@ -58,11 +58,11 @@ pub mod notifications;
 pub mod obligations;
 mod organizations;
 mod parties;
+#[cfg(feature = "ssr")]
+pub mod portal;
 mod portfolio;
 #[cfg(feature = "ssr")]
 pub mod pre_amendments;
-#[cfg(feature = "ssr")]
-pub mod portal;
 #[cfg(feature = "ssr")]
 pub mod project_control;
 #[cfg(feature = "ssr")]

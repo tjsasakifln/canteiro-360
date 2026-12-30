@@ -28,9 +28,9 @@ mod notifications;
 mod obligations;
 mod organizations;
 mod parties;
+mod portal;
 mod portfolio;
 mod pre_amendments;
-mod portal;
 mod project_control;
 mod project_schedule;
 mod projects;
@@ -170,6 +170,7 @@ pub fn router(config: &Config) -> Router {
             header::REFERRER_POLICY,
             HeaderValue::from_static("no-referrer"),
         ))
+        .layer(middleware::from_fn(keep_private))
         .layer(CompressionLayer::new())
         .with_state(options)
 }

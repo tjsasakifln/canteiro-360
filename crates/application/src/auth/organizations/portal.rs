@@ -120,9 +120,7 @@ impl AuthService {
                 ..
             } => {
                 let day = today(tx.now().await?)?;
-                input
-                    .validate(day, document.is_some())
-                    .map_err(failure)?;
+                input.validate(day, document.is_some()).map_err(failure)?;
                 if recipient.as_uuid() == a.actor.id {
                     return Err(invalid("Escolha outra pessoa para receber o item."));
                 }
@@ -131,7 +129,9 @@ impl AuthService {
                         read_all::<VerifiedDocument>(tx.scope_files(a.tenant, scope).await?)?
                             .into_iter()
                             .find(|d| d.reference == *reference)
-                            .ok_or_else(|| invalid("Selecione um arquivo guardado neste registro."))?,
+                            .ok_or_else(|| {
+                                invalid("Selecione um arquivo guardado neste registro.")
+                            })?,
                     ),
                     None => None,
                 };
@@ -168,11 +168,7 @@ impl AuthService {
                 .await?;
                 (
                     id,
-                    format!(
-                        "{} até {}. {why}",
-                        input.purpose.label(),
-                        input.expires_on
-                    ),
+                    format!("{} até {}. {why}", input.purpose.label(), input.expires_on),
                 )
             }
             ShareChange::Revoke { share } => {
@@ -334,8 +330,17 @@ impl AuthService {
                 (PortalEventKind::Proposed, json(input)?)
             }
         };
-        self.portal_record(token, tx, &a, &share, kind, &payload, why, (operation, &fingerprint))
-            .await
+        self.portal_record(
+            token,
+            tx,
+            &a,
+            &share,
+            kind,
+            &payload,
+            why,
+            (operation, &fingerprint),
+        )
+        .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -485,4 +490,3 @@ impl AuthService {
         .await
     }
 }
-

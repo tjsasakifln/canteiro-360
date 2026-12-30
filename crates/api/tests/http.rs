@@ -213,3 +213,45 @@ async fn static_asset_serves_the_measured_brotli_without_recompression() {
     assert_eq!(actual.as_ref(), compressed);
     std::fs::remove_dir_all(site).unwrap();
 }
+
+#[tokio::test]
+async fn search_engines_find_only_the_home_page() {
+    let config = Config::from_lookup(|_| None).unwrap();
+    let get = |path: &'static str| {
+        let app = router(&config);
+        async move {
+            app.oneshot(Request::get(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap()
+        }
+    };
+    let home = get("/").await;
+    assert!(home.headers().get("x-robots-tag").is_none());
+    let robots = get("/robots.txt").await;
+    assert_eq!(robots.status(), StatusCode::OK);
+    let text = to_bytes(robots.into_body(), 4096).await.unwrap();
+    assert!(String::from_utf8_lossy(&text).contains("Disallow: /\n"));
+
+    let item = "00000000-0000-4000-8000-000000000001";
+    for path in [
+        "/privado/portal".to_owned(),
+        format!("/privado/portal?item={item}"),
+        format!("/privado/portal/arquivo?item={item}"),
+        format!("/privado/compartilhar?registro={item}"),
+        "/api/portal".to_owned(),
+        "/documentos".to_owned(),
+    ] {
+        let response = router(&config)
+            .oneshot(Request::get(&path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            response.headers()["x-robots-tag"],
+            "noindex, nofollow, noarchive",
+            "{path}"
+        );
+        assert_eq!(response.headers()["cache-control"], "no-store", "{path}");
+        let body = to_bytes(response.into_body(), 1_048_576).await.unwrap();
+        assert!(!String::from_utf8_lossy(&body).contains(item), "{path}");
+    }
+}
