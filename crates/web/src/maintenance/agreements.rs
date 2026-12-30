@@ -132,7 +132,7 @@ fn lot_view(form: &FormPage<'_>, d: &AgreementDetail, lot: &LotView) -> AnyView 
                 number(p.reference_price),
                 number(p.unit_price),
                 p.available
-                    .map_or_else(|| "Sem saldo físico".into(), |q| number(q)),
+                    .map_or_else(|| "Sem saldo físico".into(), number),
             ]
         })
         .collect();

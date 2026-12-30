@@ -570,7 +570,7 @@ impl AuthTransaction {
         work: Uuid,
     ) -> Result<Vec<String>, AuthStoreError> {
         self.rows(
-            "SELECT jsonb_build_object('reference',jsonb_build_object('id',f.document_id,'version',f.version),
+            "SELECT jsonb_build_object('reference',jsonb_build_object('id',f.document_id,'version',f.version::TEXT),
                 'name',f.file_name,'sha256',f.sha256)::TEXT
              FROM canteiro.documents d JOIN canteiro.document_versions f ON (f.tenant_id,f.document_id)=(d.tenant_id,d.id)
              WHERE d.tenant_id=$1 AND d.scope_id=$2 AND f.content_type IN ('image/jpeg','image/png')

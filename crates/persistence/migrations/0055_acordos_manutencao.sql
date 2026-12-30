@@ -120,7 +120,7 @@ BEGIN
     IF prior.state='active' AND (changed OR prior.supplier_id<>NEW.supplier_id) THEN
         RAISE EXCEPTION USING ERRCODE='CT360',MESSAGE='BDI, desconto, regime e fornecedor não mudam depois que o lote é liberado para pedidos.';
     END IF;
-    IF NEW.terms_version<>CASE WHEN changed THEN NEW.version ELSE prior.terms_version END THEN
+    IF NEW.terms_version<>(CASE WHEN changed THEN NEW.version ELSE prior.terms_version END) THEN
         RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='A base de preços precisa acompanhar o BDI e o desconto do lote.';
     END IF;
     IF NEW.state='active' AND NOT EXISTS (SELECT 1 FROM canteiro.maintenance_catalog_loads c
