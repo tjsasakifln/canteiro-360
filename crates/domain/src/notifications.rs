@@ -13,6 +13,7 @@ pub enum NoticeKind {
     AssignedTask,
     ContractStart,
     Maintenance,
+    ProjectRecord,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

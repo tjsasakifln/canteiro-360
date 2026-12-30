@@ -1440,5 +1440,7 @@ mod formal_amendments_tests;
 mod maintenance_tests;
 #[path = "measurement_corrections/tests.rs"]
 mod measurement_corrections_tests;
+#[path = "project_control/tests.rs"]
+mod project_control_tests;
 #[path = "work_receptions/tests.rs"]
 mod work_receptions_tests;

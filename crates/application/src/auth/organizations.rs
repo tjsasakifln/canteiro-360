@@ -1289,5 +1289,6 @@ mod measurement_records;
 mod measurement_review;
 mod measurement_workbench;
 mod pre_amendments;
+mod project_control;
 mod work_quality;
 mod work_receptions;

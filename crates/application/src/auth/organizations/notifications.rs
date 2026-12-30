@@ -20,6 +20,13 @@ fn notice_view(row: StoredNotice) -> Result<NoticeEntry, AuthError> {
             NoticeKind::ContractStart,
             format!("/privado/inicio?contrato={}", row.target_id),
         ),
+        "project_record" => (
+            NoticeKind::ProjectRecord,
+            format!(
+                "/privado/revisoes?projeto={}&registro={}",
+                row.scope_id, row.target_id
+            ),
+        ),
         "maintenance" => (
             NoticeKind::Maintenance,
             format!(

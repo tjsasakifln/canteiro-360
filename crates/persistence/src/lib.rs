@@ -56,5 +56,6 @@ pub mod measurement_records;
 pub mod measurement_review;
 pub mod measurement_workbench;
 pub mod pre_amendments;
+pub mod project_control;
 pub mod work_quality;
 pub mod work_receptions;

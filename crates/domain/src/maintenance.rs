@@ -25,7 +25,6 @@ macro_rules! keyed {
         }
     };
 }
-#[allow(unused_imports)]
 pub(crate) use keyed;
 
 keyed!(LotRegime {

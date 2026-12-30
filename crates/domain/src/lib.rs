@@ -18,6 +18,7 @@ pub mod documents;
 pub mod obligations;
 pub mod parties;
 pub mod portfolio;
+pub mod project_control;
 pub mod projects;
 
 pub mod budget_csv;
