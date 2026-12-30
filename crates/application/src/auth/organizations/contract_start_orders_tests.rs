@@ -1374,3 +1374,6 @@ async fn so4_delegation_and_start(
         "repita o término vigente",
     );
 }
+
+#[path = "field_diaries_tests.rs"]
+mod field_diaries_tests;

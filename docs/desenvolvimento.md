@@ -155,6 +155,8 @@ O ensaio do cronograma contratual (`tools/e2e/tests/quotations/contract_schedule
 
 O ensaio da ordem de início (`tools/e2e/tests/quotations/contract_start_order.rs`, issue 27) repete a formalização e a aprovação do cronograma zero pela API, envia a ordem assinada fictícia e só então usa a tela: o gestor prepara e quem formaliza autoriza pelo teclado, com capturas a 360 e 1280 px.
 
+O ensaio do diário de obra (`tools/e2e/tests/quotations/field_diary.rs`, issue 28) reaproveita a preparação do ensaio da ordem de início (`ready`), autoriza o início pela API e só então usa a tela `/diario-obra`: abre a folha do dia, mostra a recusa de equipe inválida com os campos mantidos, envia uma foto JPEG fictícia com localização no próprio arquivo e uma PNG sem localização pelo campo de arquivo (progresso visível), envia para conferência, confirma com outra pessoa, abre nova revisão e consulta a revisão 1, com capturas a 360 e 1280 px. As imagens são geradas no próprio teste (ponto em alto-mar).
+
 Medidas, imagens e resultados ficam em `target/evidence/`. O workflow preserva esse diretório como artefato associado ao commit. As evidências anteriores da fundação permanecem no [registro da issue 1](validacao/ISSUE-001.md); não substituem a execução da revisão atual.
 
 ## 7. Banco real na integração contínua

@@ -15,6 +15,7 @@ pub mod contract_start_orders;
 pub mod contracts;
 pub mod documents;
 mod error;
+pub mod field_diaries;
 pub mod history;
 pub mod inbox;
 mod migration;

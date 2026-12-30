@@ -1,0 +1,8 @@
+$ cargo xtask check
+    Finished `dev` profile [unoptimized] target(s) in 0.07s
+     Running `target/debug/xtask check`
+Plano aprovado: 72 issues, 192 regras, dependências, fontes e documentos coerentes.
+Política aprovada: 2660 arquivos, sem lógica JS/TS própria ou credenciais embutidas detectadas.
+saida: 0
+Plano aprovado: 72 issues, 192 regras, dependências, fontes e documentos coerentes.
+Política aprovada: 2687 arquivos, sem lógica JS/TS própria ou credenciais embutidas detectadas.

@@ -178,6 +178,12 @@ pub async fn migrate(
         GRANT UPDATE (state, version, updated_by, authorized_by, authorization_grant_id, authorization_grant_version, discarded_by, discard_reason) ON canteiro.contract_start_orders TO {role}; \
         GRANT EXECUTE ON FUNCTION canteiro.contract_start_checks(uuid, uuid), canteiro.contract_term_end(date, integer, text) TO {role}; \
         REVOKE EXECUTE ON FUNCTION canteiro.contract_start_scopes(uuid, uuid), canteiro.contract_start_technical_ok(uuid, uuid, date), canteiro.contract_start_now(uuid, uuid, date), canteiro.contract_document_used(uuid, uuid, uuid) FROM {role}; \
+        GRANT SELECT, INSERT ON canteiro.field_diaries, canteiro.field_diary_revisions, canteiro.field_diary_teams, canteiro.field_diary_services, canteiro.field_diary_impediments, canteiro.field_diary_responsibles, canteiro.field_diary_photos TO {role}; \
+        GRANT UPDATE (last_number, version, updated_by) ON canteiro.field_diaries TO {role}; \
+        GRANT UPDATE (state, weather_morning, weather_afternoon, site_condition, notes, return_reason, version, updated_by, submitted_by, confirmed_by) ON canteiro.field_diary_revisions TO {role}; \
+        GRANT DELETE ON canteiro.field_diary_teams, canteiro.field_diary_services, canteiro.field_diary_impediments, canteiro.field_diary_responsibles, canteiro.field_diary_photos TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.field_diary_start(uuid, uuid), canteiro.field_diary_services(uuid, uuid), canteiro.field_diary_can(uuid, uuid, text), canteiro.field_diary_reader(uuid, uuid) TO {role}; \
+        REVOKE EXECUTE ON FUNCTION canteiro.field_diary_contracts(uuid, uuid), canteiro.field_diary_first_start(uuid, uuid), canteiro.field_diary_linked(uuid, uuid, uuid), canteiro.field_diary_revision_work(uuid, uuid), canteiro.field_diary_ready(uuid, uuid) FROM {role}; \
         REVOKE INSERT ON canteiro.organization_capability_history FROM {role}; \
         REVOKE UPDATE, DELETE, TRUNCATE ON canteiro.organization_audit FROM {role}; \
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA canteiro_auth TO {role}; \

@@ -127,7 +127,7 @@ async fn request(
 
 /// Arquivo escolhido no formulário, lido somente pelo navegador.
 #[cfg(feature = "hydrate")]
-pub(super) fn chosen_file(id: &str) -> Option<web_sys::File> {
+pub(crate) fn chosen_file(id: &str) -> Option<web_sys::File> {
     use wasm_bindgen::JsCast;
     web_sys::window()?
         .document()?
@@ -140,7 +140,7 @@ pub(super) fn chosen_file(id: &str) -> Option<web_sys::File> {
 
 /// Limpa a escolha de arquivo depois de um registro concluído.
 #[cfg(feature = "hydrate")]
-pub(super) fn clear_file(id: &str) {
+pub(crate) fn clear_file(id: &str) {
     {
         use wasm_bindgen::JsCast;
         if let Some(input) = web_sys::window()

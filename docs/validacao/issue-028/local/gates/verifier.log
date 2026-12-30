@@ -1,0 +1,5 @@
+$ cargo build --locked -p canteiro-calculation-verification --lib --features wasm --target wasm32-unknown-unknown --profile wasm-release && wasm-bindgen --target web --no-typescript --out-name calculation-verification --out-dir target/site/pkg/verification target/wasm32-unknown-unknown/wasm-release/canteiro_calculation_verification.wasm
+   Compiling canteiro-domain v0.1.0 (/home/user/canteiro-360/crates/domain)
+   Compiling canteiro-calculation-verification v0.1.0 (/home/user/canteiro-360/tools/calculation-verification)
+    Finished `wasm-release` profile [optimized] target(s) in 10.17s
+saida: 0

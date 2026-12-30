@@ -9,6 +9,7 @@ pub mod config;
 mod contracts;
 mod documents;
 pub mod error;
+mod field_diary;
 mod forms;
 mod history;
 mod inbox;
@@ -46,6 +47,7 @@ pub fn router(config: &Config) -> Router {
         .merge(access::routes())
         .merge(history::routes())
         .merge(documents::routes())
+        .merge(field_diary::routes())
         .merge(parties::routes())
         .merge(portfolio::routes())
         .merge(projects::routes())

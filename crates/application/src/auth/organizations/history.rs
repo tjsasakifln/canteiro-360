@@ -521,6 +521,37 @@ pub(crate) const ACTION_LABELS: &[(&str, &str)] = &[
         "contract_start_order_discarded",
         "Ordem de início descartada",
     ),
+    // Issue 28: diário de obra, fotos e revisões.
+    ("field_diary_created", "Folha do diário de obra aberta"),
+    ("field_diary_saved", "Rascunho do diário de obra gravado"),
+    (
+        "field_diary_submitted",
+        "Diário de obra enviado para conferência",
+    ),
+    (
+        "field_diary_returned",
+        "Diário de obra devolvido ao rascunho",
+    ),
+    (
+        "field_diary_confirmed",
+        "Revisão do diário de obra confirmada",
+    ),
+    (
+        "field_diary_revision_opened",
+        "Nova revisão do diário de obra aberta",
+    ),
+    (
+        "field_diary_photo_attached",
+        "Foto anexada ao diário de obra",
+    ),
+    (
+        "field_diary_photo_removed",
+        "Foto retirada do rascunho do diário",
+    ),
+    (
+        "field_diary_report_exported",
+        "Relatório do diário de obra emitido",
+    ),
 ];
 
 pub(crate) const FALLBACK_LABEL: &str = "Registro da empresa";
@@ -582,6 +613,7 @@ fn entity_label(entity: &str) -> &'static str {
         "quotation_request" => "Cotação",
         "quotation_invitation" => "Convite de cotação",
         "contract" => "Contrato",
+        "field_diary" => "Diário de obra",
         _ => "Registro",
     }
 }
@@ -863,6 +895,15 @@ fn field_label(key: &str) -> String {
         "motivo_descarte_cronograma" => "Motivo do descarte".into(),
         // Issue 27: ordem de início.
         "numero_ordem_inicio" => "Ordem de início".into(),
+        // Issue 28: diário de obra.
+        "data_diario" => "Dia do diário".into(),
+        "numero_revisao" => "Revisão do diário".into(),
+        "revisao_anterior" => "Revisão anterior preservada".into(),
+        "equipes" => "Linhas de equipe".into(),
+        "impedimentos" => "Impedimentos".into(),
+        "responsaveis" => "Responsáveis".into(),
+        "motivo_diario" => "Motivo".into(),
+        "origem_coordenada_foto" => "Origem da coordenada da foto".into(),
         "emissao" => "Emissão".into(),
         "inicio_execucao" => "Início da execução".into(),
         "termino_execucao" => "Término da execução".into(),
@@ -1105,79 +1146,81 @@ fn field_value(key: &str, value: Option<&Value>, contract_link: bool, reader: &R
         "vinculo" if contract_link && !reader.full => return "Contrato fora do seu acesso".into(),
         _ => {}
     }
-    let translated = text.and_then(|t| match key {
-        "natureza" => WorkNature::parse(t).map(|v| v.label().to_owned()),
-        "tipo" => AssetKind::parse(t).map(|v| v.label().to_owned()),
-        "posse" => Tenure::parse(t).map(|v| v.label().to_owned()),
-        "origem_coordenada" => CoordinateOrigin::parse(t).map(|v| v.label().to_owned()),
-        "categoria" => {
-            canteiro_domain::notifications::Category::parse(t).map(|v| v.label().to_owned())
-        }
-        "motivo" => match t {
-            "access_revoked" => Some("O acesso da pessoa mudou".to_owned()),
-            "source_cancelled" => Some("A origem foi cancelada ou mudou".to_owned()),
+    let translated =
+        text.and_then(|t| match key {
+            "natureza" => WorkNature::parse(t).map(|v| v.label().to_owned()),
+            "tipo" => AssetKind::parse(t).map(|v| v.label().to_owned()),
+            "posse" => Tenure::parse(t).map(|v| v.label().to_owned()),
+            "origem_coordenada" => CoordinateOrigin::parse(t).map(|v| v.label().to_owned()),
+            "origem_coordenada_foto" => canteiro_domain::field_diary::CoordinateSource::parse(t)
+                .map(|v| v.label().to_owned()),
+            "categoria" => {
+                canteiro_domain::notifications::Category::parse(t).map(|v| v.label().to_owned())
+            }
+            "motivo" => match t {
+                "access_revoked" => Some("O acesso da pessoa mudou".to_owned()),
+                "source_cancelled" => Some("A origem foi cancelada ou mudou".to_owned()),
+                _ => None,
+            },
+            "modo" => match t {
+                "formula" => Some("Calculada pelos componentes".to_owned()),
+                "informed" => Some("Custo informado".to_owned()),
+                _ => None,
+            },
+            "politica_orcamento" if t == "C360-ORCAMENTO-1" => {
+                Some("Política de orçamento do Canteiro 360, versão 1".to_owned())
+            }
+            "politica_atualizacao" if t == "C360-ATUALIZACAO-1" => {
+                Some("Política de atualização de preços do Canteiro 360, versão 1".to_owned())
+            }
+            "fator" => t
+                .parse::<canteiro_domain::decimal::ExactDecimal>()
+                .ok()
+                .map(|v| canteiro_contracts::forms::format_decimal_pt_br(&v.to_string())),
+            "nivel" => canteiro_domain::budget::NodeKind::parse(t).map(|v| v.label().to_owned()),
+            "modo_colagem" => match t {
+                "move" => Some("Recortar e colar na mesma revisão".to_owned()),
+                "copy" => Some("Copiar com procedência".to_owned()),
+                _ => None,
+            },
+            "convencao" if t == "pt_br" => Some("Brasileira (1.234,56)".to_owned()),
+            "convencao" if t == "canonical" => Some("Ponto decimal (1234.56)".to_owned()),
+            "calendario" => {
+                canteiro_domain::budget::SchedulePolicy::parse(t).map(|v| v.label().to_owned())
+            }
+            "metodo" => canteiro_domain::quotation::EqualizationMethod::parse(t)
+                .map(|v| v.label().to_owned()),
+            "criterios_escolha" => Some(
+                t.split(',')
+                    .filter_map(canteiro_domain::quotation::Criterion::parse)
+                    .map(|c| c.label())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
+            "total"
+            | "total_escolhido"
+            | "total_linha"
+            | "acrescimo"
+            | "reducao"
+            | "total_linhas_antes"
+            | "total_linhas_depois" => t
+                .parse::<canteiro_domain::decimal::ExactDecimal>()
+                .ok()
+                .and_then(|v| v.fixed_text(2).ok())
+                .map(|v| format!("R$ {}", canteiro_contracts::forms::format_decimal_pt_br(&v))),
+            "politica" if t == "C360-PRECO-1" => {
+                Some("Política de preço do Canteiro 360, versão 1".to_owned())
+            }
+            // Registros de composição gravados antes da revisão 017 guardavam o identificador.
+            "edicao" if Uuid::parse_str(t).is_ok() => {
+                Some("Edição de catálogo (identificação em registro anterior)".to_owned())
+            }
+            "latitude" | "longitude" => t
+                .parse::<canteiro_domain::decimal::ExactDecimal>()
+                .ok()
+                .map(canteiro_domain::portfolio::display),
             _ => None,
-        },
-        "modo" => match t {
-            "formula" => Some("Calculada pelos componentes".to_owned()),
-            "informed" => Some("Custo informado".to_owned()),
-            _ => None,
-        },
-        "politica_orcamento" if t == "C360-ORCAMENTO-1" => {
-            Some("Política de orçamento do Canteiro 360, versão 1".to_owned())
-        }
-        "politica_atualizacao" if t == "C360-ATUALIZACAO-1" => {
-            Some("Política de atualização de preços do Canteiro 360, versão 1".to_owned())
-        }
-        "fator" => t
-            .parse::<canteiro_domain::decimal::ExactDecimal>()
-            .ok()
-            .map(|v| canteiro_contracts::forms::format_decimal_pt_br(&v.to_string())),
-        "nivel" => canteiro_domain::budget::NodeKind::parse(t).map(|v| v.label().to_owned()),
-        "modo_colagem" => match t {
-            "move" => Some("Recortar e colar na mesma revisão".to_owned()),
-            "copy" => Some("Copiar com procedência".to_owned()),
-            _ => None,
-        },
-        "convencao" if t == "pt_br" => Some("Brasileira (1.234,56)".to_owned()),
-        "convencao" if t == "canonical" => Some("Ponto decimal (1234.56)".to_owned()),
-        "calendario" => {
-            canteiro_domain::budget::SchedulePolicy::parse(t).map(|v| v.label().to_owned())
-        }
-        "metodo" => {
-            canteiro_domain::quotation::EqualizationMethod::parse(t).map(|v| v.label().to_owned())
-        }
-        "criterios_escolha" => Some(
-            t.split(',')
-                .filter_map(canteiro_domain::quotation::Criterion::parse)
-                .map(|c| c.label())
-                .collect::<Vec<_>>()
-                .join(", "),
-        ),
-        "total"
-        | "total_escolhido"
-        | "total_linha"
-        | "acrescimo"
-        | "reducao"
-        | "total_linhas_antes"
-        | "total_linhas_depois" => t
-            .parse::<canteiro_domain::decimal::ExactDecimal>()
-            .ok()
-            .and_then(|v| v.fixed_text(2).ok())
-            .map(|v| format!("R$ {}", canteiro_contracts::forms::format_decimal_pt_br(&v))),
-        "politica" if t == "C360-PRECO-1" => {
-            Some("Política de preço do Canteiro 360, versão 1".to_owned())
-        }
-        // Registros de composição gravados antes da revisão 017 guardavam o identificador.
-        "edicao" if Uuid::parse_str(t).is_ok() => {
-            Some("Edição de catálogo (identificação em registro anterior)".to_owned())
-        }
-        "latitude" | "longitude" => t
-            .parse::<canteiro_domain::decimal::ExactDecimal>()
-            .ok()
-            .map(canteiro_domain::portfolio::display),
-        _ => None,
-    });
+        });
     translated.unwrap_or_else(|| display(value))
 }
 
@@ -1229,6 +1272,11 @@ fn review_role(action: &str) -> Option<&'static str> {
         // Issue 27 (decisão 0025): autorizar o início é de quem formaliza o contrato.
         "contract_start_order_authorized" => Some("Quem formaliza o contrato"),
         a if a.starts_with("contract_") => Some("Gestor do contrato"),
+        // Issue 28 (decisão 0026): no diário, a função no lugar do e-mail.
+        "field_diary_confirmed" => Some("Quem confere o diário da obra"),
+        "field_diary_returned" => Some("Quem registra ou confere o diário da obra"),
+        "field_diary_report_exported" => Some("Quem consulta a obra"),
+        a if a.starts_with("field_diary_") => Some("Quem registra o diário da obra"),
         _ => None,
     }
 }
@@ -1249,7 +1297,8 @@ pub(crate) fn classified(action: &str) -> bool {
     action_label(action) != FALLBACK_LABEL
         && (!(action.starts_with("budget_")
             || action.starts_with("quotation_")
-            || action.starts_with("contract_"))
+            || action.starts_with("contract_")
+            || action.starts_with("field_diary_"))
             || manager_act(action)
             || review_role(action).is_some()
             || EMAIL_AUTHOR.contains(&action))
@@ -1274,6 +1323,8 @@ const FREE_TEXT_KEYS: &[&str] = &[
     "motivo_descarte_cronograma",
     // Issue 27: motivo do descarte da ordem de início.
     "motivo_descarte_ordem_inicio",
+    // Issue 28: motivo da revisão e da devolução do diário de obra.
+    "motivo_diario",
 ];
 const REASON_MASK: &str = "Registrado; visível ao administrador";
 const FREE_TEXT_MASK: &str = "Registrado; visível ao administrador e a quem registrou";
@@ -1338,7 +1389,10 @@ fn changes(event: &StoredAuditEvent, reader: &Reader) -> Vec<ChangeView> {
         }
     }
     // Revisão 022, I6: nenhum identificador interno nos eventos de cotação.
-    if event.action.starts_with("quotation_") || event.action.starts_with("contract_") {
+    if event.action.starts_with("quotation_")
+        || event.action.starts_with("contract_")
+        || event.action.starts_with("field_diary_")
+    {
         for side in [&mut before, &mut after] {
             side.retain(|_, v| v.as_str().is_none_or(|t| Uuid::parse_str(t).is_err()));
         }
@@ -1388,7 +1442,9 @@ fn event_view(event: &StoredAuditEvent, reader: &Reader) -> AuditEventView {
             && !event.reason.is_empty()
         {
             REASON_MASK.into()
-        } else if (event.action.starts_with("quotation_") || event.action.starts_with("contract_"))
+        } else if (event.action.starts_with("quotation_")
+            || event.action.starts_with("contract_")
+            || event.action.starts_with("field_diary_"))
             && !reader.full
             && event.actor_id != Some(reader.actor)
             && !reader.contract_party(event)

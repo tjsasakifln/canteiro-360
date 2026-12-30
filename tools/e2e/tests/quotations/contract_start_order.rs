@@ -126,25 +126,35 @@ async fn signed(
     Ok(document)
 }
 
-#[tokio::test]
-#[ignore = "requires built SSR/WASM server, PostgreSQL and WebDriver"]
+/// Pessoas e referências de um contrato formalizado com cronograma zero aprovado e a ordem
+/// de início assinada já enviada, pronto para preparar e autorizar o início (issues 27 e 28).
+pub(super) struct Ready {
+    pub a: AccountFixture,
+    pub m: AccountFixture,
+    pub fo: AccountFixture,
+    pub r: AccountFixture,
+    pub company_id: String,
+    pub work: String,
+    pub contract: String,
+    pub order_doc: String,
+}
+
 #[allow(clippy::too_many_lines)]
-async fn contract_start_order_works_in_the_browser() -> TestResult {
-    let h = Harness::start("contract-start-order-interface").await?;
-    let a = account(&h, "admin", true).await?;
-    let e = account(&h, "editor", true).await?;
-    let c = account(&h, "conf", true).await?;
-    let ap = account(&h, "aprova", true).await?;
-    let m = account(&h, "gestor", true).await?;
-    let fo = account(&h, "formaliza", true).await?;
-    let ch = account(&h, "altera", true).await?;
-    let r = account(&h, "leitura", true).await?;
-    let company_id = company(&h, &a, "Construtora Fictícia Ordem de Início").await?;
+pub(super) async fn ready(h: &Harness) -> TestResult<Ready> {
+    let a = account(h, "admin", true).await?;
+    let e = account(h, "editor", true).await?;
+    let c = account(h, "conf", true).await?;
+    let ap = account(h, "aprova", true).await?;
+    let m = account(h, "gestor", true).await?;
+    let fo = account(h, "formaliza", true).await?;
+    let ch = account(h, "altera", true).await?;
+    let r = account(h, "leitura", true).await?;
+    let company_id = company(h, &a, "Construtora Fictícia Ordem de Início").await?;
     for x in [&e, &c, &ap, &m, &fo, &ch, &r] {
-        join(&h, &a, x, &company_id).await?;
+        join(h, &a, x, &company_id).await?;
     }
     let work = new_scope(
-        &h,
+        h,
         &a,
         ScopeKind::Work,
         "Obra Fictícia Ordem de Início",
@@ -152,7 +162,7 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
     )
     .await?;
     let contract = new_scope(
-        &h,
+        h,
         &a,
         ScopeKind::Contract,
         "Contrato Fictício Ordem de Início",
@@ -160,7 +170,7 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
     )
     .await?;
     let budget_scope = new_scope(
-        &h,
+        h,
         &a,
         ScopeKind::Budget,
         "Orçamento Fictício Ordem de Início",
@@ -174,10 +184,10 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
     ] {
         let mut all = vec![AccessAction::View];
         all.extend(actions);
-        grant(&h, &a, who, &budget_scope, role, all).await?;
+        grant(h, &a, who, &budget_scope, role, all).await?;
     }
     grant_up_to(
-        &h,
+        h,
         &a,
         &ap,
         &budget_scope,
@@ -187,7 +197,7 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
     )
     .await?;
     grant(
-        &h,
+        h,
         &a,
         &m,
         &contract,
@@ -200,7 +210,7 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
     )
     .await?;
     grant_up_to(
-        &h,
+        h,
         &a,
         &fo,
         &contract,
@@ -210,7 +220,7 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
     )
     .await?;
     grant_up_to(
-        &h,
+        h,
         &a,
         &ch,
         &contract,
@@ -220,7 +230,7 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
     )
     .await?;
     grant(
-        &h,
+        h,
         &a,
         &r,
         &contract,
@@ -237,7 +247,7 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
             .access_execute(
                 &a.session,
                 AccessCommand::SetPolicy {
-                    context: scope(&h, &a).await?,
+                    context: scope(h, &a).await?,
                     scope_id: scope_id.clone(),
                     action,
                     threshold: threshold.parse()?,
@@ -265,7 +275,7 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
         .parties_execute(
             &a.session,
             PartyCommand::SetCapability {
-                context: pctx(&h, &a).await?,
+                context: pctx(h, &a).await?,
                 user_id: member,
                 capability: Capability::PartiesView,
                 granted: true,
@@ -280,7 +290,7 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
         .parties_execute(
             &a.session,
             PartyCommand::CreateParty {
-                context: pctx(&h, &a).await?,
+                context: pctx(h, &a).await?,
                 kind: PartyKind::Company,
                 tax_id: "22333444000181".into(),
                 party: PartyInput {
@@ -303,10 +313,10 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
 
     // Orçamento com dois serviços de preço digitado, finalizado e aprovado.
     let kind = brun(
-        &h,
+        h,
         &a,
         BudgetCommand::CreateServiceGroup {
-            context: bcontext(&h, &a).await?,
+            context: bcontext(h, &a).await?,
             code: "SRV".into(),
             name: "Serviços fictícios".into(),
         },
@@ -315,10 +325,10 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
     .subject
     .ok_or("group")?;
     let budget = brun(
-        &h,
+        h,
         &a,
         BudgetCommand::CreateBudget {
-            context: bcontext(&h, &a).await?,
+            context: bcontext(h, &a).await?,
             scope_id: budget_scope.clone(),
             nature: "work".into(),
             title: "Reforma fictícia programada".into(),
@@ -330,32 +340,32 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
     .subject
     .ok_or("budget")?;
     brun(
-        &h,
+        h,
         &a,
         BudgetCommand::AddManager {
-            context: bcontext(&h, &a).await?,
+            context: bcontext(h, &a).await?,
             budget_id: budget.clone(),
             user_email: e.email.clone(),
         },
     )
     .await?;
-    let r1 = rev_of(&h, &e, &budget).await?;
+    let r1 = rev_of(h, &e, &budget).await?;
     brun(
-        &h,
+        h,
         &e,
         BudgetCommand::OpenEdit {
-            context: bcontext(&h, &e).await?,
+            context: bcontext(h, &e).await?,
             revision_id: r1.id.clone(),
         },
     )
     .await?;
-    let lease = rev_of(&h, &e, &budget)
+    let lease = rev_of(h, &e, &budget)
         .await?
         .allocation
         .and_then(|x| x.lease_id)
         .ok_or("lease")?;
     on_sheet(
-        &h,
+        h,
         &e,
         &budget,
         &lease,
@@ -367,7 +377,7 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
         },
     )
     .await?;
-    let group = rev_of(&h, &e, &budget)
+    let group = rev_of(h, &e, &budget)
         .await?
         .rows
         .into_iter()
@@ -375,7 +385,7 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
         .ok_or("group row")?
         .id;
     on_sheet(
-        &h,
+        h,
         &e,
         &budget,
         &lease,
@@ -387,7 +397,7 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
         },
     )
     .await?;
-    let stage = rev_of(&h, &e, &budget)
+    let stage = rev_of(h, &e, &budget)
         .await?
         .rows
         .into_iter()
@@ -396,7 +406,7 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
         .id;
     for (code, q, pu) in [("P-01", "2", "100"), ("P-02", "1", "50")] {
         on_sheet(
-            &h,
+            h,
             &e,
             &budget,
             &lease,
@@ -412,7 +422,7 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
         .await?;
     }
     on_sheet(
-        &h,
+        h,
         &e,
         &budget,
         &lease,
@@ -426,14 +436,14 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
     )
     .await?;
     on_sheet(
-        &h,
+        h,
         &e,
         &budget,
         &lease,
         SheetChange::Linearize { group_ids: vec![] },
     )
     .await?;
-    let org = scope(&h, &a).await?;
+    let org = scope(h, &a).await?;
     let professional = h
         .auth
         .parties_execute(
@@ -476,10 +486,10 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
         .budget
         .ok_or("budget")?;
     brun(
-        &h,
+        h,
         &e,
         BudgetCommand::UpdateHeader {
-            context: bcontext(&h, &e).await?,
+            context: bcontext(h, &e).await?,
             budget_id: budget.clone(),
             expected_version: header.version,
             title: header.title.clone(),
@@ -489,27 +499,27 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
     )
     .await?;
     brun(
-        &h,
+        h,
         &e,
         BudgetCommand::ReleaseEdit {
-            context: bcontext(&h, &e).await?,
+            context: bcontext(h, &e).await?,
             revision_id: r1.id.clone(),
             lease_id: lease,
         },
     )
     .await?;
     for (who, approve) in [(&c, false), (&ap, true)] {
-        let rev = rev_of(&h, who, &budget).await?;
+        let rev = rev_of(h, who, &budget).await?;
         let review = rev.review.as_ref().ok_or("review")?;
         let (review_hash, sections) = (
             review.hash.clone(),
             review.sections.iter().map(|s| s.hash.clone()).collect(),
         );
         brun(
-            &h,
+            h,
             who,
             BudgetCommand::Review {
-                context: bcontext(&h, who).await?,
+                context: bcontext(h, who).await?,
                 revision_id: rev.id.clone(),
                 expected_version: rev.version,
                 step: if approve {
@@ -530,12 +540,12 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
 
     // Contrato formalizado: rascunho, obra, capa com instrumento assinado, envio e
     // formalização por outra pessoa.
-    let original = signed(&h, &m, &contract, "Contrato assinado fictício").await?;
+    let original = signed(h, &m, &contract, "Contrato assinado fictício").await?;
     cdo(
-        &h,
+        h,
         &m,
         ContractCommand::Create {
-            context: cctx(&h, &m).await?,
+            context: cctx(h, &m).await?,
             contract_id: contract.clone(),
             perspective: "revenue".into(),
             kind: "construction".into(),
@@ -544,7 +554,7 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
         },
     )
     .await?;
-    let d = detail(&h, &m, &contract).await?;
+    let d = detail(h, &m, &contract).await?;
     let base = d
         .base_options
         .iter()
@@ -552,10 +562,10 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
         .ok_or("base")?
         .clone();
     cdo(
-        &h,
+        h,
         &m,
         ContractCommand::AddWork {
-            context: cctx(&h, &m).await?,
+            context: cctx(h, &m).await?,
             contract_id: contract.clone(),
             expected_version: d.version,
             work_id: base.work_id.clone(),
@@ -565,7 +575,7 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
         },
     )
     .await?;
-    let d = detail(&h, &m, &contract).await?;
+    let d = detail(h, &m, &contract).await?;
     let cover = CoverInput {
         perspective: "revenue".into(),
         kind: "construction".into(),
@@ -593,23 +603,23 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
         ..CoverInput::default()
     };
     cdo(
-        &h,
+        h,
         &m,
         ContractCommand::SaveCover {
-            context: cctx(&h, &m).await?,
+            context: cctx(h, &m).await?,
             contract_id: contract.clone(),
             expected_version: d.version,
             cover: Box::new(cover),
         },
     )
     .await?;
-    let d = detail(&h, &m, &contract).await?;
+    let d = detail(h, &m, &contract).await?;
     if !d.services.pending_notes.is_empty() {
         cdo(
-            &h,
+            h,
             &m,
             ContractCommand::JustifyOrigins {
-                context: cctx(&h, &m).await?,
+                context: cctx(h, &m).await?,
                 contract_id: contract.clone(),
                 expected_version: d.version,
                 service_ids: d.services.pending_notes.clone(),
@@ -618,24 +628,24 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
         )
         .await?;
     }
-    let d = detail(&h, &m, &contract).await?;
+    let d = detail(h, &m, &contract).await?;
     assert!(d.missing.is_empty(), "{:?}", d.missing);
     cdo(
-        &h,
+        h,
         &m,
         ContractCommand::Submit {
-            context: cctx(&h, &m).await?,
+            context: cctx(h, &m).await?,
             contract_id: contract.clone(),
             expected_version: d.version,
         },
     )
     .await?;
-    let d = detail(&h, &fo, &contract).await?;
+    let d = detail(h, &fo, &contract).await?;
     cdo(
-        &h,
+        h,
         &fo,
         ContractCommand::Formalize {
-            context: cctx(&h, &fo).await?,
+            context: cctx(h, &fo).await?,
             contract_id: contract.clone(),
             expected_version: d.version,
         },
@@ -644,12 +654,12 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
 
     // Cronograma zero aprovado por quem aprova alterações (fora do navegador; a tela do
     // cronograma tem teste próprio).
-    let d = detail(&h, &m, &contract).await?;
+    let d = detail(h, &m, &contract).await?;
     cdo(
-        &h,
+        h,
         &m,
         ContractCommand::OpenSchedule {
-            context: cctx(&h, &m).await?,
+            context: cctx(h, &m).await?,
             contract_id: contract.clone(),
             expected_version: d.version,
             end_date: String::new(),
@@ -660,13 +670,13 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
         },
     )
     .await?;
-    let d = detail(&h, &m, &contract).await?;
+    let d = detail(h, &m, &contract).await?;
     let zero = d.schedule.versions.first().ok_or("zero")?.clone();
     cdo(
-        &h,
+        h,
         &m,
         ContractCommand::SaveScheduleGroup {
-            context: cctx(&h, &m).await?,
+            context: cctx(h, &m).await?,
             contract_id: contract.clone(),
             expected_version: d.version,
             schedule_id: zero.id.clone(),
@@ -677,13 +687,13 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
         },
     )
     .await?;
-    let d = detail(&h, &ch, &contract).await?;
+    let d = detail(h, &ch, &contract).await?;
     let zero = d.schedule.versions.first().ok_or("zero")?.clone();
     cdo(
-        &h,
+        h,
         &ch,
         ContractCommand::ApproveSchedule {
-            context: cctx(&h, &ch).await?,
+            context: cctx(h, &ch).await?,
             contract_id: contract.clone(),
             expected_version: d.version,
             schedule_id: zero.id.clone(),
@@ -691,10 +701,29 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
         },
     )
     .await?;
-    let order_doc = signed(&h, &m, &contract, "Ordem de início fictícia assinada").await?;
-    let _ = order_doc;
-    let planned = detail(&h, &m, &contract).await?.start_order.planned_start;
+    let order_doc = signed(h, &m, &contract, "Ordem de início fictícia assinada").await?;
+    let planned = detail(h, &m, &contract).await?.start_order.planned_start;
     assert_eq!(planned, cdate(-20));
+    Ok(Ready {
+        a,
+        m,
+        fo,
+        r,
+        company_id,
+        work,
+        contract,
+        order_doc,
+    })
+}
+
+#[tokio::test]
+#[ignore = "requires built SSR/WASM server, PostgreSQL and WebDriver"]
+#[allow(clippy::too_many_lines)]
+async fn contract_start_order_works_in_the_browser() -> TestResult {
+    let h = Harness::start("contract-start-order-interface").await?;
+    let Ready {
+        m, fo, r, contract, ..
+    } = ready(&h).await?;
 
     // Gestor: prepara a ordem pelo teclado; a situação continua A iniciar.
     let browser = Browser::start(&h).await?;
@@ -810,3 +839,7 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
     browser.close().await?;
     Ok(())
 }
+
+// Issue 28: diário de obra, fotos e registros de campo.
+#[path = "field_diary.rs"]
+mod field_diary;

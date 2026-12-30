@@ -1,7 +1,7 @@
 //! Documentos da obra: envio com quarentena, versões imutáveis, hash, assinaturas
 //! externas e download temporário. A tela só exibe o que o servidor autorizou.
 mod model;
-mod network;
+pub(crate) mod network;
 mod views;
 
 use leptos::prelude::*;

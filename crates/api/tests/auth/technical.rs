@@ -337,3 +337,6 @@ mod inbox;
 
 #[path = "catalogs.rs"]
 mod catalogs;
+
+#[path = "field_diary.rs"]
+mod field_diary;

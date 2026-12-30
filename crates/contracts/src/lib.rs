@@ -25,6 +25,7 @@ pub mod catalogs;
 pub mod compositions;
 pub mod contracts;
 pub mod documents;
+pub mod field_diary;
 pub mod history;
 pub mod inbox;
 pub mod organizations;

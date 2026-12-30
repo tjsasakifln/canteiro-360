@@ -12,6 +12,7 @@
 @import url("compositions.css");
 @import url("budgets.css");
 @import url("quotations.css");
+@import url("field-diary.css");
 
 :root {
   color-scheme: light;

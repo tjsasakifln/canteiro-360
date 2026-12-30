@@ -17,6 +17,7 @@ pub mod contract_schedule;
 pub mod contract_services;
 pub mod decimal;
 pub mod documents;
+pub mod field_diary;
 pub mod global_price;
 pub mod notifications;
 pub mod parties;

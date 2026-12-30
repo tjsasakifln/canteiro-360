@@ -20,6 +20,7 @@ mod catalogs;
 mod compositions;
 mod contracts;
 mod documents;
+mod field_diaries;
 pub(crate) mod history;
 mod inbox;
 mod parties;
@@ -35,6 +36,7 @@ pub use documents::{
     DocumentWorker, DownloadFile, LINK_SECONDS, MAX_OPEN_UPLOADS, ReceiveOutcome, ReceiveStart,
     ReceiveTicket, SCAN_ATTEMPTS, ScanSummary, Settled, SettledUpload, UPLOAD_SECONDS,
 };
+pub use field_diaries::FieldDiaryQuery;
 pub use history::{HISTORY_EXPORT_LIMIT, HISTORY_PAGE, HistoryError};
 pub(crate) use inbox::{Gate as InboxGate, notice_body, notice_title, sweep_tenant};
 pub use parties::{PARTIES_PAGE, PartiesQuery};

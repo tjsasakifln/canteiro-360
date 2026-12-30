@@ -1,0 +1,123 @@
+Provas de regra desligada da issue 28. Uma regra por vez, com o código e os testes finais (depois do cargo fmt e do clippy), restauração por cópia do arquivo guardado antes da primeira regra (shutil.copy), com SHA-256 conferido igual ao original.
+Rodadas anteriores descartadas: 04:33 a 04:35 UTC (em R2 o teste falhou pelo índice único de foto por revisão, não pela regra; o teste passou a inserir a mesma versão do arquivo em outra folha) e 04:36 a 04:39 UTC (resultados iguais aos abaixo, repetida porque o clippy pediu duas mudanças de forma no código depois dela).
+Início: 2026-12-30T04:44:00Z
+Testes e código (SHA-256):
+b0b15d87468750e399c31e7fd2ca95a9be97c9637a2b05015b82b6479df8fc8b  crates/application/src/auth/organizations/field_diaries_tests.rs
+a05744724ba08d51463e10d80fe11d9dedfcb8ee4cf75546f9d4b2cde1b95573  crates/application/src/auth/organizations/field_diaries.rs
+b4904299e3be0c144c69ad2245f904f0e13d961f4e5b2edc7129ea15e9d094bb  crates/persistence/src/field_diaries.rs
+163c8edcae8f86fc10a72c06ef0231e96102a813ea30c84768d17569ae600fdb  crates/persistence/src/field_diaries_database_tests.rs
+a4391f2622386d1132d4c97bbf09b8b5d3c8e61510b125e8b76f26eb39f49ddd  crates/domain/src/field_diary.rs
+Comando: CANTEIRO_TEST_DATABASE_URL=postgres://canteiro_test_admin@127.0.0.1:5432/canteiro_test cargo test --locked -p canteiro-application --lib <filtro> -- --ignored --test-threads=1
+
+## R1 Banco: foto de outra obra (guard_field_diary_content)
+arquivo: crates/persistence/migrations/0053_field_diaries.sql
+trecho desligado: 'IF doc.scope_id IS DISTINCT FROM work OR doc.category'
+substituído por: 'IF (false AND doc.scope_id IS DISTINCT FROM work) OR doc.category'
+SHA-256 original: def1506770edf24104e1c05d976070d728980e4c5916b205fc0e41f0ca539392
+SHA-256 desligado: 3e88061bb0cf2cfa013860e1a7dfaae586cdef25d51d22738d4cc43251c9adb6
+horário (UTC): 04:44:00
+SHA-256 restaurado: def1506770edf24104e1c05d976070d728980e4c5916b205fc0e41f0ca539392 (igual ao original)
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::field_diary_database_guards_refuse_direct_instructions' (9153) panicked at crates/application/src/auth/organizations/field_diaries_tests.rs:1217:5:
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 232 filtered out; finished in 11.02s
+
+## R2 Banco: coordenada da mesma versão não muda entre revisões (guard_field_diary_content)
+arquivo: crates/persistence/migrations/0053_field_diaries.sql
+trecho desligado: 'IF FOUND AND (other.latitude'
+substituído por: 'IF false AND FOUND AND (other.latitude'
+SHA-256 original: def1506770edf24104e1c05d976070d728980e4c5916b205fc0e41f0ca539392
+SHA-256 desligado: 542fc185cff8970d3b2cfc3ace2076ff7b9ffb306bd7d2bb84b48b0e58e08329
+horário (UTC): 04:44:20
+SHA-256 restaurado: def1506770edf24104e1c05d976070d728980e4c5916b205fc0e41f0ca539392 (igual ao original)
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::field_diary_database_guards_refuse_direct_instructions' (9641) panicked at crates/application/src/auth/organizations/field_diaries_tests.rs:1258:5:
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 232 filtered out; finished in 11.21s
+
+## R3 Banco: quem escreveu, abriu ou enviou não confirma (guard_field_diary_revision)
+arquivo: crates/persistence/migrations/0053_field_diaries.sql
+trecho desligado: 'IF actor = OLD.submitted_by OR actor = OLD.created_by OR actor = ANY(OLD.editors) THEN'
+substituído por: 'IF false THEN'
+SHA-256 original: def1506770edf24104e1c05d976070d728980e4c5916b205fc0e41f0ca539392
+SHA-256 desligado: 263b9d336f32b193e840e12cf79ba46e96420537e75bcdb186bd000100b303b3
+horário (UTC): 04:44:37
+SHA-256 restaurado: def1506770edf24104e1c05d976070d728980e4c5916b205fc0e41f0ca539392 (igual ao original)
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::field_diary_database_guards_refuse_direct_instructions' (10136) panicked at crates/application/src/auth/organizations/field_diaries_tests.rs:1399:5:
+não a confirma: 23514: new row for relation "field_diary_revisions" violates check constraint "field_diary_revisions_check4"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 232 filtered out; finished in 10.97s
+
+## R4 Banco: data entre o início autorizado e hoje (guard_field_diary)
+arquivo: crates/persistence/migrations/0053_field_diaries.sql
+trecho desligado: 'IF NEW.diary_date > canteiro.contract_today() OR NEW.diary_date < first THEN'
+substituído por: 'IF false THEN'
+SHA-256 original: def1506770edf24104e1c05d976070d728980e4c5916b205fc0e41f0ca539392
+SHA-256 desligado: c4d095e7d64d8b1b20c560ec01c367305b7f6528e8761c060462caf31633dabb
+horário (UTC): 04:44:53
+SHA-256 restaurado: def1506770edf24104e1c05d976070d728980e4c5916b205fc0e41f0ca539392 (igual ao original)
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::field_diary_database_guards_refuse_direct_instructions' (10643) panicked at crates/application/src/auth/organizations/field_diaries_tests.rs:1321:5:
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 232 filtered out; finished in 10.58s
+
+## R5 Banco: folha com a revisão do último número ao fim da transação (check_field_diary_revision)
+arquivo: crates/persistence/migrations/0053_field_diaries.sql
+trecho desligado: 'IF NOT EXISTS (SELECT 1 FROM canteiro.field_diary_revisions r'
+substituído por: 'IF false AND NOT EXISTS (SELECT 1 FROM canteiro.field_diary_revisions r'
+SHA-256 original: def1506770edf24104e1c05d976070d728980e4c5916b205fc0e41f0ca539392
+SHA-256 desligado: ae1adc7cfb6696e84d2d337b30bd6817de9d36fd3601344d34823212993358a4
+horário (UTC): 04:45:09
+SHA-256 restaurado: def1506770edf24104e1c05d976070d728980e4c5916b205fc0e41f0ca539392 (igual ao original)
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::field_diary_database_guards_refuse_direct_instructions' (11142) panicked at crates/application/src/auth/organizations/field_diaries_tests.rs:1342:5:
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 232 filtered out; finished in 10.69s
+
+## R6 Banco: conteúdo só em rascunho (guard_field_diary_content)
+arquivo: crates/persistence/migrations/0053_field_diaries.sql
+trecho desligado: "IF r.state IS DISTINCT FROM 'draft' THEN"
+substituído por: 'IF false THEN'
+SHA-256 original: def1506770edf24104e1c05d976070d728980e4c5916b205fc0e41f0ca539392
+SHA-256 desligado: 31271ca61f6307c0576c1836532dcbbb85dcfb9cb923a96de4a87ed791c65aa4
+horário (UTC): 04:45:26
+SHA-256 restaurado: def1506770edf24104e1c05d976070d728980e4c5916b205fc0e41f0ca539392 (igual ao original)
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::field_diary_database_guards_refuse_direct_instructions' (11649) panicked at crates/application/src/auth/organizations/field_diaries_tests.rs:1408:5:
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 232 filtered out; finished in 11.06s
+
+## R7 Banco: revisão confirmada é definitiva (guard_field_diary_revision)
+arquivo: crates/persistence/migrations/0053_field_diaries.sql
+trecho desligado: "IF TG_OP = 'UPDATE' AND OLD.state = 'confirmed' THEN"
+substituído por: 'IF false THEN'
+SHA-256 original: def1506770edf24104e1c05d976070d728980e4c5916b205fc0e41f0ca539392
+SHA-256 desligado: b62232c4cc84df503865518a240ab5b015e51ded8c0fe95c824fa1b7656abe96
+horário (UTC): 04:45:42
+SHA-256 restaurado: def1506770edf24104e1c05d976070d728980e4c5916b205fc0e41f0ca539392 (igual ao original)
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::field_diary_records_photos_confirms_and_revises' (12161) panicked at crates/application/src/auth/organizations/field_diaries_tests.rs:922:9:
+definitiva: 42501: O conteúdo da revisão muda só em rascunho.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 232 filtered out; finished in 15.93s
+
+## R8 Banco: leitura só com Consultar na obra (política field_diary_reader de field_diaries)
+arquivo: crates/persistence/migrations/0053_field_diaries.sql
+trecho desligado: "USING (canteiro.owner_context() OR canteiro.field_diary_can(tenant_id, work_id, 'view'));"
+substituído por: "USING (true OR canteiro.owner_context() OR canteiro.field_diary_can(tenant_id, work_id, 'view'));"
+SHA-256 original: def1506770edf24104e1c05d976070d728980e4c5916b205fc0e41f0ca539392
+SHA-256 desligado: 013d85db45f1b9166b9cc8b5072eed2854abc0c5529a757e0b53f3c1a79211d7
+horário (UTC): 04:46:04
+SHA-256 restaurado: def1506770edf24104e1c05d976070d728980e4c5916b205fc0e41f0ca539392 (igual ao original)
+saída: 101
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::field_diary_database_guards_refuse_direct_instructions' (12670) panicked at crates/application/src/auth/organizations/field_diaries_tests.rs:1438:5:
+assertion `left == right` failed
+  left: 1
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 232 filtered out; finished in 11.02s
+Fim: 2026-12-30T04:46:20Z
