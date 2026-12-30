@@ -447,7 +447,15 @@ async fn outcome(
     let release = tx
         .measurement_final_release(k.tenant, k.contract, k.work, k.measurement, k.version)
         .await?;
-    let state = ReleaseStatus::for_measurement(snapshot.header.purpose, decision);
+    let state = match ReleaseStatus::for_measurement(snapshot.header.purpose, decision) {
+        // A final aprovada só libera depois do termo provisório, em ato próprio.
+        ReleaseStatus::AwaitingReception
+            if decision == FinancialDecision::Approved && release.is_some() =>
+        {
+            ReleaseStatus::Released
+        }
+        state => state,
+    };
     if release.is_some() != (state == ReleaseStatus::Released)
         || release.as_ref().is_some_and(|r| {
             r.finalization_id != snapshot.id.as_uuid()

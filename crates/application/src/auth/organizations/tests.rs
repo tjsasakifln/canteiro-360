@@ -1433,3 +1433,5 @@ mod finance_tests;
 mod formal_amendments_tests;
 #[path = "measurement_corrections/tests.rs"]
 mod measurement_corrections_tests;
+#[path = "work_receptions/tests.rs"]
+mod work_receptions_tests;

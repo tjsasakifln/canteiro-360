@@ -33,6 +33,7 @@ mod record_form;
 mod reliability;
 mod work_diary;
 mod work_quality;
+mod work_receptions;
 
 use axum::{
     Json, Router,
@@ -76,6 +77,7 @@ pub fn router(config: &Config) -> Router {
         .merge(authorized_requests::routes())
         .merge(finance::routes())
         .merge(measurement_corrections::routes())
+        .merge(work_receptions::routes())
         .merge(formal_amendments::routes())
         .merge(measurement_book::routes())
         .merge(measurement_finalization::routes())

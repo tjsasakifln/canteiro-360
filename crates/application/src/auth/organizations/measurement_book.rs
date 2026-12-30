@@ -121,7 +121,7 @@ fn cut_payment(
     match (snapshot.header.purpose, release) {
         (MeasurementPurpose::Final, None) => Ok(BookPayment::AwaitingFinalReceipt),
         (MeasurementPurpose::Partial, None) => Ok(BookPayment::Pending),
-        (MeasurementPurpose::Partial, Some(r))
+        (_, Some(r))
             if r.finalization_id == snapshot.id.as_uuid()
                 && r.amount.parse::<Money>().ok() == Some(snapshot.totals.period) =>
         {

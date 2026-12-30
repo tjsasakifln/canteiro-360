@@ -30,10 +30,6 @@ pub enum ReceptionError {
     Documents,
     #[error("Informe descrição, responsável e prazos válidos para as pendências e garantias.")]
     Obligations,
-    #[error(
-        "O recebimento definitivo registrado em {0} depende deste termo provisório. Ele não pode ser cancelado."
-    )]
-    ProvisionalInUse(CivilDate),
 }
 
 /// Fato que comprova o fim da execução desta obra.

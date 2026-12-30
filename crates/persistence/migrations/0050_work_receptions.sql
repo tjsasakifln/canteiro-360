@@ -258,3 +258,20 @@ BEGIN
     END IF;
     RETURN NEW;
 END $$;
+
+-- O caderno da medição final liberada mostra a liberação vigente no corte.
+DROP POLICY book_request_actor ON canteiro.measurement_book_jobs;
+CREATE POLICY book_request_actor ON canteiro.measurement_book_jobs AS RESTRICTIVE FOR INSERT
+    WITH CHECK (
+        requested_by=NULLIF(current_setting('canteiro.actor_id',true),'')::UUID
+        AND EXISTS (
+            SELECT 1 FROM canteiro.measurement_finalizations f
+            LEFT JOIN canteiro.measurement_final_releases p USING (tenant_id,contract_id,work_id,measurement_id,definitive_version)
+            WHERE (f.tenant_id,f.contract_id,f.work_id,f.measurement_id,f.definitive_version)=
+                (measurement_book_jobs.tenant_id,measurement_book_jobs.contract_id,measurement_book_jobs.work_id,measurement_book_jobs.measurement_id,measurement_book_jobs.definitive_version)
+            AND f.recorded_at<=measurement_book_jobs.requested_at
+            AND CASE WHEN p.id IS NULL OR p.recorded_at>measurement_book_jobs.requested_at
+                THEN measurement_book_jobs.release_state=CASE WHEN f.purpose='final' THEN 'awaiting_final_receipt' ELSE 'pending' END
+                ELSE measurement_book_jobs.release_state='released' AND measurement_book_jobs.release_id=p.id END
+        )
+    );

@@ -23,6 +23,7 @@
   min-inline-size: 36rem;
   border-collapse: collapse;
 }
+.commercial-page .commercial-table caption { text-align: start; padding: .35rem .75rem; }
 .commercial-page .commercial-table :is(th, td) {
   min-inline-size: 6rem;
   border-block-end: 1px solid #dbe3ed;

@@ -142,10 +142,10 @@ pub fn money(value: Money) -> String {
         .value()
         .fixed_text(2)
         .unwrap_or_else(|_| value.to_string());
-    format!("R$ {}", format_decimal_pt_br(&text))
+    format!("R$\u{a0}{}", format_decimal_pt_br(&text))
 }
 pub fn plain_money(value: Money) -> String {
-    money(value).replace("R$ ", "")
+    money(value).replace("R$\u{a0}", "")
 }
 
 pub fn facts(rows: Vec<(&'static str, String)>) -> AnyView {
@@ -175,10 +175,10 @@ pub fn table(caption: &str, headers: &[&'static str], rows: Vec<Vec<String>>) ->
         .collect_view();
     let (label, name) = (caption.to_owned(), caption.to_owned());
     view! {
-        <div class="commercial-scroll" tabindex="0" role="region" aria-label=name>
+        <div class="commercial-page"><div class="commercial-scroll" tabindex="0" role="region" aria-label=name>
             <table class="commercial-table"><caption>{label}</caption>
                 <thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>
-        </div>
+        </div></div>
     }
     .into_any()
 }

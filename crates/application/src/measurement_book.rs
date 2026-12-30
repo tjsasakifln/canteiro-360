@@ -176,7 +176,9 @@ fn reconcile(data: &BookSource) -> Result<(), RenderError> {
         || data.release.as_ref().is_some_and(|(_, v)| *v != t.period)
         || (data.payment == BookPayment::Released) != data.release.is_some()
         || (s.header.purpose == canteiro_domain::measurement_records::MeasurementPurpose::Final)
-            != (data.payment == BookPayment::AwaitingFinalReceipt)
+            && data.payment == BookPayment::Pending
+        || (s.header.purpose == canteiro_domain::measurement_records::MeasurementPurpose::Partial)
+            && data.payment == BookPayment::AwaitingFinalReceipt
     {
         return Err(RenderError::Snapshot);
     }

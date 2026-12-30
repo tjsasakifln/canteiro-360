@@ -67,6 +67,8 @@ mod reliability;
 pub mod work_diary;
 #[cfg(feature = "ssr")]
 pub mod work_quality;
+#[cfg(feature = "ssr")]
+pub mod work_receptions;
 pub use prototype::is_supported_prototype_route;
 
 /// Complete document rendered by the server. Only Leptos generates bootstrap JS.

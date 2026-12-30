@@ -103,7 +103,7 @@ fn board(form: &FormPage<'_>, data: &FinancePage) -> AnyView {
                 money(m.to_pay),
                 money(m.received),
                 money(m.paid),
-                number(m.unreconciled),
+                Money::new(m.unreconciled).map_or_else(|_| number(m.unreconciled), money),
             ]
         })
         .collect::<Vec<_>>();

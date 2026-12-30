@@ -222,6 +222,8 @@ impl AuthTransaction {
                     WHERE (f.tenant_id,f.contract_id,f.work_id)=(w.tenant_id,w.contract_id,w.work_id)
                       AND f.purpose='final'
                 )
+                AND NOT EXISTS (SELECT 1 FROM canteiro.work_technical_closures c
+                    WHERE (c.tenant_id,c.contract_id,c.work_id)=(w.tenant_id,w.contract_id,w.work_id))
              )"
         ).bind(tenant).bind(contract).fetch_one(&mut *self.tx).await?)
     }
