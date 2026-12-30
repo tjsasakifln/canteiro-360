@@ -1,0 +1,14 @@
+# Migração 0052 aplicada ao banco de desenvolvimento local pelo papel de migração
+# (canteiro_development_migrator), com o papel de execução conferido depois.
+# Data (UTC): 2026-12-30T01:24:40Z
+# Base: b2aa32d (branch claude/charming-curie-n1nhbt), árvore de trabalho da correção das revisões 026-fix e 027.
+$ cargo run --locked -p canteiro-persistence --bin canteiro-db -- migrate
+Migrações verificadas e usuário de execução conferido.
+saida: 0
+
+# Registro do sqlx (_sqlx_migrations), versões 51 e 52:
+51|contract start orders|t|2c594dad4ac8ac2a801dbdfd88c16ee9f0ad8d13578e797a92773cb92bf38ad6b50a271898b4e673f4dea0a78b03596b
+52|start order and origin review|t|9e8a650ec550e3851cab03b91ecf92aa3a2a4484fe256c64ffe2cafcf5638df083ab347d9a22c60f3bf7e6b20da30a64
+
+# SHA-384 do arquivo, igual ao registrado:
+SHA2-384(crates/persistence/migrations/0052_start_order_and_origin_review.sql)= 9e8a650ec550e3851cab03b91ecf92aa3a2a4484fe256c64ffe2cafcf5638df083ab347d9a22c60f3bf7e6b20da30a64

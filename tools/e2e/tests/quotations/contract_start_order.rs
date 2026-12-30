@@ -707,6 +707,12 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
         page.contains("Ir para a ordem de início") && page.contains("Situação: A iniciar"),
         "{page}"
     );
+    // Revisão 027, M6: o texto da tela não expõe detalhe de implementação.
+    let section = browser.text("#ordem-inicio").await?;
+    assert!(
+        section.contains("O término é calculado pelo sistema") && !section.contains("servidor"),
+        "{section}"
+    );
     put(&browser, "#so-p-issued", &cdate(-25)).await?;
     pick(&browser, "#so-p-doc", "Ordem de início fictícia assinada").await?;
     browser

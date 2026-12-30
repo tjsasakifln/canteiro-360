@@ -128,7 +128,7 @@ pub(super) fn start_order(d: &ContractDetail) -> AnyView {
             <p id="so-note">{s.note.clone()}</p>
             <p hidden=s.can_prepare || s.prepare_blocker.is_empty()>{s.prepare_blocker.clone()}</p>
             <div hidden=!s.can_prepare class="form-grid">
-                <p>{format!("Prazo pactuado no contrato: {}. O término é calculado no servidor: em dias, início mais o prazo; em meses, o mesmo dia do mês final (ou o último dia, se não existir), sem converter mês em 30 dias.", s.term)}</p>
+                <p>{format!("Prazo pactuado no contrato: {}. O término é calculado pelo sistema: em dias, início mais o prazo; em meses, o mesmo dia do mês final (ou o último dia, se não existir), sem converter mês em 30 dias.", s.term)}</p>
                 {input("so-p-issued", "Emissão da ordem", "date", s.today.clone())}
                 {input("so-p-start", "Início da execução", "date", s.planned_start.clone())}
                 {super::select("so-p-doc", "Documento formal assinado da ordem", docs, String::new())}

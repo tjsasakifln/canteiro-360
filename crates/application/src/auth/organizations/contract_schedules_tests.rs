@@ -1437,6 +1437,68 @@ async fn sc3_elapsed(f: &Fixture, d: &Desk2, apr: &Person) {
     f.sc_approve(apr, &c, 1).await.unwrap();
 }
 
+/// Revisão 026-fix, m2: na abertura da reprogramação, os valores dos períodos livres são
+/// recalculados sobre o que sobra do encerrado, e não ficam como a cópia. Com 33,03 /
+/// 33,61 / 33,36 de R$ 532,00, a cópia seria 178,81 e 177,47; o recálculo dá 178,80 e
+/// 177,48 (356,28 × 33,61 / 66,97 = 178,8049; 356,28 × 33,36 / 66,97 = 177,4750).
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn contract_schedule_reopening_recalculates_the_free_periods() {
+    Box::pin(contract_schedule_reopening_recalculates_the_free_periods_body()).await;
+}
+
+async fn contract_schedule_reopening_recalculates_the_free_periods_body() {
+    let f = Fixture::new(10).await;
+    let d = Box::pin(f.contract_desk("sc5")).await;
+    let apr = f.sc_approver(&d, "sc5-aprova", true).await;
+    let c = Box::pin(f.sc_formalized(&d, "CALENDARIO_CIVIL")).await;
+    f.sc_open(&d.mgr, &c, "", "", "", "", "").await.unwrap();
+    let mut pcts = vec!["0".to_owned(); 12];
+    pcts[0] = "33.03".into();
+    pcts[5] = "33.61".into();
+    pcts[11] = "33.36".into();
+    f.sc_group(&d.mgr, &c, 0, pcts, false).await.unwrap();
+    let pick = |v: &ScheduleVersionView| -> Vec<String> {
+        [0, 5, 11]
+            .iter()
+            .map(|i| v.groups[0].cells[*i].amount.clone())
+            .collect()
+    };
+    let z = version_of(&f.ct_detail(&d.mgr, &c).await, 0);
+    assert_eq!(pick(&z), ["R$ 175,72", "R$ 178,81", "R$ 177,47"]);
+    f.sc_approve(&apr, &c, 0).await.unwrap();
+    let start = CivilDate::from_str(&day(-20)).unwrap().as_naive_date();
+    let from = start
+        .checked_add_months(chrono::Months::new(1))
+        .unwrap()
+        .to_string();
+    let end: String = f
+        .sc_text(&format!(
+            "SELECT execution_end::text FROM canteiro.contracts WHERE id='{c}'"
+        ))
+        .await;
+    let r = f
+        .sc_open(&d.mgr, &c, &end, &from, REASON, "", "")
+        .await
+        .unwrap();
+    assert!(!r.message.contains("não fecha"), "{}", r.message);
+    let p1 = version_of(&f.ct_detail(&d.mgr, &c).await, 1);
+    assert!(p1.periods[0].frozen && !p1.periods[1].frozen);
+    assert_eq!(pick(&p1), ["R$ 175,72", "R$ 178,80", "R$ 177,48"]);
+    assert!(p1.issues.is_empty(), "{:?}", p1.issues);
+    // Gravado pelo banco na mesma transação da abertura, dentro da faixa da regra nova.
+    let stored: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT c.amount::text FROM canteiro.contract_schedule_cells c JOIN canteiro.contract_schedule_periods p ON p.id=c.period_id WHERE c.schedule_id='{}' AND p.position IN (1,6,12) ORDER BY p.position",
+        p1.id
+    )))
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(stored, ["175.72", "178.80", "177.48"]);
+    f.sc_approve(&apr, &c, 1).await.unwrap();
+    f.close().await;
+}
+
 // Issue 27: ordem de início, montada aqui para reaproveitar o contrato com cronograma.
 #[path = "contract_start_orders_tests.rs"]
 mod contract_start_orders_tests;

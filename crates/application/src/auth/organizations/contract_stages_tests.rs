@@ -1337,5 +1337,66 @@ async fn quotation_origin_unapproved_after_choice_is_announced_body() {
 }
 
 // Issue 26: cronograma contratual e versões de planejamento.
+/// Revisão 026-fix, m1: a aprovação da escolha trava a revisão de origem antes de conferir.
+/// Uma transação trava a revisão como a devolução faz e grava o ato de devolução; a
+/// aprovação, em paralelo pelo papel de execução, espera e depois vê o ato e é recusada.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn quotation_choice_approval_waits_for_a_concurrent_return_of_the_origin() {
+    Box::pin(quotation_choice_approval_waits_for_a_concurrent_return_of_the_origin_body()).await;
+}
+
+async fn quotation_choice_approval_waits_for_a_concurrent_return_of_the_origin_body() {
+    let f = Fixture::new(10).await;
+    let d = Box::pin(f.contract_desk("qo5")).await;
+    let t = d.b.d.s.company.clone();
+    let id = Box::pin(qo_pending(&f, &d)).await;
+    let dec = f.qdetail(&d.b.buyer, &id).await.decisions[0].clone();
+    let grant: String = qo_text(
+        &f,
+        &format!(
+            "SELECT id::text FROM canteiro.access_grants WHERE user_id='{}' AND 'approve_supplier_selection'=ANY(actions) ORDER BY id LIMIT 1",
+            d.b.chooser.id
+        ),
+    )
+    .await;
+    let approve = format!(
+        "UPDATE canteiro.quotation_decisions SET state='approved', decided_by='{0}', decision_grant_id='{grant}', decision_grant_version=(SELECT version FROM canteiro.access_grants WHERE id='{grant}'), version=version+1 WHERE id='{1}'",
+        d.b.chooser.id, dec.id
+    );
+    let rev = d.b.revision.clone();
+    let mut a = f.admin.begin().await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "SELECT 1 FROM canteiro.budget_revisions WHERE id='{rev}' FOR UPDATE"
+    )))
+    .execute(&mut *a)
+    .await
+    .unwrap();
+    let pause = std::time::Duration::from_millis(1500);
+    let approving = async {
+        let begin = std::time::Instant::now();
+        let r = f.ct_statement(&t, &d.b.chooser, &approve).await;
+        (r, begin.elapsed())
+    };
+    let returning = async {
+        tokio::time::sleep(pause).await;
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "SET LOCAL session_replication_role = replica; INSERT INTO canteiro.budget_review_acts(tenant_id,id,budget_id,revision_id,action,revision_version,reason,actor_id) SELECT tenant_id,gen_random_uuid(),budget_id,id,'return',version+1000,'Devolução fictícia concorrente','{}' FROM canteiro.budget_revisions WHERE id='{rev}'",
+            d.b.d.first.id
+        )))
+        .execute(&mut *a)
+        .await
+        .unwrap();
+        a.commit().await.unwrap();
+    };
+    let ((refusal, waited), ()) = tokio::join!(approving, returning);
+    refused_with(refusal, "a escolha não é aprovada");
+    assert!(
+        waited >= pause,
+        "a aprovação devia esperar a devolução: {waited:?}"
+    );
+    f.close().await;
+}
+
 #[path = "contract_schedules_tests.rs"]
 mod contract_schedules_tests;

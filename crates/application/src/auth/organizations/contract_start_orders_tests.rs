@@ -768,3 +768,609 @@ async fn start_order_days_validity_discard_company_and_concurrency_body() {
     );
     f.close().await;
 }
+
+// ---------------------------------------------------------------------------------------
+// Correção da revisão 027: pendência administrativa (I1), delegação (I2), documento na
+// autorização (I3), referência da exigência técnica (M1), documento e término da
+// reprogramação depois do início (M2, M3), data do início contra os registros de situação
+// (M4), auditoria (M5), versão antiga do cronograma, conferência sem vínculo e reenvio
+// simultâneo com a mesma chave (M7).
+
+impl Fixture {
+    /// Registro de situação pelo gestor (pendência administrativa ou encerramento dela).
+    async fn so_status(
+        &self,
+        p: &Person,
+        c: &str,
+        target: &str,
+        on: &str,
+    ) -> Result<ContractResponse, AuthError> {
+        let v = self.ct_detail(p, c).await.version;
+        self.ct_x(
+            p,
+            ContractCommand::RecordStatus {
+                context: self.ct_ctx(p).await,
+                contract_id: c.into(),
+                expected_version: v,
+                target: target.into(),
+                effective_on: on.into(),
+                justification: "Aguardando documento fictício do cliente".into(),
+            },
+        )
+        .await
+    }
+    /// Vínculo vigente mais recente da pessoa com o ato, na referência.
+    async fn so_grant(&self, p: &Person, scope: &str, action: &str) -> String {
+        self.sc_text(&format!(
+            "SELECT id::text FROM canteiro.access_grants WHERE user_id='{}' AND scope_id='{scope}' AND revoked_at IS NULL AND '{action}'=ANY(actions) ORDER BY created_at DESC LIMIT 1",
+            p.id
+        ))
+        .await
+    }
+    /// `from` delega Formalizar contrato, do vínculo indicado, a `to`.
+    async fn so_delegate(&self, from: &Person, grant: &str, to: &Person) {
+        let source = self
+            .access(from)
+            .await
+            .state
+            .grants
+            .into_iter()
+            .find(|g| g.id == grant)
+            .unwrap();
+        self.access_command(
+            from,
+            AccessCommand::Delegate {
+                context: self.current_scope(from).await,
+                source_grant_id: source.id.clone(),
+                source_version: source.version,
+                user_email: to.email.clone(),
+                actions: vec![Action::View, Action::FormalizeContract],
+                max_amount: source.max_amount,
+                valid_from: source.valid_from.clone(),
+                valid_until: "2098-01-01T00:00:00Z".into(),
+                substitution: false,
+                reason: "Ausência temporária fictícia do titular".into(),
+            },
+        )
+        .await
+        .unwrap();
+    }
+}
+
+/// Autorização direta pelo papel de execução, como a própria pessoa, com o vínculo dado.
+fn so_direct(c: &str, by: &Person, grant: &str) -> String {
+    format!(
+        "UPDATE canteiro.contract_start_orders SET state='authorized', authorized_by='{0}', authorization_grant_id='{grant}', authorization_grant_version=(SELECT version FROM canteiro.access_grants WHERE id='{grant}'), version=version+1, updated_by='{0}' WHERE contract_id='{c}' AND state='draft'",
+        by.id
+    )
+}
+
+/// Inserção direta de ordem pelo gestor, com o documento dado.
+fn so_insert(t: &str, c: &str, by: &Person, issued: &str, start: &str, document: &str) -> String {
+    format!(
+        "INSERT INTO canteiro.contract_start_orders(tenant_id,id,contract_id,number,state,issued_on,start_date,document_id,document_version_id,document_sha256,created_by,updated_by) SELECT '{t}',gen_random_uuid(),'{c}',1,'draft','{issued}','{start}',d.id,d.current_version_id,v.sha256,'{0}','{0}' FROM canteiro.documents d JOIN canteiro.document_versions v ON v.id=d.current_version_id WHERE d.id='{document}'",
+        by.id
+    )
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn start_order_review_pending_document_delegation_and_stale_schedule() {
+    Box::pin(start_order_review_pending_document_delegation_and_stale_schedule_body()).await;
+}
+
+#[allow(clippy::too_many_lines)]
+async fn start_order_review_pending_document_delegation_and_stale_schedule_body() {
+    let f = Fixture::new(10).await;
+    let d = Box::pin(f.contract_desk("so4")).await;
+    let s = &d.b.d.s;
+    let t = s.company.clone();
+    let apr = f.sc_approver(&d, "so4-aprova", true).await;
+    let cover = f.ready_cover(&d, "532.00").await;
+    let c = Box::pin(f.so_ready(&d, &apr, cover)).await;
+
+    // I2: delegações nos dois sentidos, antes da preparação, para a caixa de pendências.
+    // `peer` tem Formalizar contrato próprio e delegou ao gestor (delegante de gestor);
+    // `deputy` recebeu Formalizar contrato de um gestor (delegado de gestor).
+    let peer = f.so_authorizer(&d, "so4-delegante").await;
+    let peer_grant = f.so_grant(&peer, &s.contract, "formalize_contract").await;
+    f.so_delegate(&peer, &peer_grant, &d.mgr).await;
+    f.grant_on(
+        s,
+        &s.contract,
+        &d.mgr2,
+        Role::Approver,
+        vec![Action::FormalizeContract],
+        "100000",
+    )
+    .await;
+    let mgr2_grant = f.so_grant(&d.mgr2, &s.contract, "formalize_contract").await;
+    let deputy = f.person("so4-delegada", true).await;
+    f.join_access_company(&s.admin, &deputy, &s.company).await;
+    f.so_delegate(&d.mgr2, &mgr2_grant, &deputy).await;
+    let deputy_grant = f.so_grant(&deputy, &s.contract, "formalize_contract").await;
+
+    let doc1 = f
+        .signed_document(s, "Ordem de início fictícia um", true)
+        .await;
+    let doc2 = f
+        .signed_document(s, "Ordem de início fictícia dois", true)
+        .await;
+    f.so_prepare(&d.mgr, &c, &day(-25), &day(-20), &doc1)
+        .await
+        .unwrap();
+    let oid = so_draft(&f.ct_detail(&d.mgr, &c).await).id;
+
+    // M7: a conferência do banco não responde a quem não tem vínculo no contrato (a função
+    // devolve uma linha só com nulos, sem nenhuma das três respostas).
+    let nobody = f.person("so4-sem-vinculo", true).await;
+    f.join_access_company(&s.admin, &nobody, &s.company).await;
+    let checks = format!(
+        "SELECT count(*) FROM canteiro.contract_start_checks('{t}','{oid}') WHERE technical_start IS NOT NULL OR technical_today IS NOT NULL OR document_signed IS NOT NULL"
+    );
+    assert_eq!(f.ct_seen(&t, &nobody, &checks).await, 0);
+    assert_eq!(f.ct_seen(&t, &d.formal, &checks).await, 1);
+
+    // I3: depois da preparação, nova versão do documento (sem assinatura) entra como
+    // vigente: a ficha mostra a pendência e a autorização é recusada (aplicação e banco).
+    let (v2, sha2) = (Uuid::new_v4(), "cd".repeat(32));
+    f.so_replica(&format!(
+        "INSERT INTO canteiro.document_versions(tenant_id,id,document_id,number,upload_id,sha256,size_bytes,media_type,original_name,description,storage_key,scanner,created_by,received_at) VALUES('{t}','{v2}','{doc1}',2,'{}',decode('{sha2}','hex'),10,'image/png','ordem.png','Nova versão fictícia','objects/{t}/{sha2}','teste','{}',clock_timestamp()); UPDATE canteiro.documents SET current_version_id='{v2}', current_number=2 WHERE id='{doc1}'",
+        Uuid::new_v4(),
+        s.admin.id
+    ))
+    .await;
+    let o = so_draft(&f.ct_detail(&d.formal, &c).await);
+    assert!(!o.can_authorize);
+    assert!(
+        o.pending
+            .iter()
+            .any(|p| p.contains("deixou de estar assinado") && p.contains("preparar outra")),
+        "{:?}",
+        o.pending
+    );
+    code_and(
+        f.so_authorize(&d.formal, &c).await,
+        "contract_start_document",
+        "deixou de estar assinado",
+    );
+    let formal_grant = f
+        .so_grant(&d.formal, &s.contract, "formalize_contract")
+        .await;
+    refused_with(
+        f.ct_statement(&t, &d.formal, &so_direct(&c, &d.formal, &formal_grant))
+            .await,
+        "deixou de estar assinado",
+    );
+    f.so_discard(
+        &d.mgr,
+        &c,
+        "Documento fictício trocado depois da preparação",
+    )
+    .await
+    .unwrap();
+
+    // M7: versão antiga do cronograma. Ordem nº 2 preparada; depois, reprogramação com o
+    // mesmo término é aprovada; a autorização é recusada (aplicação e banco).
+    f.so_prepare(&d.mgr, &c, &day(-25), &day(-20), &doc2)
+        .await
+        .unwrap();
+    let start = CivilDate::from_str(&day(-20)).unwrap().as_naive_date();
+    let from = start
+        .checked_add_months(chrono::Months::new(1))
+        .unwrap()
+        .to_string();
+    let end: String = f
+        .sc_text(&format!(
+            "SELECT execution_end::text FROM canteiro.contracts WHERE id='{c}'"
+        ))
+        .await;
+    // M2: enquanto a ordem nº 2 está viva, o documento dela não serve de instrumento de
+    // prorrogação: fora da lista, recusado na aplicação e no banco.
+    let det = f.ct_detail(&d.mgr, &c).await;
+    assert!(!det.schedule.documents.iter().any(|x| x.id == doc2));
+    let shorter = start
+        .checked_add_months(chrono::Months::new(11))
+        .unwrap()
+        .to_string();
+    code_and(
+        f.sc_open(&d.mgr, &c, &shorter, &from, REASON, &doc2, MEMORY)
+            .await,
+        "invalid_input",
+        "diferente do contrato original e da ordem de início",
+    );
+    let reprogram_with = |document: &str| {
+        format!(
+            "INSERT INTO canteiro.contract_schedules(tenant_id,id,contract_id,number,state,calendar_policy,start_date,end_date,effective_from,reason,memory,document_id,document_version_id,document_sha256,contract_code,contract_version,base_total,editors,created_by,updated_by) SELECT '{t}',gen_random_uuid(),'{c}',0,'draft','DIAS_FIXOS_SICOP','{start}','{shorter}','{from}','{REASON}','{MEMORY}',d.id,d.current_version_id,v.sha256,'-',1,0,ARRAY['{0}'::uuid],'{0}','{0}' FROM canteiro.documents d JOIN canteiro.document_versions v ON v.id=d.current_version_id WHERE d.id='{document}'",
+            d.mgr.id
+        )
+    };
+    refused_with(
+        f.ct_statement(&t, &d.mgr, &reprogram_with(&doc2)).await,
+        "não pode ser o documento de uma ordem de início",
+    );
+    f.sc_open(&d.mgr, &c, &end, &from, REASON, "", "")
+        .await
+        .unwrap();
+    f.sc_group(&d.mgr, &c, 1, vec![], true).await.unwrap();
+    f.sc_approve(&apr, &c, 1).await.unwrap();
+    let o = so_draft(&f.ct_detail(&d.formal, &c).await);
+    assert!(
+        o.pending
+            .iter()
+            .any(|p| p.contains("O cronograma aprovado mudou depois da preparação")),
+        "{:?}",
+        o.pending
+    );
+    code_and(
+        f.so_authorize(&d.formal, &c).await,
+        "contract_start_changed",
+        "O cronograma aprovado mudou",
+    );
+    refused_with(
+        f.ct_statement(&t, &d.formal, &so_direct(&c, &d.formal, &formal_grant))
+            .await,
+        "O cronograma aprovado mudou depois da preparação",
+    );
+    f.so_discard(
+        &d.mgr,
+        &c,
+        "Cronograma fictício reprogramado depois da ordem",
+    )
+    .await
+    .unwrap();
+
+    Box::pin(so4_pending(&f, &d, &c, &doc2)).await;
+    Box::pin(so4_delegation_and_start(
+        &f,
+        &d,
+        &apr,
+        &c,
+        (&peer, &peer_grant),
+        (&deputy, &deputy_grant),
+    ))
+    .await;
+    f.close().await;
+}
+
+/// I1: pendência administrativa aberta a partir de A iniciar, com a ordem nº 3 preparada.
+async fn so4_pending(f: &Fixture, d: &Desk2, c: &str, doc: &str) {
+    let s = &d.b.d.s;
+    let t = s.company.clone();
+    f.so_prepare(&d.mgr, c, &day(-25), &day(-20), doc)
+        .await
+        .unwrap();
+    f.so_status(&d.mgr, c, "administrative_pending", &day(-20))
+        .await
+        .unwrap();
+    let det = f.ct_detail(&d.formal, c).await;
+    assert_eq!(det.execution_status, "administrative_pending");
+    let o = so_draft(&det);
+    assert!(!o.can_authorize);
+    assert!(
+        o.pending
+            .iter()
+            .any(|p| p.contains("pendência administrativa")
+                && p.contains("Encerre a pendência na seção Situação da execução")
+                && !p.contains("já começou")),
+        "{:?}",
+        o.pending
+    );
+    let det = f.ct_detail(&d.mgr, c).await;
+    assert!(
+        det.start_order
+            .prepare_blocker
+            .contains("pendência administrativa")
+            && !det.start_order.prepare_blocker.contains("já começou"),
+        "{}",
+        det.start_order.prepare_blocker
+    );
+    let e = f.so_authorize(&d.formal, c).await.unwrap_err();
+    assert_eq!(e.code(), "contract_start_pending", "{}", e.message());
+    assert!(
+        e.message().contains("Encerre a pendência")
+            && e.message().contains("descarte esta ordem")
+            && !e.message().contains("já começou"),
+        "{}",
+        e.message()
+    );
+    let formal_grant = f
+        .so_grant(&d.formal, &s.contract, "formalize_contract")
+        .await;
+    refused_with(
+        f.ct_statement(&t, &d.formal, &so_direct(c, &d.formal, &formal_grant))
+            .await,
+        "pendência administrativa: a execução não começa",
+    );
+    // Descartada, outra ordem não é preparada enquanto a pendência estiver aberta.
+    f.so_discard(&d.mgr, c, "Pendência fictícia aberta antes da autorização")
+        .await
+        .unwrap();
+    let e = f
+        .so_prepare(&d.mgr, c, &day(-25), &day(-20), doc)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "contract_start_pending", "{}", e.message());
+    assert!(
+        e.message().contains("Encerre a pendência") && !e.message().contains("já começou"),
+        "{}",
+        e.message()
+    );
+    refused_with(
+        f.ct_statement(
+            &t,
+            &d.mgr,
+            &so_insert(&t, c, &d.mgr, &day(-25), &day(-20), doc),
+        )
+        .await,
+        "pendência administrativa: a execução não começou",
+    );
+    // A saída anunciada funciona: encerrar a pendência e preparar de novo.
+    f.so_status(&d.mgr, c, "resume", &day(-20)).await.unwrap();
+    assert_eq!(f.ct_detail(&d.mgr, c).await.execution_status, "not_started");
+}
+
+/// I2, M1, M3, M4, M5 e M7 (reenvio simultâneo) até o início da execução.
+#[allow(clippy::too_many_lines)]
+async fn so4_delegation_and_start(
+    f: &Fixture,
+    d: &Desk2,
+    apr: &Person,
+    c: &str,
+    (peer, peer_grant): (&Person, &str),
+    (deputy, deputy_grant): (&Person, &str),
+) {
+    let s = &d.b.d.s;
+    let t = s.company.clone();
+    // M4: o início não antecede o último registro de situação (aplicação e banco). Os
+    // registros da pendência têm a data do início (day(-20)), então o início day(-20)
+    // passa; a recusa é provada com um registro posterior montado direto e desfeito.
+    let doc = f
+        .signed_document(s, "Ordem de início fictícia quatro", true)
+        .await;
+    let later = Uuid::new_v4();
+    f.so_replica(&format!(
+        "INSERT INTO canteiro.contract_status_events(tenant_id,id,contract_id,sequence,kind,from_state,to_state,effective_on,justification,corrects_id,actor_id) SELECT '{t}','{later}','{c}',(SELECT max(sequence)+1 FROM canteiro.contract_status_events WHERE contract_id='{c}'),'correction',e.from_state,e.to_state,'{}','Correção fictícia posterior',e.id,e.actor_id FROM canteiro.contract_status_events e WHERE e.contract_id='{c}' AND e.kind='normal' ORDER BY e.sequence DESC LIMIT 1",
+        day(-18)
+    ))
+    .await;
+    code_and(
+        f.so_prepare(&d.mgr, c, &day(-25), &day(-20), &doc).await,
+        "contract_start_after_events",
+        &br(&day(-18)),
+    );
+    refused_with(
+        f.ct_statement(
+            &t,
+            &d.mgr,
+            &so_insert(&t, c, &d.mgr, &day(-25), &day(-20), &doc),
+        )
+        .await,
+        "não antecede o último registro de situação",
+    );
+    f.so_replica(&format!(
+        "DELETE FROM canteiro.contract_status_events WHERE id='{later}'"
+    ))
+    .await;
+    f.so_prepare(&d.mgr, c, &day(-25), &day(-20), &doc)
+        .await
+        .unwrap();
+
+    // I2: caixa de pendências sem o item para quem tem ligação por delegação.
+    let items = |who: &Person| {
+        format!(
+            "SELECT count(*) FROM canteiro.inbox_items WHERE source_type='contract_start_order' AND category='approval' AND status='open' AND recipient_id='{}'",
+            who.id
+        )
+    };
+    assert_eq!(f.so_count(&items(&d.formal)).await, 1);
+    assert_eq!(f.so_count(&items(peer)).await, 0);
+    assert_eq!(f.so_count(&items(deputy)).await, 0);
+    // Delegante de gestor, com vínculo próprio: recusado na aplicação e no banco (só a
+    // cláusula de delegação; o titular do vínculo não preparou nem gere o contrato).
+    let o = so_draft(&f.ct_detail(peer, c).await);
+    assert!(
+        o.authorize_blocker.contains("ligação por delegação"),
+        "{}",
+        o.authorize_blocker
+    );
+    code_and(
+        f.so_authorize(peer, c).await,
+        "contract_start_conflict",
+        "delegação",
+    );
+    refused_with(
+        f.ct_statement(&t, peer, &so_direct(c, peer, peer_grant))
+            .await,
+        "não autorizam o início",
+    );
+    // Delegado de gestor: o vínculo responde pelo titular, que gere o contrato.
+    code_and(
+        f.so_authorize(deputy, c).await,
+        "contract_start_conflict",
+        "delegação",
+    );
+    refused_with(
+        f.ct_statement(&t, deputy, &so_direct(c, deputy, deputy_grant))
+            .await,
+        "não autorizam o início",
+    );
+    // Revogada a delegação, a ligação continua impedindo (opção restritiva da decisão).
+    let delegated = f.so_grant(&d.mgr, &s.contract, "formalize_contract").await;
+    let g = f
+        .access(&s.admin)
+        .await
+        .state
+        .grants
+        .into_iter()
+        .find(|x| x.id == delegated)
+        .unwrap_or_else(|| {
+            panic!("a delegação devia aparecer ao administrador para revogar");
+        });
+    f.access_command(
+        &s.admin,
+        AccessCommand::RevokeGrant {
+            context: f.current_scope(&s.admin).await,
+            grant_id: g.id,
+            grant_version: g.version,
+        },
+    )
+    .await
+    .unwrap();
+    code_and(
+        f.so_authorize(peer, c).await,
+        "contract_start_conflict",
+        "delegação",
+    );
+    refused_with(
+        f.ct_statement(&t, peer, &so_direct(c, peer, peer_grant))
+            .await,
+        "não autorizam o início",
+    );
+
+    // M1: exigência no contrato e na obra do contrato, cada linha com a própria referência.
+    let work_name = f
+        .sc_text(&format!(
+            "SELECT name FROM canteiro.access_scopes WHERE id='{}'",
+            s.work
+        ))
+        .await;
+    let code = f.ct_detail(&d.mgr, c).await.code;
+    let (o1, o2) = (Uuid::new_v4(), Uuid::new_v4());
+    for (id, scope) in [(o1, s.contract.as_str()), (o2, s.work.as_str())] {
+        f.so_replica(&format!(
+            "INSERT INTO canteiro.technical_obligations(tenant_id,id,scope_id,requirement,activity,gate,origin,source_location,ruleset_version,created_by,updated_by) VALUES('{t}','{id}','{scope}','art','execution','execution_start','internal_policy','Política interna fictícia','RT-BR-2026.12','{0}','{0}')",
+            s.admin.id
+        ))
+        .await;
+    }
+    let o = so_draft(&f.ct_detail(&d.formal, c).await);
+    let lines: Vec<&String> = o
+        .pending
+        .iter()
+        .filter(|p| p.contains("Obrigações técnicas"))
+        .collect();
+    assert!(
+        lines
+            .iter()
+            .any(|p| p.contains(&format!("no contrato {code}"))),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|p| p.contains(&format!("na obra {work_name}"))),
+        "{lines:?}"
+    );
+    f.so_replica(&format!(
+        "UPDATE canteiro.technical_obligations SET active=false, retire_reason='Retirada fictícia do teste' WHERE id IN ('{o1}','{o2}')"
+    ))
+    .await;
+
+    // M3 (preparação): reprogramação com término diferente aberta antes do início.
+    let start = CivilDate::from_str(&day(-20)).unwrap().as_naive_date();
+    let from = start
+        .checked_add_months(chrono::Months::new(1))
+        .unwrap()
+        .to_string();
+    let shorter = start
+        .checked_add_months(chrono::Months::new(11))
+        .unwrap()
+        .to_string();
+    let addendum = f
+        .signed_document(s, "Termo aditivo de prazo fictício", true)
+        .await;
+    let r = f
+        .sc_open(&d.mgr, c, &shorter, &from, REASON, &addendum, MEMORY)
+        .await
+        .unwrap();
+    // Revisão 026-fix, m6: término menor deixa o grupo sem fechar, no singular.
+    assert!(
+        r.message.contains("Depois da cópia, o grupo ") && r.message.contains("não fecha 100%"),
+        "{}",
+        r.message
+    );
+    f.sc_group(&d.mgr, c, 2, vec![], true).await.unwrap();
+
+    // M7: duas abas com a mesma chave autorizam ao mesmo tempo: uma executa, a outra
+    // devolve a resposta registrada; a situação muda uma vez.
+    let cmd = f.so_authorize_cmd(&d.formal, &d.formal, c).await;
+    let key = Uuid::new_v4();
+    let (x, y) = tokio::join!(
+        f.ct_keyed(&d.formal, cmd.clone(), key),
+        f.ct_keyed(&d.formal, cmd, key)
+    );
+    let (x, y) = (x.unwrap(), y.unwrap());
+    assert_ne!(x.replayed, y.replayed);
+    assert_eq!(
+        f.so_count(&format!(
+            "SELECT count(*) FROM canteiro.contract_status_events WHERE contract_id='{c}' AND to_state='in_progress'"
+        ))
+        .await,
+        1
+    );
+
+    // M5: auditoria com número, datas, prazo, cronograma, documento e valor.
+    for action in [
+        "contract_start_order_prepared",
+        "contract_start_order_authorized",
+        "contract_start_order_discarded",
+    ] {
+        let missing = f
+            .so_count(&format!(
+                "SELECT count(*) FROM canteiro.audit_events WHERE tenant_id='{t}' AND action='{action}' AND NOT (after ?& ARRAY['numero_ordem_inicio','emissao','inicio_execucao','termino_execucao','prazo_execucao','cronograma','documento_ordem','valor_informado'])"
+            ))
+            .await;
+        assert_eq!(missing, 0, "{action}");
+    }
+
+    // M3 (aprovação e abertura depois do início): o término vigente fica.
+    let det = f.ct_detail(apr, c).await;
+    let p2 = version_of(&det, 2);
+    assert!(!p2.can_approve);
+    assert!(
+        p2.approve_blocker
+            .contains("mantém o término da versão vigente"),
+        "{}",
+        p2.approve_blocker
+    );
+    code_and(
+        f.sc_approve(apr, c, 2).await,
+        "contract_schedule_started",
+        "aditivo, que ainda não existe",
+    );
+    let apr_grant = f.so_grant(apr, &s.contract, "approve_change").await;
+    refused_with(
+        f.ct_statement(
+            &t,
+            apr,
+            &format!(
+                "UPDATE canteiro.contract_schedules SET state='approved', approved_by='{0}', approval_grant_id='{apr_grant}', approval_grant_version=(SELECT version FROM canteiro.access_grants WHERE id='{apr_grant}'), version=version+1, updated_by='{0}' WHERE id='{1}'",
+                apr.id, p2.id
+            ),
+        )
+        .await,
+        "mantém o término da versão vigente",
+    );
+    f.sc_discard(
+        &d.mgr,
+        c,
+        2,
+        "Proposta fictícia com término menor descartada",
+    )
+    .await
+    .unwrap();
+    let det = f.ct_detail(&d.mgr, c).await;
+    assert!(
+        det.schedule.note.contains("mantém o término"),
+        "{}",
+        det.schedule.note
+    );
+    assert!(det.schedule.documents.is_empty());
+    code_and(
+        f.sc_open(&d.mgr, c, &shorter, &from, REASON, &addendum, MEMORY)
+            .await,
+        "contract_schedule_started",
+        "repita o término vigente",
+    );
+}

@@ -1,0 +1,6 @@
+Correção das revisões 026-fix e 027 (issues 26 e 27).
+Base: b2aa32d (ramo claude/charming-curie-n1nhbt), com as alterações da correção na árvore de trabalho; o commit da entrega contém este arquivo.
+Migração: crates/persistence/migrations/0052_start_order_and_origin_review.sql, SHA-384 9e8a650ec550e3851cab03b91ecf92aa3a2a4484fe256c64ffe2cafcf5638df083ab347d9a22c60f3bf7e6b20da30a64.
+PostgreSQL local 16.15 (integração contínua: 17.7, não executada aqui). Navegador: Chrome for Testing em /opt/cft/chrome-linux64.
+Conteúdo: dev-migrate.log, regras-desligadas.log, gates/ (registros, horários e SHA-256 do código no início e no fim), capturas/ (360 e 1280 px), SHA256SUMS.
+Dados fictícios; chaves lidas de arquivos locais fora do repositório e não registradas. Limites de tentativa não limpos (o HTTP não devolveu 429).

@@ -602,6 +602,17 @@ impl Rights {
             && !excluded.contains(&user)
     }
 
+    /// Pessoas com algum vínculo, vigente ou não (revogado, vencido ou delegado), que
+    /// carrega o ato na referência: quem tem ou teve o ato (revisão 027, I2).
+    pub(super) fn ever_held(&self, scope: Uuid, action: AccessAction) -> BTreeSet<Uuid> {
+        self.0
+            .grants
+            .iter()
+            .filter(|g| g.scope_id == scope && g.actions.iter().any(|a| a == action.as_str()))
+            .map(|g| g.user_id)
+            .collect()
+    }
+
     /// Pessoas que passam em `holds` agora e têm alçada para o valor.
     pub(super) fn holders_up_to(
         &self,

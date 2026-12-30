@@ -26,7 +26,20 @@ pub const MAX_PERIODS: usize = 130;
 /// Maior número de grupos de uma versão.
 pub const MAX_GROUPS: usize = 200;
 /// Mensagem quando o contrato tem mais grupos do que uma versão comporta (revisão 026, m5).
-pub const TOO_MANY_GROUPS: &str = "O contrato tem mais de 200 códigos de grupo nos serviços, e o cronograma comporta até 200 grupos. Agrupe os serviços em até 200 códigos para abrir o cronograma.";
+/// Os serviços do contrato formalizado não mudam, então a mensagem não oferece reagrupá-los
+/// (revisão 026-fix, m4).
+pub const TOO_MANY_GROUPS: &str = "O contrato tem mais de 200 códigos de grupo nos serviços, e o cronograma comporta até 200 grupos. Os serviços do contrato formalizado não mudam, por isso o cronograma deste contrato não pode ser aberto nesta versão do sistema. A mudança dos serviços depende de aditivo, que ainda não existe nesta versão.";
+
+/// Grupos que não fecham 100% depois da cópia, com a concordância certa (revisão 026-fix,
+/// m6): "o grupo A não fecha 100%" ou "os grupos A, B e C não fecham 100%".
+#[must_use]
+pub fn incomplete_groups(titles: &[String]) -> String {
+    match titles {
+        [] => String::new(),
+        [one] => format!("o grupo {one} não fecha 100%"),
+        [rest @ .., last] => format!("os grupos {} e {last} não fecham 100%", rest.join(", ")),
+    }
+}
 /// Maior número de versões por contrato.
 pub const MAX_NUMBER: i32 = 999;
 /// Motivo da reprogramação: de 20 a 1.000 caracteres, numa linha (também no banco).
@@ -612,6 +625,28 @@ pub fn milestones(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn incomplete_groups_agree_in_number_and_limit_offers_no_refused_exit() {
+        assert_eq!(super::incomplete_groups(&[]), "");
+        assert_eq!(
+            super::incomplete_groups(&["01 Serviços".into()]),
+            "o grupo 01 Serviços não fecha 100%"
+        );
+        assert_eq!(
+            super::incomplete_groups(&["01 A".into(), "02 B".into()]),
+            "os grupos 01 A e 02 B não fecham 100%"
+        );
+        assert_eq!(
+            super::incomplete_groups(&["01 A".into(), "02 B".into(), "03 C".into()]),
+            "os grupos 01 A, 02 B e 03 C não fecham 100%"
+        );
+        // Revisão 026-fix, m4: os serviços do contrato formalizado não mudam; a mensagem
+        // não manda reagrupá-los.
+        assert!(!super::TOO_MANY_GROUPS.contains("Agrupe"));
+        assert!(super::TOO_MANY_GROUPS.contains("não pode ser aberto nesta versão"));
+        assert!(super::TOO_MANY_GROUPS.contains("aditivo, que ainda não existe"));
+    }
+
     use super::*;
 
     fn d(v: &str) -> CivilDate {

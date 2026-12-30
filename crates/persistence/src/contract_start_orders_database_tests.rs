@@ -1,4 +1,4 @@
-//! Ordem de início (issue 27; migração 0051): o término calculado pelo banco é o mesmo do
+//! Ordem de início (issue 27; migrações 0051 e 0052): o término calculado pelo banco é o mesmo do
 //! domínio nos exemplos de CT-05 e da política C360-ORDEM-INICIO-1; as funções com
 //! direitos do dono não são executáveis por PUBLIC e o papel de execução só executa as
 //! duas de leitura, que conferem empresa e vínculo.
@@ -78,6 +78,9 @@ async fn start_order_term_matches_the_domain_and_functions_are_not_public() {
         "canteiro.contract_document_used(uuid, uuid, uuid)",
         "canteiro.guard_contract_start_order()",
         "canteiro.contract_start_transition()",
+        // Migração 0052 (correção das revisões 026-fix e 027).
+        "canteiro.guard_contract_schedule_start()",
+        "canteiro.guard_quotation_decision_origin()",
     ];
     let reads = [
         "canteiro.contract_start_checks(uuid, uuid)",

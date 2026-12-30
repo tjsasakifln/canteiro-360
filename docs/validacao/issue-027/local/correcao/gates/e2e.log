@@ -1,0 +1,198 @@
+$ CANTEIRO_ENV=development CANTEIRO_DATABASE_URL=postgres://canteiro_development_runtime@127.0.0.1:5432/canteiro_development CANTEIRO_AUTH_KEY=<arquivo local /var/lib/canteiro-pg/authkey> CANTEIRO_PARTY_DATA_KEY=<arquivo local /var/lib/canteiro-pg/partykey> CANTEIRO_BROWSER_BIN=/opt/cft/chrome-linux64/chrome CANTEIRO_WEBDRIVER_BIN=/opt/cft/chromedriver-linux64/chromedriver cargo test --locked -p canteiro-e2e --no-fail-fast -- --ignored --nocapture
+   Compiling canteiro-persistence v0.1.0 (/home/user/canteiro-360/crates/persistence)
+   Compiling canteiro-calculation-verification v0.1.0 (/home/user/canteiro-360/tools/calculation-verification)
+   Compiling canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+   Compiling canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Finished `test` profile [unoptimized] target(s) in 26.25s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_e2e-548fa188869665f7)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/access.rs (target/debug/deps/access-b49077f561fdab0d)
+
+running 1 test
+test scoped_roles_policies_and_independent_decisions_work_in_the_browser ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 48.96s
+
+     Running tests/auth.rs (target/debug/deps/auth-22555260dd4c5ab5)
+
+running 1 test
+test account_access_recovers_without_losing_input_and_preserves_mfa ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.90s
+
+     Running tests/browser.rs (target/debug/deps/browser-80c7956b2e54a753)
+
+running 2 tests
+teclado: 19 elementos alcançáveis por Tab antes do botão
+Functional browser acceptance passed; evidence: /home/user/canteiro-360/target/evidence
+test rendered_page_hydrates_and_recovers_with_keyboard ... ok
+test initial_route_performance_desktop_and_mobile has been running for over 60 seconds
+Lab result: {"cache":"cold","clsP75":0.0,"controlledInteractionP75Ms":25.599999994039536,"hydrationP75Ms":2623.29999999702,"lcpP75Ms":884.0,"n":20,"profile":"desktop"}
+Lab result: {"cache":"warm","clsP75":0.0,"controlledInteractionP75Ms":26.100000008940697,"hydrationP75Ms":2573.29999999702,"lcpP75Ms":888.0,"n":20,"profile":"desktop"}
+Lab result: {"cache":"cold","clsP75":0.0,"controlledInteractionP75Ms":23.200000002980232,"hydrationP75Ms":2632.8999999910593,"lcpP75Ms":884.0,"n":20,"profile":"mobile"}
+Lab result: {"cache":"warm","clsP75":0.0,"controlledInteractionP75Ms":29.100000008940697,"hydrationP75Ms":2630.800000011921,"lcpP75Ms":880.0,"n":20,"profile":"mobile"}
+Performance acceptance passed; evidence: /home/user/canteiro-360/target/evidence
+test initial_route_performance_desktop_and_mobile ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 263.02s
+
+     Running tests/budgets.rs (target/debug/deps/budgets-7cd1e6140e76b1e1)
+
+running 3 tests
+planilha: passo 1
+planilha: passo 2
+orçamentos: passo 1
+orçamentos: passo 2
+planilha: passo 3
+planilha: passo 4
+test budget_sheet_files_work_in_the_browser ... ok
+orçamentos: passo 2b
+orçamentos: passo 3
+orçamentos: passo 3b
+orçamentos: passo 3c
+revisões: passo 1
+revisões: prévia refeita: A planilha mudou depois da prévia e nada foi gravado. A prévia foi refeita com a versão atual: confira os valores, marque de novo as confirmações e confirme.
+revisões: passo 2
+revisões: passo 3
+test budget_revisions_and_price_updates_work_in_the_browser has been running for over 60 seconds
+test budgets_work_in_the_browser has been running for over 60 seconds
+revisões: passo 4
+test budget_revisions_and_price_updates_work_in_the_browser ... ok
+orçamentos: passo 4
+test budgets_work_in_the_browser ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 77.27s
+
+     Running tests/calculations.rs (target/debug/deps/calculations-83975e00028fc05a)
+
+running 2 tests
+test independent_vectors_match_native_and_real_browser_wasm ... ok
+test previews_are_readable_keyboard_operable_and_preserve_invalid_input ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.40s
+
+     Running tests/catalogs.rs (target/debug/deps/catalogs-0fd94edecab9a139)
+
+running 1 test
+test cost_catalogs_work_in_the_browser ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 35.73s
+
+     Running tests/compositions.rs (target/debug/deps/compositions-868f9048fbcb4fd1)
+
+running 1 test
+composições: passo 1
+composições: passo 2
+composições: passo 3
+composições: passo 4
+composições: passo 5
+test compositions_work_in_the_browser ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 46.79s
+
+     Running tests/documents.rs (target/debug/deps/documents-c2ecc3bc13014716)
+
+running 1 test
+test documents_upload_versions_preview_and_safe_delivery_work_in_the_browser ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.19s
+
+     Running tests/forms.rs (target/debug/deps/forms-eed5e3687a72dfa0)
+
+running 3 tests
+test forms_http_ssr_and_presentation ... ok
+test forms_local_selection_and_expansion_feedback ... ok
+Forms acceptance passed; evidence: /home/user/canteiro-360/target/evidence
+test forms_drafts_tables_and_context ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 49.69s
+
+     Running tests/history.rs (target/debug/deps/history-482b07387ab77059)
+
+running 1 test
+test protected_edit_conflict_comparison_and_chronological_history_work_in_the_browser ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 54.20s
+
+     Running tests/inbox.rs (target/debug/deps/inbox-60eb48aa5d76d82c)
+
+running 1 test
+test inbox_works_in_the_browser ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 59.55s
+
+     Running tests/organizations.rs (target/debug/deps/organizations-263f41785770b343)
+
+running 1 test
+test organization_membership_context_and_invitations_work_through_the_browser ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 38.26s
+
+     Running tests/parties.rs (target/debug/deps/parties-6111a452174e313a)
+
+running 1 test
+test parties_lookup_reuse_bank_revisions_professionals_and_import_work_in_the_browser ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.63s
+
+     Running tests/portfolio.rs (target/debug/deps/portfolio-7c7a7897132714f3)
+
+running 1 test
+test portfolio_work_allocation_and_private_map_work_in_the_browser ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.94s
+
+     Running tests/projects.rs (target/debug/deps/projects-02687aec31171b36)
+
+running 1 test
+test project_scope_approval_and_acceptance_work_in_the_browser ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 48.49s
+
+     Running tests/prototype.rs (target/debug/deps/prototype-f10e66f9f63df0a3)
+
+running 1 test
+Prototype acceptance passed; evidence: /home/user/canteiro-360/target/evidence
+test prototype_accessibility_context_and_recovery ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 20.63s
+
+     Running tests/quotations.rs (target/debug/deps/quotations-ea206b4dc646c390)
+
+running 6 tests
+test contracts::contract_schedule::contract_schedule_works_in_the_browser has been running for over 60 seconds
+test contracts::contract_services::contract_services_work_in_the_browser has been running for over 60 seconds
+test contracts::contract_stages::contract_global_stages_work_in_the_browser has been running for over 60 seconds
+test contracts::contract_start_order::contract_start_order_works_in_the_browser has been running for over 60 seconds
+test contracts::contract_stages::contract_global_stages_work_in_the_browser ... ok
+test contracts::contract_services::contract_services_work_in_the_browser ... ok
+test contracts::contract_schedule::contract_schedule_works_in_the_browser ... ok
+test contracts::contract_start_order::contract_start_order_works_in_the_browser ... ok
+test contracts::contracts_work_in_the_browser ... ok
+test quotations_work_in_the_browser has been running for over 60 seconds
+cotações: passo 1, criar, convidar e abrir
+cotações: passo 2, fornecedor envia na própria tela
+cotações: passo 3, encerrar e comparar
+cotações: passo 4, aprovação por outra pessoa
+test quotations_work_in_the_browser ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 140.31s
+
+     Running tests/technical.rs (target/debug/deps/technical-cb55272f1167983b)
+
+running 1 test
+test technical_obligations_work_in_the_browser ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 35.52s
+
+   Doc-tests canteiro_e2e
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+saida: 0

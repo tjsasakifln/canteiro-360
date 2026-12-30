@@ -1,0 +1,404 @@
+
+# Rodada iniciada 2026-12-30T01:11:34Z (HEAD b2aa32d com as alterações da correção)
+SHA-256 testes crates/application/src/auth/organizations/contract_start_orders_tests.rs: 21a27b5dafebf5e03765ff32f82551e18e9d1ea8bea25100e5af8c9fedc85cbf
+SHA-256 testes crates/application/src/auth/organizations/contract_stages_tests.rs: 9223363ef15d75a52453c46e643f9b9c88f7d55ecdfce6aa3175dd5e0acbd5d0
+SHA-256 testes crates/application/src/auth/organizations/contract_schedules_tests.rs: ee0d8a01a6dce51bfaf6c828fc954571e9e400a117a415018ed3dfcab395658c
+
+## P1 Banco (0052): preparação durante pendência administrativa com motivo e saída próprios (I1)
+Início 2026-12-30T01:11:58Z
+Arquivo: crates/persistence/migrations/0052_start_order_and_origin_review.sql
+Trecho desligado:
+        ELSIF c.execution_status = 'administrative_pending' THEN
+Substituído por:
+        ELSIF false THEN
+SHA-256 original 1e960cb3b8bce55fce6a6749c9354caeb35e27801752fe4639e8a6a3989bbdc7
+SHA-256 desligado 9c8c8e83f202bb0e15aa77e367c9c287e01bf3fa745fa91e6ae5e3f81f29f4d5
+SHA-256 restaurado 1e960cb3b8bce55fce6a6749c9354caeb35e27801752fe4639e8a6a3989bbdc7 (cópia conferida)
+Teste: start_order_review_pending_document_delegation_and_stale_schedule
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1099:5:
+pendência administrativa: a execução não começou: 42501: A situação do contrato não é A iniciar: a ordem de início não é preparada.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 229 filtered out; finished in 14.60s
+
+## P2 Banco (0052): autorização durante pendência administrativa com motivo e saída próprios (I1)
+Início 2026-12-30T01:12:19Z
+Arquivo: crates/persistence/migrations/0052_start_order_and_origin_review.sql
+Trecho desligado:
+    IF c.execution_status = 'administrative_pending' THEN
+Substituído por:
+    IF false THEN
+SHA-256 original 1e960cb3b8bce55fce6a6749c9354caeb35e27801752fe4639e8a6a3989bbdc7
+SHA-256 desligado 894f63349cbad231961cc1dde5d60a4c4829c251ab04442e244f0a8f2774ba16
+SHA-256 restaurado 1e960cb3b8bce55fce6a6749c9354caeb35e27801752fe4639e8a6a3989bbdc7 (cópia conferida)
+Teste: start_order_review_pending_document_delegation_and_stale_schedule
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1080:5:
+pendência administrativa: a execução não começa: 42501: A execução deste contrato já começou: a ordem de início vale uma única vez.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 229 filtered out; finished in 13.87s
+
+## R3b Banco (0052): ligação por delegação com quem preparou ou gere (delegante de gestor) (I2)
+Início 2026-12-30T01:12:41Z
+Arquivo: crates/persistence/migrations/0052_start_order_and_origin_review.sql
+Trecho desligado:
+       OR actor = ANY(canteiro.delegation_peers(NEW.tenant_id, NEW.contract_id, involved, ARRAY['manage_contract','formalize_contract'])) THEN
+Substituído por:
+       OR false THEN
+SHA-256 original 1e960cb3b8bce55fce6a6749c9354caeb35e27801752fe4639e8a6a3989bbdc7
+SHA-256 desligado b2c8c767aa67e14d3709e24b333d919f45a29bd4b89a3662dbb80fdde776db3b
+SHA-256 restaurado 1e960cb3b8bce55fce6a6749c9354caeb35e27801752fe4639e8a6a3989bbdc7 (cópia conferida)
+Teste: start_order_review_pending_document_delegation_and_stale_schedule
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1182:5:
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 229 filtered out; finished in 15.56s
+
+## P3 Banco (0052): quem tem ou teve Gerir contrato sem indicação conta entre os impedidos (delegado dessa pessoa) (I2)
+Início 2026-12-30T01:13:02Z
+Arquivo: crates/persistence/migrations/0052_start_order_and_origin_review.sql
+Trecho desligado:
+        || ARRAY(SELECT a.user_id FROM canteiro.access_grants a
+        WHERE a.tenant_id = NEW.tenant_id AND a.scope_id = NEW.contract_id AND 'manage_contract' = ANY(a.actions));
+Substituído por:
+;
+SHA-256 original 1e960cb3b8bce55fce6a6749c9354caeb35e27801752fe4639e8a6a3989bbdc7
+SHA-256 desligado 8e11b9dbc370e4ef293dfcea196ff7536fedd297b4b7195ea1306190cafa5425
+SHA-256 restaurado 1e960cb3b8bce55fce6a6749c9354caeb35e27801752fe4639e8a6a3989bbdc7 (cópia conferida)
+Teste: start_order_review_pending_document_delegation_and_stale_schedule
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1193:5:
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 229 filtered out; finished in 15.30s
+
+## P4 Banco (0052): documento da ordem ainda assinado na autorização (I3)
+Início 2026-12-30T01:13:22Z
+Arquivo: crates/persistence/migrations/0052_start_order_and_origin_review.sql
+Trecho desligado:
+    IF NOT canteiro.contract_document_signed(NEW.tenant_id, NEW.contract_id, OLD.document_id, OLD.document_version_id, OLD.document_sha256) THEN
+Substituído por:
+    IF false THEN
+SHA-256 original 1e960cb3b8bce55fce6a6749c9354caeb35e27801752fe4639e8a6a3989bbdc7
+SHA-256 desligado f123ff2b55d22d9aca47609e3f28977b4395b9791159b040d2cbf12f0b770042
+SHA-256 restaurado 1e960cb3b8bce55fce6a6749c9354caeb35e27801752fe4639e8a6a3989bbdc7 (cópia conferida)
+Teste: start_order_review_pending_document_delegation_and_stale_schedule
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:940:5:
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 229 filtered out; finished in 12.65s
+
+## P5 Banco (0052): início não anterior ao último registro de situação (M4)
+Início 2026-12-30T01:13:44Z
+Arquivo: crates/persistence/migrations/0052_start_order_and_origin_review.sql
+Trecho desligado:
+        IF last_on IS NOT NULL AND NEW.start_date < last_on THEN
+Substituído por:
+        IF false THEN
+SHA-256 original 1e960cb3b8bce55fce6a6749c9354caeb35e27801752fe4639e8a6a3989bbdc7
+SHA-256 desligado 1bc34c18ee753f70c7cd410ba18b2cb5e7117493fc9767fb7a356aa9689c2059
+SHA-256 restaurado 1e960cb3b8bce55fce6a6749c9354caeb35e27801752fe4639e8a6a3989bbdc7 (cópia conferida)
+Teste: start_order_review_pending_document_delegation_and_stale_schedule
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1142:5:
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 229 filtered out; finished in 15.22s
+
+## P6 Banco (0052): instrumento da reprogramação diferente do documento de ordem de início viva (M2)
+Início 2026-12-30T01:14:02Z
+Arquivo: crates/persistence/migrations/0052_start_order_and_origin_review.sql
+Trecho desligado:
+    IF TG_OP = 'INSERT' AND NEW.document_id IS NOT NULL AND EXISTS (SELECT 1 FROM canteiro.contract_start_orders o
+Substituído por:
+    IF false AND EXISTS (SELECT 1 FROM canteiro.contract_start_orders o
+SHA-256 original 1e960cb3b8bce55fce6a6749c9354caeb35e27801752fe4639e8a6a3989bbdc7
+SHA-256 desligado 8ce10202843e87c99585e008ea742bbe7a63f0b5a9bed2e23f3be7a394aa7895
+SHA-256 restaurado 1e960cb3b8bce55fce6a6749c9354caeb35e27801752fe4639e8a6a3989bbdc7 (cópia conferida)
+Teste: start_order_review_pending_document_delegation_and_stale_schedule
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:988:5:
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 229 filtered out; finished in 11.91s
+
+## P7 Banco (0052): depois do início, a reprogramação mantém o término vigente (M3)
+Início 2026-12-30T01:14:25Z
+Arquivo: crates/persistence/migrations/0052_start_order_and_origin_review.sql
+Trecho desligado:
+    IF cur.id IS NOT NULL AND NEW.end_date IS DISTINCT FROM cur.end_date AND EXISTS (SELECT 1 FROM canteiro.contract_start_orders o
+Substituído por:
+    IF false AND EXISTS (SELECT 1 FROM canteiro.contract_start_orders o
+SHA-256 original 1e960cb3b8bce55fce6a6749c9354caeb35e27801752fe4639e8a6a3989bbdc7
+SHA-256 desligado bcf2b9de1bfd124a103706d280519c76f06e732e7dca5ccc164ade29536d3828
+SHA-256 restaurado 1e960cb3b8bce55fce6a6749c9354caeb35e27801752fe4639e8a6a3989bbdc7 (cópia conferida)
+Teste: start_order_review_pending_document_delegation_and_stale_schedule
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1343:5:
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 229 filtered out; finished in 16.47s
+
+## P8 Banco (0052): aprovação da escolha trava a revisão de origem antes de conferir (026-fix m1)
+Início 2026-12-30T01:14:43Z
+Arquivo: crates/persistence/migrations/0052_start_order_and_origin_review.sql
+Trecho desligado:
+            WHERE q.tenant_id = NEW.tenant_id AND q.id = NEW.request_id FOR SHARE OF r;
+Substituído por:
+            WHERE q.tenant_id = NEW.tenant_id AND q.id = NEW.request_id;
+SHA-256 original 1e960cb3b8bce55fce6a6749c9354caeb35e27801752fe4639e8a6a3989bbdc7
+SHA-256 desligado 63b0e48f7a5184a05d0638e0a53e4eb3b8fbf3f838881a6f7a41a2b7bedfc04d
+SHA-256 restaurado 1e960cb3b8bce55fce6a6749c9354caeb35e27801752fe4639e8a6a3989bbdc7 (cópia conferida)
+Teste: quotation_choice_approval_waits_for_a_concurrent_return_of_the_origin
+rc=101
+Falha: crates/application/src/auth/organizations/contract_stages_tests.rs:1393:5:
+o banco devia recusar
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 229 filtered out; finished in 11.03s
+
+## A1 Servidor: pendência administrativa com código e saída próprios (I1)
+Início 2026-12-30T01:15:04Z
+Arquivo: crates/application/src/auth/organizations/contract_start_orders.rs
+Trecho desligado:
+    } else if l.c.execution_status.as_deref() == Some("administrative_pending") {
+        if authorize {
+Substituído por:
+    } else if false {
+        if authorize {
+SHA-256 original 3ee36dfb852d609ec07a103bd8538270f85e6ddb65e38f77592db3d6915ce6fc
+SHA-256 desligado 1a3302d0800491d394131070b66548123637b41ebe668867d81f006ee67b1650
+SHA-256 restaurado 3ee36dfb852d609ec07a103bd8538270f85e6ddb65e38f77592db3d6915ce6fc (cópia conferida)
+Teste: start_order_review_pending_document_delegation_and_stale_schedule
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1069:5:
+assertion `left == right` failed: A situação do contrato não é A iniciar: a ordem de início não é preparada nem autorizada. Nada foi gravado.
+  left: "contract_start_unavailable"
+ right: "contract_start_pending"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 229 filtered out; finished in 13.66s
+
+## A2 Servidor: início não anterior ao último registro de situação (M4)
+Início 2026-12-30T01:15:28Z
+Arquivo: crates/application/src/auth/organizations/contract_start_orders.rs
+Trecho desligado:
+if let Some(last) = last_status_date(l).filter(|d| start < *d) {
+Substituído por:
+if let Some(last) = last_status_date(l).filter(|_| false) {
+SHA-256 original 3ee36dfb852d609ec07a103bd8538270f85e6ddb65e38f77592db3d6915ce6fc
+SHA-256 desligado 50d46a2ae038a259259dab28e610cae68ad90809850265fd469a1d87b173f5f4
+SHA-256 restaurado 3ee36dfb852d609ec07a103bd8538270f85e6ddb65e38f77592db3d6915ce6fc (cópia conferida)
+Teste: start_order_review_pending_document_delegation_and_stale_schedule
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1137:5:
+assertion `left == right` failed: A preparação foi recusada na conferência final: situação, cronograma, gestão, datas ou documento mudaram agora. Atualize a página. Nada foi gravado.
+  left: "contract_start_refused"
+ right: "contract_start_after_events"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 229 filtered out; finished in 15.31s
+
+## A3 Servidor: ligação por delegação com quem tem ou teve Gerir contrato sem indicação (I2)
+Início 2026-12-30T01:15:52Z
+Arquivo: crates/application/src/auth/organizations/contract_start_orders.rs
+Trecho desligado:
+    out.extend(rights.ever_held(l.c.id, AccessAction::ManageContract));
+Substituído por:
+    let _ = &rights;
+SHA-256 original 3ee36dfb852d609ec07a103bd8538270f85e6ddb65e38f77592db3d6915ce6fc
+SHA-256 desligado 9936a8e782a2a5209e462c86b501c1e85290ec8f1a75836e5a00a084aa0d0b3d
+SHA-256 restaurado 3ee36dfb852d609ec07a103bd8538270f85e6ddb65e38f77592db3d6915ce6fc (cópia conferida)
+Teste: start_order_review_pending_document_delegation_and_stale_schedule
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1168:5:
+assertion `left == right` failed
+  left: 1
+ right: 0
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 229 filtered out; finished in 14.54s
+
+## A4 Servidor: documento da ordem ainda assinado na autorização (I3)
+Início 2026-12-30T01:16:12Z
+Arquivo: crates/application/src/auth/organizations/contract_start_orders.rs
+Trecho desligado:
+if starts.checks.get(&oid).and_then(|c| c.document_signed) != Some(true) {
+Substituído por:
+if false {
+SHA-256 original 3ee36dfb852d609ec07a103bd8538270f85e6ddb65e38f77592db3d6915ce6fc
+SHA-256 desligado e04370eeeb140b9461d152c3dfb3da6858f56dbe8418d01c4a5c0f471ada15fc
+SHA-256 restaurado 3ee36dfb852d609ec07a103bd8538270f85e6ddb65e38f77592db3d6915ce6fc (cópia conferida)
+Teste: start_order_review_pending_document_delegation_and_stale_schedule
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:932:5:
+assertion `left == right` failed: A autorização foi recusada na conferência final: situação, cronograma, documento, gestão, exigências técnicas, alçada ou segregação mudaram agora. Atualize a página e confira as pendências. Nada foi gravado.
+  left: "contract_start_refused"
+ right: "contract_start_document"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 229 filtered out; finished in 10.86s
+
+## A5 Servidor: instrumento diferente do documento de ordem de início viva (M2)
+Início 2026-12-30T01:16:32Z
+Arquivo: crates/application/src/auth/organizations/contract_schedules.rs
+Trecho desligado:
+                                            && !used.contains(&x.id)
+
+Substituído por:
+
+SHA-256 original bb102f2e727e1087ff42c97ffedee0c22d1cdb4289900eb112ffb0bb5b0837a4
+SHA-256 desligado 2651ed6075414652b1229fb4f8c5f7d5de39ec47eece56e94ad62d6307c5f444
+SHA-256 restaurado bb102f2e727e1087ff42c97ffedee0c22d1cdb4289900eb112ffb0bb5b0837a4 (cópia conferida)
+Teste: start_order_review_pending_document_delegation_and_stale_schedule
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:976:5:
+assertion `left == right` failed: A versão não pôde ser aberta na conferência final: gestão, datas, instrumento ou valor mudaram agora. Atualize a página. Nada foi gravado.
+  left: "contract_schedule_refused"
+ right: "invalid_input"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 229 filtered out; finished in 11.42s
+
+## A6 Servidor: abertura depois do início mantém o término vigente (M3)
+Início 2026-12-30T01:16:56Z
+Arquivo: crates/application/src/auth/organizations/contract_schedules.rs
+Trecho desligado:
+                        if started_end_change(l, &end.to_string()) {
+Substituído por:
+                        if false {
+SHA-256 original bb102f2e727e1087ff42c97ffedee0c22d1cdb4289900eb112ffb0bb5b0837a4
+SHA-256 desligado fe2f7cdde367b637accd7d7656b8e30bb22b28aaeae508b8ab79b4a0ea8e3af5
+SHA-256 restaurado bb102f2e727e1087ff42c97ffedee0c22d1cdb4289900eb112ffb0bb5b0837a4 (cópia conferida)
+Teste: start_order_review_pending_document_delegation_and_stale_schedule
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1370:5:
+assertion `left == right` failed: A versão não pôde ser aberta na conferência final: gestão, datas, instrumento ou valor mudaram agora. Atualize a página. Nada foi gravado.
+  left: "contract_schedule_refused"
+ right: "contract_schedule_started"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 229 filtered out; finished in 16.84s
+
+## A7 Servidor: aprovação depois do início mantém o término vigente (M3)
+Início 2026-12-30T01:17:19Z
+Arquivo: crates/application/src/auth/organizations/contract_schedules.rs
+Trecho desligado:
+                if r.number > 0 && started_end_change(l, &r.end_date) {
+                    return Err(conflict(
+Substituído por:
+                if false {
+                    return Err(conflict(
+SHA-256 original bb102f2e727e1087ff42c97ffedee0c22d1cdb4289900eb112ffb0bb5b0837a4
+SHA-256 desligado f84fe03ccb1f45b941668e6aa19e2dabfe213dd1b2ce7af35de9506f6fdcc693
+SHA-256 restaurado bb102f2e727e1087ff42c97ffedee0c22d1cdb4289900eb112ffb0bb5b0837a4 (cópia conferida)
+Teste: start_order_review_pending_document_delegation_and_stale_schedule
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1337:5:
+assertion `left == right` failed: A aprovação foi recusada na conferência final: distribuição, gestão, vínculo ou segregação mudaram agora. Atualize a página. Nada foi gravado.
+  left: "contract_schedule_refused"
+ right: "contract_schedule_started"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 229 filtered out; finished in 16.45s
+
+## A8 Servidor: recálculo dos períodos livres na abertura da reprogramação (026-fix m2)
+Início 2026-12-30T01:17:37Z
+Arquivo: crates/application/src/auth/organizations/contract_schedules.rs
+Trecho desligado:
+let (groups, incomplete) = recalculate(tx, tenant, &fresh, new_id).await?;
+Substituído por:
+let (groups, incomplete) = (fresh.groups_of(new_id).len(), Vec::<String>::new());
+SHA-256 original bb102f2e727e1087ff42c97ffedee0c22d1cdb4289900eb112ffb0bb5b0837a4
+SHA-256 desligado f6eca4d1d6b67173936bc4b392520de27f567bb86aaf17090b6755cc2b0d12a0
+SHA-256 restaurado bb102f2e727e1087ff42c97ffedee0c22d1cdb4289900eb112ffb0bb5b0837a4 (cópia conferida)
+Teste: contract_schedule_reopening_recalculates_the_free_periods
+rc=101
+Falha: crates/application/src/auth/organizations/contract_schedules_tests.rs:1487:5:
+assertion `left == right` failed
+  left: ["R$ 175,72", "R$ 178,81", "R$ 177,47"]
+ right: ["R$ 175,72", "R$ 178,80", "R$ 177,48"]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 229 filtered out; finished in 10.16s
+Fim: 2026-12-30T01:17:37Z
+
+# Rodada iniciada 2026-12-30T02:28:24Z (HEAD b2aa32d com as alterações da correção)
+SHA-256 testes crates/application/src/auth/organizations/contract_start_orders_tests.rs: 21a27b5dafebf5e03765ff32f82551e18e9d1ea8bea25100e5af8c9fedc85cbf
+SHA-256 testes crates/application/src/auth/organizations/contract_stages_tests.rs: 9223363ef15d75a52453c46e643f9b9c88f7d55ecdfce6aa3175dd5e0acbd5d0
+SHA-256 testes crates/application/src/auth/organizations/contract_schedules_tests.rs: ee0d8a01a6dce51bfaf6c828fc954571e9e400a117a415018ed3dfcab395658c
+SHA-256 testes crates/domain/src/contract_schedule.rs: 9dfb88d3c23a46f079526cd77cf990858cf21f5058b9f80431888404041f2161
+
+## A9 Servidor: cada linha técnica com a própria referência (027 M1)
+Início 2026-12-30T02:28:53Z
+Arquivo: crates/application/src/auth/organizations/contract_start_orders.rs
+Trecho desligado:
+scopes.insert(w.work_id, format!("na obra {}", w.work_name));
+Substituído por:
+scopes.insert(w.work_id, format!("no contrato {}", l.c.code));
+SHA-256 original 3ee36dfb852d609ec07a103bd8538270f85e6ddb65e38f77592db3d6915ce6fc
+SHA-256 desligado a33dc04cc94bed9d5c1642cc59dcd4763eca0cb3c41e4b51fda4cf0346920107
+SHA-256 restaurado 3ee36dfb852d609ec07a103bd8538270f85e6ddb65e38f77592db3d6915ce6fc (cópia conferida)
+Teste: start_order_review_pending_document_delegation_and_stale_schedule
+rc=0
+SEM FALHA
+
+running 1 test
+test auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::start_order_review_pending_document_delegation_and_stale_schedule ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 229 filtered out; finished in 19.23s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+    Finished `test` profile [unoptimized] target(s) in 8.86s
+     Running unittests src/lib.rs (target/debug/deps/canteiro_application-2b1936ba3b5d7ae5)
+   Doc-tests canteiro_application
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 229 filtered out; finished in 19.23s
+
+## D1 Domínio: concordância dos grupos que não fecham (026-fix m6)
+Início 2026-12-30T02:28:56Z
+Arquivo: crates/domain/src/contract_schedule.rs
+Trecho desligado:
+[rest @ .., last] => format!("os grupos {} e {last} não fecham 100%", rest.join(", ")),
+Substituído por:
+[rest @ .., last] => format!("o grupo {}, o grupo {last} não fecha 100%", rest.join(", o grupo ")),
+SHA-256 original 9dfb88d3c23a46f079526cd77cf990858cf21f5058b9f80431888404041f2161
+SHA-256 desligado 67cf49e2ebb8ad90ec24388610c1106648feba239e24aaf0cc6e7198a6e596d2
+SHA-256 restaurado 9dfb88d3c23a46f079526cd77cf990858cf21f5058b9f80431888404041f2161 (cópia conferida)
+Teste: DOMAIN:incomplete_groups_agree_in_number_and_limit_offers_no_refused_exit
+rc=101
+Falha: crates/domain/src/contract_schedule.rs:635:9:
+assertion `left == right` failed
+  left: "o grupo 01 A, o grupo 02 B não fecha 100%"
+ right: "os grupos 01 A e 02 B não fecham 100%"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 97 filtered out; finished in 0.00s
+Fim: 2026-12-30T02:28:56Z
+
+Nota sobre A9: a primeira versão desligou só a inclusão das obras vinculadas; as obras candidatas do contrato são incluídas por um segundo laço com o mesmo nome, então a linha continuou dizendo "na obra" e o teste passou. A prova não isolava a regra e foi refeita como A9b, que tira a referência de todas as linhas.
+
+# Rodada iniciada 2026-12-30T02:29:11Z (HEAD b2aa32d com as alterações da correção)
+SHA-256 testes crates/application/src/auth/organizations/contract_start_orders_tests.rs: 21a27b5dafebf5e03765ff32f82551e18e9d1ea8bea25100e5af8c9fedc85cbf
+SHA-256 testes crates/application/src/auth/organizations/contract_stages_tests.rs: 9223363ef15d75a52453c46e643f9b9c88f7d55ecdfce6aa3175dd5e0acbd5d0
+SHA-256 testes crates/application/src/auth/organizations/contract_schedules_tests.rs: ee0d8a01a6dce51bfaf6c828fc954571e9e400a117a415018ed3dfcab395658c
+SHA-256 testes crates/domain/src/contract_schedule.rs: 9dfb88d3c23a46f079526cd77cf990858cf21f5058b9f80431888404041f2161
+
+## A9b Servidor: cada linha técnica com a própria referência (027 M1), as duas fontes de obras de uma vez
+Início 2026-12-30T02:29:40Z
+Arquivo: crates/application/src/auth/organizations/contract_start_orders.rs
+Trecho desligado:
+    for (scope, place) in scopes {
+
+Substituído por:
+    for (scope, _) in scopes {
+        let place = format!("no contrato {}", l.c.code);
+
+SHA-256 original 3ee36dfb852d609ec07a103bd8538270f85e6ddb65e38f77592db3d6915ce6fc
+SHA-256 desligado e5450152deb2164562260bce33086801c7b80b2bcbdc483f03f24b54360aecbd
+SHA-256 restaurado 3ee36dfb852d609ec07a103bd8538270f85e6ddb65e38f77592db3d6915ce6fc (cópia conferida)
+Teste: start_order_review_pending_document_delegation_and_stale_schedule
+rc=101
+Falha: crates/application/src/auth/organizations/contract_start_orders_tests.rs:1259:5:
+["ART de execução, exigida em: Início da execução (no início), no contrato CT-00001/2026: Não há registro para a atividade execução. Cadastre o documento técnico com essa atividade. Resolva em Obrigações técnicas, no contrato CT-00001/2026, com registro válido ou exceção aprovada.", "ART de execução, exigida em: Início da execução (hoje), no contrato CT-00001/2026: Não há registro para a atividade execução. Cadastre o documento técnico com essa atividade. Resolva em Obrigações técnicas, no contrato CT-00001/2026, com registro válido ou exceção aprovada."]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 229 filtered out; finished in 15.90s
+Fim: 2026-12-30T02:29:40Z

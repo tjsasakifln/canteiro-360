@@ -42,13 +42,13 @@ impl StartOrders {
     fn draft(&self) -> Option<&StoredStartOrder> {
         self.rows.iter().find(|r| r.state == "draft")
     }
-    fn authorized(&self) -> Option<&StoredStartOrder> {
+    pub(super) fn authorized(&self) -> Option<&StoredStartOrder> {
         self.rows.iter().find(|r| r.state == "authorized")
     }
     fn find(&self, id: Uuid) -> Option<&StoredStartOrder> {
         self.rows.iter().find(|r| r.id == id)
     }
-    fn documents_used(&self) -> BTreeSet<Uuid> {
+    pub(super) fn documents_used(&self) -> BTreeSet<Uuid> {
         self.rows
             .iter()
             .filter(|r| r.state != "discarded")
@@ -85,6 +85,44 @@ fn started() -> AuthError {
         "contract_start_once",
         "A execução deste contrato já começou: a ordem de início vale uma única vez. Repetir não inicia de novo nem duplica o prazo. Nada foi gravado.",
     )
+}
+/// Revisão 027, I1: a pendência administrativa aberta a partir de A iniciar não é início da
+/// execução. Preparar espera o encerramento da pendência.
+fn pending_prepare() -> AuthError {
+    conflict(
+        "contract_start_pending",
+        "O contrato está em pendência administrativa: a execução não começou, e a ordem de início só é preparada com o contrato A iniciar. Encerre a pendência na seção Situação da execução e prepare a ordem depois. Nada foi gravado.",
+    )
+}
+/// Revisão 027, I1: autorizar espera o encerramento da pendência; encerrá-la muda o
+/// contrato, então a ordem preparada antes é descartada e outra é preparada.
+fn pending_authorize() -> AuthError {
+    conflict(
+        "contract_start_pending",
+        "O contrato está em pendência administrativa: a execução não começa enquanto ela estiver aberta. Encerre a pendência na seção Situação da execução; depois descarte esta ordem, porque o contrato mudou, e prepare outra. Nada foi gravado.",
+    )
+}
+/// Situação que impede a ordem, com o motivo verdadeiro: execução iniciada, pendência
+/// administrativa ou outra situação que não A iniciar.
+fn status_conflict(l: &Loaded, authorize: bool) -> AuthError {
+    if l.starts.authorized().is_some() {
+        started()
+    } else if l.c.execution_status.as_deref() == Some("administrative_pending") {
+        if authorize {
+            pending_authorize()
+        } else {
+            pending_prepare()
+        }
+    } else {
+        conflict(
+            "contract_start_unavailable",
+            "A situação do contrato não é A iniciar: a ordem de início não é preparada nem autorizada. Nada foi gravado.",
+        )
+    }
+}
+/// Revisão 027, M4: data do último registro de situação do contrato (normal ou correção).
+fn last_status_date(l: &Loaded) -> Option<CivilDate> {
+    l.events.iter().filter_map(|e| civil(&e.effective_on)).max()
 }
 fn order_missing() -> AuthError {
     conflict(
@@ -148,11 +186,30 @@ fn frame_of(l: &Loaded, cur: &StoredSchedule) -> Result<Frame, AuthError> {
     })
 }
 
-/// Pessoas impedidas de autorizar: quem preparou e quem gere ou geriu o contrato.
-fn impeded(order: &StoredStartOrder, l: &Loaded) -> Vec<Uuid> {
+/// Documento da ordem como a ficha e a auditoria mostram.
+fn document_label(l: &Loaded, r: &StoredStartOrder) -> String {
+    l.documents
+        .iter()
+        .find(|d| d.id == r.document_id)
+        .map(|d| format!("{} (versão {})", d.title, d.number))
+        .unwrap_or_else(|| "Documento fora do seu acesso ou retirado".into())
+}
+
+/// Pessoas impedidas de autorizar: quem preparou e quem gere ou geriu o contrato, pela
+/// indicação de gestor (atual ou passada) ou por vínculo com Gerir contrato, vigente ou não
+/// (revisão 027, I2: o delegado de quem tem Gerir contrato sem indicação também fica
+/// ligado a essa pessoa).
+async fn impeded(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    order: &StoredStartOrder,
+    l: &Loaded,
+) -> Result<Vec<Uuid>, AuthError> {
+    let rights = access::rights(tx, tenant).await?;
     let mut out: BTreeSet<Uuid> = l.managers.iter().map(|m| m.user_id).collect();
     out.insert(order.created_by);
-    out.into_iter().collect()
+    out.extend(rights.ever_held(l.c.id, AccessAction::ManageContract));
+    Ok(out.into_iter().collect())
 }
 
 /// Exigências técnicas do início da execução ainda sem registro, no contrato e nas obras
@@ -163,25 +220,26 @@ async fn technical_pending(
     l: &Loaded,
     start: CivilDate,
 ) -> Result<Vec<String>, AuthError> {
-    let mut scopes: BTreeSet<Uuid> = BTreeSet::from([l.c.id]);
-    scopes.extend(l.works.iter().map(|w| w.work_id));
-    scopes.extend(
-        tx.contract_candidate_works(tenant, l.c.id)
-            .await?
-            .into_iter()
-            .map(|(w, _)| w),
-    );
+    // Revisão 027, M1: cada linha diz em qual referência resolver.
+    let mut scopes: BTreeMap<Uuid, String> =
+        BTreeMap::from([(l.c.id, format!("no contrato {}", l.c.code))]);
+    for w in &l.works {
+        scopes.insert(w.work_id, format!("na obra {}", w.work_name));
+    }
+    for (w, name) in tx.contract_candidate_works(tenant, l.c.id).await? {
+        scopes.insert(w, format!("na obra {name}"));
+    }
     let mut out = Vec::new();
     let mut days = vec![start];
     if l.today != start {
         days.push(l.today);
     }
-    for scope in scopes {
+    for (scope, place) in scopes {
         for day in &days {
             for g in Box::pin(gate_on(tx, tenant, scope, Gate::ExecutionStart, *day)).await? {
                 if g.blocking && g.state == "pending" {
                     let line = format!(
-                        "{}{}: {} Resolva em Obrigações técnicas da referência, com registro válido ou exceção aprovada.",
+                        "{}{}, {place}: {} Resolva em Obrigações técnicas, {place}, com registro válido ou exceção aprovada.",
                         g.label,
                         if *day == l.today && *day != start {
                             " (hoje)"
@@ -210,6 +268,10 @@ async fn pending_of(
 ) -> Result<Vec<String>, AuthError> {
     let mut out = Vec::new();
     let start = civil(&r.start_date).ok_or_else(AuthError::unavailable)?;
+    if l.c.execution_status.as_deref() == Some("administrative_pending") {
+        out.push("O contrato está em pendência administrativa: a execução não começa enquanto ela estiver aberta. Encerre a pendência na seção Situação da execução; depois a gestão descarta esta ordem, porque o contrato mudou, e prepara outra.".into());
+        return Ok(out);
+    }
     if l.c.execution_status.as_deref() != Some("not_started") {
         out.push("A execução já começou: esta ordem não tem mais efeito. A gestão pode descartá-la com motivo.".into());
         return Ok(out);
@@ -262,8 +324,12 @@ pub(super) async fn start_order_view(
     let not_started = l.c.execution_status.as_deref() == Some("not_started");
     let prepare_blocker = if !me.manager {
         "Só gestor ativo do contrato prepara a ordem de início.".to_owned()
-    } else if !not_started {
+    } else if starts.authorized().is_some() {
         "A execução já começou: a ordem de início vale uma única vez.".to_owned()
+    } else if l.c.execution_status.as_deref() == Some("administrative_pending") {
+        "O contrato está em pendência administrativa. Encerre a pendência na seção Situação da execução para preparar a ordem de início.".to_owned()
+    } else if !not_started {
+        "A situação do contrato não é A iniciar: a ordem de início não é preparada.".to_owned()
     } else if cur.is_none() {
         "A ordem de início exige o cronograma contratual aprovado. Abra o cronograma zero na seção Cronograma e peça a aprovação.".to_owned()
     } else if starts.draft().is_some() {
@@ -333,6 +399,7 @@ pub(super) async fn start_order_view(
                     .and_then(parse_money)
                     .ok_or_else(AuthError::unavailable)?;
             let now = tx.now().await?;
+            let blocked = impeded(tx, tenant, r, l).await?;
             match Box::pin(access::formalize_authority(
                 tx,
                 tenant,
@@ -340,7 +407,7 @@ pub(super) async fn start_order_view(
                 l.c.id,
                 (r.id, r.version),
                 r.created_by,
-                impeded(r, l),
+                blocked,
                 value,
                 now,
             ))
@@ -368,12 +435,7 @@ pub(super) async fn start_order_view(
             ),
             State::Draft => String::new(),
         };
-        let document = l
-            .documents
-            .iter()
-            .find(|d| d.id == r.document_id)
-            .map(|d| format!("{} (versão {})", d.title, d.number))
-            .unwrap_or_else(|| "Documento fora do seu acesso ou retirado".into());
+        let document = document_label(l, r);
         let term_unit = TermUnit::parse(&r.term_unit).unwrap_or(TermUnit::Days);
         orders.push(StartOrderItemView {
             id: r.id.to_string(),
@@ -479,7 +541,7 @@ impl AuthService {
                 ..
             } => {
                 if !not_started || starts.authorized().is_some() {
-                    return Err(started());
+                    return Err(status_conflict(l, false));
                 }
                 if starts.draft().is_some() {
                     return Err(conflict(
@@ -539,6 +601,16 @@ impl AuthService {
                     &frame_of(l, cur)?,
                 )
                 .map_err(start_rule)?;
+                if let Some(last) = last_status_date(l).filter(|d| start < *d) {
+                    return Err(AuthError::new(
+                        AuthErrorKind::InvalidInput,
+                        "contract_start_after_events",
+                        format!(
+                            "O início da execução não pode ser anterior a {}, data do último registro de situação do contrato. Informe início a partir dessa data; se a execução passar do cronograma aprovado, aprove antes uma reprogramação com término compatível. Nada foi gravado.",
+                            show(last)
+                        ),
+                    ));
+                }
                 let order = Uuid::new_v4();
                 match tx
                     .contract_start_order_insert(
@@ -590,7 +662,8 @@ impl AuthService {
                         .after(
                             "documento_ordem",
                             format!("{} (versão {})", doc.title, doc.number),
-                        ),
+                        )
+                        .after("valor_informado", money_label(&saved.declared_value)),
                 )
                 .await?;
                 let value =
@@ -598,7 +671,7 @@ impl AuthService {
                         .as_deref()
                         .and_then(parse_money)
                         .ok_or_else(AuthError::unavailable)?;
-                let mut blocked = impeded(&saved, l);
+                let mut blocked = impeded(tx, tenant, &saved, l).await?;
                 blocked.push(actor.id);
                 let people = inbox::start_order_prepared(
                     tx, tenant, contract, order, actor.id, &blocked, value,
@@ -637,7 +710,7 @@ impl AuthService {
                     return Err(order_stale());
                 }
                 if !not_started {
-                    return Err(started());
+                    return Err(status_conflict(l, true));
                 }
                 if r.contract_version != l.c.version {
                     return Err(conflict(
@@ -696,6 +769,7 @@ impl AuthService {
                         .and_then(parse_money)
                         .ok_or_else(AuthError::unavailable)?;
                 let now = tx.now().await?;
+                let blocked = impeded(tx, tenant, r, l).await?;
                 let (grant, grant_version) = match Box::pin(access::formalize_authority(
                     tx,
                     tenant,
@@ -703,7 +777,7 @@ impl AuthService {
                     contract,
                     (r.id, r.version),
                     r.created_by,
-                    impeded(r, l),
+                    blocked,
                     value,
                     now,
                 ))
@@ -749,9 +823,12 @@ impl AuthService {
                     audit("contract_start_order_authorized")
                         .versions(Some(version), version + 1)
                         .after("numero_ordem_inicio", title_of(r.number))
+                        .after("emissao", show(issued))
                         .after("inicio_execucao", show(start))
                         .after("termino_execucao", show(term.end))
                         .after("prazo_execucao", so::term_label(quantity, unit))
+                        .after("cronograma", schedule_title(r.schedule_number))
+                        .after("documento_ordem", document_label(l, r))
                         .after("valor_informado", money_label(&r.declared_value))
                         .after("situacao_execucao", "Em andamento"),
                 )
@@ -818,6 +895,19 @@ impl AuthService {
                     actor.id,
                     audit("contract_start_order_discarded")
                         .after("numero_ordem_inicio", title_of(r.number))
+                        .after("emissao", br_date(&r.issued_on))
+                        .after("inicio_execucao", br_date(&r.start_date))
+                        .after("termino_execucao", br_date(&r.end_date))
+                        .after(
+                            "prazo_execucao",
+                            so::term_label(
+                                u32::try_from(r.term_quantity).unwrap_or(0),
+                                TermUnit::parse(&r.term_unit).unwrap_or(TermUnit::Days),
+                            ),
+                        )
+                        .after("cronograma", schedule_title(r.schedule_number))
+                        .after("documento_ordem", document_label(l, r))
+                        .after("valor_informado", money_label(&r.declared_value))
                         .after("motivo_descarte_ordem_inicio", why),
                 )
                 .await?;

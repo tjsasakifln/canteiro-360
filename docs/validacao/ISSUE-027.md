@@ -38,18 +38,18 @@ Experiência exigida: o resumo final mostra escopo, partes, emissão, início, t
 | Datas | Emissão futura, início antes da emissão, fora da vigência e fora do cronograma recusados nessa ordem, com a explicação; início futuro: no domínio a preparação passa e a autorização é recusada (`StartInFuture`, mapeado para `contract_start_not_yet`); sem teste de integração próprio, porque o relógio do banco não é simulado (ver limites). |
 | Correção do início | O evento de início não aparece entre os corrigíveis; a correção é recusada na aplicação (`contract_start_event`) e no banco ("não se corrige por evento"). Provas R4, R8. |
 | Dados pessoais | O motivo do descarte é texto livre: quem só consulta não lê o texto na ficha nem no histórico. O histórico mostra a função de quem autorizou a quem não vê pessoas. |
-| Comunicação de erro | Mensagens com o motivo e a saída real, terminando em "Nada foi gravado"; nenhum caminho oferecido que o sistema recuse. Navegador: preparar e autorizar só pelo teclado. |
+| Comunicação de erro | Mensagens com o motivo e a saída real, terminando em "Nada foi gravado". Nota da revisão 027, I1: a afirmação "nenhum caminho oferecido que o sistema recuse" não valia com pendência administrativa aberta a partir de A iniciar (as mensagens diziam que a execução tinha começado); corrigido na seção da correção abaixo. Navegador: preparar e autorizar só pelo teclado. |
 | Contratos privados | Nenhuma obrigação de contratação pública; a ordem não prorroga nem altera a vigência. |
 
 ## Regras desligadas
 
-Cada regra foi desligada sozinha, na migração (aplicada ao banco de teste descartável), no domínio ou no serviço; o teste rodou, falhou na asserção da própria regra e o arquivo foi restaurado por cópia. Registro com o trecho, o SHA-256 do arquivo original, desligado e restaurado, a linha da falha e o SHA-256 dos testes finais em [regras-desligadas.log](issue-027/local/regras-desligadas.log). Todas rodaram com o código e os testes finais (depois do `cargo fmt`). Uma rodada anterior foi descartada e está explicada no registro: a primeira versão de R1 desligava só a conferência no início, e a conferência de hoje continuou recusando.
+Cada regra foi desligada sozinha, na migração (aplicada ao banco de teste descartável), no domínio ou no serviço; o teste rodou, falhou na asserção da própria regra e o arquivo foi restaurado por cópia. Registro com o trecho, o SHA-256 do arquivo original, desligado e restaurado, a linha da falha e o SHA-256 dos testes finais em [regras-desligadas.log](issue-027/local/regras-desligadas.log). Todas rodaram com o código e os testes finais (depois do `cargo fmt`). Uma rodada anterior foi descartada e está explicada no registro: a primeira versão de R1 desligava só a conferência no início, e a conferência de hoje continuou recusando. Nota da revisão 027, I2 (30/12/2026): R3 desligou só a primeira linha da condição de segregação; a linha da delegação (`delegation_peers`) continuou ativa e não havia teste de delegação. A frase anterior "R3 ... e delegação" não se sustentava; a delegação foi testada e desligada na correção (R3b, abaixo).
 
 | ID | Regra desligada | Falha |
 |---|---|---|
 | R1 | Banco: exigências técnicas do início da execução no início e hoje | autorização direta aceita ("o banco devia recusar") |
 | R2 | Banco: gestor ativo com Gerir contrato vigente | autorização direta sem gestor aceita |
-| R3 | Banco: segregação de quem preparou, gere ou geriu e delegação | autorização direta por gestor com vínculo próprio aceita |
+| R3 | Banco: segregação de quem preparou, gere ou geriu (só a primeira linha da condição; a linha da delegação continuou ativa, ver nota) | autorização direta por gestor com vínculo próprio aceita |
 | R4 | Banco: o evento de início não se corrige por evento | correção direta aceita |
 | R5 | Banco: término em meses pelo mês civil | 31/01/2027 + 1 mês deu 02/03/2027 no lugar de 28/02/2027 |
 | R6 | Domínio: execução que passa do fim da vigência | `AfterSchedule` no lugar de `AfterValidity` |
@@ -95,9 +95,92 @@ Achados durante a implementação e na revisão do diff, corrigidos antes do com
 
 - Mudança do início depois da autorização, paralisação e retomada por ordem e aditivo de vigência ficam para as etapas próprias (issues 40 e seguintes); a ordem autorizada é definitiva.
 - Com o cronograma zero, cujas datas vêm do contrato, o início da ordem é o início da execução da ficha; outro início exige reprogramação aprovada (decisão 0025, O5, pendente).
-- O segundo fator da autorização é conferido na aplicação; o banco confere vínculo, alçada, segregação e delegação.
+- O segundo fator da autorização é conferido na aplicação; o banco confere vínculo, alçada, segregação e delegação (a delegação só passou a ter teste e prova na correção, abaixo).
 - O banco repete o núcleo da avaliação técnica (registro aceito, período, atividade, documento, profissional ativo com atuação aberta, exceção aprovada); regras finas da avaliação completa ficam só na aplicação.
 - A instrução direta pelo papel de execução trava a ordem antes do contrato, enquanto a aplicação trava o contrato antes da ordem; uma corrida entre os dois caminhos pode terminar com o PostgreSQL abortando uma das transações por impasse, sem gravar nada inconsistente. Não testado.
-- Sem teste de integração próprio: autorização com contrato ou cronograma mudados depois da preparação (`contract_start_changed`), autorização antes do dia de início (`contract_start_not_yet`, coberto no domínio) e leitura de `contract_start_checks` por pessoa sem vínculo. As regras existem na aplicação e no banco; os testes ficam como pendência de reforço.
+- Sem teste de integração próprio nesta entrega: autorização com contrato ou cronograma mudados depois da preparação (`contract_start_changed`), autorização antes do dia de início (`contract_start_not_yet`, coberto no domínio) e leitura de `contract_start_checks` por pessoa sem vínculo. Na correção (abaixo), o cronograma mudado e a conferência sem vínculo ganharam teste; a autorização antes do dia de início continua coberta só no domínio.
 - PostgreSQL local 16.15; a integração contínua usa 17.7 e não foi executada nesta máquina.
 - Nada disso afirma aprovação comercial; a aceitação é do responsável pelo produto.
+
+## Correção das revisões 026-fix e 027
+
+Objeto: árvore de trabalho sobre `b2aa32d` (branch `claude/charming-curie-n1nhbt`), entregue no commit desta correção. Migração nova `0052_start_order_and_origin_review.sql` (SHA-384 `9e8a650ec550e3851cab03b91ecf92aa3a2a4484fe256c64ffe2cafcf5638df083ab347d9a22c60f3bf7e6b20da30a64`); 0001 a 0051 sem mudança. Nenhum evento novo de histórico: a auditoria usa chaves que já têm rótulo. Evidências em [correcao](issue-027/local/correcao/).
+
+### Achados conferidos e corrigidos
+
+Cada achado foi conferido no código antes da correção; nenhum foi falso positivo. Uma imprecisão: na M7, a revisão esperava "zero linhas" de `contract_start_checks` para quem não tem vínculo; a função é de linha única e devolve uma linha só com nulos. Não vaza nada; o teste conta as colunas preenchidas.
+
+| Achado | Correção | Teste (código ou texto conferido) | Prova |
+|---|---|---|---|
+| 027 I1: pendência administrativa a partir de A iniciar tratada como "já começou", sem saída | Aplicação e banco com motivo e saída próprios na ficha, na preparação e na autorização: encerrar a pendência na seção Situação da execução; a ordem preparada antes é descartada, porque o contrato mudou, e outra é preparada. Decisão 0025, O20 | `start_order_review_pending_document_delegation_and_stale_schedule`: `contract_start_pending` com "Encerre a pendência" e "descarte esta ordem" na autorização e na preparação; banco "pendência administrativa: a execução não começa" e "a ordem de início só é preparada com o contrato A iniciar"; descarte e retomada depois de encerrar | P1, P2, A1 |
+| 027 I2: delegação sem teste nem prova | Teste com delegante de gestor e delegado de quem tem Gerir contrato. Na verificação apareceu um furo real: quem tem Gerir contrato vigente sem indicação de gestor não entrava entre os impedidos, então o delegado dessa pessoa autorizava e recebia a pendência. Aplicação (`ever_held`) e banco (0052) passaram a contar quem tem ou teve vínculo com Gerir contrato na referência. Decisão 0025, O8 | Delegante e delegado: `contract_start_conflict`, banco "não autorizam o início", nenhum item na caixa; a revogação da delegação não libera | R3b (linha da delegação), P3, A3 |
+| 027 I3: documento da ordem sem assinatura só testado na preparação | Sem mudança de regra | Versão nova sem assinatura: `contract_start_document` e banco "deixou de estar assinado" | P4, A4 |
+| 027 M1: pendência técnica sem a referência | Cada linha diz "no contrato X" ou "na obra Y" e manda resolver em Obrigações técnicas daquela referência; linhas de obras diferentes não se fundem | Exigências no contrato e na obra, cada uma com a própria referência | A9b |
+| 027 M2: reprogramação reutilizando o documento da ordem | Aplicação (lista e conferência) e banco (gatilho novo `guard_contract_schedule_start`). Decisão 0025, O19 | `invalid_input` com "diferente do contrato original e da ordem de início"; banco "não pode ser o documento de uma ordem de início" | P6, A5 |
+| 027 M3: depois do início, reprogramação mudando o término | Opção mais restritiva, **pendente de confirmação** (O17): depois da ordem autorizada, a reprogramação mantém o término vigente na abertura e na aprovação (aplicação e banco). A proposta aberta antes do início com outro término fica sem aprovação e a mensagem manda descartar; a lista de instrumentos some. A mensagem diz que a mudança do prazo depende de aditivo, que ainda não existe, e só oferece repetir o término vigente | `contract_schedule_started` na abertura e na aprovação; banco "mantém o término da versão vigente"; aviso na proposta; descarte; lista de instrumentos vazia; abertura com término menor recusada com "repita o término vigente" (a abertura com o mesmo término depois do início não tem teste próprio) | P7, A6, A7 |
+| 027 M4: início antes de evento já registrado | Preparação (aplicação e banco) e autorização (banco) recusam início anterior ao último registro de situação. Decisão 0025, O18 | `contract_start_after_events` com a data; banco "não antecede o último registro de situação" | P5, A2 |
+| 027 M5: auditoria menor que O15 | Preparação com valor; autorização com emissão, cronograma e documento; descarte com datas, prazo, cronograma, documento e valor | Consulta ao registro de auditoria sem chave faltando nos três atos | Sem guarda nova |
+| 027 M6: "calculado no servidor" na tela | "calculado pelo sistema" | Navegador: a seção não contém "servidor" | Sem guarda |
+| 027 M7: versão antiga, checks sem vínculo, reenvio simultâneo | Testes novos | Cronograma reprogramado e aprovado depois da preparação: `contract_start_changed` e banco "O cronograma aprovado mudou depois da preparação"; checks por quem não tem vínculo: nenhuma coluna preenchida; duas autorizações simultâneas com a mesma chave: as duas respondem bem, uma é a repetição e há um só evento de início | Coberto por P/A acima |
+| 026-fix m1: corrida entre aprovação da escolha e devolução da origem | A guarda da aprovação trava a revisão de origem `FOR SHARE` antes de conferir (0052) | `quotation_choice_approval_waits_for_a_concurrent_return_of_the_origin`: a devolução segura a revisão; a aprovação espera e é recusada com "a escolha não é aprovada" | P8 |
+| 026-fix m2: recálculo da abertura sem teste | Sem mudança de regra | `contract_schedule_reopening_recalculates_the_free_periods`: R$ 532,00 com 33,03/33,61/33,36, cópia 178,81 e 177,47, recálculo 178,80 e 177,48 na tela e gravado | A8 |
+| 026-fix m3: K21 dizia "aplicação e banco" para a proposta | Texto de K21 corrigido (a proposta pela aplicação; a aprovação pela aplicação e pelo banco) | Documentação | Sem guarda |
+| 026-fix m4: limite de grupos mandava reagrupar | A mensagem diz que o cronograma deste contrato não pode ser aberto nesta versão e que a mudança dos serviços depende de aditivo, que ainda não existe | Domínio: sem "Agrupe", com "aditivo, que ainda não existe" | Mensagem sem guarda |
+| 026-fix m5: linha e intervalo em ISSUE-026 | `:1248` e "a 21:17:30 UTC", com nota | Documentação | Sem guarda |
+| 026-fix m6: concordância com vários grupos | `incomplete_groups`: "o grupo A não fecha" e "os grupos A e B não fecham" | Domínio com um, dois e três grupos; aplicação com término menor: "Depois da cópia, o grupo ... não fecha 100%" | D1 |
+
+### Regras desligadas (correção)
+
+Cada regra foi desligada sozinha, o teste rodou com o código e os testes finais, falhou na asserção da própria regra e o arquivo foi restaurado por cópia, com o SHA-256 conferido. Trecho, SHA-256 do original, do desligado e do restaurado, linha da falha e SHA-256 dos testes em [regras-desligadas.log](issue-027/local/correcao/regras-desligadas.log) (P1 a P8 e A1 a A8 de 01:11:34 a 01:17:37 UTC; A9, A9b e D1 de 02:28:24 a 02:29:40 UTC, depois dos gates, com o SHA-256 do código conferido igual ao do fim dos gates).
+
+| Prova | Regra | Falha |
+|---|---|---|
+| P1 | Banco: preparação com pendência administrativa | `contract_start_orders_tests.rs:1099`, mensagem própria ausente |
+| P2 | Banco: autorização com pendência administrativa | `:1080` |
+| R3b | Banco: linha da delegação (`delegation_peers`) | `:1182`, delegante de gestor autoriza direto |
+| P3 | Banco: quem tem ou teve Gerir contrato entre os impedidos | `:1193`, delegado autoriza direto |
+| P4 | Banco: documento ainda assinado na autorização | `:940` |
+| P5 | Banco: início não anterior ao último registro | `:1142` |
+| P6 | Banco: instrumento diferente do documento da ordem | `:988` |
+| P7 | Banco: término mantido depois do início | `:1343` |
+| P8 | Banco: trava `FOR SHARE` da origem | `contract_stages_tests.rs:1393`, aprovação aceita na corrida |
+| A1 | Aplicação: código e saída da pendência | `contract_start_orders_tests.rs:1069`, `contract_start_unavailable` no lugar de `contract_start_pending` |
+| A2 | Aplicação: início não anterior ao último registro | `:1137`, recusa genérica do banco no lugar de `contract_start_after_events` |
+| A3 | Aplicação: Gerir contrato vigente ou passado entre os impedidos | `:1168`, item na caixa do delegado |
+| A4 | Aplicação: documento ainda assinado na autorização | `:932` |
+| A5 | Aplicação: documento da ordem fora da lista | `:976` |
+| A6 | Aplicação: abertura com término mantido | `:1370` |
+| A7 | Aplicação: aprovação com término mantido | `:1337` |
+| A8 | Aplicação: recálculo na abertura | `contract_schedules_tests.rs:1487`, 178,81 no lugar de 178,80 |
+| A9b | Aplicação: referência na linha técnica | `contract_start_orders_tests.rs:1259`, as duas linhas dizem "no contrato" (a primeira tentativa, A9, não isolava a regra e está explicada no registro) |
+| D1 | Domínio: concordância dos grupos | `contract_schedule.rs:635`, "o grupo 01 A, o grupo 02 B não fecha 100%" |
+
+### Gates (correção)
+
+Registros em [correcao/gates](issue-027/local/correcao/gates/), todos depois da última mudança de código (horários em [horarios.txt](issue-027/local/correcao/gates/horarios.txt); SHA-256 do código no início e no fim). Chaves lidas de arquivo fora do repositório e não registradas. Os limites de tentativa do banco de desenvolvimento não foram limpos: o HTTP não devolveu 429.
+
+| Gate | Resultado |
+|---|---|
+| `cargo fmt --all --check` | rc=0 |
+| `cargo xtask check` | rc=0 (72 issues, 192 regras; política sem lógica JS/TS própria nem credenciais); repetido depois da última mudança da documentação |
+| Clippy SSR (`--workspace --all-targets -D warnings`) | rc=0 |
+| Clippy WASM (`hydrate`, `wasm32-unknown-unknown`) | rc=0 |
+| Testes nativos `cargo test --locked --workspace` (01:25 a 01:28 UTC) | 465 passaram, 0 falharam, 315 ignorados (dependem de banco ou navegador); 1 novo no domínio (concordância e limite de grupos) |
+| Persistência com PostgreSQL (`--ignored`) | 107 passaram, 0 falharam (lista de versões até a 52; funções novas fora de PUBLIC e do papel de execução) |
+| Aplicação com PostgreSQL (`--ignored --test-threads=1`, 01:29 a 01:52 UTC) | 155 passaram, 0 falharam (3 novos: ordem de início da revisão, corrida da origem e recálculo da abertura) |
+| HTTP (`canteiro-api --test auth`, banco de desenvolvimento) | 23 passaram, 0 falharam |
+| `cargo xtask build` e `cargo xtask budget` | rc=0; WASM 1.022.899 de 1.048.576 B (Brotli), JS 9.275 B, CSS 16.978 B. O limite não foi alterado (antes da correção, 1.024.264 B) |
+| Verificador de cálculo retirado de `target/site` antes do orçamento e regenerado depois | rc=0 |
+| Navegador, todos os 18 arquivos numa rodada, sem filtro (`--no-fail-fast -- --ignored --nocapture`, 02:06 a 02:23 UTC) | 29 passaram, 0 falharam; o ensaio da ordem confere "calculado pelo sistema" e a ausência de "servidor" |
+| Banco de desenvolvimento | Migrado pelo papel de migração até a 0052, sem superusuário, SHA-384 registrado e igual ao do arquivo ([dev-migrate.log](issue-027/local/correcao/dev-migrate.log)) |
+
+SHA-256 dos registros, das capturas e do registro das provas em [SHA256SUMS](issue-027/local/correcao/SHA256SUMS); manifesto em [manifest.txt](issue-027/local/correcao/manifest.txt). Capturas do ensaio desta rodada a 360 e 1280 px em [correcao/capturas](issue-027/local/correcao/capturas/) (ordem preparada, resumo para quem autoriza, execução iniciada), conferidas abertas; as mensagens novas de recusa são conferidas pelos testes de aplicação, não por captura.
+
+### Limites e pendências da correção
+
+- O17 (término mantido depois do início), O18 (início não anterior ao último registro, com o cronograma zero exigindo reprogramação) e a ampliação de O8 a quem tem ou teve Gerir contrato são opções mais restritivas, **pendentes de confirmação** do responsável pelo produto.
+- A autorização antes do dia de início (`contract_start_not_yet`) continua coberta só no domínio.
+- A corrida da m1 foi testada com a devolução segurando a revisão e a aprovação esperando; a ordem inversa (aprovação primeiro) depende da trava da devolução (0048), já existente.
+- A mensagem do limite de grupos (m4) não tem prova de regra desligada: não é guarda, é texto.
+- PostgreSQL local 16.15; a integração contínua usa 17.7 e não foi executada nesta máquina.
+- Nada disso afirma aprovação comercial.

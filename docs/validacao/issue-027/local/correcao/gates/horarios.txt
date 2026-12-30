@@ -1,0 +1,16 @@
+início dos gates 2026-12-30T01:25:12Z
+fmt início 2026-12-30T01:25:12Z
+xtask check início 2026-12-30T01:25:15Z
+clippy SSR início 2026-12-30T01:25:18Z
+clippy WASM início 2026-12-30T01:25:27Z
+native início 2026-12-30T01:25:37Z
+persistence início 2026-12-30T01:28:31Z
+application início 2026-12-30T01:29:17Z
+http início 2026-12-30T01:52:17Z
+build início 2026-12-30T01:58:15Z
+budget início (verificador retirado de target/site) 2026-12-30T02:06:36Z
+verifier início 2026-12-30T02:06:36Z
+e2e início 2026-12-30T02:06:48Z
+e2e fim 2026-12-30T02:23:57Z
+GATES-FIM 2026-12-30T02:23:57Z
+xtask check repetido depois da última mudança da documentação 2026-12-30T02:30:22Z

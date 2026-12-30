@@ -472,6 +472,13 @@ impl Schedules {
             available: true,
             note: if open_zero {
                 "O cronograma zero conserva a proposta original: começa no início da execução, termina no término do contrato e distribui o valor formalizado. Aprovado, não muda mais; mudanças viram reprogramação numerada.".into()
+            } else if l.starts.authorized().is_some() {
+                format!(
+                    "Reprogramar abre nova versão numerada, com motivo e vigência. {STARTED_END} Repita o término vigente, {}. A versão original e as anteriores ficam preservadas para comparação.",
+                    self.current()
+                        .map(|c| br_date(&c.end_date))
+                        .unwrap_or_default()
+                )
             } else {
                 "Reprogramar abre nova versão numerada, com motivo e vigência. A versão original e as anteriores ficam preservadas para comparação; nenhuma execução é presumida.".into()
             },
@@ -487,10 +494,11 @@ impl Schedules {
             can_open: open_blocker.is_empty(),
             open_zero,
             open_blocker,
-            documents: if manager {
+            documents: if manager && l.starts.authorized().is_none() {
+                let used = l.starts.documents_used();
                 l.documents
                     .iter()
-                    .filter(|d| d.signed && Some(d.id) != l.c.document_id)
+                    .filter(|d| d.signed && Some(d.id) != l.c.document_id && !used.contains(&d.id))
                     .map(|d| DocumentChoice {
                         id: d.id.to_string(),
                         label: format!("{} (versão {}), assinada", d.title, d.number),
@@ -537,6 +545,16 @@ impl Schedules {
     }
 }
 
+/// Revisão 027, M3: depois da ordem de início autorizada, a reprogramação mantém o término
+/// da versão vigente (decisão 0025, opção mais restritiva, pendente de confirmação).
+fn started_end_change(l: &Loaded, end: &str) -> bool {
+    l.starts.authorized().is_some()
+        && l.schedules
+            .current()
+            .is_some_and(|c| c.end_date.as_str() != end)
+}
+const STARTED_END: &str = "A execução já começou pela ordem de início: depois do início, a reprogramação mantém o término da versão vigente. A mudança do prazo de execução depende de aditivo, que ainda não existe nesta versão.";
+
 fn zero_money() -> Money {
     Money::new(ExactDecimal::ZERO).expect("zero é um valor válido")
 }
@@ -566,6 +584,10 @@ pub(super) async fn approval_state(
             .to_owned()
     } else if r.number > 0 && civil(&r.effective_from).is_some_and(|e| e < l.today) {
         "A vigência desta proposta já passou. A gestão precisa descartar e abrir outra.".to_owned()
+    } else if r.number > 0 && started_end_change(l, &r.end_date) {
+        format!(
+            "{STARTED_END} A gestão precisa descartar esta proposta e, se for preciso redistribuir, abrir outra com o término vigente."
+        )
     } else {
         let now = tx.now().await?;
         match Box::pin(access::schedule_authority(
@@ -607,7 +629,7 @@ async fn recalculate(
     let mut incomplete = Vec::new();
     for (g, row) in groups.iter().zip(&stored) {
         if !matches!(cs::closure(&g.percents), Ok(Closure::Closed)) {
-            incomplete.push(format!("o grupo {}", g.title));
+            incomplete.push(g.title.clone());
         }
         let wanted = g.expected().map_err(schedule_rule)?;
         for ((p, want), have) in periods.iter().zip(&wanted).zip(&g.amounts) {
@@ -728,14 +750,30 @@ impl AuthService {
                         .ok_or_else(|| {
                             input("Informe a partir de quando a reprogramação vale. Nada foi gravado.")
                         })?;
+                        if started_end_change(l, &end.to_string()) {
+                            return Err(conflict(
+                                "contract_schedule_started",
+                                &format!(
+                                    "{STARTED_END} Para redistribuir, repita o término vigente, {}. Nada foi gravado.",
+                                    br_date(&cur.end_date)
+                                ),
+                            ));
+                        }
                         let doc = opt_uuid(document_id, "Escolha o instrumento da lista.")?;
+                        // Revisão 027, M2: documento de ordem de início viva não serve.
+                        let used = l.starts.documents_used();
                         let chosen = match doc {
                             Some(d) => Some(
                                 l.documents
                                     .iter()
-                                    .find(|x| x.id == d && x.signed && Some(x.id) != l.c.document_id)
+                                    .find(|x| {
+                                        x.id == d
+                                            && x.signed
+                                            && Some(x.id) != l.c.document_id
+                                            && !used.contains(&x.id)
+                                    })
                                     .ok_or_else(|| {
-                                        input("O instrumento de prorrogação é um documento da categoria Contrato desta referência, com assinatura registrada e diferente do contrato original. Escolha da lista. Nada foi gravado.")
+                                        input("O instrumento de prorrogação é um documento da categoria Contrato desta referência, com assinatura registrada, diferente do contrato original e da ordem de início. Escolha da lista. Nada foi gravado.")
                                     })?,
                             ),
                             None => None,
@@ -881,8 +919,8 @@ impl AuthService {
                             String::new()
                         } else {
                             format!(
-                                "Depois da cópia, {} não fecha 100%: distribua o que falta nos períodos livres. ",
-                                incomplete.join(", ")
+                                "Depois da cópia, {}: distribua o que falta nos períodos livres. ",
+                                cs::incomplete_groups(&incomplete)
                             )
                         }
                     )
@@ -1109,6 +1147,14 @@ impl AuthService {
                     return Err(conflict(
                         "contract_schedule_expired",
                         "A vigência desta proposta já passou. A gestão precisa descartá-la e abrir nova reprogramação com vigência a partir de hoje. Nada foi gravado.",
+                    ));
+                }
+                if r.number > 0 && started_end_change(l, &r.end_date) {
+                    return Err(conflict(
+                        "contract_schedule_started",
+                        &format!(
+                            "{STARTED_END} A gestão precisa descartar esta proposta e, se for preciso redistribuir, abrir outra com o término vigente. Nada foi gravado."
+                        ),
                     ));
                 }
                 let now = tx.now().await?;
