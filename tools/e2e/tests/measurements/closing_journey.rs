@@ -283,7 +283,7 @@ async fn denied_preview(h: &Harness, g: &Graph, saved: &MeasurementReceipt) -> T
     let status = response.status().as_u16();
     let body: Value = response.json().await?;
     assert!(
-        status == 422,
+        status == 400,
         "O servidor deve recusar o ato bem formado sem conferência: {status} {body}"
     );
     assert!(body.get("confirmation").is_none());

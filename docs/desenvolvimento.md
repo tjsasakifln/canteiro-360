@@ -33,7 +33,7 @@ cargo xtask budget
 
 Os testes ignorados de persistência e aplicação exigem `CANTEIRO_TEST_DATABASE_URL` previamente injetada e acesso administrativo a uma instância descartável, exclusivamente de teste. Eles criam bases e identidades próprias. A ausência dessa configuração produz falha, sem substituir o PostgreSQL por simulação. A compilação e os testes unitários não exigem banco; os cenários de integração precisam ser executados explicitamente. Depois de provisionar a base de desenvolvimento e injetar uma única `CANTEIRO_AUTH_KEY` temporária para essa base, executar também `cargo test --locked -p canteiro-api --test auth -- --ignored --nocapture --test-threads=1` e a suíte de navegador. A chave da fixture não deve mudar entre execuções que conservam a mesma base.
 
-`setup` instala `wasm-bindgen-cli 0.2.130` e `cargo-deny 0.20.2`. O comando conserva uma instalação existente somente se a versão coincidir. A versão do gerador de interoperabilidade também precisa coincidir com `wasm-bindgen` no lock.
+`setup` instala `wasm-bindgen-cli 0.2.130`, `wasm-opt 0.133.0` e `cargo-deny 0.20.2`. O `wasm-opt` reduz o arquivo do navegador depois da compilação e exige um compilador C++. O comando conserva uma instalação existente somente se a versão coincidir. A versão do gerador de interoperabilidade também precisa coincidir com `wasm-bindgen` no lock.
 
 `build` compila separadamente:
 

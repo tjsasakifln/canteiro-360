@@ -218,11 +218,12 @@ impl RegexVersion {
 fn setup(root: &Path) -> Result<()> {
     for (package, executable) in [
         ("wasm-bindgen-cli", "wasm-bindgen"),
+        ("wasm-opt", "wasm-opt"),
         ("cargo-deny", "cargo-deny"),
     ] {
         let version = tool_version(root, package)?;
         let existing = capture(root, executable, &["--version"]).unwrap_or_default();
-        if existing.split_whitespace().nth(1) != Some(version.as_str()) {
+        if !tool_matches(package, &existing, &version) {
             command(
                 root,
                 "cargo",
@@ -233,12 +234,22 @@ fn setup(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// O pacote `wasm-opt` 0.133.x instala o Binaryen 133, que informa só esse número.
+fn tool_matches(package: &str, output: &str, version: &str) -> bool {
+    if package == "wasm-opt" {
+        let release = version.split('.').nth(1);
+        return release.is_some() && output.split_whitespace().nth(2) == release;
+    }
+    output.split_whitespace().nth(1) == Some(version)
+}
+
 #[derive(Serialize)]
 struct BuildReport {
     schema_version: u8,
     rustc: String,
     cargo: String,
     wasm_bindgen: String,
+    wasm_opt: String,
     host: String,
     server_build_ms: u128,
     wasm_build_ms: u128,
@@ -255,6 +266,10 @@ fn build(root: &Path) -> Result<()> {
     let cli = capture(root, "wasm-bindgen", &["--version"])?;
     if cli.split_whitespace().nth(1) != Some(cli_version.as_str()) {
         return Err("wasm-bindgen-cli diverge da versão fixada; execute cargo xtask setup".into());
+    }
+    let optimizer = capture(root, "wasm-opt", &["--version"])?;
+    if !tool_matches("wasm-opt", &optimizer, &tool_version(root, "wasm-opt")?) {
+        return Err("wasm-opt diverge da versão fixada; execute cargo xtask setup".into());
     }
     let lock: toml::Value = toml::from_str(&fs::read_to_string(root.join("Cargo.lock"))?)?;
     let matches = lock["package"]
@@ -328,6 +343,28 @@ fn build(root: &Path) -> Result<()> {
             "target/wasm32-unknown-unknown/wasm-release/canteiro_web.wasm",
         ],
     )?;
+    // Só reduz o arquivo gerado. Os testes de navegador usam este resultado.
+    let binary = "target/site/pkg/canteiro-web_bg.wasm";
+    command(
+        root,
+        "wasm-opt",
+        // Somente os recursos que o alvo do Rust já emite.
+        &[
+            "-Oz",
+            "--converge",
+            "--enable-sign-ext",
+            "--enable-mutable-globals",
+            "--enable-nontrapping-float-to-int",
+            "--enable-bulk-memory",
+            "--enable-bulk-memory-opt",
+            "--enable-reference-types",
+            "--enable-multivalue",
+            "--enable-call-indirect-overlong",
+            binary,
+            "-o",
+            binary,
+        ],
+    )?;
     let binding_generation_ms = start.elapsed().as_millis();
     fs::copy(
         root.join("style/main.css"),
@@ -362,6 +399,7 @@ fn build(root: &Path) -> Result<()> {
         rustc: capture(root, "rustc", &["--version"])?.trim().to_owned(),
         cargo: capture(root, "cargo", &["--version"])?.trim().to_owned(),
         wasm_bindgen: cli.trim().to_owned(),
+        wasm_opt: optimizer.trim().to_owned(),
         host: format!("{}-{}", env::consts::ARCH, env::consts::OS),
         server_build_ms,
         wasm_build_ms,
