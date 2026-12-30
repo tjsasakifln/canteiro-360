@@ -108,6 +108,19 @@ fn refused() -> AuthError {
         "A mudança do diário não foi aceita porque a situação, o vínculo ou o conteúdo mudou agora. Atualize a tela e confira. Nada foi gravado.",
     )
 }
+/// Issue 30: serviço em frente paralisada no dia da folha.
+fn paused_error(p: &PausedService) -> AuthError {
+    AuthError::new(
+        AuthErrorKind::Conflict,
+        "field_diary_service_paused",
+        format!(
+            "Este serviço está em frente paralisada neste dia: contrato {}, paralisação nº {}, desde {}. A execução no escopo parado não é registrada no diário. Retire o serviço deste dia; quem gere o contrato registra o fato como ocorrência de execução irregular na paralisação. O que você digitou continua na tela. Nada foi gravado.",
+            p.contract_code,
+            p.pause_number,
+            show_date(&p.start_on)
+        ),
+    )
+}
 fn photo_unavailable() -> AuthError {
     err(
         AuthErrorKind::InvalidInput,
@@ -599,6 +612,14 @@ async fn work_diary(
         .iter()
         .find(|d| d.id == diary)
         .ok_or_else(unavailable_diary)?;
+    // Issue 30: serviço de frente paralisada no dia não é oferecido.
+    let paused: BTreeSet<String> = tx
+        .field_diary_paused(tenant, work, d.id)
+        .await?
+        .into_iter()
+        .map(|p| p.service_id.to_string())
+        .collect();
+    out.services.retain(|c| !paused.contains(&c.value));
     let revisions = tx.field_diary_revisions(tenant, d.id).await?;
     let last = revisions.last().ok_or_else(AuthError::unavailable)?;
     let mut as_of = String::new();
@@ -1041,6 +1062,19 @@ impl AuthService {
             .map(|s| s.id)
             .collect();
         let service_ok = |s: Uuid| offered.contains(&s) || earlier_services.contains(&s);
+        // Issue 30 (decisão 0028): execução no escopo parado não é registrada, nem por cópia.
+        let paused: BTreeMap<Uuid, PausedService> = tx
+            .field_diary_paused(tenant, work, diary)
+            .await?
+            .into_iter()
+            .map(|p| (p.service_id, p))
+            .collect();
+        let paused_check = |s: Uuid| -> Result<(), AuthError> {
+            match paused.get(&s) {
+                Some(p) => Err(paused_error(p)),
+                None => Ok(()),
+            }
+        };
         let draft = || {
             if current == State::Draft {
                 Ok(())
@@ -1088,6 +1122,7 @@ impl AuthService {
                                 i + 1
                             ))
                         })?;
+                    paused_check(sid)?;
                     if !seen.insert(sid) {
                         return Err(rule(DiaryError::DuplicateService));
                     }
@@ -1139,6 +1174,14 @@ impl AuthService {
             }
             DiaryCommand::Submit { .. } => {
                 draft()?;
+                for sid in content
+                    .services
+                    .iter()
+                    .map(|s| s.service_id)
+                    .chain(content.photos.iter().filter_map(|p| p.service_id))
+                {
+                    paused_check(sid)?;
+                }
                 rules::ready(rules::Filled {
                     weather_morning: last.weather_morning.is_some(),
                     weather_afternoon: last.weather_afternoon.is_some(),
@@ -1193,6 +1236,14 @@ impl AuthService {
                     return Err(state(
                         "Só a revisão em conferência pode ser confirmada. Atualize a tela. Nada foi gravado.",
                     ));
+                }
+                for sid in content
+                    .services
+                    .iter()
+                    .map(|s| s.service_id)
+                    .chain(content.photos.iter().filter_map(|p| p.service_id))
+                {
+                    paused_check(sid)?;
                 }
                 if last.editors.contains(&actor.id)
                     || last.created_by == actor.id
@@ -1296,6 +1347,9 @@ impl AuthService {
                             })?,
                     ),
                 };
+                if let Some(sid) = service {
+                    paused_check(sid)?;
+                }
                 // Foto recém-enviada pela tela: o documento vem do envio aceito da própria
                 // pessoa nesta empresa; nunca de identificador digitado de outra obra.
                 let document = match (photo.document_id.trim(), photo.upload_id.trim()) {

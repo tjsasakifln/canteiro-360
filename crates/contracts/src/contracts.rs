@@ -272,6 +272,101 @@ pub enum ContractCommand {
         order_version: i64,
         reason: String,
     },
+    /// Issue 30: prepara a ordem de paralisação de uma frente (contrato inteiro com
+    /// `group_code` vazio, ou um grupo do cronograma aprovado), com termo assinado próprio e
+    /// foto histórica. Percentual físico em texto decimal exato.
+    PreparePause {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        pause: Box<PauseInput>,
+    },
+    /// Issue 30: autoriza, decide ou descarta um ato da paralisação. `act` é authorize_pause,
+    /// discard_pause, authorize_resume, discard_resume, approve_adjustment, apply_adjustment
+    /// ou discard_adjustment; `target_id` e `target_version` são do registro do ato.
+    DecidePause {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        act: String,
+        target_id: String,
+        target_version: i64,
+        #[serde(default)]
+        reason: String,
+    },
+    /// Issue 30: prepara a ordem de retomada da paralisação autorizada.
+    PrepareResume {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        pause_id: String,
+        pause_version: i64,
+        resume: Box<ResumeInput>,
+    },
+    /// Issue 30: prepara o registro de ajuste de prazo da paralisação retomada; dias, datas e
+    /// memória são calculados e gravados pelo banco.
+    PrepareAdjustment {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        pause_id: String,
+        pause_version: i64,
+        justification: String,
+        document_id: String,
+    },
+    /// Issue 30: ocorrência factual de execução irregular durante a paralisação; não libera
+    /// cobrança.
+    RecordIrregular {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        pause_id: String,
+        pause_version: i64,
+        occurred_on: String,
+        description: String,
+        #[serde(default)]
+        document_id: String,
+    },
+}
+
+/// Issue 30: conteúdo da ordem de paralisação como digitado (frente vazia é o contrato
+/// inteiro; percentual com vírgula ou ponto e até duas casas).
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PauseInput {
+    pub group_code: String,
+    pub issued_on: String,
+    pub start_on: String,
+    #[serde(default)]
+    pub estimated_resume_on: String,
+    pub cause: String,
+    pub justification: String,
+    pub responsible_id: String,
+    pub physical_percent: String,
+    pub communication: String,
+    pub document_id: String,
+    pub photos: Vec<PausePhotoInput>,
+}
+
+/// Issue 30: conteúdo da ordem de retomada como digitado.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResumeInput {
+    pub issued_on: String,
+    pub resume_on: String,
+    pub justification: String,
+    pub document_id: String,
+    #[serde(default)]
+    pub photos: Vec<PausePhotoInput>,
+}
+
+/// Foto anexada à paralisação: documento da categoria Fotografia do contrato, legenda e data.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PausePhotoInput {
+    pub document_id: String,
+    pub caption: String,
+    pub taken_on: String,
 }
 
 /// Incidência percentual como digitada (taxa e percentuais com ponto decimal).
@@ -326,7 +421,12 @@ impl ContractCommand {
             | Self::DiscardSchedule { context, .. }
             | Self::PrepareStartOrder { context, .. }
             | Self::AuthorizeStartOrder { context, .. }
-            | Self::DiscardStartOrder { context, .. } => context,
+            | Self::DiscardStartOrder { context, .. }
+            | Self::PreparePause { context, .. }
+            | Self::DecidePause { context, .. }
+            | Self::PrepareResume { context, .. }
+            | Self::PrepareAdjustment { context, .. }
+            | Self::RecordIrregular { context, .. } => context,
         }
     }
     pub fn contract_id(&self) -> &str {
@@ -354,7 +454,12 @@ impl ContractCommand {
             | Self::DiscardSchedule { contract_id, .. }
             | Self::PrepareStartOrder { contract_id, .. }
             | Self::AuthorizeStartOrder { contract_id, .. }
-            | Self::DiscardStartOrder { contract_id, .. } => contract_id,
+            | Self::DiscardStartOrder { contract_id, .. }
+            | Self::PreparePause { contract_id, .. }
+            | Self::DecidePause { contract_id, .. }
+            | Self::PrepareResume { contract_id, .. }
+            | Self::PrepareAdjustment { contract_id, .. }
+            | Self::RecordIrregular { contract_id, .. } => contract_id,
         }
     }
     pub fn expected_version(&self) -> Option<i64> {
@@ -427,6 +532,21 @@ impl ContractCommand {
                 expected_version, ..
             }
             | Self::DiscardStartOrder {
+                expected_version, ..
+            }
+            | Self::PreparePause {
+                expected_version, ..
+            }
+            | Self::DecidePause {
+                expected_version, ..
+            }
+            | Self::PrepareResume {
+                expected_version, ..
+            }
+            | Self::PrepareAdjustment {
+                expected_version, ..
+            }
+            | Self::RecordIrregular {
                 expected_version, ..
             } => Some(*expected_version),
         }
@@ -604,6 +724,107 @@ pub struct ContractDetail {
     /// Issue 27: ordem de início e autorização da execução.
     #[serde(default)]
     pub start_order: Box<StartOrderView>,
+    /// Issue 30: paralisação, retomada e ajuste de prazo.
+    #[serde(default)]
+    pub pause: Box<PauseView>,
+}
+
+/// Paralisação, retomada e ajuste de prazo (issue 30). Textos já formatados; datas do
+/// formulário no formato do calendário (AAAA-MM-DD). A ficha mostra linhas prontas para não
+/// repetir regra no navegador; o servidor decide cada ato.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct PauseView {
+    /// A execução começou pela ordem de início: paralisação existe a partir daqui.
+    pub available: bool,
+    pub note: String,
+    /// Linha do tempo por frente: dias parados, prazo formal, projeção e vigência.
+    pub fronts: Vec<PauseFrontView>,
+    /// Paralisações, da mais recente para a mais antiga, com retomada, ajuste e ocorrências.
+    pub items: Vec<PauseItemView>,
+    pub can_prepare: bool,
+    pub prepare_blocker: String,
+    /// Frentes que podem parar: valor vazio é o contrato inteiro.
+    pub groups: Vec<PauseChoice>,
+    pub causes: Vec<PauseChoice>,
+    pub responsibles: Vec<PauseChoice>,
+    /// Termos da categoria Contrato, assinados, ainda sem ato.
+    pub documents: Vec<DocumentChoice>,
+    /// Fotos da categoria Fotografia do contrato.
+    pub photos: Vec<DocumentChoice>,
+    /// Documentos ativos do contrato que servem de evidência da ocorrência.
+    pub evidences: Vec<DocumentChoice>,
+    pub today: String,
+    pub ruleset: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct PauseChoice {
+    pub value: String,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct PauseFrontView {
+    pub label: String,
+    /// Em execução, Paralisada (desde DD/MM/AAAA) ou com dias a consolidar.
+    pub state_label: String,
+    pub lines: Vec<PauseLine>,
+    /// A projeção passa do fim da vigência: retomada e consolidação ficam bloqueadas.
+    pub beyond_validity: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct PauseLine {
+    pub label: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct PauseItemView {
+    pub id: String,
+    pub version: i64,
+    pub number: i32,
+    pub title: String,
+    /// draft, paused, resumed, discarded.
+    pub state: String,
+    pub state_label: String,
+    pub lines: Vec<PauseLine>,
+    /// Retomada, ajuste e ocorrências, cada um como bloco de linhas.
+    pub acts: Vec<PauseActView>,
+    /// O que impede o próximo ato agora, para qualquer pessoa, com a saída real.
+    pub pending: Vec<String>,
+    /// Botões dos atos que a pessoa pode fazer agora.
+    pub actions: Vec<PauseActionView>,
+    pub can_resume: bool,
+    pub resume_blocker: String,
+    pub can_adjust: bool,
+    pub adjust_blocker: String,
+    pub can_irregular: bool,
+    pub irregular_blocker: String,
+    /// Sugestão para a data de retomada (estimativa da ordem).
+    pub suggested_resume: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct PauseActView {
+    pub title: String,
+    pub state_label: String,
+    pub lines: Vec<PauseLine>,
+    pub pending: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct PauseActionView {
+    /// Valor de `act` do comando DecidePause.
+    pub act: String,
+    pub target_id: String,
+    pub target_version: i64,
+    pub label: String,
+    pub primary: bool,
+    /// O descarte pede motivo.
+    pub needs_reason: bool,
+    /// Por que o botão não serve agora; vazio quando serve.
+    pub blocker: String,
 }
 
 /// Ordem de início (issue 27). Datas e valores já formatados; datas do formulário no

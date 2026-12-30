@@ -21,6 +21,7 @@ pub mod field_diary;
 pub mod global_price;
 pub mod notifications;
 pub mod parties;
+pub mod pause;
 pub mod portfolio;
 pub mod projects;
 pub mod quality;

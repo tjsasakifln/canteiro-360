@@ -1,0 +1,8 @@
+Aplicação da migração 0057 ao banco de desenvolvimento pelo papel de migração (canteiro_development_migrator), sem superusuário, em 30/12/2026 16:15:11 UTC:
+$ CANTEIRO_ENV=development CANTEIRO_DATABASE_URL=postgres://canteiro_development_runtime@127.0.0.1:5432/canteiro_development CANTEIRO_MIGRATION_DATABASE_URL=postgres://canteiro_development_migrator@127.0.0.1:5432/canteiro_development cargo run --locked -p canteiro-persistence --bin canteiro-db -- migrate
+Migrações verificadas e usuário de execução conferido.
+Registro em _sqlx_migrations (versão|SHA-384|instalada em):
+57|1b7751b3414249dc641e1f0bf53e39f55b6ba4f10d4fff3fc5c91a83bdcb1d8c40135f8538dcf41f5c0e152d36e67f1c|2026-12-30 16:15:11.505215+00
+SHA-384 do arquivo:
+1b7751b3414249dc641e1f0bf53e39f55b6ba4f10d4fff3fc5c91a83bdcb1d8c40135f8538dcf41f5c0e152d36e67f1c  crates/persistence/migrations/0057_contract_pauses.sql
+Iguais. A rodada de gates repete a migração (nada a aplicar) e confere de novo: gates/dev-migrate.log.

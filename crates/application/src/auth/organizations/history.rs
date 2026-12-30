@@ -521,6 +521,36 @@ pub(crate) const ACTION_LABELS: &[(&str, &str)] = &[
         "contract_start_order_discarded",
         "Ordem de início descartada",
     ),
+    // Issue 30: paralisação, retomada e ajuste de prazo.
+    ("contract_pause_prepared", "Ordem de paralisação preparada"),
+    ("contract_pause_authorized", "Paralisação autorizada"),
+    (
+        "contract_pause_discarded",
+        "Ordem de paralisação descartada",
+    ),
+    ("contract_resume_prepared", "Ordem de retomada preparada"),
+    ("contract_resume_authorized", "Retomada autorizada"),
+    ("contract_resume_discarded", "Ordem de retomada descartada"),
+    (
+        "contract_term_adjustment_prepared",
+        "Registro de ajuste de prazo preparado",
+    ),
+    (
+        "contract_term_adjustment_approved",
+        "Registro de ajuste de prazo aprovado",
+    ),
+    (
+        "contract_term_adjustment_applied",
+        "Ajuste de prazo aplicado ao prazo formal",
+    ),
+    (
+        "contract_term_adjustment_discarded",
+        "Registro de ajuste de prazo descartado",
+    ),
+    (
+        "contract_pause_irregular_recorded",
+        "Execução irregular registrada durante a paralisação",
+    ),
     // Issue 28: diário de obra, fotos e revisões.
     ("field_diary_created", "Folha do diário de obra aberta"),
     ("field_diary_saved", "Rascunho do diário de obra gravado"),
@@ -936,6 +966,34 @@ fn field_label(key: &str) -> String {
         "motivo_descarte_cronograma" => "Motivo do descarte".into(),
         // Issue 27: ordem de início.
         "numero_ordem_inicio" => "Ordem de início".into(),
+        // Issue 30: paralisação, retomada e ajuste de prazo.
+        "numero_paralisacao" => "Paralisação".into(),
+        "frente" => "Frente".into(),
+        "inicio_paralisacao" => "Início da paralisação".into(),
+        "retomada_estimada" => "Retomada estimada".into(),
+        "causa" => "Causa".into(),
+        "justificativa_paralisacao" => "Justificativa".into(),
+        "responsavel_paralisacao" => "Responsável".into(),
+        "percentual_fisico" => "Percentual físico executado".into(),
+        "comunicacao" => "Evidência de comunicação".into(),
+        "documento_paralisacao" => "Termo".into(),
+        "fotos" => "Fotos".into(),
+        "numero_retomada" => "Ordem de retomada".into(),
+        "data_retomada" => "Retomada".into(),
+        "dias_paralisados" => "Dias de paralisação".into(),
+        "projecao_termino" => "Projeção do término".into(),
+        "numero_ajuste" => "Registro de ajuste".into(),
+        "prazo_original" => "Prazo original da ordem de início".into(),
+        "dias_consolidados" => "Dias já consolidados".into(),
+        "termino_anterior" => "Término anterior".into(),
+        "novo_termino" => "Novo término".into(),
+        "memoria_ajuste" => "Memória do ajuste".into(),
+        "cronograma_compativel" => "Cronograma compatível".into(),
+        "motivo_descarte_paralisacao" => "Motivo do descarte".into(),
+        "data_ocorrencia" => "Dia da ocorrência".into(),
+        "descricao_ocorrencia" => "Descrição da ocorrência".into(),
+        "cobranca_liberada" => "Cobrança liberada".into(),
+        "vigencia_inalterada" => "Vigência do contrato".into(),
         // Issue 28: diário de obra.
         "data_diario" => "Dia do diário".into(),
         "numero_revisao" => "Revisão do diário".into(),
@@ -1326,6 +1384,12 @@ fn review_role(action: &str) -> Option<&'static str> {
         "contract_schedule_exported" => Some("Quem consulta o contrato"),
         // Issue 27 (decisão 0025): autorizar o início é de quem formaliza o contrato.
         "contract_start_order_authorized" => Some("Quem formaliza o contrato"),
+        // Issue 30 (decisão 0028): paralisação e retomada são autorizadas por quem formaliza;
+        // o registro de ajuste é aprovado por quem aprova alterações.
+        "contract_pause_authorized" | "contract_resume_authorized" => {
+            Some("Quem formaliza o contrato")
+        }
+        "contract_term_adjustment_approved" => Some("Quem aprova alterações do contrato"),
         a if a.starts_with("contract_") => Some("Gestor do contrato"),
         // Issue 28 (decisão 0026): no diário, a função no lugar do e-mail.
         "field_diary_confirmed" => Some("Quem confere o diário da obra"),
@@ -1388,6 +1452,12 @@ const FREE_TEXT_KEYS: &[&str] = &[
     "motivo_descarte_cronograma",
     // Issue 27: motivo do descarte da ordem de início.
     "motivo_descarte_ordem_inicio",
+    // Issue 30: justificativas, comunicação, motivo do descarte e descrição da ocorrência.
+    "justificativa_paralisacao",
+    "comunicacao",
+    "memoria_ajuste",
+    "motivo_descarte_paralisacao",
+    "descricao_ocorrencia",
     // Issue 28: motivo da revisão e da devolução do diário de obra.
     "motivo_diario",
     // Issue 29: motivo da devolução da correção e da nova revisão da advertência.

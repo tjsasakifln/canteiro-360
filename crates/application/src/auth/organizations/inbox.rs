@@ -41,6 +41,13 @@ pub(super) const CONTRACT_VIA: [AccessAction; 2] = [
     AccessAction::FormalizeContract,
 ];
 
+/// Issue 30: atos pelos quais alguém participa da paralisação e do ajuste de prazo.
+pub(super) const PAUSE_VIA: [AccessAction; 3] = [
+    AccessAction::ManageContract,
+    AccessAction::FormalizeContract,
+    AccessAction::ApproveChange,
+];
+
 /// Atos pelos quais quem conduz ou aprova uma cotação participa da escolha (issue 22).
 pub(super) const QUOTATION_VIA: [AccessAction; 2] = [
     AccessAction::ManageQuotation,
@@ -135,6 +142,7 @@ fn action_parse(value: &str) -> Option<AccessAction> {
         "approve_supplier_selection" => Some(AccessAction::ApproveSupplierSelection),
         "formalize_contract" => Some(AccessAction::FormalizeContract),
         "manage_contract" => Some(AccessAction::ManageContract),
+        "approve_change" => Some(AccessAction::ApproveChange),
         _ => None,
     }
 }
@@ -710,6 +718,86 @@ pub(super) async fn start_order_settled(
     Ok(())
 }
 
+/// Issue 30: ato da paralisação (ordem de paralisação, de retomada ou registro de ajuste)
+/// preparado. Quem pode decidir (Formalizar contrato com alçada, ou Aprovar alteração para o
+/// ajuste), sem ter preparado, sem gerir nem ter gerido o contrato e sem ligação por
+/// delegação, e consulta o contrato, recebe o item, sem datas, causa nem documento. Devolve
+/// quantas pessoas podem decidir.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn pause_prepared(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    contract: Uuid,
+    subject: Uuid,
+    kind: &str,
+    action: AccessAction,
+    preparer: Uuid,
+    impeded: &[Uuid],
+    value: Money,
+) -> Result<usize, AuthError> {
+    let now = tx.now().await?;
+    let rights = access::rights(tx, tenant).await?;
+    let mut excluded: Vec<Uuid> = impeded.iter().copied().chain([preparer]).collect();
+    excluded.sort();
+    excluded.dedup();
+    let mut people: BTreeSet<Uuid> = if action == AccessAction::FormalizeContract {
+        rights.holders_up_to(contract, action, value, &excluded, &PAUSE_VIA, now)
+    } else {
+        rights.holders(contract, action, &excluded, &PAUSE_VIA, now)
+    }
+    .into_iter()
+    .collect();
+    for p in people.clone() {
+        let acts = access::actions_on(tx, tenant, p, contract, now).await?;
+        if !acts.contains(&AccessAction::View) || acts.contains(&AccessAction::ManageContract) {
+            people.remove(&p);
+        }
+    }
+    excluded.truncate(50);
+    raise(
+        tx,
+        tenant,
+        &Duty {
+            duty_key: format!("contract_pause:{subject}:{kind}"),
+            event_key: format!("contract_pause:{subject}:{kind}:prepared"),
+            category: Category::Approval,
+            impact: Impact::High,
+            source_type: "contract_pause",
+            source_id: subject,
+            scope_id: Some(contract),
+            required_action: Some(action),
+            excluded: &excluded,
+            admin_only: false,
+            due_on: None,
+        },
+        &people,
+        Some(preparer),
+    )
+    .await?;
+    Ok(people.len())
+}
+
+/// Issue 30: ato decidido ou descartado encerra o item.
+pub(super) async fn pause_settled(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    subject: Uuid,
+    kind: &str,
+    outcome: &str,
+    resolved: bool,
+    actor: Uuid,
+) -> Result<(), AuthError> {
+    settle(
+        tx,
+        tenant,
+        &format!("contract_pause:{subject}:{kind}"),
+        &format!("contract_pause:{subject}:{kind}:{outcome}"),
+        resolved,
+        Some(actor),
+    )
+    .await
+}
+
 /// Escolha decidida, anulada ou cotação cancelada: encerra o item de aprovação.
 pub(super) async fn selection_settled(
     tx: &mut AuthTransaction,
@@ -885,6 +973,7 @@ impl Gate {
                     "budget_revision" => &BUDGET_VIA,
                     "quotation_decision" => &QUOTATION_VIA,
                     "contract" | "contract_start_order" => &CONTRACT_VIA,
+                    "contract_pause" => &PAUSE_VIA,
                     _ => &[],
                 };
                 self.rights
@@ -1203,6 +1292,13 @@ async fn view(
             "A ordem de início foi autorizada e a situação do contrato passou para Em andamento. Você é gestor deste contrato; o início, o término e quem autorizou estão na ordem de início e no histórico.".to_owned(),
             item.scope_id.map(|s| format!("/contratos?contrato={s}#ordem-inicio")),
             "Abrir a ordem de início".to_owned(),
+        ),
+        ("contract_pause", _) => (
+            "Paralisação do contrato aguardando sua decisão".to_owned(),
+            scope.clone(),
+            "A gestão do contrato preparou um ato de paralisação, retomada ou ajuste de prazo. Você pode decidir nesta referência e não preparou o ato nem gere o contrato. Confira o termo assinado, as datas e as pendências antes de decidir.".to_owned(),
+            item.scope_id.map(|s| format!("/contratos?contrato={s}#paralisacao")),
+            "Abrir a paralisação para conferir e decidir".to_owned(),
         ),
         ("invitation", Category::Notice) => {
             let email = tx

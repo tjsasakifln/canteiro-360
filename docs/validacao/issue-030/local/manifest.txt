@@ -1,0 +1,6 @@
+Issue 30: paralisação, retomada e registro de ajuste de prazo.
+Base: 82a1825fd59f947a0f145bbc050dda2a18168f06 (ramo claude/charming-curie-n1nhbt), com as alterações da issue 30 na árvore de trabalho; o commit da entrega contém este arquivo.
+Migração: crates/persistence/migrations/0057_contract_pauses.sql, SHA-384 1b7751b3414249dc641e1f0bf53e39f55b6ba4f10d4fff3fc5c91a83bdcb1d8c40135f8538dcf41f5c0e152d36e67f1c.
+PostgreSQL local 16.15 (integração contínua: 17.7, não executada aqui). Navegador: Chrome for Testing em /opt/cft/chrome-linux64.
+Conteúdo: dev-migrate.log, regras-desligadas.log, codigo-sha256-inicio.txt e codigo-sha256-fim.txt (iguais), gates/ (registros e horários), capturas/ (360 e 1280 px), SHA256SUMS.
+Dados fictícios em todos os testes; chaves lidas de arquivo fora do repositório e não registradas.

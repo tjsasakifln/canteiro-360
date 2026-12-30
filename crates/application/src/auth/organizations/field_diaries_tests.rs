@@ -1737,3 +1737,6 @@ async fn field_diary_database_guards_refuse_direct_instructions_body() {
 
 #[path = "quality_tests.rs"]
 mod quality_tests;
+
+#[path = "contract_pauses_tests.rs"]
+mod contract_pauses_tests;

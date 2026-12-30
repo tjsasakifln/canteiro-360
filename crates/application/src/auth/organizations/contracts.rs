@@ -53,6 +53,11 @@ use schedules::{Schedules, load_schedules};
 mod start_orders;
 use canteiro_contracts::contracts::StartOrderView;
 use start_orders::{StartOrders, load_start_orders};
+// Issue 30: paralisação, retomada e ajuste de prazo.
+#[path = "contract_pauses.rs"]
+mod pauses;
+use canteiro_contracts::contracts::PauseView;
+use pauses::{Pauses, load_pauses};
 
 fn forbidden(code: &'static str, message: &'static str) -> AuthError {
     AuthError::new(AuthErrorKind::Forbidden, code, message)
@@ -390,6 +395,7 @@ struct Loaded {
     stages: Stages,
     schedules: Schedules,
     starts: StartOrders,
+    pauses: Pauses,
 }
 
 async fn load(
@@ -421,6 +427,7 @@ async fn load(
     let stages = Box::pin(load_stages(tx, tenant, contract)).await?;
     let schedules = Box::pin(load_schedules(tx, tenant, contract)).await?;
     let starts = Box::pin(load_start_orders(tx, tenant, contract)).await?;
+    let pauses = Box::pin(load_pauses(tx, tenant, contract)).await?;
     Ok(Loaded {
         c,
         works,
@@ -436,6 +443,7 @@ async fn load(
         stages,
         schedules,
         starts,
+        pauses,
     })
 }
 
@@ -981,6 +989,16 @@ async fn contract_state(
         &|author| see_reasons || author == Some(actor.id),
     ))
     .await?;
+    let pause = Box::pin(pauses::pause_view(
+        tx,
+        actor,
+        tenant,
+        &l,
+        &me,
+        see_people,
+        &|author| see_reasons || author == Some(actor.id),
+    ))
+    .await?;
     let status = status_of(&l.c);
     let c = &l.c;
     let base_warning = if instrument == InstrumentState::Formalized && !l.bases_current {
@@ -1179,6 +1197,7 @@ async fn contract_state(
         )),
         schedule: Box::new(schedule),
         start_order: Box::new(start_order),
+        pause: Box::new(pause),
     });
     Ok(state)
 }
@@ -1209,6 +1228,11 @@ fn act(command: &ContractCommand) -> &'static str {
         ContractCommand::PrepareStartOrder { .. } => "contracts.prepare_start_order",
         ContractCommand::AuthorizeStartOrder { .. } => "contracts.authorize_start_order",
         ContractCommand::DiscardStartOrder { .. } => "contracts.discard_start_order",
+        ContractCommand::PreparePause { .. } => "contracts.prepare_pause",
+        ContractCommand::DecidePause { .. } => "contracts.decide_pause",
+        ContractCommand::PrepareResume { .. } => "contracts.prepare_resume",
+        ContractCommand::PrepareAdjustment { .. } => "contracts.prepare_adjustment",
+        ContractCommand::RecordIrregular { .. } => "contracts.record_irregular",
     }
 }
 
@@ -1642,6 +1666,8 @@ impl AuthService {
             ContractCommand::AuthorizeStartOrder { .. } if me.manage || me.manager => {
                 return Err(start_orders::start_manager_conflict());
             }
+            // Issue 30 (decisão 0028): cada ato da paralisação com o seu papel.
+            ContractCommand::DecidePause { act, .. } => pauses::precheck(act, &me, actor.mfa)?,
             ContractCommand::Create { .. }
             | ContractCommand::Formalize { .. }
             | ContractCommand::Return { .. }
@@ -1852,6 +1878,17 @@ impl AuthService {
             return Box::pin(self.contract_start_apply(tx, actor, tenant, contract, &l, command))
                 .await;
         }
+        if matches!(
+            command,
+            ContractCommand::PreparePause { .. }
+                | ContractCommand::DecidePause { .. }
+                | ContractCommand::PrepareResume { .. }
+                | ContractCommand::PrepareAdjustment { .. }
+                | ContractCommand::RecordIrregular { .. }
+        ) {
+            return Box::pin(self.contract_pause_apply(tx, actor, tenant, contract, &l, command))
+                .await;
+        }
         if matches!(command, ContractCommand::SaveStageCriterion { .. }) {
             draft_only()?;
             return Box::pin(self.contract_stage_apply(tx, actor, tenant, contract, &l, command))
@@ -1870,7 +1907,12 @@ impl AuthService {
             | ContractCommand::DiscardSchedule { .. }
             | ContractCommand::PrepareStartOrder { .. }
             | ContractCommand::AuthorizeStartOrder { .. }
-            | ContractCommand::DiscardStartOrder { .. } => Err(AuthError::unavailable()),
+            | ContractCommand::DiscardStartOrder { .. }
+            | ContractCommand::PreparePause { .. }
+            | ContractCommand::DecidePause { .. }
+            | ContractCommand::PrepareResume { .. }
+            | ContractCommand::PrepareAdjustment { .. }
+            | ContractCommand::RecordIrregular { .. } => Err(AuthError::unavailable()),
             ContractCommand::SaveCover {
                 cover: input_cover, ..
             } => {

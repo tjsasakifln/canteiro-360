@@ -2,7 +2,7 @@
 //! validado e limitado, e contrato de outra empresa ou inexistente com a mesma resposta.
 //! Desde a issue 24, também os atos de serviços contratados; desde a issue 25, o critério de
 //! entrega da etapa do preço global; desde a issue 26, os atos e a exportação do cronograma;
-//! desde a issue 27, os atos da ordem de início.
+//! desde a issue 27, os atos da ordem de início; desde a issue 30, os atos da paralisação.
 use super::*;
 
 #[tokio::test]
@@ -104,6 +104,25 @@ async fn contracts_http_requires_csrf_and_key_and_answers_the_same_outside_acces
         json!({"command":"discard_start_order","context":context(&current),"contract_id":Uuid::new_v4(),
             "expected_version":1,"order_id":Uuid::new_v4(),"order_version":1,
             "reason":"Ordem fictícia com data errada"}),
+        // Issue 30: paralisação, retomada, ajuste de prazo e ocorrência.
+        json!({"command":"prepare_pause","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1,"pause":{"group_code":"","issued_on":"2026-03-10","start_on":"2026-03-10",
+            "cause":"weather","justification":"Chuva fictícia contínua na fundação",
+            "responsible_id":Uuid::new_v4(),"physical_percent":"42,50",
+            "communication":"Ofício fictício nº 1","document_id":Uuid::new_v4(),
+            "photos":[{"document_id":Uuid::new_v4(),"caption":"Frente fictícia","taken_on":"2026-03-10"}]}}),
+        json!({"command":"decide_pause","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1,"act":"authorize_pause","target_id":Uuid::new_v4(),"target_version":1}),
+        json!({"command":"prepare_resume","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1,"pause_id":Uuid::new_v4(),"pause_version":1,"resume":{"issued_on":"2026-03-13",
+            "resume_on":"2026-03-13","justification":"Frente fictícia liberada para retomar",
+            "document_id":Uuid::new_v4()}}),
+        json!({"command":"prepare_adjustment","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1,"pause_id":Uuid::new_v4(),"pause_version":1,
+            "justification":"Consolidação fictícia dos dias parados","document_id":Uuid::new_v4()}),
+        json!({"command":"record_irregular","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1,"pause_id":Uuid::new_v4(),"pause_version":1,"occurred_on":"2026-03-11",
+            "description":"Execução fictícia durante a paralisação"}),
     ] {
         let no_csrf = post(body.to_string(), None, key()).await;
         assert_eq!(no_csrf.status, StatusCode::FORBIDDEN, "{}", no_csrf.text);

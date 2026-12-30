@@ -129,6 +129,15 @@ pub struct ServiceChoice {
     pub available: bool,
 }
 
+/// Issue 30: serviço em frente paralisada no dia.
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct PausedService {
+    pub service_id: Uuid,
+    pub contract_code: String,
+    pub pause_number: i32,
+    pub start_on: String,
+}
+
 /// Documento da categoria Fotografia da obra, com a versão vigente.
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct PhotoDocument {
@@ -285,6 +294,18 @@ impl AuthTransaction {
     ) -> Result<Vec<ServiceChoice>, AuthStoreError> {
         Ok(sqlx::query_as("SELECT id, contract_code, group_code, group_title, code, description, unit, available FROM canteiro.field_diary_services($1,$2)")
             .bind(tenant).bind(work).fetch_all(&mut *self.tx).await?)
+    }
+
+    /// Issue 30: serviços da obra em frente paralisada no dia da folha, com o contrato, o
+    /// número da paralisação e o início.
+    pub async fn field_diary_paused(
+        &mut self,
+        tenant: Uuid,
+        work: Uuid,
+        diary: Uuid,
+    ) -> Result<Vec<PausedService>, AuthStoreError> {
+        Ok(sqlx::query_as("SELECT p.service_id, p.contract_code, p.pause_number, p.start_on::text AS start_on FROM canteiro.field_diaries d CROSS JOIN LATERAL canteiro.field_diary_paused(d.tenant_id, $2, d.diary_date) p WHERE d.tenant_id=$1 AND d.id=$3")
+            .bind(tenant).bind(work).bind(diary).fetch_all(&mut *self.tx).await?)
     }
 
     /// Fotos da obra (documentos da categoria Fotografia em imagem), com a versão vigente.

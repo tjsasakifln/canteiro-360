@@ -47,6 +47,10 @@ O relatório é um arquivo de texto da revisão confirmada escolhida: obra, dia,
 
 Cada recusa diz o motivo e o que fazer, e termina com "Nada foi gravado." quando nada mudou: obra sem contrato Em andamento, dia no futuro ou antes do início autorizado, folha já existente no dia, equipe, serviço, impedimento ou responsável inválido, conteúdo fora do rascunho, revisão definitiva, confirmação por quem escreveu, motivo curto, foto de outra obra, foto repetida, arquivo alterado no armazenamento, versão antiga e chave repetida com outro conteúdo. Na versão antiga, com a revisão ainda em rascunho, o formulário mantém o que a pessoa digitou e a tela mostra à parte, em "Gravado agora na folha", o conteúdo que outra pessoa gravou; gravar de novo substitui. O envio de foto que o servidor não abriu diz isso e mantém legenda e local na tela. A folha tem o botão Imprimir, que usa a impressão do navegador.
 
+## Paralisação (issue 30)
+
+Durante a paralisação autorizada do contrato inteiro ou de um grupo, o serviço da frente parada não aparece na lista da folha daquele dia e não é aceito ao gravar, ao anexar foto ligada a ele, ao enviar para conferência nem ao confirmar. A recusa diz o contrato, o número da paralisação e o início, e orienta retirar o serviço do dia; o fato fica registrado pelo gestor como ocorrência de execução irregular na seção Paralisação do contrato. A paralisação só começa depois do último serviço executado registrado em diário confirmado da frente. O dia da retomada já é de execução. Ver a [decisão 0028](decisoes/0028-paralisacao-retomada.md).
+
 ## Banco de dados
 
 Tabelas `field_diaries`, `field_diary_revisions` e as de conteúdo (equipes, serviços, impedimentos, responsáveis e fotos), com isolamento por empresa e regras repetidas em gatilhos: data, ato na obra, autores da revisão, transições, conteúdo só em rascunho, revisão confirmada sem mudança nem exclusão, serviço do contrato Em andamento, responsável com vínculo, foto da mesma obra e coordenada só com origem no arquivo. Detalhes em [persistência](persistencia.md) e [modelo de dados](modelo-dados.md).

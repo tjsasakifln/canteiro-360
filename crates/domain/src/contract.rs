@@ -48,7 +48,7 @@ pub enum ContractError {
     #[error("A situação já é esta. Só a pendência administrativa pode ser registrada de novo.")]
     RepeatedState,
     #[error(
-        "Esta situação decorre de registro próprio: Em andamento vem da ordem de início autorizada, na seção Ordem de início do contrato; paralisação por ordem, medição final e encerramento chegam em etapa posterior."
+        "Esta situação decorre de registro próprio: Em andamento vem da ordem de início autorizada, na seção Ordem de início, ou da ordem de retomada autorizada; Paralisado, da ordem de paralisação autorizada, na seção Paralisação do contrato; medição final e encerramento chegam em etapa posterior."
     )]
     OwnRecord,
     #[error("Só um contrato formalizado recebe eventos de situação.")]

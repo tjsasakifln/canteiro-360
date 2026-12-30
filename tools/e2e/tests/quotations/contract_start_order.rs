@@ -851,3 +851,6 @@ async fn contract_start_order_works_in_the_browser() -> TestResult {
 mod field_diary;
 #[path = "quality.rs"]
 mod quality;
+// Issue 30: paralisação, retomada e ajuste de prazo.
+#[path = "contract_pause.rs"]
+mod contract_pause;

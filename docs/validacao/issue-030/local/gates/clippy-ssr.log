@@ -1,0 +1,10 @@
+$ cargo clippy --locked --workspace --all-targets -- -D warnings
+   Compiling canteiro-persistence v0.1.0 (/home/user/canteiro-360/crates/persistence)
+    Checking canteiro-contracts v0.1.0 (/home/user/canteiro-360/crates/contracts)
+    Checking canteiro-application v0.1.0 (/home/user/canteiro-360/crates/application)
+    Checking canteiro-web v0.1.0 (/home/user/canteiro-360/crates/web)
+    Checking canteiro-e2e v0.1.0 (/home/user/canteiro-360/tools/e2e)
+    Checking canteiro-api v0.1.0 (/home/user/canteiro-360/crates/api)
+    Checking canteiro-jobs v0.1.0 (/home/user/canteiro-360/crates/jobs)
+    Finished `dev` profile [unoptimized] target(s) in 1m 00s
+rc=0

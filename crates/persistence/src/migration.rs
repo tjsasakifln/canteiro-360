@@ -255,6 +255,12 @@ pub async fn migrate(
         GRANT EXECUTE ON FUNCTION canteiro.field_diary_start(uuid, uuid), canteiro.field_diary_services(uuid, uuid), canteiro.field_diary_can(uuid, uuid, text), canteiro.field_diary_reader(uuid, uuid) TO {role}; \
         REVOKE EXECUTE ON FUNCTION canteiro.field_diary_contracts(uuid, uuid), canteiro.field_diary_first_start(uuid, uuid), canteiro.field_diary_linked(uuid, uuid, uuid), canteiro.field_diary_revision_work(uuid, uuid), canteiro.field_diary_ready(uuid, uuid) FROM {role}; \
         REVOKE EXECUTE ON FUNCTION canteiro.contract_last_status_on(uuid, uuid) FROM {role}; \
+        GRANT SELECT, INSERT ON canteiro.contract_pauses, canteiro.contract_resume_orders, canteiro.contract_term_adjustments TO {role}; \
+        GRANT SELECT, INSERT ON canteiro.contract_pause_photos, canteiro.contract_pause_occurrences TO {role}; \
+        GRANT UPDATE (state, version, updated_by, authorized_by, authorization_grant_id, authorization_grant_version, discarded_by, discard_reason) ON canteiro.contract_pauses, canteiro.contract_resume_orders TO {role}; \
+        GRANT UPDATE (state, version, updated_by, approved_by, approval_grant_id, approval_grant_version, applied_by, discarded_by, discard_reason) ON canteiro.contract_term_adjustments TO {role}; \
+        GRANT EXECUTE ON FUNCTION canteiro.field_diary_paused(uuid, uuid, date) TO {role}; \
+        REVOKE EXECUTE ON FUNCTION canteiro.contract_formal_end(uuid, uuid, text), canteiro.contract_pending_days(uuid, uuid, text, uuid), canteiro.contract_document_taken(uuid, uuid, uuid), canteiro.contract_front_last_execution(uuid, uuid, text), canteiro.contract_service_paused(uuid, uuid, date), canteiro.contract_pause_now(uuid, uuid, date, boolean), canteiro.contract_pause_decider(uuid, uuid, uuid, bigint, text, uuid[], numeric), canteiro.contract_pause_beyond(date, date), canteiro.contract_active_manager(uuid, uuid, uuid) FROM {role}; \
         GRANT SELECT, INSERT ON canteiro.quality_nonconformities, canteiro.quality_nc_evidence, canteiro.quality_warnings, canteiro.quality_warning_revisions, canteiro.quality_warning_attachments, canteiro.quality_warning_sends, canteiro.quality_warning_responses TO {role}; \
         GRANT SELECT ON canteiro.quality_nc_steps TO {role}; \
         REVOKE INSERT, UPDATE, DELETE ON canteiro.quality_nc_steps FROM {role}; \

@@ -1,0 +1,16 @@
+{
+  "contract": "paralisação preparada, autorizada, retomada em 3 dias e ajuste preparado",
+  "error_keeps_input": true,
+  "keyboard": [
+    "abrir ordem de paralisação",
+    "preparar paralisação",
+    "autorizar paralisação",
+    "preparar retomada",
+    "autorizar retomada",
+    "preparar registro de ajuste"
+  ],
+  "widths": [
+    360,
+    1280
+  ]
+}

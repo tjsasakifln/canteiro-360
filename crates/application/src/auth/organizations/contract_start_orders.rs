@@ -383,6 +383,7 @@ pub(super) async fn start_order_view(
     let used: BTreeSet<Uuid> = starts
         .documents_used()
         .union(&l.schedules.documents_used())
+        .chain(l.pauses.documents_used().iter())
         .copied()
         .collect();
     let documents: Vec<DocumentChoice> = if me.manager && prepare_blocker.is_empty() {
@@ -613,6 +614,7 @@ impl AuthService {
                 let used: BTreeSet<Uuid> = starts
                     .documents_used()
                     .union(&l.schedules.documents_used())
+                    .chain(l.pauses.documents_used().iter())
                     .copied()
                     .collect();
                 let doc = opt_uuid(document_id, "Escolha o documento da lista.")?

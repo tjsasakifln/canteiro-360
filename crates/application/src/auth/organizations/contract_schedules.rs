@@ -494,8 +494,13 @@ impl Schedules {
             can_open: open_blocker.is_empty(),
             open_zero,
             open_blocker,
-            documents: if manager && l.starts.authorized().is_none() {
-                let used = l.starts.documents_used();
+            documents: if manager && (l.starts.authorized().is_none() || l.pauses.has_approved()) {
+                let used: BTreeSet<Uuid> = l
+                    .starts
+                    .documents_used()
+                    .union(&l.pauses.documents_used())
+                    .copied()
+                    .collect();
                 l.documents
                     .iter()
                     .filter(|d| d.signed && Some(d.id) != l.c.document_id && !used.contains(&d.id))
@@ -530,6 +535,19 @@ impl Schedules {
         self.open()
     }
 
+    /// Issue 30: grupos (código e título) da versão aprovada vigente, frentes parciais da
+    /// paralisação.
+    pub(super) fn approved_groups(&self) -> Vec<(String, String)> {
+        self.current()
+            .map(|c| {
+                self.groups_of(c.id)
+                    .into_iter()
+                    .map(|g| (g.group_code.clone(), g.title.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Issue 27: versão aprovada vigente (a de maior número), base da ordem de início.
     pub(super) fn approved(&self) -> Option<&StoredSchedule> {
         self.current()
@@ -547,13 +565,16 @@ impl Schedules {
 
 /// Revisão 027, M3: depois da ordem de início autorizada, a reprogramação mantém o término
 /// da versão vigente (decisão 0025, opção mais restritiva, pendente de confirmação).
+/// Issue 30 (decisão 0028): o novo término de um registro de ajuste de prazo aprovado e ainda
+/// não aplicado também serve, para o cronograma acompanhar o prazo formal.
 fn started_end_change(l: &Loaded, end: &str) -> bool {
     l.starts.authorized().is_some()
         && l.schedules
             .current()
             .is_some_and(|c| c.end_date.as_str() != end)
+        && !l.pauses.approved_end(end)
 }
-const STARTED_END: &str = "A execução já começou pela ordem de início: depois do início, a reprogramação mantém o término da versão vigente. A mudança do prazo de execução depende de aditivo, que ainda não existe nesta versão.";
+const STARTED_END: &str = "A execução já começou pela ordem de início: depois do início, a reprogramação mantém o término da versão vigente ou usa o novo término de um registro de ajuste de prazo aprovado e ainda não aplicado, na seção Paralisação. Outra mudança do prazo de execução depende de aditivo, que ainda não existe nesta versão.";
 
 fn zero_money() -> Money {
     Money::new(ExactDecimal::ZERO).expect("zero é um valor válido")
@@ -761,7 +782,12 @@ impl AuthService {
                         }
                         let doc = opt_uuid(document_id, "Escolha o instrumento da lista.")?;
                         // Revisão 027, M2: documento de ordem de início viva não serve.
-                        let used = l.starts.documents_used();
+                        let used: BTreeSet<Uuid> = l
+                            .starts
+                            .documents_used()
+                            .union(&l.pauses.documents_used())
+                            .copied()
+                            .collect();
                         let chosen = match doc {
                             Some(d) => Some(
                                 l.documents

@@ -1,0 +1,116 @@
+Issue 30: provas de regra desligada. Cada prova desliga juntas as camadas da mesma regra (aplicação, persistência quando houver, e banco), roda o teste da aplicação contra o banco de teste descartável (a migração entra no binário de teste, recompilado) e restaura por cópia, conferindo o SHA-256. O banco de desenvolvimento não é migrado durante as provas.
+Testes: crates/application/src/auth/organizations/contract_pauses_tests.rs sha256 89d1065858ff76ad6aa41c358a591290ed23ea732542ee38bfea3c9ba826d649
+Rodadas anteriores descartadas: (1) a cópia de segurança do roteiro usava só o nome do arquivo e os dois contract_pauses.rs (aplicação e persistência) colidiram; o arquivo da aplicação foi reconstruído e conferido pelo SHA-256 original antes de seguir, e a cópia passou a usar o caminho completo; (2) rodada com P1, P2 e P4 falhando na asserção esperada e P3 sem compilar na primeira tentativa (filter em Result, corrigido para .ok().filter), feita antes de o conteúdo dos comandos de paralisação e retomada passar para estruturas em caixa (correção do estouro de pilha, ver ISSUE-030). Esta rodada, depois dessa mudança, é a vigente.
+
+== P1 sobreposição de paralisações na mesma frente (critério 2)
+regra: Uma paralisação por vez em cada frente, e a do contrato inteiro alcança todos os grupos; aplicação, gatilho e índice único do banco desligados juntos
+teste: pause_resume_and_adjustment_count_once_and_keep_the_validity
+trecho original (crates/application/src/auth/organizations/contract_pauses.rs, 1x): if let Some(other) = pz::conflict(&pauses.intervals(), front_code, start) {
+trecho desligado: if let Some(other) = pz::conflict(&pauses.intervals(), front_code, start).filter(|_| false) {
+trecho original (crates/persistence/migrations/0057_contract_pauses.sql, 1x): IF FOUND THEN PERFORM canteiro.contract_refuse('O intervalo pedido se sobrepõe
+trecho desligado: IF false AND FOUND THEN PERFORM canteiro.contract_refuse('O intervalo pedido se sobrepõe
+trecho original (crates/persistence/migrations/0057_contract_pauses.sql, 1x): WHERE state IN ('draft','paused'); CREATE UNIQUE INDEX contract_pauses_document
+trecho desligado: WHERE false AND state IN ('draft','paused'); CREATE UNIQUE INDEX contract_pauses_document
+desligado: crates/application/src/auth/organizations/contract_pauses.rs sha256 antes 0a03545d265fb2de84a201dded73bb5c6ea3e223d97932fb923eb22cb6d197c2 depois 0d59be110c9a600c0d30cdd5d9b77c0b59b4a30cb41ba40915a475e78dcf5252
+desligado: crates/persistence/migrations/0057_contract_pauses.sql sha256 antes f23fdeef321c57431e0cf1b5a360dd3735bfa1bfc2179ec9d5e34f1613ded647 depois 73c20dbffa84f6b86e2c236133c2417967032438974fbdbce189a02c10c43207
+restaurado por cópia: crates/application/src/auth/organizations/contract_pauses.rs sha256 0a03545d265fb2de84a201dded73bb5c6ea3e223d97932fb923eb22cb6d197c2 igual ao original: True
+restaurado por cópia: crates/persistence/migrations/0057_contract_pauses.sql sha256 f23fdeef321c57431e0cf1b5a360dd3735bfa1bfc2179ec9d5e34f1613ded647 igual ao original: True
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 pause_resume_and_adjustment_count_once_and_keep_the_validity
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::contract_pauses_tests::pause_resume_and_adjustment_count_once_and_keep_the_valid
+assertion `left == right` failed: Ok(ContractResponse { state: ContractState { current_user_email: "pz1-gestor-dcb508de-5718-421c-bdd3-f0d0a2dabf53@example.test", organization: Some(OrganizationSummary { id: "b97975bb-1f92-4982-8019-ab2618e06d72", name: "Construtora Fictícia pz1", role: Member, version: 88, valid_until: None }), context_version: 2, contracts: [ContractSummary { id: "9cf2df4b-7587-49a2-9542-8f23c5b8b7e2", code: "CT-00001/2026", object: "Construção fictícia do bloco A", kind: "Construção", state: "formalized", state_label: "Formalizado", execution_label: "Em andamento", counterp [... cortado]
+  left: 2
+ right: 1
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 251 filtered out; finished in 13.97s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+resultado: FALHOU (esperado)
+
+== P2 registro de ajuste aplicado uma única vez (critério 1)
+regra: Aplicar de novo não soma os dias; aplicação (estado), persistência (condição da atualização) e gatilho do banco desligados juntos
+teste: pause_resume_and_adjustment_count_once_and_keep_the_validity
+trecho original (crates/application/src/auth/organizations/contract_pauses.rs, 1x): if a.state == "applied" { return Err(conflict( "contract_adjustment_applied",
+trecho desligado: if false && a.state == "applied" { return Err(conflict( "contract_adjustment_applied",
+trecho original (crates/application/src/auth/organizations/contract_pauses.rs, 1x): Act::ApplyAdjustment => a.state == "approved",
+trecho desligado: Act::ApplyAdjustment => a.state == "approved" || a.state == "applied",
+trecho original (crates/persistence/src/contract_pauses.rs, 1x): AND version=$3 AND state='approved'"
+trecho desligado: AND version=$3 AND state IN ('approved','applied')"
+trecho original (crates/persistence/migrations/0057_contract_pauses.sql, 1x): IF OLD.state IN ('applied','discarded') THEN PERFORM canteiro.contract_refuse('Registro de ajuste aplicado
+trecho desligado: IF OLD.state IN ('discarded') THEN PERFORM canteiro.contract_refuse('Registro de ajuste aplicado
+trecho original (crates/persistence/migrations/0057_contract_pauses.sql, 1x): IF OLD.state = 'approved' AND NEW.state = 'applied' THEN
+trecho desligado: IF OLD.state IN ('approved','applied') AND NEW.state = 'applied' THEN
+desligado: crates/application/src/auth/organizations/contract_pauses.rs sha256 antes 0a03545d265fb2de84a201dded73bb5c6ea3e223d97932fb923eb22cb6d197c2 depois 484513a0551bed1b262d5b262020964997192f8dad152416646d39d5cd7d00de
+desligado: crates/persistence/migrations/0057_contract_pauses.sql sha256 antes f23fdeef321c57431e0cf1b5a360dd3735bfa1bfc2179ec9d5e34f1613ded647 depois 614d1c69593f1d762833391ad0bbe70aedbf6d2218f23c9c92c16703bbf34737
+desligado: crates/persistence/src/contract_pauses.rs sha256 antes 3b19ba51edf00132dc8c988da1be1e8dc8f434d336e4bb1741b1fd2951832868 depois 1d8922e6b6dc2fa63f1825d9d2664d19c890ac1418160aab5c91da4f83b07d6e
+restaurado por cópia: crates/application/src/auth/organizations/contract_pauses.rs sha256 0a03545d265fb2de84a201dded73bb5c6ea3e223d97932fb923eb22cb6d197c2 igual ao original: True
+restaurado por cópia: crates/persistence/migrations/0057_contract_pauses.sql sha256 f23fdeef321c57431e0cf1b5a360dd3735bfa1bfc2179ec9d5e34f1613ded647 igual ao original: True
+restaurado por cópia: crates/persistence/src/contract_pauses.rs sha256 3b19ba51edf00132dc8c988da1be1e8dc8f434d336e4bb1741b1fd2951832868 igual ao original: True
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 pause_resume_and_adjustment_count_once_and_keep_the_validity
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::contract_pauses_tests::pause_resume_and_adjustment_count_once_and_keep_the_valid
+assertion `left == right` failed: O prazo formal da frente mudou depois da preparação. A gestão precisa descartar este registro e preparar outro. Nada foi gravado.
+  left: "contract_adjustment_changed"
+ right: "contract_adjustment_applied"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 251 filtered out; finished in 19.78s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+resultado: FALHOU (esperado)
+
+== P3 projeção além da vigência bloqueia retomada e ajuste (critério 5)
+regra: A projeção do término não passa do fim da vigência; aplicação (quatro pontos), gatilhos e restrições do banco desligados juntos
+teste: pause_front_validity_company_swap_and_database_guards
+trecho original (crates/application/src/auth/organizations/contract_pauses.rs, 1x): if !fits { return Err(beyond(end, to));
+trecho desligado: if false && !fits { return Err(beyond(end, to));
+trecho original (crates/application/src/auth/organizations/contract_pauses.rs, 2x): if new_end > to { return Err(beyond(new_end, to)); }
+trecho desligado: if false && new_end > to { return Err(beyond(new_end, to)); }
+trecho original (crates/application/src/auth/organizations/contract_pauses.rs, 1x): if let Ok((end, false)) = projection(l, pauses, p, days_u32(r.days)) {
+trecho desligado: if let Some((end, false)) = projection(l, pauses, p, days_u32(r.days)).ok().filter(|_| false) {
+trecho original (crates/persistence/migrations/0057_contract_pauses.sql, 1x): CHECK (projected_end <= valid_to),
+trecho desligado: CHECK (true),
+trecho original (crates/persistence/migrations/0057_contract_pauses.sql, 1x): CHECK (new_end <= valid_to),
+trecho desligado: CHECK (true),
+trecho original (crates/persistence/migrations/0057_contract_pauses.sql, 2x): IF projected IS NULL OR projected > c.valid_to THEN
+trecho desligado: IF projected IS NULL THEN
+trecho original (crates/persistence/migrations/0057_contract_pauses.sql, 1x): IF OLD.new_end > c.valid_to THEN
+trecho desligado: IF false AND OLD.new_end > c.valid_to THEN
+desligado: crates/application/src/auth/organizations/contract_pauses.rs sha256 antes 0a03545d265fb2de84a201dded73bb5c6ea3e223d97932fb923eb22cb6d197c2 depois b5b1fe452639fd71975d1ac432300e616317c3c56392153db78be4438cfee08d
+desligado: crates/persistence/migrations/0057_contract_pauses.sql sha256 antes f23fdeef321c57431e0cf1b5a360dd3735bfa1bfc2179ec9d5e34f1613ded647 depois 0070abfe74c0161cfb3c84fe7ce15fe486d79fa2f793dca9290d01e30ebbbf1b
+restaurado por cópia: crates/application/src/auth/organizations/contract_pauses.rs sha256 0a03545d265fb2de84a201dded73bb5c6ea3e223d97932fb923eb22cb6d197c2 igual ao original: True
+restaurado por cópia: crates/persistence/migrations/0057_contract_pauses.sql sha256 f23fdeef321c57431e0cf1b5a360dd3735bfa1bfc2179ec9d5e34f1613ded647 igual ao original: True
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 pause_front_validity_company_swap_and_database_guards
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::contract_pauses_tests::pause_front_validity_company_swap_and_database_guards' (8
+o ato devia ser recusado: ContractResponse { state: ContractState { current_user_email: "pz2-gestor-8e1b3538-e9f7-4984-b37e-8d67253864fd@example.test", organization: Some(OrganizationSummary { id: "9891a55f-af84-446c-a984-a7f4521f550a", name: "Construtora Fictícia pz2", role: Member, version: 82, valid_until: None }), context_version: 2, contracts: [ContractSummary { id: "c2b7acd7-5373-4a8e-9dc5-3cee4c16ba3f", code: "CT-00001/2026", object: "Construção fictícia do bloco A", kind: "Construção", state: "formalized", state_label: "Formalizado", execution_label: "Em andamento", counterparty: "Clie [... cortado]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 251 filtered out; finished in 21.35s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+resultado: FALHOU (esperado)
+
+== P4 diário não registra execução no escopo parado (critério 4)
+regra: Serviço de frente paralisada no dia não é oferecido nem aceito no diário; aplicação (lista e conferência dos atos) e os dois gatilhos do banco desligados juntos
+teste: pause_resume_and_adjustment_count_once_and_keep_the_validity
+trecho original (crates/application/src/auth/organizations/field_diaries.rs, 1x): Some(p) => Err(paused_error(p)),
+trecho desligado: Some(p) => Err(paused_error(p)).or(Ok(())),
+trecho original (crates/application/src/auth/organizations/field_diaries.rs, 1x): out.services.retain(|c| !paused.contains(&c.value));
+trecho desligado: out.services.retain(|c| true || !paused.contains(&c.value));
+trecho original (crates/persistence/migrations/0057_contract_pauses.sql, 1x): IF paused IS NOT NULL THEN PERFORM canteiro.contract_refuse('O serviço está em frente paralisada
+trecho desligado: IF false AND paused IS NOT NULL THEN PERFORM canteiro.contract_refuse('O serviço está em frente paralisada
+trecho original (crates/persistence/migrations/0057_contract_pauses.sql, 1x): IF paused IS NOT NULL THEN PERFORM canteiro.contract_refuse('A revisão tem serviço
+trecho desligado: IF false AND paused IS NOT NULL THEN PERFORM canteiro.contract_refuse('A revisão tem serviço
+desligado: crates/application/src/auth/organizations/field_diaries.rs sha256 antes 2d30d76da5e1f2422cdf4836e6a2d628d516e06925a0190e184e2b3313f62917 depois f1a940b752724b6d6b21b6eb0d986309f7b674b4c77e2fc76d3690df7b22d00e
+desligado: crates/persistence/migrations/0057_contract_pauses.sql sha256 antes f23fdeef321c57431e0cf1b5a360dd3735bfa1bfc2179ec9d5e34f1613ded647 depois 4bf8af8bb2eaf590d19a143b2029408c9eaf7079d25554360f6617a8080984cf
+restaurado por cópia: crates/application/src/auth/organizations/field_diaries.rs sha256 2d30d76da5e1f2422cdf4836e6a2d628d516e06925a0190e184e2b3313f62917 igual ao original: True
+restaurado por cópia: crates/persistence/migrations/0057_contract_pauses.sql sha256 f23fdeef321c57431e0cf1b5a360dd3735bfa1bfc2179ec9d5e34f1613ded647 igual ao original: True
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 pause_resume_and_adjustment_count_once_and_keep_the_validity
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::contract_pauses_tests::pause_resume_and_adjustment_count_once_and_keep_the_valid
+[Choice { value: "84a3e212-16c8-49ad-ab19-a9d98ec4196e", label: "CT-00001/2026 SG-01 SRV-1, Serviço fictício SRV-1" }, Choice { value: "782d1a23-4758-4ce9-821d-c3715d526cdf", label: "CT-00001/2026 SG-01 SRV-2, Serviço fictício SRV-2" }]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 251 filtered out; finished in 15.22s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+resultado: FALHOU (esperado)
+
+Nota sobre P2: com a camada de estado desligada, a terceira aplicação é recusada pela conferência do término anterior (o prazo formal da frente mudou com a primeira aplicação; aplicação e gatilho do banco), com código contract_adjustment_changed. O teste falha na própria asserção (espera contract_adjustment_applied) e o efeito de somar os dias duas vezes continua impedido por essa segunda defesa, que é regra distinta (registro preparado sobre prazo que mudou) e não foi desligada.
+
+Resumo (a linha do pânico foi cortada em 400 caracteres pelo registro, que perdeu o arquivo e a linha; o ponto de falha abaixo vem da mensagem de cada falha, conferida no teste):
+P1: "left: 2, right: 1" na contagem de preparações simultâneas aceitas (bloco "Concorrência: duas ordens sobrepostas"). Falhou na asserção da regra.
+P2: código contract_adjustment_changed onde se espera contract_adjustment_applied (pz_code da terceira aplicação). Falhou na asserção da regra.
+P3: "o ato devia ser recusado" no pz_code que espera contract_pause_beyond_validity na retomada de 3 dias. Falhou na asserção da regra.
+P4: lista de serviços do dia parado não vazia (assert de detail.services.is_empty(), que precede a recusa do envio). Falhou na asserção da regra.
+Depois de todas as provas, os quatro arquivos conferem com o SHA-256 anterior às provas.

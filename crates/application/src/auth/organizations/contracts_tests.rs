@@ -724,6 +724,9 @@ async fn contract_draft_values_formalization_segregation_and_status_follow_the_r
     assert_eq!(own.document.as_deref(), Some("22.333.444/0001-81"));
     assert_eq!(own.email.as_deref(), Some("contato@cliente.example.test"));
 
+    // Segunda metade em futuro próprio: a pilha de 2 MiB do teste não comporta o corpo
+    // inteiro num só quadro em compilação de depuração.
+    Box::pin(async {
     // Envio: capa travada, pendência para quem tem alçada e não participou.
     let sent = f.ct_simple(&d.mgr, &c, submit).await.unwrap();
     assert!(sent.message.contains("pessoa(s)"), "{}", sent.message);
@@ -1002,6 +1005,8 @@ async fn contract_draft_values_formalization_segregation_and_status_follow_the_r
             .any(|m| m.label == d.mgr2.email && m.active)
     );
     f.close().await;
+    })
+    .await;
 }
 
 #[tokio::test]

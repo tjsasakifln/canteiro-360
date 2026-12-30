@@ -8,6 +8,7 @@ pub mod budget_sheets;
 pub mod budgets;
 pub mod catalogs;
 pub mod compositions;
+pub mod contract_pauses;
 pub mod contract_schedules;
 pub mod contract_services;
 pub mod contract_stages;
