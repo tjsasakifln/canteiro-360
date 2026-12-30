@@ -11,7 +11,7 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 static IMPORT_ADMISSION: Semaphore = Semaphore::const_new(4);
 static IMPORT_PROCESSING: Semaphore = Semaphore::const_new(2);
 
-type ImportPermits<'a> = (SemaphorePermit<'a>, SemaphorePermit<'a>);
+pub(super) type ImportPermits<'a> = (SemaphorePermit<'a>, SemaphorePermit<'a>);
 
 fn import_busy() -> AuthError {
     AuthError::new(
@@ -46,8 +46,41 @@ async fn process_import<T: Send + 'static>(
         .map_err(|_| AuthError::unavailable())?
 }
 
+// Compartilha o limite de admissão e processamento entre as importações
+// volumosas, sem liberar as vagas antes de concluir a operação.
+pub(super) async fn queued_import<T: Send + 'static>(
+    parse: impl FnOnce() -> Result<T, AuthError> + Send + 'static,
+) -> Result<(T, ImportPermits<'static>), AuthError> {
+    let permits = reserve_import_slot(
+        &IMPORT_ADMISSION,
+        &IMPORT_PROCESSING,
+        Duration::from_secs(15),
+    )
+    .await?;
+    process_import(permits, parse).await
+}
+
 fn preview_budget_csv(csv: &str, locale: NumberLocale) -> Result<BudgetRevision, AuthError> {
     preview_import(csv, locale).map_err(|error| invalid(error.to_string()))
+}
+
+// A prévia persistida deve conservar a identidade e estrutura conferidas.
+// Usa a mesma regra antes da inspeção, reserva e confirmação do lote.
+fn staged_budget(
+    payload: &str,
+    scope: Uuid,
+    base: Option<i64>,
+) -> Result<BudgetRevision, AuthError> {
+    let snapshot: BudgetRevision =
+        serde_json::from_str(payload).map_err(|_| AuthError::unavailable())?;
+    if snapshot.budget_id != scope.to_string()
+        || snapshot.status != BudgetState::Draft
+        || Some(i64::from(snapshot.revision)) != base.unwrap_or(0).checked_add(1)
+    {
+        return Err(AuthError::unavailable());
+    }
+    snapshot.validate().map_err(|_| AuthError::unavailable())?;
+    Ok(snapshot)
 }
 
 enum BudgetImportSource {
@@ -87,41 +120,22 @@ async fn require_catalog_snapshot(
     scope: Uuid,
     snapshot: &BudgetRevision,
 ) -> Result<(), AuthError> {
-    let catalogs = snapshot
-        .lines
-        .iter()
-        .filter_map(|item| {
-            item.catalog_id
-                .as_ref()
-                .zip(item.catalog_edition)
-                .map(|(catalog, edition)| (catalog.clone(), edition))
-        })
-        .collect::<BTreeSet<_>>();
+    let mut references = BTreeSet::new();
+    for item in &snapshot.lines {
+        if let (Some(catalog), Some(edition)) = (&item.catalog_id, item.catalog_edition) {
+            let edition = i32::try_from(edition).map_err(|_| invalid("Edição inválida."))?;
+            references.insert((catalog.clone(), edition, item.code.clone()));
+        }
+    }
+    let references: Vec<_> = references.into_iter().collect();
     let mut official = BTreeMap::new();
-    for (catalog, edition) in catalogs {
-        if !tx
-            .composition_catalog_published(tenant, scope, &catalog, edition)
-            .await?
-        {
-            return Err(invalid(
-                "A tabela histórica escolhida não está publicada neste orçamento.",
-            ));
-        }
-        let rows = tx
-            .catalog_lines(
-                tenant,
-                scope,
-                &catalog,
-                i32::try_from(edition).map_err(|_| invalid("Edição inválida."))?,
-            )
-            .await?;
-        for row in rows {
-            let unit: canteiro_domain::units::MeasureUnit =
-                row.unit.parse().map_err(|_| AuthError::unavailable())?;
-            let price: canteiro_domain::decimal::UnitPrice =
-                row.price.parse().map_err(|_| AuthError::unavailable())?;
-            official.insert((catalog.clone(), edition, row.code), (unit, price));
-        }
+    for row in tx.catalog_references(tenant, scope, &references).await? {
+        let unit: canteiro_domain::units::MeasureUnit =
+            row.unit.parse().map_err(|_| AuthError::unavailable())?;
+        let price: canteiro_domain::decimal::UnitPrice =
+            row.price.parse().map_err(|_| AuthError::unavailable())?;
+        let edition = u32::try_from(row.edition).map_err(|_| AuthError::unavailable())?;
+        official.insert((row.catalog_id, edition, row.code), (unit, price));
     }
     snapshot
         .validate_catalog_references(&official)
@@ -136,7 +150,20 @@ impl AuthService {
         token: &str,
         input: BudgetLeaseCommand,
     ) -> Result<BudgetLeaseReply, AuthError> {
-        self.estimating_budget_lease_inner(token, input, None).await
+        self.estimating_budget_lease_inner(token, input, None, None)
+            .await
+    }
+
+    /// Reserve the exact next revision reviewed by an edit form, never a
+    /// newer revision that would leave an unused lease after a conflict.
+    pub async fn estimating_budget_lease_for_revision(
+        &self,
+        token: &str,
+        input: BudgetLeaseCommand,
+        revision: u32,
+    ) -> Result<BudgetLeaseReply, AuthError> {
+        self.estimating_budget_lease_inner(token, input, Some(revision), None)
+            .await
     }
 
     /// Reserve only after checking that the staged import belongs to this session
@@ -149,7 +176,7 @@ impl AuthService {
         expected_version: Option<i64>,
     ) -> Result<BudgetLeaseReply, AuthError> {
         let batch = operation_id(batch_id)?;
-        self.estimating_budget_lease_inner(token, input, Some((batch, expected_version)))
+        self.estimating_budget_lease_inner(token, input, None, Some((batch, expected_version)))
             .await
     }
 
@@ -157,6 +184,7 @@ impl AuthService {
         &self,
         token: &str,
         input: BudgetLeaseCommand,
+        expected_revision: Option<u32>,
         import: Option<(Uuid, Option<i64>)>,
     ) -> Result<BudgetLeaseReply, AuthError> {
         self.limit("estimating-budget-lease", token, 30, 60).await?;
@@ -178,17 +206,21 @@ impl AuthService {
             if current.as_ref().map(|row| row.version) != expected_version {
                 return Err(record_conflict());
             }
-            let (base, _) = tx
+            let (base, payload) = tx
                 .budget_import_ready_snapshot(a.tenant, scope, a.actor.id, a.actor.session, batch)
                 .await?
                 .ok_or_else(record_denied)?;
             if base != expected_version {
                 return Err(record_conflict());
             }
+            staged_budget(&payload, scope, base)?;
         }
         let next = current.as_ref().map_or(1, |r| r.version.saturating_add(1));
         let revision = u32::try_from(next)
             .map_err(|_| invalid("O limite de revisões deste orçamento foi alcançado."))?;
+        if expected_revision.is_some_and(|expected| expected != revision) {
+            return Err(record_conflict());
+        }
         let expires=tx.budget_acquire_lease(
             a.tenant,scope,a.actor.id,a.actor.session,key,next
         ).await?.ok_or_else(||AuthError::new(
@@ -234,6 +266,15 @@ impl AuthService {
                 .await?
         {
             return Err(record_denied());
+        }
+        if !importing
+            && tx
+                .budget_import_owned_key(a.tenant, a.actor.id, key)
+                .await?
+        {
+            return Err(invalid(
+                "A chave do lote exige o comando de confirmação da prévia persistida.",
+            ));
         }
         if let Some(saved) = tx.budget_operation(a.tenant, key).await? {
             if saved.actor_id != a.actor.id
@@ -283,12 +324,7 @@ impl AuthService {
                         if base != input.expected_version {
                             return Err(record_conflict());
                         }
-                        let staged: BudgetRevision =
-                            serde_json::from_str(&payload).map_err(|_| AuthError::unavailable())?;
-                        if staged.status != BudgetState::Draft {
-                            return Err(AuthError::unavailable());
-                        }
-                        staged
+                        staged_budget(&payload, scope, base)?
                     }
                     _ => return Err(AuthError::unavailable()),
                 };
@@ -388,6 +424,7 @@ impl AuthService {
                 next
             }
             BudgetChange::EditLineValues { .. }
+            | BudgetChange::EditLineClassification { .. }
             | BudgetChange::CopyLine { .. }
             | BudgetChange::MoveLine { .. }
             | BudgetChange::RescheduleLinear { .. } => {
@@ -425,6 +462,12 @@ impl AuthService {
                         quantity,
                         price,
                     } => next.edit_line_values(line_id, *quantity, *price),
+                    BudgetChange::EditLineClassification {
+                        line_id,
+                        group,
+                        stage,
+                        substage,
+                    } => next.edit_line_classification(line_id, group, stage, substage),
                     BudgetChange::CopyLine {
                         source_id,
                         new_id,
@@ -495,12 +538,7 @@ impl AuthService {
             .ok_or_else(record_conflict)?;
         // O recibo de importação só se confirma junto com a revisão efetiva.
         // Caso a transação falhe depois, ambos permanecem não aplicados.
-        let confirms_batch = importing
-            || (matches!(&input.change, BudgetChange::Save { .. })
-                && tx
-                    .budget_import_exists(a.tenant, scope, a.actor.id, a.actor.session, key)
-                    .await?);
-        if confirms_batch
+        if importing
             && !tx
                 .budget_import_mark_applied(a.tenant, scope, a.actor.id, a.actor.session, key, key)
                 .await?
@@ -509,8 +547,15 @@ impl AuthService {
         }
         if let Some(lease) = input.lease_key.as_deref() {
             let lease = operation_id(lease)?;
-            tx.budget_release_lease(a.tenant, scope, a.actor.id, a.actor.session, lease)
-                .await?;
+            tx.budget_release_lease(
+                a.tenant,
+                scope,
+                a.actor.id,
+                a.actor.session,
+                lease,
+                next_version,
+            )
+            .await?;
         }
         tx.org_audit(
             a.tenant,
@@ -583,14 +628,8 @@ impl AuthService {
         self.record_revalidate(&mut tx, token, &a, scope, AccessAction::EditBudget)
             .await?;
         tx.commit().await?;
-        let permits = reserve_import_slot(
-            &IMPORT_ADMISSION,
-            &IMPORT_PROCESSING,
-            Duration::from_secs(15),
-        )
-        .await?;
         let ((mut snapshot, locale, format, sha256), _permits) =
-            process_import(permits, move || source.parse()).await?;
+            queued_import(move || source.parse()).await?;
         // A autorização e a revisão-base precisam ser atuais quando a prévia
         // durável for criada, não apenas quando o arquivo chegou.
         let (mut tx, access) = self.record_access(token, Some(context)).await?;
@@ -618,6 +657,17 @@ impl AuthService {
         let total = snapshot
             .summarize()
             .map_err(|_| invalid("Valores ou grupos inválidos no arquivo."))?;
+        // A prévia deve validar as mesmas obras que a confirmação do lote.
+        // Não criar um lote que o usuário não tem autorização para aplicar.
+        for variation in &snapshot.variations {
+            let work = variation.work_id.as_uuid();
+            a.require(work, AccessAction::View, tx.now().await?)?;
+            if !tx.project_work_exists(a.tenant, work).await? {
+                return Err(invalid(
+                    "Uma variação está vinculada a obra inexistente nesta empresa.",
+                ));
+            }
+        }
         require_catalog_snapshot(&mut tx, a.tenant, scope, &snapshot).await?;
         let (difference, change_details) = if let Some(old) = current {
             let before = budget_view(old)?;
@@ -731,14 +781,7 @@ impl AuthService {
             return Err(record_conflict());
         }
         let before = current.map(budget_view).transpose()?;
-        let snapshot: BudgetRevision =
-            serde_json::from_str(&payload).map_err(|_| AuthError::unavailable())?;
-        if snapshot.budget_id != scope.to_string()
-            || snapshot.status != BudgetState::Draft
-            || Some(i64::from(snapshot.revision)) != base.unwrap_or(0).checked_add(1)
-        {
-            return Err(AuthError::unavailable());
-        }
+        let snapshot = staged_budget(&payload, scope, base)?;
         let details = canteiro_domain::budget_csv::compare_details_page(
             before.as_ref().map(|record| &record.snapshot),
             &snapshot,
@@ -863,6 +906,39 @@ mod budget_import_diagnostics_tests {
     }
 
     #[test]
+    fn staged_import_rejects_corrupt_identity_revision_state_and_structure() {
+        let scope = Uuid::new_v4();
+        let mut valid = BudgetRevision {
+            budget_id: scope.to_string(),
+            revision: 1,
+            status: BudgetState::Draft,
+            responsible_id: "00000000000000000000000000000001".parse().unwrap(),
+            variations: vec![canteiro_domain::budgets::BudgetVariation {
+                id: "v1".into(),
+                work_id: "00000000000000000000000000000002".parse().unwrap(),
+                scope: "Obra".into(),
+            }],
+            lines: vec![],
+            schedule: None,
+        };
+        let payload = serde_json::to_string(&valid).unwrap();
+        assert_eq!(staged_budget(&payload, scope, None).unwrap(), valid);
+        assert!(staged_budget(&payload, Uuid::new_v4(), None).is_err());
+        assert!(staged_budget(&payload, scope, Some(1)).is_err());
+        assert!(staged_budget(&payload, scope, Some(i64::MAX)).is_err());
+
+        valid.status = BudgetState::Review;
+        let payload = serde_json::to_string(&valid).unwrap();
+        assert!(staged_budget(&payload, scope, None).is_err());
+
+        valid.status = BudgetState::Draft;
+        valid.variations.clear();
+        let payload = serde_json::to_string(&valid).unwrap();
+        assert!(staged_budget(&payload, scope, None).is_err());
+        assert!(staged_budget("{}", scope, None).is_err());
+    }
+
+    #[test]
     fn malformed_budget_csv_retains_physical_error_coordinates() {
         let header = "tipo;orcamento;revisao;estado;responsavel;variacao;obra;escopo;grupo;etapa;subetapa;id;codigo;descricao;unidade;quantidade;preco;catalogo;edicao";
         let invalid_header = header.replacen("tipo", "coluna_invalida", 1);
@@ -971,6 +1047,45 @@ mod budget_transfer_contract_tests {
         let mut missing = edit;
         missing.as_object_mut().unwrap().remove("quantity");
         assert!(serde_json::from_value::<BudgetChange>(missing).is_err());
+    }
+
+    #[test]
+    fn classification_command_accepts_only_classification_fields() {
+        let edit = serde_json::json!({
+            "action": "edit_line_classification",
+            "line_id": "existing",
+            "group": "Fundacoes",
+            "stage": "Estacas",
+            "substage": "Perfuracao"
+        });
+        assert!(matches!(
+            serde_json::from_value::<BudgetChange>(edit.clone()).unwrap(),
+            BudgetChange::EditLineClassification {
+                line_id,
+                group,
+                stage,
+                substage,
+            } if line_id == "existing" && group == "Fundacoes"
+                && stage == "Estacas" && substage == "Perfuracao"
+        ));
+        for extra in [
+            "snapshot",
+            "quantity",
+            "price",
+            "variation_id",
+            "catalog_id",
+            "catalog_edition",
+            "unit",
+        ] {
+            let mut forged = edit.clone();
+            forged[extra] = serde_json::json!("forged");
+            assert!(serde_json::from_value::<BudgetChange>(forged).is_err());
+        }
+        for required in ["line_id", "group", "stage", "substage"] {
+            let mut missing = edit.clone();
+            missing.as_object_mut().unwrap().remove(required);
+            assert!(serde_json::from_value::<BudgetChange>(missing).is_err());
+        }
     }
 
     #[test]

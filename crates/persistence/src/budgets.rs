@@ -173,22 +173,47 @@ impl AuthTransaction {
         key: Uuid,
         next_version: i64,
     ) -> Result<Option<OffsetDateTime>, AuthStoreError> {
+        if !(1..=i64::from(u32::MAX)).contains(&next_version) {
+            return Ok(None);
+        }
+        // A revisão da reserva só pode avançar, inclusive após aguardar um
+        // conflito concorrente. A mesma chave em nova revisão recebe novo prazo.
         Ok(sqlx::query_scalar(
             "INSERT INTO canteiro.budget_edit_leases AS e
              (tenant_id,scope_id,actor_id,session_id,lease_id,version,expires_at)
-             VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()+interval '2 minutes')
+             SELECT $1,$2,$3,$4,$5,$6,clock_timestamp()+interval '2 minutes'
+             WHERE EXISTS (
+                SELECT 1 FROM canteiro_auth.sessions s
+                JOIN canteiro_auth.users u ON u.id=s.user_id
+                WHERE s.id=$4 AND s.user_id=$3 AND s.stage='authenticated'
+                  AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
+                  AND s.last_seen_at>clock_timestamp()-interval '30 minutes'
+                  AND u.verified AND s.password_version=u.password_version
+                  AND (NOT (u.privileged OR u.mfa_secret IS NOT NULL) OR s.mfa_verified)
+             )
+             AND COALESCE((
+                SELECT b.current_version FROM canteiro.budget_records b
+                WHERE b.tenant_id=$1 AND b.scope_id=$2
+             ),0)=$6-1
              ON CONFLICT (tenant_id,scope_id) DO UPDATE
              SET actor_id=$3,session_id=$4,lease_id=$5,version=$6,
                  expires_at=CASE
                   WHEN e.actor_id=$3 AND e.session_id=$4 AND e.lease_id=$5
-                     AND e.expires_at>clock_timestamp() THEN e.expires_at
+                     AND e.version=$6 AND e.expires_at>clock_timestamp() THEN e.expires_at
                   ELSE EXCLUDED.expires_at END
-             WHERE (e.actor_id=$3 AND e.session_id=$4 AND e.lease_id=$5 AND e.version=$6)
+             WHERE e.version<=$6 AND (
+                (e.actor_id=$3 AND e.session_id=$4 AND e.lease_id=$5 AND e.version=$6)
                 OR e.expires_at<=clock_timestamp()
+                OR e.version<$6
                 OR NOT EXISTS (
                   SELECT 1 FROM canteiro_auth.sessions s
+                  JOIN canteiro_auth.users u ON u.id=s.user_id
                   WHERE s.id=e.session_id AND s.user_id=e.actor_id
-                  AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp())
+                  AND s.stage='authenticated'
+                  AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
+                  AND s.last_seen_at>clock_timestamp()-interval '30 minutes'
+                  AND u.verified AND s.password_version=u.password_version
+                  AND (NOT (u.privileged OR u.mfa_secret IS NOT NULL) OR s.mfa_verified)))
              RETURNING expires_at",
         )
         .bind(tenant)
@@ -209,13 +234,28 @@ impl AuthTransaction {
         key: Uuid,
         next_version: i64,
     ) -> Result<bool, AuthStoreError> {
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM canteiro.budget_edit_leases e
+        if !(1..=i64::from(u32::MAX)).contains(&next_version) {
+            return Ok(false);
+        }
+        // Serialize confirmation with a competing lease acquisition, including
+        // the first revision where no budget_records row exists to lock.
+        Ok(sqlx::query_scalar::<_, bool>(
+            "SELECT true FROM canteiro.budget_edit_leases e
              JOIN canteiro_auth.sessions s ON s.id=e.session_id AND s.user_id=e.actor_id
+             JOIN canteiro_auth.users u ON u.id=s.user_id
              WHERE e.tenant_id=$1 AND e.scope_id=$2 AND e.actor_id=$3
              AND e.session_id=$4 AND e.lease_id=$5 AND e.version=$6
              AND e.expires_at>clock_timestamp()
-             AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp())",
+             AND COALESCE((
+                SELECT b.current_version FROM canteiro.budget_records b
+                WHERE b.tenant_id=$1 AND b.scope_id=$2
+             ),0)=$6-1
+             AND s.stage='authenticated'
+             AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
+             AND s.last_seen_at>clock_timestamp()-interval '30 minutes'
+             AND u.verified AND s.password_version=u.password_version
+             AND (NOT (u.privileged OR u.mfa_secret IS NOT NULL) OR s.mfa_verified)
+             FOR UPDATE OF e",
         )
         .bind(tenant)
         .bind(scope)
@@ -223,8 +263,9 @@ impl AuthTransaction {
         .bind(session)
         .bind(key)
         .bind(next_version)
-        .fetch_one(&mut *self.tx)
-        .await?)
+        .fetch_optional(&mut *self.tx)
+        .await?
+        .unwrap_or(false))
     }
     pub async fn budget_release_lease(
         &mut self,
@@ -233,17 +274,19 @@ impl AuthTransaction {
         actor: Uuid,
         session: Uuid,
         key: Uuid,
+        version: i64,
     ) -> Result<(), AuthStoreError> {
         sqlx::query(
             "DELETE FROM canteiro.budget_edit_leases
              WHERE tenant_id=$1 AND scope_id=$2 AND actor_id=$3 AND session_id=$4
-             AND lease_id=$5",
+             AND lease_id=$5 AND version=$6",
         )
         .bind(tenant)
         .bind(scope)
         .bind(actor)
         .bind(session)
         .bind(key)
+        .bind(version)
         .execute(&mut *self.tx)
         .await?;
         Ok(())

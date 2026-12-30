@@ -43,10 +43,19 @@ fn require_budget(
 fn budget_view(row: StoredBudgetVersion) -> Result<BudgetRecord, AuthError> {
     let snapshot: BudgetRevision =
         serde_json::from_str(&row.payload).map_err(|_| AuthError::unavailable())?;
-    if snapshot.budget_id != row.scope_id.to_string() || i64::from(snapshot.revision) != row.version
+    let state = match snapshot.status {
+        BudgetState::Draft => "draft",
+        BudgetState::Review => "review",
+        BudgetState::Finalized => "finalized",
+        BudgetState::Approved => "approved",
+    };
+    if snapshot.budget_id != row.scope_id.to_string()
+        || i64::from(snapshot.revision) != row.version
+        || state != row.state
     {
         return Err(AuthError::unavailable());
     }
+    snapshot.validate().map_err(|_| AuthError::unavailable())?;
     let origin = if matches!(
         row.action.as_str(),
         "duplicate" | "refresh" | "index" | "create_variation"
@@ -80,12 +89,25 @@ fn budget_view(row: StoredBudgetVersion) -> Result<BudgetRecord, AuthError> {
         origin,
     })
 }
+/// A identidade da revisão persistida não pode divergir do conteúdo JSON.
+fn composition_payload(code: &str, payload: &str) -> Result<Composition, AuthError> {
+    let composition: Composition =
+        serde_json::from_str(payload).map_err(|_| AuthError::unavailable())?;
+    if composition.code != code {
+        return Err(AuthError::unavailable());
+    }
+    composition
+        .validate()
+        .map_err(|_| AuthError::unavailable())?;
+    Ok(composition)
+}
 fn composition_view(row: StoredCompositionVersion) -> Result<CompositionRecord, AuthError> {
+    let composition = composition_payload(&row.code, &row.payload)?;
     Ok(CompositionRecord {
         scope_id: row.scope_id.to_string(),
         code: row.code,
         version: row.version,
-        composition: serde_json::from_str(&row.payload).map_err(|_| AuthError::unavailable())?,
+        composition,
         actor_id: row.actor_id.to_string(),
         reason: row.reason,
         recorded_at: row.recorded_at.to_rfc3339(),
@@ -231,5 +253,74 @@ impl AuthService {
             .collect::<Result<_, _>>()?;
         tx.commit().await?;
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod persisted_payload_tests {
+    use super::*;
+    use canteiro_domain::{compositions::CostMode, units::MeasureUnit};
+
+    #[test]
+    fn persisted_budget_state_and_structure_must_match_its_payload() {
+        let scope = Uuid::nil();
+        let mut snapshot = BudgetRevision {
+            budget_id: scope.to_string(),
+            revision: 1,
+            status: BudgetState::Draft,
+            responsible_id: "00000000000000000000000000000001".parse().unwrap(),
+            variations: vec![canteiro_domain::budgets::BudgetVariation {
+                id: "v1".into(),
+                work_id: "00000000000000000000000000000002".parse().unwrap(),
+                scope: "Obra".into(),
+            }],
+            lines: vec![],
+            schedule: None,
+        };
+        let mut row = StoredBudgetVersion {
+            scope_id: scope,
+            version: 1,
+            payload: serde_json::to_string(&snapshot).unwrap(),
+            state: "draft".into(),
+            actor_id: Uuid::nil(),
+            operation_key: Uuid::nil(),
+            fingerprint: vec![],
+            reason: "Teste".into(),
+            action: "save".into(),
+            evidence: "{}".into(),
+            created_at: time::OffsetDateTime::UNIX_EPOCH,
+        };
+        assert!(budget_view(row.clone()).is_ok());
+        row.state = "review".into();
+        assert!(budget_view(row.clone()).is_err());
+        row.state = "draft".into();
+        snapshot.variations.clear();
+        row.payload = serde_json::to_string(&snapshot).unwrap();
+        assert!(budget_view(row).is_err());
+    }
+
+    #[test]
+    fn persisted_composition_identity_must_match_its_payload() {
+        let composition = Composition {
+            code: "A".into(),
+            description: "Composição de teste".into(),
+            unit: MeasureUnit::SquareMetre,
+            cost_mode: CostMode::Informed {
+                cost: "100".parse().unwrap(),
+                reason: "Custo de teste".into(),
+            },
+            lines: vec![],
+            incidences: vec![],
+            bdi: "0".parse().unwrap(),
+            discount: "0".parse().unwrap(),
+        };
+        let payload = serde_json::to_string(&composition).unwrap();
+        assert_eq!(composition_payload("A", &payload).unwrap(), composition);
+        assert!(composition_payload("B", &payload).is_err());
+        assert!(composition_payload("A", "{}").is_err());
+        let mut invalid = composition;
+        invalid.description.clear();
+        let payload = serde_json::to_string(&invalid).unwrap();
+        assert!(composition_payload("A", &payload).is_err());
     }
 }

@@ -96,6 +96,7 @@ pub struct CatalogCsvPreviewReply {
     pub sample: Vec<CatalogItem>,
     pub previous_edition: Option<u32>,
     pub previous_competence: Option<String>,
+    pub previous_source: Option<CostSource>,
     pub page: usize,
     pub pages: usize,
     pub included: usize,
@@ -167,6 +168,13 @@ pub enum BudgetChange {
         line_id: String,
         quantity: canteiro_domain::decimal::Quantity,
         price: canteiro_domain::decimal::UnitPrice,
+    },
+    /// Reclassifica somente grupo, etapa e subetapa do serviço vigente.
+    EditLineClassification {
+        line_id: String,
+        group: String,
+        stage: String,
+        substage: String,
     },
     /// Copia o serviço existente sem aceitar preço ou referência fornecidos pelo cliente.
     CopyLine {

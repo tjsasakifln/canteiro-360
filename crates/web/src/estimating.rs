@@ -3,6 +3,7 @@ use crate::projects::shell;
 use canteiro_contracts::estimating::*;
 use canteiro_domain::{
     budgets::{BudgetLine, BudgetSchedule, PeriodBasis},
+    catalogs::CatalogItemChange,
     decimal::Money,
 };
 use leptos::prelude::*;
@@ -20,10 +21,11 @@ fn brazilian_competence() -> String {
 }
 
 /// A edição é uma revisão editorial, não uma garantia de competência mais recente.
-fn competence_flags(competence: &str, previous: Option<&str>, today: &str) -> (bool, bool) {
+fn competence_flags(competence: &str, previous: Option<&str>, today: &str) -> (bool, bool, bool) {
     (
         competence < today,
         previous.is_some_and(|earlier| competence < earlier),
+        competence > today,
     )
 }
 
@@ -225,7 +227,7 @@ pub fn page(ctx: EstimatingContext) -> String {
                 }
             });
             let source = catalog.source;
-            let (historical, _) =
+            let (historical, _, future) =
                 competence_flags(&source.competence, None, &current_competence);
             view! {
                 <article class="record-summary">
@@ -237,11 +239,31 @@ pub fn page(ctx: EstimatingContext) -> String {
                     {historical.then(||view!{<p class="record-status">
                         "Base histórica. Os valores não representam preços da competência atual."
                     </p>})}
+                    {future.then(||view! {<p class="record-status">
+                        "Competência futura. Os valores não representam preços vigentes no mês atual."
+                    </p>})}
                     {consult}
                     {compare}
                 </article>
             }
         })
+        .collect_view();
+    let composition_create_context = ctx
+        .context
+        .clone()
+        .filter(|_| ctx.scopes.iter().any(|scope| scope.can_edit));
+    let composition_create_options = ctx
+        .scopes
+        .iter()
+        .filter(|scope| scope.can_edit)
+        .map(|scope| view! {<option value=scope.id.clone()>{scope.name.clone()}</option>})
+        .collect_view();
+    let calculated_create_context = composition_create_context.clone();
+    let calculated_create_options = ctx
+        .scopes
+        .iter()
+        .filter(|scope| scope.can_edit)
+        .map(|scope| view! {<option value=scope.id.clone()>{scope.name.clone()}</option>})
         .collect_view();
     let composition_lookup_context = ctx.context.clone();
     let composition_scope_options = ctx
@@ -289,6 +311,19 @@ pub fn page(ctx: EstimatingContext) -> String {
                             view! {
                                 <option value=line.id.clone()>
                                     {format!("{} · coeficiente atual {}", line.id, line.coefficient)}
+                                </option>
+                            }
+                        })
+                        .collect_view();
+                    let conversion_line_options = entry
+                        .composition
+                        .lines
+                        .clone()
+                        .into_iter()
+                        .map(|line| {
+                            view! {
+                                <option value=line.id.clone()>
+                                    {format!("{} · unidade atual {}", line.id, line.unit)}
                                 </option>
                             }
                         })
@@ -548,6 +583,64 @@ pub fn page(ctx: EstimatingContext) -> String {
                                     <input type="text" name="reason" maxlength="240" required=true/>
                                 </label>
                                 <button type="submit" class="secondary-button">"Salvar coeficiente em nova revisão"</button>
+                            </form>
+                        })}
+                        {has_lines.then(|| view! {
+                            <form action="/orcamentos/composicoes/editar-descricao" method="post" class="record-form">
+                                <input type="hidden" name="organization_id" value=context.organization_id.clone()/>
+                                <input type="hidden" name="context_version" value=context.context_version.to_string()/>
+                                <input type="hidden" name="scope_id" value=entry.scope_id.clone()/>
+                                <input type="hidden" name="code" value=entry.code.clone()/>
+                                <input type="hidden" name="expected_version" value=entry.version.to_string()/>
+                                <input type="hidden" name="csrf" value=composition_csrf.clone()/>
+                                <input type="hidden" name="change_kind" value="line_conversion"/>
+                                <p>"Revise a unidade, a conversão e o coeficiente juntos, sem substituir a fonte ou a identidade do insumo. Informe o consumo na nova unidade para evitar alteração involuntária do custo."</p>
+                                <label class="record-field">
+                                    <span>"Linha para revisão da conversão"</span>
+                                    <select name="line_id" required=true>{conversion_line_options}</select>
+                                </label>
+                                <label class="record-field"><span>"Nova unidade de cálculo"</span>
+                                    <select name="unit" required=true>
+                                        <option value="">"Selecione a unidade"</option>
+                                        <option value="un">"un"</option>
+                                        <option value="m">"m"</option>
+                                        <option value="m²">"m²"</option>
+                                        <option value="m³">"m³"</option>
+                                        <option value="kg">"kg"</option>
+                                        <option value="t">"t"</option>
+                                        <option value="L">"L"</option>
+                                        <option value="h">"h"</option>
+                                    </select></label>
+                                <details>
+                                    <summary>"Conversão explícita de unidades (opcional)"</summary>
+                                    <p>"Preencha os três campos somente se a unidade original for diferente da unidade de cálculo. O fator multiplica o preço unitário da fonte."</p>
+                                    <label class="record-field"><span>"Unidade original da fonte"</span>
+                                        <select name="conversion_from">
+                                            <option value="">"Sem conversão"</option>
+                                            <option value="un">"un"</option>
+                                            <option value="m">"m"</option>
+                                            <option value="m²">"m²"</option>
+                                            <option value="m³">"m³"</option>
+                                            <option value="kg">"kg"</option>
+                                            <option value="t">"t"</option>
+                                            <option value="L">"L"</option>
+                                            <option value="h">"h"</option>
+                                        </select></label>
+                                    <label class="record-field"><span>"Fator sobre o preço original (use ponto)"</span>
+                                        <input type="text" name="conversion_factor" inputmode="decimal" maxlength="40"/></label>
+                                    <label class="record-field"><span>"Fundamento técnico da conversão"</span>
+                                        <input type="text" name="conversion_reference" maxlength="240"/></label>
+                                </details>
+                                <p>"Para retirar a conversão, selecione a unidade original e deixe os campos de conversão vazios."</p>
+                                <label class="record-field">
+                                    <span>"Coeficiente de consumo na nova unidade (use ponto)"</span>
+                                    <input type="text" name="coefficient" inputmode="decimal" maxlength="40" required=true/>
+                                </label>
+                                <label class="record-field">
+                                    <span>"Motivo da revisão da unidade e conversão"</span>
+                                    <input type="text" name="reason" maxlength="240" required=true/>
+                                </label>
+                                <button type="submit" class="secondary-button">"Salvar conversão em nova revisão"</button>
                             </form>
                         })}
                         {has_lines.then(|| view! {
@@ -977,7 +1070,13 @@ pub fn page(ctx: EstimatingContext) -> String {
                         <input type="hidden" name="csrf" value=ctx.csrf.clone()/>
                         <label class="record-field"><span>"Orçamento"</span>
                             <select name="scope_id" required=true>{scope_options}</select></label>
-                        <label class="record-field"><span>"CSV em português brasileiro"</span>
+                        <label class="record-field"><span>"Convenção numérica do CSV"</span>
+                            <select name="locale" required=true>
+                                <option value="pt_br">"Português brasileiro (1.234,56)"</option>
+                                <option value="canonical">"Canônica (1234.56)"</option>
+                            </select>
+                        </label>
+                        <label class="record-field"><span>"CSV no formato oficial"</span>
                             <textarea name="csv" rows="8" maxlength="8500000" required=true></textarea>
                         </label>
                         <button class="primary-button" type="submit">"Conferir arquivo"</button>
@@ -1032,10 +1131,16 @@ pub fn page(ctx: EstimatingContext) -> String {
                             <input type="month" name="source_competence" required=true/></label>
                         <label class="record-field"><span>"Justificativa da publicação"</span>
                             <input type="text" name="reason" maxlength="240" required=true/></label>
+                        <label class="record-field"><span>"Convenção numérica do CSV"</span>
+                            <select name="locale" required=true>
+                                <option value="pt_br">"Português brasileiro (1.234,56)"</option>
+                                <option value="canonical">"Canônica (1234.56)"</option>
+                            </select>
+                        </label>
                         <label class="record-field"><span>"CSV no formato CANTEIRO-CUSTOS-CSV-1"</span>
                             <textarea name="csv" rows="7" maxlength="8000000" required=true
                                 placeholder="CANTEIRO-CUSTOS-CSV-1&#10;codigo;descricao;categoria;unidade;preco&#10;A;Concreto;material;m³;350,00"></textarea></label>
-                        <p>"Categorias: material, labor, equipment, service, transport. Unidades: un, m, m², m³, kg, t, L, h. No arquivo pt-BR, use vírgula decimal. Evite colar fórmulas."</p>
+                        <p>"Categorias: material, labor, equipment, service, transport. Unidades: un, m, m², m³, kg, t, L, h. Escolha a convenção numérica correspondente ao arquivo. Evite colar fórmulas."</p>
                         <button class="primary-button" type="submit">"Conferir preços antes de publicar"</button>
                     </form>
                 })}
@@ -1083,6 +1188,129 @@ pub fn page(ctx: EstimatingContext) -> String {
             </section>
             <section class="foundation-card">
                 <h2>"Composições"</h2>
+                {composition_create_context.map(|context| view! {
+                    <details>
+                        <summary>"Cadastrar composição com custo informado"</summary>
+                        <p>"A primeira revisão registra o custo documentado. Depois, acrescente insumos e incidências ou escolha o cálculo por fórmula. O BDI e o desconto são aplicados separadamente."</p>
+                        <form action="/orcamentos/composicoes/criar" method="post" class="record-form">
+                            <input type="hidden" name="organization_id" value=context.organization_id/>
+                            <input type="hidden" name="context_version" value=context.context_version.to_string()/>
+                            <input type="hidden" name="csrf" value=ctx.csrf.clone()/>
+                            <label class="record-field"><span>"Orçamento da nova composição"</span>
+                                <select name="scope_id" required=true>{composition_create_options}</select></label>
+                            <label class="record-field"><span>"Código da nova composição"</span>
+                                <input type="text" name="code" maxlength="80" required=true/></label>
+                            <label class="record-field"><span>"Descrição técnica da nova composição"</span>
+                                <textarea name="description" rows="3" maxlength="800" required=true></textarea></label>
+                            <label class="record-field"><span>"Unidade de serviço"</span>
+                                <select name="unit" required=true>
+                                    <option value="un">"un"</option>
+                                    <option value="m">"m"</option>
+                                    <option value="m²">"m²"</option>
+                                    <option value="m³">"m³"</option>
+                                    <option value="kg">"kg"</option>
+                                    <option value="t">"t"</option>
+                                    <option value="L">"L"</option>
+                                    <option value="h">"h"</option>
+                                </select></label>
+                            <label class="record-field"><span>"Custo unitário informado (R$, use ponto)"</span>
+                                <input type="text" name="informed_cost" inputmode="decimal" maxlength="40" required=true/></label>
+                            <label class="record-field"><span>"Fundamento técnico do custo informado"</span>
+                                <textarea name="cost_reason" rows="2" maxlength="500" required=true></textarea></label>
+                            <label class="record-field"><span>"BDI (%)"</span>
+                                <input type="text" name="bdi" inputmode="decimal" maxlength="40" value="0" required=true/></label>
+                            <label class="record-field"><span>"Desconto (%)"</span>
+                                <input type="text" name="discount" inputmode="decimal" maxlength="40" value="0" required=true/></label>
+                            <label class="record-field"><span>"Justificativa do cadastro"</span>
+                                <input type="text" name="reason" maxlength="240" required=true/></label>
+                            <button type="submit" class="primary-button">"Cadastrar primeira revisão"</button>
+                        </form>
+                    </details>
+                })}
+                {calculated_create_context.map(|context| view! {
+                    <details>
+                        <summary>"Cadastrar composição calculada"</summary>
+                        <p>"Escolha um insumo de tabela publicada ou uma composição existente no mesmo orçamento. Preencha somente os campos da fonte escolhida. Outros insumos e incidências podem ser acrescentados na edição."</p>
+                        <form action="/orcamentos/composicoes/criar-calculada" method="post" class="record-form">
+                            <input type="hidden" name="organization_id" value=context.organization_id/>
+                            <input type="hidden" name="context_version" value=context.context_version.to_string()/>
+                            <input type="hidden" name="csrf" value=ctx.csrf.clone()/>
+                            <input type="hidden" name="cost_mode" value="formula"/>
+                            <label class="record-field"><span>"Orçamento da composição calculada"</span>
+                                <select name="scope_id" required=true>{calculated_create_options}</select></label>
+                            <label class="record-field"><span>"Código da composição calculada"</span>
+                                <input type="text" name="code" maxlength="80" required=true/></label>
+                            <label class="record-field"><span>"Descrição técnica"</span>
+                                <textarea name="description" rows="3" maxlength="800" required=true></textarea></label>
+                            <label class="record-field"><span>"Unidade do serviço"</span>
+                                <select name="unit" required=true>
+                                    <option value="un">"un"</option>
+                                    <option value="m">"m"</option>
+                                    <option value="m²">"m²"</option>
+                                    <option value="m³">"m³"</option>
+                                    <option value="kg">"kg"</option>
+                                    <option value="t">"t"</option>
+                                    <option value="L">"L"</option>
+                                    <option value="h">"h"</option>
+                                </select></label>
+                            <label class="record-field"><span>"Identificador da linha de insumo"</span>
+                                <input type="text" name="new_line_id" maxlength="80" required=true/></label>
+                            <label class="record-field"><span>"Fonte do primeiro insumo"</span>
+                                <select name="source_kind" required=true>
+                                    <option value="catalog">"Tabela de preços publicada"</option>
+                                    <option value="composition">"Composição existente"</option>
+                                </select></label>
+                            <label class="record-field"><span>"Identificador da tabela publicada"</span>
+                                <input type="text" name="catalog_id" maxlength="128"/></label>
+                            <label class="record-field"><span>"Edição histórica da tabela"</span>
+                                <input type="number" name="catalog_edition" min="1" max="2147483647"/></label>
+                            <label class="record-field"><span>"Código do insumo"</span>
+                                <input type="text" name="catalog_code" maxlength="128"/></label>
+                            <label class="record-field"><span>"Código da composição existente"</span>
+                                <input type="text" name="source_code" maxlength="80"/></label>
+                            <label class="record-field"><span>"Coeficiente de consumo (use ponto)"</span>
+                                <input type="text" name="coefficient" inputmode="decimal" maxlength="40" required=true/></label>
+                            <label class="record-field"><span>"Unidade de cálculo do insumo"</span>
+                                <select name="line_unit" required=true>
+                                    <option value="un">"un"</option>
+                                    <option value="m">"m"</option>
+                                    <option value="m²">"m²"</option>
+                                    <option value="m³">"m³"</option>
+                                    <option value="kg">"kg"</option>
+                                    <option value="t">"t"</option>
+                                    <option value="L">"L"</option>
+                                    <option value="h">"h"</option>
+                                </select></label>
+                            <details>
+                                <summary>"Conversão explícita de unidades (opcional)"</summary>
+                                <p>"Preencha os três campos somente se a unidade original for diferente da unidade de cálculo. O fator multiplica o preço unitário da fonte."</p>
+                                <label class="record-field"><span>"Unidade original da fonte"</span>
+                                    <select name="conversion_from">
+                                        <option value="">"Sem conversão"</option>
+                                        <option value="un">"un"</option>
+                                        <option value="m">"m"</option>
+                                        <option value="m²">"m²"</option>
+                                        <option value="m³">"m³"</option>
+                                        <option value="kg">"kg"</option>
+                                        <option value="t">"t"</option>
+                                        <option value="L">"L"</option>
+                                        <option value="h">"h"</option>
+                                    </select></label>
+                                <label class="record-field"><span>"Fator sobre o preço original (use ponto)"</span>
+                                    <input type="text" name="conversion_factor" inputmode="decimal" maxlength="40"/></label>
+                                <label class="record-field"><span>"Fundamento técnico da conversão"</span>
+                                    <input type="text" name="conversion_reference" maxlength="240"/></label>
+                            </details>
+                            <label class="record-field"><span>"BDI (%)"</span>
+                                <input type="text" name="bdi" inputmode="decimal" maxlength="40" value="0" required=true/></label>
+                            <label class="record-field"><span>"Desconto (%)"</span>
+                                <input type="text" name="discount" inputmode="decimal" maxlength="40" value="0" required=true/></label>
+                            <label class="record-field"><span>"Justificativa do cadastro"</span>
+                                <input type="text" name="reason" maxlength="240" required=true/></label>
+                            <button type="submit" class="primary-button">"Cadastrar composição calculada"</button>
+                        </form>
+                    </details>
+                })}
                 {ctx.compositions.is_empty().then(||view!{<p>"Nenhuma composição cadastrada."</p>})}
                 {compositions}
                 {composition_lookup_context.map(|context| view! {
@@ -1113,6 +1341,50 @@ fn composition_memory_window(count: usize, requested: usize) -> (usize, usize, u
     (page, pages, (page - 1) * COMPOSITION_MEMORY_PAGE_SIZE)
 }
 
+/// Navegação somente para leitura, com o mesmo escopo autorizado da memória.
+fn composition_source_navigation(
+    ctx: &EstimatingContext,
+    scope_id: &str,
+    source: &canteiro_domain::compositions::ComponentSource,
+) -> impl IntoView + use<> {
+    use canteiro_domain::compositions::ComponentSource;
+
+    let (action, field, code, edition, label) = match source {
+        ComponentSource::Catalog {
+            catalog_id,
+            edition,
+            ..
+        } => (
+            "/orcamentos/catalogos/consultar",
+            "catalog_id",
+            catalog_id.clone(),
+            Some(*edition),
+            "Consultar edição de origem",
+        ),
+        ComponentSource::Composition { code } => (
+            "/orcamentos/composicoes/memoria",
+            "code",
+            code.clone(),
+            None,
+            "Consultar memória atual da composição vinculada",
+        ),
+    };
+    ctx.context.as_ref().map(|context| {
+        view! {
+            <form action=action method="get" class="record-form composition-source-navigation">
+                <input type="hidden" name="organization_id" value=context.organization_id.clone()/>
+                <input type="hidden" name="context_version" value=context.context_version.to_string()/>
+                <input type="hidden" name="scope_id" value=scope_id.to_owned()/>
+                <input type="hidden" name=field value=code/>
+                {edition.map(|number| view!{
+                    <input type="hidden" name="edition" value=number.to_string()/>
+                })}
+                <button type="submit" class="secondary-button">{label}</button>
+            </form>
+        }
+    })
+}
+
 pub fn composition_memory(
     ctx: EstimatingContext,
     record: CompositionRecord,
@@ -1137,10 +1409,7 @@ pub fn composition_memory_snapshot_page(
     requested_page: usize,
     fingerprint: Option<String>,
 ) -> String {
-    use canteiro_domain::{
-        catalogs::CostCategory,
-        compositions::{ComponentSource, CostMode},
-    };
+    use canteiro_domain::{catalogs::CostCategory, compositions::ComponentSource};
     fn category(category: CostCategory) -> &'static str {
         match category {
             CostCategory::Material => "Materiais",
@@ -1150,9 +1419,9 @@ pub fn composition_memory_snapshot_page(
             CostCategory::Transport => "Transportes",
         }
     }
-    let mode = match &record.composition.cost_mode {
-        CostMode::Formula => "Custo obtido dos insumos e incidências".to_owned(),
-        CostMode::Informed { reason, .. } => format!("Custo informado: {reason}"),
+    let mode = match &memory.informed_reason {
+        None => "Custo obtido dos insumos e incidências".to_owned(),
+        Some(reason) => format!("Custo informado: {reason}"),
     };
     let informed = memory.informed;
     let line_count = if informed {
@@ -1160,7 +1429,11 @@ pub fn composition_memory_snapshot_page(
     } else {
         memory.line_details.len()
     };
-    let incidence_count = memory.incidence_details.len();
+    let incidence_count = if informed {
+        record.composition.incidences.len()
+    } else {
+        memory.incidence_details.len()
+    };
     let (page, pages, offset) =
         composition_memory_window(line_count.max(incidence_count), requested_page);
     let navigation = ctx.context.as_ref().map(|context| {
@@ -1206,6 +1479,8 @@ pub fn composition_memory_snapshot_page(
                         format!("Composição vinculada {code}")
                     }
                 };
+                let navigation =
+                    composition_source_navigation(&ctx, &record.scope_id, &line.source);
                 let conversion = line.conversion.as_ref().map(|rule| {
                     format!(
                         "Conversão de {} para {} · fator {} · referência: {}",
@@ -1217,6 +1492,25 @@ pub fn composition_memory_snapshot_page(
                         <p>{format!("{} · {} · coeficiente {} {}",
                             line.id, source, line.coefficient, line.unit)}</p>
                         {conversion.map(|description|view!{<p>{description}</p>})}
+                        {navigation}
+                    </article>
+                }
+            })
+            .collect_view()
+    });
+    let inactive_incidences = informed.then(|| {
+        record
+            .composition
+            .incidences
+            .iter()
+            .skip(offset)
+            .take(COMPOSITION_MEMORY_PAGE_SIZE)
+            .map(|incidence| {
+                view! {
+                    <article class="record-summary">
+                        <h3>{format!("Incidência inativa {}", incidence.id)}</h3>
+                        <p>{format!("Base declarada: {}", incidence.base_lines.join(", "))}</p>
+                        <p>{format!("Alíquota declarada {}% · não aplicada", incidence.percent)}</p>
                     </article>
                 }
             })
@@ -1243,6 +1537,7 @@ pub fn composition_memory_snapshot_page(
                 ComponentSource::Composition { code } =>
                     format!("Composição vinculada {code}"),
             };
+            let navigation = composition_source_navigation(&ctx, &record.scope_id, &entry.source);
             let conversion = entry
                 .conversion
                 .as_ref()
@@ -1261,6 +1556,7 @@ pub fn composition_memory_snapshot_page(
                     {conversion.map(|description|view!{<p>{description}</p>})}
                     <p>{format!("Coeficiente {} {} · preço unitário utilizado R$ {} · parcela R$ {}",
                         entry.coefficient,entry.unit,entry.unit_cost,entry.amount)}</p>
+                    {navigation}
                 </article>
             }
         })
@@ -1292,6 +1588,7 @@ pub fn composition_memory_snapshot_page(
             </section>
             <section class="foundation-card">
                 <h2>"Resumo financeiro por unidade da composição"</h2>
+                <p>{format!("Unidade da composição: {}",memory.unit)}</p>
                 <p>{if informed {
                     format!("Custo unitário informado: R$ {}",memory.base_cost)
                 } else {
@@ -1301,9 +1598,12 @@ pub fn composition_memory_snapshot_page(
                     <p>{format!("Incidências: R$ {}",memory.incidence_cost)}</p>
                 })}
                 <p>{format!("Custo direto: R$ {}",memory.direct_cost)}</p>
-                <p>{format!("Preço de venda, após BDI e desconto: R$ {}",memory.selling_price)}</p>
+                <p>{format!("Preço de venda, após BDI e desconto: R$ {} / {}",memory.selling_price,memory.unit)}</p>
                 <p>{format!("BDI {}% · desconto {}%",
-                    record.composition.bdi,record.composition.discount)}</p>
+                    memory.bdi,memory.discount)}</p>
+                <p>"O BDI incide sobre o custo direto e o desconto sobre o valor com BDI, uma única vez."</p>
+                <p>{format!("R$ {} × (1 + {} / 100) × (1 − {} / 100)",
+                    memory.direct_cost,memory.bdi,memory.discount)}</p>
                 {memory.free_item.then(|| view! { <p class="record-status">"Item sem cobrança"</p> })}
                 {(!informed).then(||view!{
                     <h3>"Custos por categoria, antes das incidências"</h3>
@@ -1332,7 +1632,19 @@ pub fn composition_memory_snapshot_page(
                     {(offset >= incidence_count).then(||view!{<p>"Nenhuma incidência nesta página."</p>})}
                 })}
                 {incidences}
-                <p>"Valores unitários são arredondados para exibição após cálculo decimal exato. Composições vinculadas aparecem como serviço nesta memória."</p>
+                {informed.then(||view!{
+                    <h2>"Incidências declaradas, não aplicadas"</h2>
+                    {(offset >= incidence_count).then(||view!{<p>"Nenhuma incidência declarada nesta página."</p>})}
+                    {inactive_incidences}
+                })}
+                <p>"Valores unitários são arredondados para exibição após cálculo decimal exato.
+                    O custo direto é arredondado após a soma exata dos insumos e incidências;
+                    a soma das parcelas exibidas pode diferir na última casa decimal."</p>
+                {(!informed).then(||view!{
+                    <p>"Composições vinculadas entram pelo custo direto, sem seu BDI ou desconto,
+                        e aparecem na categoria de serviços. O preço final aplica apenas o BDI
+                        e o desconto da composição consultada."</p>
+                })}
             </section>
             <section class="foundation-card">
                 <h2>"Escopo e rastreabilidade"</h2>
@@ -1358,6 +1670,10 @@ pub fn budget_line_editor(ctx: EstimatingContext, record: BudgetRecord, item_id:
     let historical = line.catalog_id.as_ref().zip(line.catalog_edition).map(|(id, edition)| {
         format!("Preço fixado pela fonte histórica {id}, edição {edition}. Edite apenas a quantidade.")
     });
+    let classification_context = context.clone();
+    let classification_scope = record.scope_id.clone();
+    let classification_item = line.id.clone();
+    let classification_csrf = ctx.csrf.clone();
     let copy_context = context.clone();
     let copy_scope = record.scope_id.clone();
     let copy_item = line.id.clone();
@@ -1430,6 +1746,36 @@ pub fn budget_line_editor(ctx: EstimatingContext, record: BudgetRecord, item_id:
                         <input type="text" name="reason" maxlength="240" required=true/>
                     </label>
                     <button type="submit" class="primary-button">"Salvar nova revisão do serviço"</button>
+                </form>
+            </section>
+            <section class="foundation-card">
+                <h2>"Grupo, etapa e subetapa"</h2>
+                <p>"Reclassifique o serviço dentro da mesma variação. O preço, a fonte histórica e o cronograma permanecem inalterados."</p>
+                <form action="/orcamentos/servicos/salvar" method="post" class="record-form">
+                    <input type="hidden" name="operation" value="classify"/>
+                    <input type="hidden" name="organization_id" value=classification_context.organization_id/>
+                    <input type="hidden" name="context_version" value=classification_context.context_version.to_string()/>
+                    <input type="hidden" name="scope_id" value=classification_scope/>
+                    <input type="hidden" name="expected_version" value=record.version.to_string()/>
+                    <input type="hidden" name="item_id" value=classification_item/>
+                    <input type="hidden" name="csrf" value=classification_csrf/>
+                    <label class="record-field">
+                        <span>"Grupo de serviço"</span>
+                        <input type="text" name="group" value=line.group maxlength="160" required=true/>
+                    </label>
+                    <label class="record-field">
+                        <span>"Etapa"</span>
+                        <input type="text" name="stage" value=line.stage maxlength="160" required=true/>
+                    </label>
+                    <label class="record-field">
+                        <span>"Subetapa"</span>
+                        <input type="text" name="substage" value=line.substage maxlength="160" required=true/>
+                    </label>
+                    <label class="record-field">
+                        <span>"Justificativa da reclassificação"</span>
+                        <input type="text" name="reason" maxlength="240" required=true/>
+                    </label>
+                    <button type="submit" class="secondary-button">"Salvar classificação e registrar revisão"</button>
                 </form>
             </section>
             <section class="foundation-card">
@@ -1520,6 +1866,27 @@ pub fn preview(
     preview_for_scope(ctx, result, input.context, input.scope_id)
 }
 
+fn import_line_summary(line: BudgetLine) -> String {
+    let source = match (line.catalog_id, line.catalog_edition) {
+        (Some(catalog), Some(edition)) => format!("Catálogo: {catalog} · edição: {edition}"),
+        (None, None) => "Origem: preço manual".into(),
+        _ => "Origem: referência incompleta".into(),
+    };
+    format!(
+        "{} · {} · Variação: {} · Grupo: {} · Etapa: {} · Subetapa: {} · {} {} × R$ {} · {}",
+        line.code,
+        line.description,
+        line.variation_id,
+        line.group,
+        line.stage,
+        line.substage,
+        line.quantity,
+        line.unit,
+        line.price,
+        source
+    )
+}
+
 pub fn preview_for_scope(
     ctx: EstimatingContext,
     result: BudgetImportPreviewReply,
@@ -1586,14 +1953,8 @@ pub fn preview_for_scope(
             } else {
                 format!("Campos: {}", change.fields.join(", "))
             };
-            let display = |line: BudgetLine| {
-                format!(
-                    "{} · {} · {} {} × R$ {}",
-                    line.code, line.description, line.quantity, line.unit, line.price
-                )
-            };
-            let before = change.before.map(display);
-            let after = change.after.map(display);
+            let before = change.before.map(import_line_summary);
+            let after = change.after.map(import_line_summary);
             view! {
                 <li class="record-summary">
                     <strong>{format!("{} · serviço {}", kind, change.id)}</strong>
@@ -1701,25 +2062,8 @@ pub fn import_details_page(
                 _ => "Alterado",
             };
             let fields = change.fields.join(", ");
-            let display = |line: BudgetLine| {
-                format!(
-                    "{} · {} · {} · {} · {} · {} · {} {} × R$ {} · catálogo {} · edição {}",
-                    line.code,
-                    line.description,
-                    line.variation_id,
-                    line.group,
-                    line.stage,
-                    line.substage,
-                    line.quantity,
-                    line.unit,
-                    line.price,
-                    line.catalog_id.unwrap_or_default(),
-                    line.catalog_edition
-                        .map_or_else(String::new, |v| v.to_string())
-                )
-            };
-            let before = change.before.map(display);
-            let after = change.after.map(display);
+            let before = change.before.map(import_line_summary);
+            let after = change.after.map(import_line_summary);
             view! {
                 <li class="record-summary">
                     <strong>{format!("{kind} · serviço {}", change.id)}</strong>
@@ -1822,7 +2166,8 @@ pub fn catalog_edition_page(
         })
         .collect_view();
     let source = edition.source;
-    let (historical, _) = competence_flags(&source.competence, None, &brazilian_competence());
+    let (historical, _, future) =
+        competence_flags(&source.competence, None, &brazilian_competence());
     shell(
         "Consultar edição de custos",
         view! {
@@ -1840,6 +2185,9 @@ pub fn catalog_edition_page(
                 {historical.then(||view! {<p class="record-status">
                     "Base histórica. Os valores não representam preços da competência atual."
                 </p>})}
+                {future.then(||view! {<p class="record-status">
+                    "Competência futura. Os valores não representam preços vigentes no mês atual."
+                </p>})}
             </section>
             <section class="foundation-card">
                 <h2>{format!("{count} preços publicados")}</h2>
@@ -1855,6 +2203,35 @@ pub fn catalog_edition_page(
     )
 }
 
+/// Compara preços somente quando a unidade e a base de comparação são compatíveis.
+fn catalog_price_change(item: &CatalogItemChange, source_changed: bool) -> String {
+    if item.before.unit != item.after.unit {
+        return "Unidades diferentes: não há variação de preço comparável sem conversão explícita."
+            .into();
+    }
+    if source_changed || item.before.category != item.after.category {
+        return "Bases diferentes: confira os preços informados sem presumir uma variação temporal."
+            .into();
+    }
+    if item.before.description != item.after.description {
+        return "Descrição alterada: confira se a especificação é equivalente antes de comparar os preços."
+            .into();
+    }
+    match item
+        .after
+        .price
+        .value()
+        .checked_sub(item.before.price.value())
+    {
+        Ok(delta) if delta.is_zero() => "Preço unitário sem alteração.".into(),
+        Ok(delta) => format!(
+            "Variação do preço unitário (depois menos antes): R$ {} por {}.",
+            delta, item.after.unit
+        ),
+        Err(_) => "Não foi possível calcular a variação de preço unitário.".into(),
+    }
+}
+
 pub fn catalog_comparison(
     ctx: EstimatingContext,
     result: CatalogComparison,
@@ -1864,6 +2241,11 @@ pub fn catalog_comparison(
     let added_count = result.added.len();
     let removed_count = result.removed.len();
     let changed_count = result.changed.len();
+    let origin_changed = result.before_source.organization != result.after_source.organization
+        || result.before_source.title != result.after_source.title;
+    let source_changed = origin_changed
+        || result.before_source.locality != result.after_source.locality
+        || result.before_source.tax_regime != result.after_source.tax_regime;
     let (page, pages, offset) = catalog_page_window(
         added_count.max(removed_count).max(changed_count),
         requested_page,
@@ -1936,15 +2318,19 @@ pub fn catalog_comparison(
                     <p>{format!("Categoria anterior: {:?} · categoria posterior: {:?}",item.before.category,item.after.category)}</p>
                     <p>{format!("Depois: {} · {} · R$ {}",
                         item.after.description,item.after.unit,item.after.price)}</p>
+                    <p>{catalog_price_change(&item, source_changed)}</p>
                 </article>
             }
         })
         .collect_view();
     let before = result.before_source;
     let after = result.after_source;
+    let locality_changed = before.locality != after.locality;
+    let tax_regime_changed = before.tax_regime != after.tax_regime;
     let current_competence = brazilian_competence();
-    let (before_historical, _) = competence_flags(&before.competence, None, &current_competence);
-    let (after_historical, competence_regressed) = competence_flags(
+    let (before_historical, _, before_future) =
+        competence_flags(&before.competence, None, &current_competence);
+    let (after_historical, competence_regressed, after_future) = competence_flags(
         &after.competence,
         Some(&before.competence),
         &current_competence,
@@ -1966,6 +2352,9 @@ pub fn catalog_comparison(
                 {before_historical.then(||view! {<p class="record-status">
                     "Base histórica anterior. Os valores não representam preços da competência atual."
                 </p>})}
+                {before_future.then(||view! {<p class="record-status">
+                    "Competência futura da edição anterior. Não representa preços vigentes no mês atual."
+                </p>})}
             </section>
             <section class="foundation-card">
                 <h2>{format!("Edição {} · fonte posterior",result.after_edition)}</h2>
@@ -1976,12 +2365,24 @@ pub fn catalog_comparison(
                 {after_historical.then(||view! {<p class="record-status">
                     "Base histórica posterior. Os valores não representam preços da competência atual."
                 </p>})}
+                {after_future.then(||view! {<p class="record-status">
+                    "Competência futura da edição posterior. Não representa preços vigentes no mês atual."
+                </p>})}
                 {competence_regressed.then(||view! {<p class="record-status">
                     "A edição posterior usa competência anterior à da edição comparada. A numeração da edição não indica atualização de preços."
                 </p>})}
             </section>
             <section class="foundation-card">
                 <h2>"Mudanças identificadas"</h2>
+                {origin_changed.then(||view! {<p class="record-status">
+                    "A identificação da fonte mudou. Confira a origem e a metodologia antes de comparar os preços."
+                </p>})}
+                {locality_changed.then(||view! {<p class="record-status">
+                    "A localidade da fonte mudou. A diferença de preço não representa necessariamente uma evolução temporal."
+                </p>})}
+                {tax_regime_changed.then(||view! {<p class="record-status">
+                    "O regime tributário da fonte mudou. Confira a comparabilidade dos valores antes de interpretar as diferenças."
+                </p>})}
                 <p>{format!("Incluídos: {} · removidos: {} · alterados: {}",
                     added_count,removed_count,changed_count)}</p>
                 {navigation}
@@ -2011,10 +2412,26 @@ pub fn catalog_csv_preview(
     preview: CatalogCsvPreviewReply,
     input: CatalogCsvImportCommand,
 ) -> String {
+    let (locale, convention) = match input.locale {
+        NumberLocale::PtBr => ("pt_br", "Português brasileiro (1.234,56)"),
+        NumberLocale::Canonical => ("canonical", "Canônica (1234.56)"),
+    };
     let previous_competence = preview.previous_competence.as_deref();
+    let locality_changed = preview
+        .previous_source
+        .as_ref()
+        .is_some_and(|source| source.locality != preview.header.source.locality);
+    let tax_regime_changed = preview
+        .previous_source
+        .as_ref()
+        .is_some_and(|source| source.tax_regime != preview.header.source.tax_regime);
+    let origin_changed = preview.previous_source.as_ref().is_some_and(|source| {
+        source.organization != preview.header.source.organization
+            || source.title != preview.header.source.title
+    });
     let page = preview.page;
     let pages = preview.pages;
-    let (historical, competence_regressed) = competence_flags(
+    let (historical, competence_regressed, future) = competence_flags(
         &preview.header.source.competence,
         previous_competence,
         &brazilian_competence(),
@@ -2053,6 +2470,7 @@ pub fn catalog_csv_preview(
                     item.before.description,item.before.category,item.before.unit,item.before.price)}</p>
                 <p>{format!("Depois: {} · {:?} · {} · R$ {}",
                     item.after.description,item.after.category,item.after.unit,item.after.price)}</p>
+                <p>{catalog_price_change(&item, origin_changed || locality_changed || tax_regime_changed)}</p>
             </article>
         })
         .collect_view();
@@ -2086,13 +2504,36 @@ pub fn catalog_csv_preview(
                 {historical.then(||view! {<p class="record-status">
                     "Competência histórica: estes preços não correspondem necessariamente ao mês atual. Confira se esta é a fonte pretendida."
                 </p>})}
+                {future.then(||view! {<p class="record-status">
+                    "Competência futura: estes preços não são vigentes no mês atual. Confirme se esta é a fonte pretendida."
+                </p>})}
                 {competence_regressed.then(||view! {<p class="record-status">
                     "A competência importada antecede a edição histórica comparada. Confirme a escolha antes de publicar."
                 </p>})}
+                <p>{format!("Convenção numérica: {convention}")}</p>
                 <p>{format!("{} preços examinados",preview.items_total)}</p>
                 <p>{format!("Comparação com edição {}: {} incluídos, {} alterados, {} removidos",
                     preview.previous_edition.map_or("nenhuma".into(),|value|value.to_string()),
                     preview.included,preview.changed,preview.removed)}</p>
+                {preview.previous_source.map(|source| view! {
+                    <article class="record-summary">
+                        <h3>"Fonte da edição anterior"</h3>
+                        <p>{format!("{} / {} · competência {}",
+                            source.organization,source.title,source.competence)}</p>
+                        <p>{format!("Localidade anterior: {} · Regime anterior: {}",
+                            source.locality,source.tax_regime)}</p>
+                        <p>{format!("Licença anterior: {}",source.license)}</p>
+                    </article>
+                })}
+                {origin_changed.then(||view! {<p class="record-status">
+                    "A identificação da fonte mudou. Confira a origem e a metodologia antes de comparar os preços."
+                </p>})}
+                {locality_changed.then(||view! {<p class="record-status">
+                    "A localidade da fonte mudou. A diferença de preço não representa necessariamente uma evolução temporal."
+                </p>})}
+                {tax_regime_changed.then(||view! {<p class="record-status">
+                    "O regime tributário da fonte mudou. Confira a comparabilidade dos valores antes de publicar."
+                </p>})}
                 <h3>"Amostra dos primeiros 20 itens"</h3>
                 {sample}
                 <h3>{format!("Diferenças: página {page} de {pages}")}</h3>
@@ -2122,6 +2563,7 @@ pub fn catalog_csv_preview(
                     <input type="hidden" name="source_competence" value=input.source.competence/>
                     <input type="hidden" name="reason" value=input.reason/>
                     <input type="hidden" name="csrf" value=ctx.csrf.clone()/>
+                    <input type="hidden" name="locale" value=locale/>
                     <textarea hidden=true name="csv">{input.csv}</textarea>
                     {(pages > 1).then(|| view! {
                         <label>"Página de diferenças"
@@ -2145,6 +2587,20 @@ pub fn catalog_csv_preview(
 }
 
 pub fn catalog_csv_published(ctx: EstimatingContext, header: CatalogHeader) -> String {
+    let (historical, _, future) =
+        competence_flags(&header.source.competence, None, &brazilian_competence());
+    let consultation = ctx.context.as_ref().map(|context| {
+        view! {
+            <form action="/orcamentos/catalogos/consultar" method="get" class="record-form">
+                <input type="hidden" name="organization_id" value=context.organization_id.clone()/>
+                <input type="hidden" name="context_version" value=context.context_version.to_string()/>
+                <input type="hidden" name="scope_id" value=header.scope_id.clone()/>
+                <input type="hidden" name="catalog_id" value=header.catalog_id.clone()/>
+                <input type="hidden" name="edition" value=header.edition.to_string()/>
+                <button type="submit" class="primary-button">"Consultar edição publicada"</button>
+            </form>
+        }
+    });
     shell(
         "Tabela de preços publicada",
         view! {
@@ -2152,10 +2608,35 @@ pub fn catalog_csv_published(ctx: EstimatingContext, header: CatalogHeader) -> S
                 <h1>"Tabela publicada"</h1>
                 <p>{format!("A tabela {} · edição {} foi publicada integralmente.",
                     header.catalog_id,header.edition)}</p>
-                <p>{format!("Fonte: {} · competência {} · licença {}",
-                    header.source.organization,header.source.competence,header.source.license)}</p>
+                <p>{format!("Fonte: {} / {}",header.source.organization,header.source.title)}</p>
+                <p>{format!("Competência: {} · Localidade: {} · Regime: {}",
+                    header.source.competence,header.source.locality,header.source.tax_regime)}</p>
+                <p>{format!("Licença: {} · Publicação: {}",header.source.license,header.published_on)}</p>
+                {historical.then(||view! {<p class="record-status">
+                    "Base histórica. Os valores não representam preços da competência atual."
+                </p>})}
+                {future.then(||view! {<p class="record-status">
+                    "Competência futura. Os valores não representam preços vigentes no mês atual."
+                </p>})}
                 <p>{format!("Empresa: {}",ctx.organization_name)}</p>
-                <a class="primary-button" href="/orcamentos">"Ver tabelas e comparar edições"</a>
+                {consultation}
+                <a class="secondary-button" href="/orcamentos">"Ver tabelas e comparar edições"</a>
+            </section>
+        },
+    )
+}
+
+/// A transação já foi concluída; não apresente dados de uma empresa anterior
+/// quando o contexto não puder ser revalidado para montar o recibo.
+pub fn catalog_csv_published_without_context() -> String {
+    shell(
+        "Tabela de preços publicada",
+        view! {
+            <section class="record-heading">
+                <h1>"Tabela publicada"</h1>
+                <p>"A publicação foi concluída integralmente. Não foi possível confirmar o contexto de consulta do recibo."</p>
+                <p>"Não repita a publicação. Selecione novamente a empresa e consulte a edição publicada."</p>
+                <a class="primary-button" href="/orcamentos">"Voltar aos orçamentos"</a>
             </section>
         },
     )
@@ -2188,6 +2669,49 @@ pub fn budget_csv_published(ctx: EstimatingContext, result: BudgetReply) -> Stri
 
 #[cfg(test)]
 mod competence_tests {
+    #[test]
+    fn price_change_uses_exact_values_and_never_compares_different_units() {
+        use canteiro_domain::{
+            catalogs::{CatalogItem, CatalogItemChange, CostCategory},
+            units::MeasureUnit,
+        };
+
+        let before = CatalogItem {
+            code: "A".into(),
+            description: "Serviço fictício".into(),
+            category: CostCategory::Service,
+            unit: MeasureUnit::SquareMetre,
+            price: "100.000001".parse().unwrap(),
+        };
+        let mut item = CatalogItemChange {
+            before: before.clone(),
+            after: before,
+        };
+        assert_eq!(
+            super::catalog_price_change(&item, false),
+            "Preço unitário sem alteração."
+        );
+        item.after.price = "100.000002".parse().unwrap();
+        assert_eq!(
+            super::catalog_price_change(&item, false),
+            "Variação do preço unitário (depois menos antes): R$ 0.000001 por m²."
+        );
+        item.after.price = "100.000000".parse().unwrap();
+        assert_eq!(
+            super::catalog_price_change(&item, false),
+            "Variação do preço unitário (depois menos antes): R$ -0.000001 por m²."
+        );
+        assert!(super::catalog_price_change(&item, true).starts_with("Bases diferentes:"));
+        item.after.description = "Serviço com especificação diferente".into();
+        assert!(super::catalog_price_change(&item, false).starts_with("Descrição alterada:"));
+        item.after.description = item.before.description.clone();
+        assert!(super::catalog_price_change(&item, false).contains("R$ -0.000001"));
+        item.after.category = CostCategory::Material;
+        assert!(super::catalog_price_change(&item, false).starts_with("Bases diferentes:"));
+        item.after.unit = MeasureUnit::Kilogram;
+        assert!(super::catalog_price_change(&item, false).starts_with("Unidades diferentes:"));
+    }
+
     #[test]
     fn schedule_pages_cover_all_periods_without_overflow() {
         assert_eq!(super::schedule_page_window(0, 0), (1, 1, 0));
@@ -2228,16 +2752,23 @@ mod competence_tests {
     fn warns_on_historical_and_backdated_catalog_editions_without_rejecting_them() {
         assert_eq!(
             competence_flags("2026-11", Some("2026-10"), "2026-11"),
-            (false, false)
+            (false, false, false)
         );
         assert_eq!(
             competence_flags("2026-09", Some("2026-10"), "2026-11"),
-            (true, true)
+            (true, true, false)
         );
-        assert_eq!(competence_flags("2026-09", None, "2026-11"), (true, false));
+        assert_eq!(
+            competence_flags("2026-09", None, "2026-11"),
+            (true, false, false)
+        );
         assert_eq!(
             competence_flags("2026-12", Some("2026-11"), "2026-11"),
-            (false, false)
+            (false, false, true)
+        );
+        assert_eq!(
+            competence_flags("2026-12", Some("2027-01"), "2026-11"),
+            (false, true, true)
         );
     }
 }

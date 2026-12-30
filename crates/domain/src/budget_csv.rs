@@ -6,7 +6,7 @@ use crate::{
         BudgetLine, BudgetRevision, BudgetSchedule, BudgetState, BudgetVariation, PeriodBasis,
         SchedulePeriod, bounded,
     },
-    decimal::{Percent, Quantity, UnitPrice},
+    decimal::{ExactDecimal, Money, Percent, Quantity, UnitPrice},
     units::MeasureUnit,
 };
 use serde::{Deserialize, Serialize};
@@ -93,11 +93,12 @@ pub fn safe(s: &str) -> bool {
     }) {
         return false;
     }
+    // Algumas planilhas também reconhecem os marcadores de largura inteira.
     let visible = s.trim_start_matches(char::is_whitespace);
     !visible
         .chars()
         .next()
-        .is_some_and(|c| matches!(c, '=' | '+' | '-' | '@'))
+        .is_some_and(|c| matches!(c, '=' | '+' | '-' | '@' | '＝' | '＋' | '－' | '＠'))
         && !s.chars().any(|c| c == '\0')
 }
 pub(crate) fn csv_row(cells: &[String], out: &mut String) {
@@ -310,7 +311,7 @@ pub(crate) fn parse_csv(
             return Err(err(record_start, row.len() + 1, "Célula excede o limite."));
         }
         if rows.len() > max_rows {
-            return Err(err(physical_line, 1, "Limite de linhas excedido."));
+            return Err(err(starts[max_rows], 1, "Limite de linhas excedido."));
         }
     }
     if quoted {
@@ -320,7 +321,8 @@ pub(crate) fn parse_csv(
             "Campo entre aspas não foi fechado.",
         ));
     }
-    if !cell.is_empty() || !row.is_empty() {
+    // Um campo vazio entre aspas é um registro, mesmo no fim sem LF.
+    if closed || !cell.is_empty() || !row.is_empty() {
         row.push(cell);
         rows.push(row);
         starts.push(record_start);
@@ -328,7 +330,7 @@ pub(crate) fn parse_csv(
     // A última linha também conta, mesmo sem quebra de linha no fim.
     // O limite não pode depender de como o editor salvou o arquivo.
     if rows.len() > max_rows {
-        return Err(err(record_start, 1, "Limite de linhas excedido."));
+        return Err(err(starts[max_rows], 1, "Limite de linhas excedido."));
     }
     for (i, row) in rows.iter().enumerate() {
         if row.len() != columns {
@@ -374,6 +376,29 @@ pub fn import_format(input: &str) -> Option<&'static str> {
     version_and_data(input.strip_prefix('\u{feff}').unwrap_or(input)).map(|(version, _)| version)
 }
 
+// Quantidades e preços são não negativos; portanto o primeiro serviço que
+// ultrapassa o limite do total também identifica uma soma irrecuperável.
+fn accumulate_service(
+    total: ExactDecimal,
+    line: &BudgetLine,
+    row_number: usize,
+) -> Result<ExactDecimal, CellError> {
+    let amount = line
+        .total()
+        .map_err(|_| err(row_number, 17, "Total do serviço fora da escala admitida."))?;
+    let accumulated = total
+        .checked_add(amount.value())
+        .and_then(Money::new)
+        .map_err(|_| {
+            err(
+                row_number,
+                17,
+                "Total acumulado do orçamento fora da escala admitida.",
+            )
+        })?;
+    Ok(accumulated.value())
+}
+
 pub fn export_csv(value: &BudgetRevision, locale: NumberLocale) -> Result<String, CellError> {
     if value.variations.len() > MAX_VARIATIONS || value.lines.len() > MAX_SERVICES {
         return Err(err(1, 1, "Limite de variações ou serviços excedido."));
@@ -413,6 +438,7 @@ pub fn export_csv(value: &BudgetRevision, locale: NumberLocale) -> Result<String
         export_row(&r, &mut out, 4 + index)?;
     }
     let mut position = 4 + value.variations.len();
+    let mut accumulated = ExactDecimal::ZERO;
     for line in &value.lines {
         let mut r = row();
         r[0] = "ITEM".into();
@@ -432,6 +458,7 @@ pub fn export_csv(value: &BudgetRevision, locale: NumberLocale) -> Result<String
             .map(|v| v.to_string())
             .unwrap_or_default();
         export_row(&r, &mut out, position)?;
+        accumulated = accumulate_service(accumulated, line, position)?;
         position += 1;
         if let Some(adjustment) = &line.price_adjustment {
             let mut r = row();
@@ -498,8 +525,19 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<BudgetRevisio
         error.row += 1;
         error
     })?;
-    if data.first() != Some(&fields()) {
-        return Err(err(2, 1, "Cabeçalhos diferentes do formato oficial."));
+    let header = data
+        .first()
+        .ok_or_else(|| err(2, 1, "Cabeçalho oficial ausente."))?;
+    if let Some(index) = header
+        .iter()
+        .zip(HEADER)
+        .position(|(actual, expected)| actual.as_str() != *expected)
+    {
+        return Err(err(
+            2,
+            index + 1,
+            "Cabeçalhos diferentes do formato oficial.",
+        ));
     }
     let mut budget: Option<BudgetRevision> = None;
     let mut seen = BTreeSet::new();
@@ -708,7 +746,9 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<BudgetRevisio
     let mut variation_scopes = BTreeSet::new();
     let mut period_ids = BTreeSet::new();
     let mut period_positions = BTreeMap::new();
+    let mut accumulated = ExactDecimal::ZERO;
     let mut service_rows = result.lines.iter();
+    let mut variation_rows = result.variations.iter();
     let variation_ids: BTreeSet<_> = result.variations.iter().map(|v| v.id.as_str()).collect();
     for (index, fields) in data.iter().enumerate().skip(1) {
         let row_number = starts[index] + 1;
@@ -728,7 +768,10 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<BudgetRevisio
                 if !bounded(&fields[7], 500) {
                     return Err(err(row_number, 8, "Escopo da variação inválido."));
                 }
-                if !variation_scopes.insert((fields[6].as_str(), fields[7].as_str())) {
+                let variation = variation_rows
+                    .next()
+                    .ok_or_else(|| err(row_number, 1, "Variação ausente."))?;
+                if !variation_scopes.insert((variation.work_id, variation.scope.as_str())) {
                     return Err(err(
                         row_number,
                         8,
@@ -739,13 +782,10 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<BudgetRevisio
             "ITEM" => {
                 // A avaliação monetária é identificada pela célula real, mesmo
                 // quando há milhares de serviços antes da linha defeituosa.
-                service_rows
+                let line = service_rows
                     .next()
-                    .ok_or_else(|| err(row_number, 1, "Serviço ausente."))?
-                    .total()
-                    .map_err(|_| {
-                        err(row_number, 17, "Total do serviço fora da escala admitida.")
-                    })?;
+                    .ok_or_else(|| err(row_number, 1, "Serviço ausente."))?;
+                accumulated = accumulate_service(accumulated, line, row_number)?;
                 for (column, limit) in [
                     (9, 160),
                     (10, 160),
@@ -775,7 +815,10 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<BudgetRevisio
                         "Informe catálogo e edição juntos, ou deixe ambos vazios.",
                     ));
                 }
-                if fields[18] == "0" {
+                if !fields[17].is_empty() && !bounded(&fields[17], 128) {
+                    return Err(err(row_number, 18, "Identificação do catálogo inválida."));
+                }
+                if fields[18].parse::<u32>() == Ok(0) {
                     return Err(err(
                         row_number,
                         19,
@@ -1098,6 +1141,58 @@ mod tests {
         }
         v
     }
+    #[test]
+    fn accumulated_total_overflow_reports_last_service_on_import_and_export() {
+        let original = sample(10_000);
+        let csv = export_csv(&original, NumberLocale::Canonical).unwrap();
+        let (mut records, _) = parse_csv(
+            csv.strip_prefix(FORMAT_VERSION)
+                .unwrap()
+                .strip_prefix("\r\n")
+                .unwrap(),
+            HEADER.len(),
+            MAX_RECORDS,
+        )
+        .unwrap();
+        let last = records.len() - 1;
+        for index in [3, last] {
+            records[index][15] = "100000".into();
+            records[index][16] = "6000000000000".into();
+        }
+        let mut invalid = format!("{FORMAT_VERSION}\r\n");
+        for record in &records {
+            csv_row(record, &mut invalid);
+        }
+        let error = preview_import(&invalid, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((error.row, error.column), (10_004, 17));
+        assert!(error.cause.contains("acumulado"));
+
+        let xlsx = crate::budget_xlsx::export_from_csv(&invalid, NumberLocale::Canonical).unwrap();
+        let error = crate::budget_xlsx::preview_import(&xlsx).unwrap_err();
+        assert_eq!((error.row, error.column), (10_004, 17));
+        assert!(error.cause.contains("acumulado"));
+
+        let mut excessive = original;
+        for index in [0, 9_999] {
+            excessive.lines[index].quantity = "100000".parse().unwrap();
+            excessive.lines[index].price = "6000000000000".parse().unwrap();
+            assert!(excessive.lines[index].total().is_ok());
+        }
+        let error = export_csv(&excessive, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((error.row, error.column), (10_004, 17));
+        assert!(error.cause.contains("acumulado"));
+    }
+
+    #[test]
+    fn import_reports_invalid_catalog_identifier_at_last_service_cell() {
+        let csv = export_csv(&sample(10_000), NumberLocale::Canonical).unwrap();
+        let last = csv.rfind("ref-2021").unwrap();
+        let mut invalid = csv.clone();
+        invalid.replace_range(last..last + "ref-2021".len(), &"a".repeat(129));
+        let error = preview_import(&invalid, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((error.row, error.column), (10_004, 18));
+    }
+
     #[test]
     fn import_bounds_include_schedule_and_reject_excess_at_the_actual_record() {
         assert_eq!(MAX_RECORDS, 110_503);
@@ -1424,6 +1519,26 @@ mod tests {
         );
     }
     #[test]
+    fn fullwidth_formula_prefixes_are_rejected_before_spreadsheet_open() {
+        let original = sample(1);
+        let clean = export_csv(&original, NumberLocale::Canonical).unwrap();
+        for symbol in ['＝', '＋', '－', '＠'] {
+            let attack = format!(" {symbol}HYPERLINK(1)");
+            assert!(!safe(&attack));
+            let mut outgoing = original.clone();
+            outgoing.lines[0].description = attack.clone();
+            assert!(outgoing.validate().is_err());
+            assert!(export_csv(&outgoing, NumberLocale::Canonical).is_err());
+            let incoming = clean.replacen("Descrição técnica", &attack, 1);
+            let error = preview_import(&incoming, NumberLocale::Canonical).unwrap_err();
+            assert_eq!((error.row, error.column), (5, 14));
+            let error = crate::budget_xlsx::export_from_csv(&incoming, NumberLocale::Canonical)
+                .unwrap_err();
+            assert_eq!(error.column, 14);
+        }
+        assert!(safe("Descrição técnica ＋ material"));
+    }
+    #[test]
     fn formula_masked_inside_description_is_rejected() {
         let mut original = sample(1);
         for hidden in [
@@ -1492,6 +1607,37 @@ mod tests {
         assert_eq!((error.row, error.column), (5, 6));
     }
     #[test]
+    fn import_identifies_header_and_noncanonical_zero_edition_cells() {
+        let csv = export_csv(&sample(10_000), NumberLocale::Canonical).unwrap();
+        let invalid_header = csv.replacen(";quantidade;preco;", ";quantidade;valor;", 1);
+        let error = preview_import(&invalid_header, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((error.row, error.column), (2, 17));
+
+        let last = csv.rfind(";ref-2021;3").unwrap();
+        let mut invalid_edition = csv;
+        invalid_edition.replace_range(last..last + ";ref-2021;3".len(), ";ref-2021;00");
+        let error = preview_import(&invalid_edition, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((error.row, error.column), (10_004, 19));
+        assert!(error.cause.contains("positiva"));
+    }
+
+    #[test]
+    fn equivalent_work_uuid_formats_report_duplicate_variation_scope() {
+        let mut csv = export_csv(&sample(1), NumberLocale::Canonical).unwrap();
+        let mut variation = row();
+        variation[0] = "VAR".into();
+        variation[5] = "v2".into();
+        variation[6] = "00000000000000000000000000000002".into();
+        variation[7] = "Obra fictícia".into();
+        // O exportador usa a representação canônica do UUID com hífens.
+        assert!(csv.contains("00000000-0000-0000-0000-000000000002"));
+        csv_row(&variation, &mut csv);
+        let error = preview_import(&csv, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((error.row, error.column), (6, 8));
+        assert!(error.cause.contains("repetidos"));
+    }
+
+    #[test]
     fn unused_columns_cannot_silently_discard_imported_values() {
         let csv = export_csv(&sample(10_000), NumberLocale::Canonical).unwrap();
         assert!(preview_import(&csv, NumberLocale::Canonical).is_ok());
@@ -1541,9 +1687,36 @@ mod tests {
         assert_eq!(error.column, 1);
         assert!(error.cause.contains("Limite de linhas"));
 
-        let with_newline = "codigo;descricao\nA;regular\n";
-        assert!(parse_csv(with_newline, 2, 1).is_err());
+        for ending in ["\n", "\r\n"] {
+            let with_newline = format!("{without_newline}{ending}");
+            let error = parse_csv(&with_newline, 2, 1).unwrap_err();
+            assert_eq!((error.row, error.column), (2, 1));
+        }
+        let multiline = "codigo;descricao\nA;\"linha 1\nlinha 2\"\n";
+        let error = parse_csv(multiline, 2, 1).unwrap_err();
+        assert_eq!((error.row, error.column), (2, 1));
         assert_eq!(parse_csv(without_newline, 2, 2).unwrap().0.len(), 2);
+    }
+
+    #[test]
+    fn empty_quoted_final_record_cannot_disappear_without_newline() {
+        for ending in ["", "\n", "\r\n"] {
+            let input = format!("a;b\r\nx;y\r\n\"\"{ending}");
+            let error = parse_csv(&input, 2, 10).unwrap_err();
+            assert_eq!((error.row, error.column), (3, 2));
+        }
+        let (rows, starts) = parse_csv("\"\"", 1, 1).unwrap();
+        assert_eq!(rows, vec![vec![String::new()]]);
+        assert_eq!(starts, vec![1]);
+    }
+
+    #[test]
+    fn malformed_trailing_record_rejects_complete_ten_thousand_service_budget() {
+        let csv = export_csv(&sample(10_000), NumberLocale::Canonical).unwrap();
+        assert!(preview_import(&csv, NumberLocale::Canonical).is_ok());
+        let invalid = format!("{}\r\n\"\"", csv.trim_end_matches(['\r', '\n']));
+        let error = preview_import(&invalid, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((error.row, error.column), (10_005, 2));
     }
 
     #[test]
@@ -1692,10 +1865,29 @@ mod tests {
     #[test]
     fn expensive_service_reports_its_price_cell_not_metadata() {
         let mut original = sample(1);
+        let csv = export_csv(&original, NumberLocale::Canonical).unwrap();
+        let (mut records, _) = parse_csv(
+            csv.strip_prefix(FORMAT_VERSION)
+                .unwrap()
+                .strip_prefix("\r\n")
+                .unwrap(),
+            HEADER.len(),
+            MAX_RECORDS,
+        )
+        .unwrap();
+        records[3][15] = "99999999999999".into();
+        records[3][16] = "99999999999999".into();
+        let mut invalid = format!("{FORMAT_VERSION}\r\n");
+        for record in &records {
+            csv_row(record, &mut invalid);
+        }
+        let error = preview_import(&invalid, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((error.row, error.column), (5, 17));
+        assert!(error.cause.contains("Total do serviço"));
+
         original.lines[0].quantity = "99999999999999".parse().unwrap();
         original.lines[0].price = "99999999999999".parse().unwrap();
-        let csv = export_csv(&original, NumberLocale::Canonical).unwrap();
-        let error = preview_import(&csv, NumberLocale::Canonical).unwrap_err();
+        let error = export_csv(&original, NumberLocale::Canonical).unwrap_err();
         assert_eq!((error.row, error.column), (5, 17));
         assert!(error.cause.contains("Total do serviço"));
     }

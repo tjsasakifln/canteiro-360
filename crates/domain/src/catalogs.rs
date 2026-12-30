@@ -112,6 +112,15 @@ impl CostSource {
             || !label(&self.license, 300)
             || !label(&self.locality, 120)
             || !label(&self.tax_regime, 120)
+            || [
+                &self.title,
+                &self.organization,
+                &self.license,
+                &self.locality,
+                &self.tax_regime,
+            ]
+            .iter()
+            .any(|value| !crate::budget_csv::safe(value))
             || self.competence.len() != 7
             || self.competence.as_bytes().get(4) != Some(&b'-')
             || !self.competence.as_bytes()[..4]
@@ -154,7 +163,12 @@ impl CatalogEdition {
         source: CostSource,
         rows: Vec<CatalogItem>,
     ) -> Result<Self, CatalogError> {
-        if !label(&catalog_id, 128) || edition == 0 || rows.is_empty() || rows.len() > 50_000 {
+        if !label(&catalog_id, 128)
+            || !crate::budget_csv::safe(&catalog_id)
+            || edition == 0
+            || rows.is_empty()
+            || rows.len() > 50_000
+        {
             return Err(CatalogError::Identity);
         }
         source.validate()?;
@@ -336,6 +350,44 @@ mod tests {
                 Err(CatalogError::Item)
             );
         }
+    }
+    #[test]
+    fn catalog_provenance_rejects_hidden_and_executable_labels() {
+        for dangerous in ["=1+1", "＋SUM(1)", "Fonte\u{202e} oficial"] {
+            for index in 0..5 {
+                let mut metadata = source("2026-11");
+                let fields = [
+                    &mut metadata.title,
+                    &mut metadata.organization,
+                    &mut metadata.license,
+                    &mut metadata.locality,
+                    &mut metadata.tax_regime,
+                ];
+                *fields.into_iter().nth(index).unwrap() = dangerous.into();
+                assert_eq!(metadata.validate(), Err(CatalogError::Source));
+                assert_eq!(
+                    CatalogEdition::assemble(
+                        "ref".into(),
+                        1,
+                        "2026-11-01".parse().unwrap(),
+                        metadata,
+                        vec![item("A")],
+                    ),
+                    Err(CatalogError::Source)
+                );
+            }
+            assert_eq!(
+                CatalogEdition::assemble(
+                    dangerous.into(),
+                    1,
+                    "2026-11-01".parse().unwrap(),
+                    source("2026-11"),
+                    vec![item("A")],
+                ),
+                Err(CatalogError::Identity)
+            );
+        }
+        assert!(source("2026-11").validate().is_ok());
     }
     #[test]
     fn historical_competence_and_multiple_editions_are_explicit() {

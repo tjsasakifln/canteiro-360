@@ -61,6 +61,11 @@ pub struct Composition {
 #[serde(deny_unknown_fields)]
 pub struct CostMemory {
     pub code: String,
+    pub unit: MeasureUnit,
+    pub bdi: Percent,
+    pub discount: Percent,
+    /// Fundamento registrado quando o custo não é calculado por insumos.
+    pub informed_reason: Option<String>,
     pub base_cost: UnitPrice,
     pub incidence_cost: UnitPrice,
     pub direct_cost: UnitPrice,
@@ -177,6 +182,7 @@ impl Composition {
         let mut incidence_ids = BTreeSet::new();
         for incidence in &self.incidences {
             if !text(&incidence.id, 80)
+                || ids.contains(incidence.id.as_str())
                 || !incidence_ids.insert(incidence.id.as_str())
                 || incidence.base_lines.is_empty()
                 || incidence.percent.value().is_negative()
@@ -277,6 +283,18 @@ impl CompositionBook {
         &self,
         code: &str,
     ) -> Result<BTreeSet<(String, u32)>, CompositionError> {
+        Ok(self
+            .catalog_item_dependencies(code)?
+            .into_iter()
+            .map(|(catalog, edition, _)| (catalog, edition))
+            .collect())
+    }
+
+    /// Identifica os códigos históricos efetivamente usados no grafo.
+    pub fn catalog_item_dependencies(
+        &self,
+        code: &str,
+    ) -> Result<BTreeSet<(String, u32, String)>, CompositionError> {
         self.validate_composition_links(code)?;
         let mut visited = BTreeSet::new();
         let mut sources = BTreeSet::new();
@@ -294,9 +312,9 @@ impl CompositionBook {
                     ComponentSource::Catalog {
                         catalog_id,
                         edition,
-                        ..
+                        code,
                     } => {
-                        sources.insert((catalog_id.clone(), *edition));
+                        sources.insert((catalog_id.clone(), *edition, code.clone()));
                     }
                     ComponentSource::Composition { code } => pending.push(code.as_str()),
                 }
@@ -332,17 +350,68 @@ impl CompositionBook {
                 if let ComponentSource::Composition { code: dependency } = &line.source
                     && dependency == code
                 {
-                    require_matching_units(
+                    let converted = require_matching_units(
                         source.unit,
                         line.unit,
                         line.conversion.as_ref(),
                         direct_cost,
                     )?;
+                    if matches!(&composition.cost_mode, CostMode::Formula) {
+                        // A valid unit price can still overflow the line when
+                        // multiplied by an existing dependent's coefficient.
+                        unit_price(converted.value().checked_mul(line.coefficient.value())?)?;
+                    }
                 }
             }
         }
         Ok(())
     }
+    /// Fórmulas cujo custo direto pode mudar após a revisão de uma fonte.
+    /// Um custo informado interrompe a propagação monetária, mas seus
+    /// vínculos de entrada continuam sujeitos à validação de conversões.
+    pub fn formula_dependents(&self, code: &str) -> BTreeSet<String> {
+        let mut reverse = BTreeMap::<&str, Vec<&str>>::new();
+        for composition in self.compositions.values() {
+            if !matches!(&composition.cost_mode, CostMode::Formula) {
+                continue;
+            }
+            for line in &composition.lines {
+                if let ComponentSource::Composition { code } = &line.source {
+                    reverse
+                        .entry(code.as_str())
+                        .or_default()
+                        .push(composition.code.as_str());
+                }
+            }
+        }
+        let mut affected = BTreeSet::new();
+        let mut pending = vec![code];
+        while let Some(current) = pending.pop() {
+            if let Some(parents) = reverse.get(current) {
+                for &parent in parents {
+                    if parent != code && affected.insert(parent.to_owned()) {
+                        pending.push(parent);
+                    }
+                }
+            }
+        }
+        affected
+    }
+
+    /// Recalcula fórmulas afetadas, incluindo totais e incidências, antes
+    /// de aceitar uma revisão que poderia invalidar serviços dependentes.
+    pub fn validate_affected_costs(
+        &self,
+        code: &str,
+        catalogs: &CatalogLibrary,
+    ) -> Result<(), CompositionError> {
+        for dependent in self.formula_dependents(code) {
+            let memory = self.calculate(&dependent, catalogs)?;
+            self.validate_dependent_conversions(&dependent, memory.direct_cost)?;
+        }
+        Ok(())
+    }
+
     pub fn insert(&mut self, composition: Composition) -> Result<(), CompositionError> {
         composition.validate()?;
         if self.compositions.contains_key(&composition.code) {
@@ -413,8 +482,8 @@ impl CompositionBook {
         let mut line_details = Vec::new();
         let mut incidence_details = Vec::new();
         let mut category_amounts = [ExactDecimal::ZERO; 5];
-        let (base, incidence, informed) = match &item.cost_mode {
-            CostMode::Informed { cost, .. } => (*cost, UnitPrice::new(ExactDecimal::ZERO)?, true),
+        let (base_exact, incidence_exact, informed) = match &item.cost_mode {
+            CostMode::Informed { cost, .. } => (cost.value(), ExactDecimal::ZERO, true),
             CostMode::Formula => {
                 let mut base = ExactDecimal::ZERO;
                 for line in &item.lines {
@@ -489,10 +558,14 @@ impl CompositionBook {
                         amount: unit_price(part)?,
                     });
                 }
-                (unit_price(base)?, unit_price(incidences)?, false)
+                (base, incidences, false)
             }
         };
-        let direct = unit_price(base.value().checked_add(incidence.value())?)?;
+        // Round the combined exact cost once; rounded display subtotals may
+        // differ by a micro-unit from the combined amount.
+        let direct = unit_price(base_exact.checked_add(incidence_exact)?)?;
+        let base = unit_price(base_exact)?;
+        let incidence = unit_price(incidence_exact)?;
         let selling = negotiated_unit_price(direct, item.bdi, item.discount)?;
         let category_totals = if informed {
             Vec::new()
@@ -516,6 +589,13 @@ impl CompositionBook {
         };
         Ok(CostMemory {
             code: item.code.clone(),
+            unit: item.unit,
+            bdi: item.bdi,
+            discount: item.discount,
+            informed_reason: match &item.cost_mode {
+                CostMode::Informed { reason, .. } => Some(reason.clone()),
+                CostMode::Formula => None,
+            },
             base_cost: base,
             incidence_cost: incidence,
             direct_cost: direct,
@@ -547,6 +627,34 @@ mod tests {
         }
     }
     #[test]
+    fn cost_memory_preserves_the_parameters_even_when_prices_are_equal() {
+        let mut first = c("A");
+        first.discount = "100".parse().unwrap();
+        let mut second = first.clone();
+        second.bdi = "30".parse().unwrap();
+        second.cost_mode = CostMode::Informed {
+            cost: "100".parse().unwrap(),
+            reason: "Nova justificativa técnica".into(),
+        };
+        let mut original = CompositionBook::default();
+        original.insert(first.clone()).unwrap();
+        let mut revised = CompositionBook::default();
+        revised.insert(second.clone()).unwrap();
+        let catalogs = CatalogLibrary::default();
+        let before = original.calculate("A", &catalogs).unwrap();
+        let after = revised.calculate("A", &catalogs).unwrap();
+        assert_eq!(before.selling_price, after.selling_price);
+        assert_eq!(after.unit, second.unit);
+        assert_eq!(after.bdi, second.bdi);
+        assert_eq!(after.discount, second.discount);
+        assert_eq!(
+            after.informed_reason.as_deref(),
+            Some("Nova justificativa técnica")
+        );
+        assert_ne!(before, after);
+    }
+
+    #[test]
     fn catalog_dependencies_exclude_unrelated_compositions_and_keep_informed_links() {
         let catalog = |id: &str, edition: u32| ComponentLine {
             id: id.into(),
@@ -570,6 +678,9 @@ mod tests {
         root.lines = vec![catalog("base", 1), link("sub", "SUB"), link("same", "SUB")];
         let mut sub = c("SUB");
         sub.lines = vec![catalog("base", 1), catalog("base2", 3)];
+        if let ComponentSource::Catalog { code, .. } = &mut sub.lines[0].source {
+            *code = "Y".into();
+        }
         let mut unrelated = c("OTHER");
         unrelated.lines = vec![catalog("unrelated", 9)];
         let mut book = CompositionBook::default();
@@ -579,6 +690,14 @@ mod tests {
         assert_eq!(
             book.catalog_dependencies("ROOT").unwrap(),
             BTreeSet::from([("base".into(), 1), ("base2".into(), 3)])
+        );
+        assert_eq!(
+            book.catalog_item_dependencies("ROOT").unwrap(),
+            BTreeSet::from([
+                ("base".into(), 1, "X".into()),
+                ("base".into(), 1, "Y".into()),
+                ("base2".into(), 3, "X".into()),
+            ])
         );
         assert_eq!(
             book.catalog_dependencies("OTHER").unwrap(),
@@ -688,6 +807,133 @@ mod tests {
         assert_eq!(
             valid.validate_dependents_of("AUSENTE"),
             Err(CompositionError::Missing("AUSENTE".into()))
+        );
+    }
+
+    #[test]
+    fn revised_source_price_must_fit_existing_dependent_line_amount() {
+        let mut dependent = c("SERVICO");
+        dependent.cost_mode = CostMode::Formula;
+        dependent.lines.push(ComponentLine {
+            id: "parte".into(),
+            source: ComponentSource::Composition {
+                code: "INSUMO".into(),
+            },
+            coefficient: "2".parse().unwrap(),
+            unit: MeasureUnit::SquareMetre,
+            conversion: None,
+        });
+        let mut book = CompositionBook::default();
+        book.insert(dependent).unwrap();
+        book.insert(c("INSUMO")).unwrap();
+
+        assert!(
+            book.validate_dependent_conversions("INSUMO", "49999999999999".parse().unwrap())
+                .is_ok()
+        );
+        assert!(matches!(
+            book.validate_dependent_conversions("INSUMO", "99999999999999".parse().unwrap()),
+            Err(CompositionError::Decimal(_))
+        ));
+    }
+
+    #[test]
+    fn revised_source_must_preserve_transitive_formula_totals() {
+        let mut source = c("INSUMO");
+        source.cost_mode = CostMode::Informed {
+            cost: "30000000000000".parse().unwrap(),
+            reason: "Revisão de preço".into(),
+        };
+        let formula = |code: &str, dependency: &str| {
+            let mut item = c(code);
+            item.cost_mode = CostMode::Formula;
+            item.bdi = "0".parse().unwrap();
+            item.discount = "0".parse().unwrap();
+            item.lines.push(ComponentLine {
+                id: "parte".into(),
+                source: ComponentSource::Composition {
+                    code: dependency.into(),
+                },
+                coefficient: "2".parse().unwrap(),
+                unit: MeasureUnit::SquareMetre,
+                conversion: None,
+            });
+            item
+        };
+        let middle = formula("INTERMEDIARIA", "INSUMO");
+        let top = formula("SERVICO", "INTERMEDIARIA");
+        let mut fixed = formula("FIXA", "INSUMO");
+        fixed.cost_mode = c("FIXA").cost_mode;
+        let mut book = CompositionBook::default();
+        for item in [source, middle, top, fixed, formula("OUTRA", "FIXA")] {
+            book.insert(item).unwrap();
+        }
+        let catalogs = CatalogLibrary::default();
+        assert_eq!(
+            book.formula_dependents("INSUMO"),
+            BTreeSet::from(["INTERMEDIARIA".into(), "SERVICO".into()])
+        );
+        let memory = book.calculate("INSUMO", &catalogs).unwrap();
+        assert!(
+            book.validate_dependent_conversions("INSUMO", memory.direct_cost)
+                .is_ok()
+        );
+        assert!(book.calculate("INTERMEDIARIA", &catalogs).is_ok());
+        assert!(matches!(
+            book.validate_affected_costs("INSUMO", &catalogs),
+            Err(CompositionError::Decimal(_))
+        ));
+        book.compositions.get_mut("INSUMO").unwrap().cost_mode = CostMode::Informed {
+            cost: "20000000000000".parse().unwrap(),
+            reason: "Revisão compatível".into(),
+        };
+        assert!(book.validate_affected_costs("INSUMO", &catalogs).is_ok());
+    }
+
+    #[test]
+    fn revised_source_must_preserve_dependent_negotiated_price() {
+        let mut source = c("INSUMO");
+        source.cost_mode = CostMode::Informed {
+            cost: "60000000000000".parse().unwrap(),
+            reason: "Revisão de preço".into(),
+        };
+        source.bdi = "0".parse().unwrap();
+        source.discount = "0".parse().unwrap();
+        let mut service = c("SERVICO");
+        service.cost_mode = CostMode::Formula;
+        service.bdi = "100".parse().unwrap();
+        service.discount = "0".parse().unwrap();
+        service.lines.push(ComponentLine {
+            id: "parte".into(),
+            source: ComponentSource::Composition {
+                code: "INSUMO".into(),
+            },
+            coefficient: "1".parse().unwrap(),
+            unit: MeasureUnit::SquareMetre,
+            conversion: None,
+        });
+        let mut book = CompositionBook::default();
+        book.insert(source).unwrap();
+        book.insert(service).unwrap();
+        let catalogs = CatalogLibrary::default();
+        let memory = book.calculate("INSUMO", &catalogs).unwrap();
+        assert!(
+            book.validate_dependent_conversions("INSUMO", memory.direct_cost)
+                .is_ok()
+        );
+        assert!(matches!(
+            book.validate_affected_costs("INSUMO", &catalogs),
+            Err(CompositionError::Decimal(_))
+        ));
+
+        book.compositions.get_mut("SERVICO").unwrap().discount = "50".parse().unwrap();
+        assert!(book.validate_affected_costs("INSUMO", &catalogs).is_ok());
+        assert_eq!(
+            book.calculate("SERVICO", &catalogs)
+                .unwrap()
+                .selling_price
+                .to_string(),
+            "60000000000000.000000"
         );
     }
 
@@ -1016,6 +1262,32 @@ mod tests {
     }
 
     #[test]
+    fn linked_composition_contributes_direct_cost_without_repeated_bdi_or_discount() {
+        let mut child = c("SUB");
+        child.bdi = "50".parse().unwrap();
+        child.discount = "20".parse().unwrap();
+        let mut root = c("ROOT");
+        root.cost_mode = CostMode::Formula;
+        root.lines.push(ComponentLine {
+            id: "sub".into(),
+            source: ComponentSource::Composition { code: "SUB".into() },
+            coefficient: "2".parse().unwrap(),
+            unit: MeasureUnit::SquareMetre,
+            conversion: None,
+        });
+        let mut book = CompositionBook::default();
+        book.insert(child).unwrap();
+        book.insert(root).unwrap();
+        let catalogs = CatalogLibrary::default();
+        let child = book.calculate("SUB", &catalogs).unwrap();
+        let root = book.calculate("ROOT", &catalogs).unwrap();
+        assert_eq!(child.selling_price.to_string(), "120.000000");
+        assert_eq!(root.line_details[0].source_price, child.direct_cost);
+        assert_eq!(root.direct_cost.to_string(), "200.000000");
+        assert_eq!(root.selling_price.to_string(), "216.000000");
+    }
+
+    #[test]
     fn mutually_recursive_compositions_report_complete_cycle() {
         let mut a = c("A");
         a.cost_mode = CostMode::Formula;
@@ -1100,6 +1372,80 @@ mod tests {
         assert_eq!(result.line_details.len(), 2);
         assert_eq!(result.line_details[0].amount.to_string(), "50.000000");
         assert_eq!(result.line_details[1].amount.to_string(), "50.000000");
+    }
+
+    #[test]
+    fn incidence_identity_cannot_alias_a_component_or_its_own_basis() {
+        let mut item = c("A");
+        item.lines.push(ComponentLine {
+            id: "material".into(),
+            source: ComponentSource::Catalog {
+                catalog_id: "ref".into(),
+                edition: 1,
+                code: "X".into(),
+            },
+            coefficient: "1".parse().unwrap(),
+            unit: MeasureUnit::SquareMetre,
+            conversion: None,
+        });
+        item.incidences.push(CostIncidence {
+            id: "material".into(),
+            percent: "10".parse().unwrap(),
+            base_lines: vec!["material".into()],
+        });
+        for mode in [item.cost_mode.clone(), CostMode::Formula] {
+            item.cost_mode = mode;
+            assert_eq!(item.validate(), Err(CompositionError::Incidence));
+            assert_eq!(
+                CompositionBook::default().insert(item.clone()),
+                Err(CompositionError::Incidence)
+            );
+        }
+        item.incidences[0].id = "encargo".into();
+        assert!(item.validate().is_ok());
+        item.incidences[0].base_lines = vec!["encargo".into()];
+        assert_eq!(item.validate(), Err(CompositionError::Incidence));
+    }
+
+    #[test]
+    fn direct_cost_rounds_combined_exact_subtotals_once() {
+        let mut source = c("source");
+        source.cost_mode = CostMode::Informed {
+            cost: "0.000001".parse().unwrap(),
+            reason: "Preço unitário de teste".into(),
+        };
+        let mut book = CompositionBook::default();
+        book.insert(source).unwrap();
+        for (code, coefficient, subtotal, expected) in [
+            ("small", "0.4", "0.000000", "0.000001"),
+            ("large", "0.6", "0.000001", "0.000001"),
+        ] {
+            let mut formula = c(code);
+            formula.cost_mode = CostMode::Formula;
+            formula.bdi = "0".parse().unwrap();
+            formula.discount = "0".parse().unwrap();
+            formula.lines = vec![ComponentLine {
+                id: "line".into(),
+                source: ComponentSource::Composition {
+                    code: "source".into(),
+                },
+                coefficient: coefficient.parse().unwrap(),
+                unit: MeasureUnit::SquareMetre,
+                conversion: None,
+            }];
+            formula.incidences = vec![CostIncidence {
+                id: "encargo".into(),
+                percent: "100".parse().unwrap(),
+                base_lines: vec!["line".into()],
+            }];
+            book.insert(formula).unwrap();
+            let memory = book.calculate(code, &CatalogLibrary::default()).unwrap();
+            assert_eq!(memory.base_cost.to_string(), subtotal);
+            assert_eq!(memory.incidence_cost.to_string(), subtotal);
+            assert_eq!(memory.direct_cost.to_string(), expected);
+            assert_eq!(memory.selling_price.to_string(), expected);
+            assert!(!memory.free_item);
+        }
     }
 
     #[test]

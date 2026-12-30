@@ -8,6 +8,7 @@ pub struct NoticeEntry {
     pub kind: NoticeKind,
     pub scope_id: String,
     pub due_on: Option<String>,
+    pub essential: bool,
     pub state: NoticeState,
     pub attempts: u32,
     pub created_at: String,

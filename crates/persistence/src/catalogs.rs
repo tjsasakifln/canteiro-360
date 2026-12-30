@@ -24,6 +24,14 @@ pub struct StoredCatalogLine {
     pub unit: String,
     pub price: String,
 }
+#[derive(Clone, sqlx::FromRow)]
+pub struct StoredCatalogReference {
+    pub catalog_id: String,
+    pub edition: i32,
+    pub code: String,
+    pub unit: String,
+    pub price: String,
+}
 pub struct NewCatalogEdition<'a> {
     pub tenant: Uuid,
     pub scope: Uuid,
@@ -135,6 +143,85 @@ impl AuthTransaction {
         .fetch_all(&mut *self.tx)
         .await?)
     }
+    /// Recupera os itens completos necessários ao cálculo de composições.
+    pub async fn catalog_lines_for_codes(
+        &mut self,
+        tenant: Uuid,
+        scope: Uuid,
+        catalog: &str,
+        edition: i32,
+        codes: &[String],
+    ) -> Result<Vec<StoredCatalogLine>, AuthStoreError> {
+        Ok(sqlx::query_as(
+            "SELECT i.code,i.description,i.category,i.unit,i.price::TEXT AS price
+             FROM canteiro.cost_catalog_items i
+             JOIN canteiro.cost_catalogs c
+               ON c.tenant_id=i.tenant_id AND c.catalog_id=i.catalog_id
+             JOIN canteiro.cost_catalog_editions e
+               ON e.tenant_id=i.tenant_id AND e.catalog_id=i.catalog_id AND e.edition=i.edition
+             WHERE i.tenant_id=$1 AND c.scope_id=$2 AND i.catalog_id=$3 AND i.edition=$4
+               AND e.state='published' AND i.code=ANY($5::TEXT[]) ORDER BY i.code",
+        )
+        .bind(tenant)
+        .bind(scope)
+        .bind(catalog)
+        .bind(edition)
+        .bind(codes)
+        .fetch_all(&mut *self.tx)
+        .await?)
+    }
+    /// Recupera somente os códigos efetivamente referenciados pelo orçamento.
+    /// A quantidade de resultados fica limitada à quantidade de referências,
+    /// mesmo quando elas pertencem a muitas edições volumosas.
+    pub async fn catalog_references(
+        &mut self,
+        tenant: Uuid,
+        scope: Uuid,
+        references: &[(String, i32, String)],
+    ) -> Result<Vec<StoredCatalogReference>, AuthStoreError> {
+        if references.is_empty() {
+            return Ok(Vec::new());
+        }
+        let catalogs: Vec<_> = references.iter().map(|r| r.0.as_str()).collect();
+        let editions: Vec<_> = references.iter().map(|r| r.1).collect();
+        let codes: Vec<_> = references.iter().map(|r| r.2.as_str()).collect();
+        Ok(sqlx::query_as(
+            "SELECT i.catalog_id,i.edition,i.code,i.unit,i.price::TEXT AS price
+             FROM (SELECT DISTINCT * FROM unnest($3::TEXT[],$4::INT[],$5::TEXT[])
+                   AS requested(catalog_id,edition,code)) r
+             JOIN canteiro.cost_catalog_items i
+               ON i.tenant_id=$1 AND i.catalog_id=r.catalog_id
+               AND i.edition=r.edition AND i.code=r.code
+             JOIN canteiro.cost_catalogs c
+               ON c.tenant_id=i.tenant_id AND c.catalog_id=i.catalog_id
+             JOIN canteiro.cost_catalog_editions e
+               ON e.tenant_id=i.tenant_id AND e.catalog_id=i.catalog_id AND e.edition=i.edition
+             WHERE c.scope_id=$2 AND e.state='published'
+             ORDER BY i.catalog_id,i.edition,i.code",
+        )
+        .bind(tenant)
+        .bind(scope)
+        .bind(&catalogs)
+        .bind(&editions)
+        .bind(&codes)
+        .fetch_all(&mut *self.tx)
+        .await?)
+    }
+    /// A identidade do catálogo é única na empresa, independentemente do escopo.
+    pub async fn catalog_scope(
+        &mut self,
+        tenant: Uuid,
+        catalog: &str,
+    ) -> Result<Option<Uuid>, AuthStoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT scope_id FROM canteiro.cost_catalogs
+             WHERE tenant_id=$1 AND catalog_id=$2",
+        )
+        .bind(tenant)
+        .bind(catalog)
+        .fetch_optional(&mut *self.tx)
+        .await?)
+    }
     pub async fn catalog_edition_exists(
         &mut self,
         tenant: Uuid,
@@ -161,7 +248,11 @@ impl AuthTransaction {
         sqlx::query(
             "INSERT INTO canteiro.cost_catalogs
             (tenant_id,catalog_id,scope_id,title,created_by)
-            VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
+            SELECT $1,$2,$3,$4,$5
+            WHERE NOT EXISTS (
+                SELECT 1 FROM canteiro.cost_catalogs
+                WHERE tenant_id=$1 AND catalog_id=$2
+            ) ON CONFLICT DO NOTHING",
         )
         .bind(header.tenant)
         .bind(header.catalog_id)

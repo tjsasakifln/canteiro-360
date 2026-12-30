@@ -173,6 +173,7 @@ impl BudgetRevision {
                 || !bounded(&l.code, 80)
                 || !bounded(&l.description, 800)
                 || l.catalog_id.is_some() != l.catalog_edition.is_some()
+                || l.catalog_id.as_ref().is_some_and(|id| !bounded(id, 128))
                 || l.catalog_edition == Some(0)
                 || l.price_adjustment
                     .as_ref()
@@ -392,6 +393,31 @@ impl BudgetRevision {
         }
         line.quantity = quantity;
         line.price = price;
+        candidate.summarize()?;
+        *self = candidate;
+        Ok(())
+    }
+    /// Reclassifica um serviço na mesma variação, sem alterar seu preço ou fonte.
+    /// Uma falha de validação não altera o orçamento nem seu cronograma.
+    pub fn edit_line_classification(
+        &mut self,
+        line_id: &str,
+        group: &str,
+        stage: &str,
+        substage: &str,
+    ) -> Result<(), BudgetError> {
+        if self.status == BudgetState::Approved {
+            return Err(BudgetError::Definitive);
+        }
+        let mut candidate = self.clone();
+        let line = candidate
+            .lines
+            .iter_mut()
+            .find(|line| line.id == line_id)
+            .ok_or(BudgetError::Structure)?;
+        line.group = group.to_owned();
+        line.stage = stage.to_owned();
+        line.substage = substage.to_owned();
         candidate.summarize()?;
         *self = candidate;
         Ok(())
@@ -754,6 +780,17 @@ mod tests {
         }
     }
     #[test]
+    fn catalog_reference_id_must_be_safe_and_bounded() {
+        for invalid in ["", " ref", "=1+1", "\u{202e}ref", &"a".repeat(129)] {
+            let mut changed = budget();
+            changed.lines[0].catalog_id = Some(invalid.into());
+            assert_eq!(changed.validate(), Err(BudgetError::Structure));
+        }
+        let mut changed = budget();
+        changed.lines[0].catalog_id = Some("a".repeat(128));
+        changed.validate().unwrap();
+    }
+    #[test]
     fn approved_budget_requires_a_valid_schedule() {
         let mut candidate = budget();
         let schedule = candidate.schedule.take().unwrap();
@@ -953,6 +990,46 @@ mod tests {
             draft.edit_line_values("l-2", "1".parse().unwrap(), "1".parse().unwrap()),
             Err(BudgetError::Definitive)
         );
+    }
+    #[test]
+    fn reclassifying_service_preserves_provenance_total_and_schedule() {
+        let mut draft = budget();
+        let original = draft.clone();
+        let mut expected = original.clone();
+        expected.lines[0].group = "Infraestrutura".into();
+        expected.lines[0].stage = "Estacas".into();
+        expected.lines[0].substage = "Perfuração".into();
+        draft
+            .edit_line_classification("l-1", "Infraestrutura", "Estacas", "Perfuração")
+            .unwrap();
+        assert_eq!(draft, expected);
+        let summary = draft.summarize().unwrap();
+        assert_eq!(summary.total, original.summarize().unwrap().total);
+        assert!(
+            summary
+                .groups
+                .iter()
+                .any(|group| { group.variation_id == "v-01" && group.group == "Infraestrutura" })
+        );
+        for (id, group, stage, substage) in [
+            ("l-1", "", "Estacas", "Perfuração"),
+            ("l-1", "Infraestrutura", "=1+1", "Perfuração"),
+            ("l-1", "Infraestrutura", "Estacas", " "),
+            ("ausente", "Infraestrutura", "Estacas", "Perfuração"),
+        ] {
+            assert_eq!(
+                draft.edit_line_classification(id, group, stage, substage),
+                Err(BudgetError::Structure)
+            );
+            assert_eq!(draft, expected);
+        }
+        draft.status = BudgetState::Approved;
+        let approved = draft.clone();
+        assert_eq!(
+            draft.edit_line_classification("l-1", "Novo", "Estacas", "Perfuração"),
+            Err(BudgetError::Definitive)
+        );
+        assert_eq!(draft, approved);
     }
     #[test]
     fn copying_service_preserves_catalog_provenance_schedule_and_atomicity() {

@@ -448,7 +448,7 @@ impl MailTransport {
             .await;
         let mut response = result.ok()?;
         const MAX_RECEIPT_BYTES: usize = 8192;
-        if !response.status().is_success()
+        if !mail_response_has_receipt(response.status(), response.headers())
             || response
                 .content_length()
                 .is_some_and(|length| length > MAX_RECEIPT_BYTES as u64)
@@ -507,17 +507,53 @@ impl MailTransport {
     }
 }
 
+/// O POST /emails confirma aceitação com HTTP 200 e um recibo JSON integral.
+/// Uma resposta parcial ou assíncrona não comprova a aceitação desta mensagem.
+fn mail_response_has_receipt(status: StatusCode, headers: &HeaderMap) -> bool {
+    status == StatusCode::OK
+        && !headers.contains_key(header::CONTENT_RANGE)
+        && mail_receipt_is_json(headers)
+}
+
+/// O recibo deve vir da resposta JSON do provedor, não de uma página intermediária.
+fn mail_receipt_is_json(headers: &HeaderMap) -> bool {
+    let mut values = headers.get_all(header::CONTENT_TYPE).iter();
+    let Some(value) = values.next() else {
+        return false;
+    };
+    values.next().is_none()
+        && value.to_str().is_ok_and(|value| {
+            // Intermediários podem combinar cabeçalhos repetidos em um único
+            // valor separado por vírgulas. Nesse caso o tipo é ambíguo.
+            !value.contains(',')
+                && value
+                    .split(';')
+                    .next()
+                    .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
+        })
+}
+
 /// Um recibo ambíguo não comprova aceitação pelo provedor.
 fn parse_mail_receipt(receipt: &[u8]) -> Option<String> {
     #[derive(serde::Deserialize)]
     struct Receipt {
         id: String,
+        #[serde(flatten)]
+        extra: std::collections::BTreeMap<String, serde_json::Value>,
     }
 
     if receipt.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
         return None;
     }
-    let Receipt { id } = serde_json::from_slice(receipt).ok()?;
+    let Receipt { id, extra } = serde_json::from_slice(receipt).ok()?;
+    // Um intermediário pode devolver HTTP 200 mesmo com o envelope de erro
+    // do provedor. Não aceitar um identificador acompanhado desses campos.
+    if ["error", "errors", "statusCode", "name", "message"]
+        .iter()
+        .any(|key| extra.contains_key(*key))
+    {
+        return None;
+    }
     (!id.is_empty() && id.len() <= 256 && id.bytes().all(|byte| byte.is_ascii_graphic()))
         .then_some(id)
 }
@@ -525,6 +561,56 @@ fn parse_mail_receipt(receipt: &[u8]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mail_receipt_rejects_partial_or_unconfirmed_success_responses() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        assert!(mail_response_has_receipt(StatusCode::OK, &headers));
+        for status in [
+            StatusCode::ACCEPTED,
+            StatusCode::NO_CONTENT,
+            StatusCode::PARTIAL_CONTENT,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ] {
+            assert!(!mail_response_has_receipt(status, &headers));
+        }
+        headers.insert(
+            header::CONTENT_RANGE,
+            HeaderValue::from_static("bytes 0-15/32"),
+        );
+        assert!(!mail_response_has_receipt(StatusCode::OK, &headers));
+    }
+
+    #[test]
+    fn mail_receipt_requires_one_json_content_type() {
+        let mut headers = HeaderMap::new();
+        assert!(!mail_receipt_is_json(&headers));
+        for value in [
+            "text/html",
+            "text/plain",
+            "application/jsonp",
+            "application/json, text/html",
+            "application/json; charset=utf-8, text/html",
+            "application/json; charset=utf-8, application/json",
+        ] {
+            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(value));
+            assert!(!mail_receipt_is_json(&headers));
+        }
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("Application/JSON; charset=utf-8"),
+        );
+        assert!(mail_receipt_is_json(&headers));
+        headers.append(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        assert!(!mail_receipt_is_json(&headers));
+    }
 
     #[test]
     fn mail_receipt_requires_exactly_one_unambiguous_identifier() {
@@ -539,6 +625,10 @@ mod tests {
             r#"{"id":"a\u0000b"}"#,
             r#"{"id":"a\u007fb"}"#,
             r#"{"id":"a"} {}"#,
+            r#"{"id":"valid-receipt","error":"temporary"}"#,
+            r#"{"id":"valid-receipt","errors":["rejected"]}"#,
+            r#"{"id":"valid-receipt","statusCode":429,"name":"rate_limit_exceeded"}"#,
+            r#"{"id":"valid-receipt","message":"rejected"}"#,
         ] {
             assert!(parse_mail_receipt(body.as_bytes()).is_none(), "{body}");
         }
@@ -546,6 +636,60 @@ mod tests {
             parse_mail_receipt(br#"{"id":"valid-receipt","metadata":{"id":"other"}}"#).as_deref(),
             Some("valid-receipt")
         );
+    }
+
+    #[tokio::test]
+    async fn provider_timeout_does_not_confirm_invitation_delivery() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let observed = attempts.clone();
+        let provider = Router::new().route(
+            "/emails",
+            post(move || {
+                let observed = observed.clone();
+                async move {
+                    if observed.fetch_add(1, Ordering::SeqCst) == 0 {
+                        // A solicitação chegou, mas não há recibo durante o prazo.
+                        std::future::pending::<()>().await;
+                    }
+                    Json(serde_json::json!({"id":"confirmed-after-retry"}))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+        let transport = MailTransport {
+            client: reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(1))
+                .build()
+                .unwrap(),
+            endpoint: format!("http://{address}/emails"),
+            credential: "fixture-only-provider".into(),
+            sender: "Canteiro 360 <access@example.test>".into(),
+            access_url: "https://canteiro.example.test/acesso".into(),
+        };
+        let mut message = canteiro_application::auth::MailDelivery {
+            id: "invitation-uuid:first-lease".into(),
+            email: "owner@example.test".into(),
+            kind: "organization_invitation".into(),
+            token: "fixture-only-code".into(),
+            expires_at: "2026-11-13T16:15:00Z".into(),
+        };
+        assert!(transport.send(&message).await.is_none());
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        message.id = "invitation-uuid:second-lease".into();
+        assert_eq!(
+            transport.send(&message).await.as_deref(),
+            Some("confirmed-after-retry")
+        );
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        server.abort();
     }
 
     #[tokio::test]
@@ -562,6 +706,44 @@ mod tests {
                     async move {
                         let mut seen = seen.lock().await;
                         seen.push((headers, body));
+                        if seen.len() == 16 || seen.len() == 17 {
+                            let status = if seen.len() == 16 {
+                                StatusCode::PARTIAL_CONTENT
+                            } else {
+                                StatusCode::ACCEPTED
+                            };
+                            return (status, Json(serde_json::json!({"id":"delivery-fixture"})))
+                                .into_response();
+                        }
+                        if seen.len() == 19 || seen.len() == 20 {
+                            return (
+                                StatusCode::OK,
+                                Json(serde_json::json!({
+                                    "id":"delivery-fixture", "statusCode":429,
+                                    "name":"rate_limit_exceeded"
+                                })),
+                            )
+                                .into_response();
+                        }
+                        if seen.len() == 22 || seen.len() == 23 {
+                            return (
+                                StatusCode::OK,
+                                [(
+                                    header::CONTENT_TYPE,
+                                    "application/json; charset=utf-8, text/html",
+                                )],
+                                r#"{"id":"delivery-fixture"}"#,
+                            )
+                                .into_response();
+                        }
+                        if seen.len() == 14 {
+                            return (
+                                StatusCode::OK,
+                                [(header::CONTENT_TYPE, "text/html")],
+                                r#"{"id":"delivery-fixture"}"#,
+                            )
+                                .into_response();
+                        }
                         if seen.len() == 12 {
                             return (
                                 StatusCode::OK,
@@ -709,10 +891,49 @@ mod tests {
             transport.send(&message).await.as_deref(),
             Some("delivery-fixture")
         );
+        // Um intermediário HTML com corpo parecido com recibo não confirma envio.
+        message.id = "invitation-uuid:twelfth-lease".into();
+        assert!(transport.send(&message).await.is_none());
+        message.id = "invitation-uuid:thirteenth-lease".into();
+        assert_eq!(
+            transport.send(&message).await.as_deref(),
+            Some("delivery-fixture")
+        );
+        // Um identificador plausível em resposta parcial ou assíncrona
+        // não encerra a entrega. A próxima resposta integral pode confirmá-la.
+        for lease in ["fourteenth", "fifteenth"] {
+            message.id = format!("invitation-uuid:{lease}-lease");
+            assert!(transport.send(&message).await.is_none());
+        }
+        message.id = "invitation-uuid:sixteenth-lease".into();
+        assert_eq!(
+            transport.send(&message).await.as_deref(),
+            Some("delivery-fixture")
+        );
+        // HTTP 200 com envelope de erro não comprova aceitação, mesmo com ID.
+        for lease in ["seventeenth", "eighteenth"] {
+            message.id = format!("invitation-uuid:{lease}-lease");
+            assert!(transport.send(&message).await.is_none());
+        }
+        message.id = "invitation-uuid:nineteenth-lease".into();
+        assert_eq!(
+            transport.send(&message).await.as_deref(),
+            Some("delivery-fixture")
+        );
+        // Cabeçalhos combinados por um intermediário não confirmam entrega.
+        for lease in ["twentieth", "twenty-first"] {
+            message.id = format!("invitation-uuid:{lease}-lease");
+            assert!(transport.send(&message).await.is_none());
+        }
+        message.id = "invitation-uuid:twenty-second-lease".into();
+        assert_eq!(
+            transport.send(&message).await.as_deref(),
+            Some("delivery-fixture")
+        );
         message.kind = "unknown".into();
         assert!(transport.send(&message).await.is_none());
         let seen = observed.lock().await;
-        assert_eq!(seen.len(), 13);
+        assert_eq!(seen.len(), 24);
         for (headers, body) in &seen[8..] {
             assert_eq!(headers["idempotency-key"], "invitation-uuid");
             assert_eq!(body, &seen[2].1);

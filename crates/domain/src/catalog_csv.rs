@@ -41,10 +41,17 @@ pub fn preview_import(input: &str, locale: NumberLocale) -> Result<Vec<CatalogIt
         error.row += 1;
         error
     })?;
-    if rows.first() != Some(&HEADER.iter().map(|s| (*s).to_owned()).collect()) {
+    let header = rows
+        .first()
+        .ok_or_else(|| issue(2, 1, "Cabeçalho do catálogo ausente."))?;
+    if let Some(index) = header
+        .iter()
+        .zip(HEADER)
+        .position(|(actual, expected)| actual.as_str() != *expected)
+    {
         return Err(issue(
             2,
-            1,
+            index + 1,
             "Cabeçalho diferente do formato de preços oficial.",
         ));
     }
@@ -187,11 +194,19 @@ mod tests {
 
     #[test]
     fn rejects_broken_header_or_unclosed_quote_as_a_whole() {
-        let wrong = format!("{FORMAT_VERSION}\ncodigo;descricao;categoria;unidade;valor\n");
-        assert_eq!(
-            preview_import(&wrong, NumberLocale::PtBr).unwrap_err().row,
-            2
-        );
+        for index in 0..HEADER.len() {
+            let mut columns = HEADER.to_vec();
+            columns[index] = "invalido";
+            let wrong = format!("{FORMAT_VERSION}\n{}\n", columns.join(";"));
+            let error = preview_import(&wrong, NumberLocale::PtBr).unwrap_err();
+            assert_eq!((error.row, error.column), (2, index + 1));
+        }
+        let missing = format!("{FORMAT_VERSION}\n");
+        let error = preview_import(&missing, NumberLocale::PtBr).unwrap_err();
+        assert_eq!((error.row, error.column), (2, 1));
+        let short = format!("{FORMAT_VERSION}\ncodigo;descricao;categoria;unidade\n");
+        let error = preview_import(&short, NumberLocale::PtBr).unwrap_err();
+        assert_eq!((error.row, error.column), (2, 5));
         let broken = format!(
             "{FORMAT_VERSION}\ncodigo;descricao;categoria;unidade;preco\nA;\"sem fim;service;m;1\n"
         );

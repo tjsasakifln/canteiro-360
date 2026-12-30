@@ -70,18 +70,31 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
             work_id: EntityId::from_uuid(work).unwrap(),
             scope: "Serviços de teste".into(),
         }],
-        lines: (0..10_000)
+        lines: (0_usize..10_000)
             .map(|index| BudgetLine {
                 id: format!("servico-{index:05}"),
                 variation_id: "v1".into(),
-                group: "Obra".into(),
+                group: if index.is_multiple_of(2) {
+                    "Obra"
+                } else {
+                    "Acabamento"
+                }
+                .into(),
                 stage: "Execução".into(),
                 substage: "Serviços".into(),
                 code: format!("T-{index:05}"),
                 description: "Serviço de verificação".into(),
-                unit: MeasureUnit::SquareMetre,
+                unit: if index.is_multiple_of(2) {
+                    MeasureUnit::SquareMetre
+                } else {
+                    MeasureUnit::CubicMetre
+                },
                 quantity: "1.00".parse().unwrap(),
-                price: "2.50".parse().unwrap(),
+                price: if index.is_multiple_of(2) {
+                    "2.50".parse().unwrap()
+                } else {
+                    "1234.56".parse().unwrap()
+                },
                 catalog_id: None,
                 catalog_edition: None,
                 price_adjustment: None,
@@ -94,6 +107,13 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
     let parsed = preview_import(&csv, NumberLocale::PtBr).unwrap();
     assert_eq!(parsed, original);
     assert_eq!(parsed.lines.len(), 10_000);
+    let summary = parsed.summarize().unwrap();
+    assert_eq!(summary.total.to_string(), "6185300.00");
+    assert_eq!(summary.groups.len(), 2);
+    assert_eq!(summary.groups[0].group, "Acabamento");
+    assert_eq!(summary.groups[0].amount.to_string(), "6172800.00");
+    assert_eq!(summary.groups[1].group, "Obra");
+    assert_eq!(summary.groups[1].amount.to_string(), "12500.00");
     let fingerprint = [17_u8; 32];
 
     // Uma sessão efetiva, e não apenas o ator, é parte da chave do lote.
@@ -148,6 +168,114 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
         .await
         .unwrap();
     identity.commit().await.unwrap();
+
+    // Uma sessão inválida não pode ocupar a reserva, ainda que exista no banco.
+    let mut invalid = AuthStore::new(database.clone()).begin().await.unwrap();
+    invalid.org_set_actor(actor).await.unwrap();
+    invalid.org_set_tenant(tenant).await.unwrap();
+    for invalid_session in [revoked_session, anonymous_session, Uuid::new_v4()] {
+        assert!(
+            invalid
+                .budget_acquire_lease(tenant, scope, actor, invalid_session, Uuid::new_v4(), 1)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+    // A sessão válida também não pode reservar uma revisão que ainda não existe.
+    for version in [0, 2, i64::from(u32::MAX) + 1] {
+        assert!(
+            invalid
+                .budget_acquire_lease(tenant, scope, actor, session, Uuid::new_v4(), version)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+    let stale_lease = Uuid::new_v4();
+    assert!(
+        invalid
+            .budget_acquire_lease(tenant, scope, actor, revoked_after_preview, stale_lease, 1)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    invalid.commit().await.unwrap();
+    // Uma sessão cuja versão de senha diverge não pode confirmar nem bloquear
+    // a edição de uma sessão válida até o fim dos dois minutos de reserva.
+    sqlx::query("UPDATE canteiro_auth.sessions SET password_version=2 WHERE id=$1")
+        .bind(revoked_after_preview)
+        .execute(&fixture.admin)
+        .await
+        .unwrap();
+    let mut stale = AuthStore::new(database.clone()).begin().await.unwrap();
+    stale.org_set_actor(actor).await.unwrap();
+    stale.org_set_tenant(tenant).await.unwrap();
+    assert!(
+        !stale
+            .budget_lease_usable(tenant, scope, actor, revoked_after_preview, stale_lease, 1)
+            .await
+            .unwrap()
+    );
+    assert!(
+        stale
+            .budget_acquire_lease(tenant, scope, actor, revoked_after_preview, stale_lease, 1)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    stale.commit().await.unwrap();
+
+    // The first import has no budget_records row to serialize lease changes.
+    // Confirmation must hold the lease row until the write commits or rolls back.
+    let lease = Uuid::new_v4();
+    let mut reservation = AuthStore::new(database.clone()).begin().await.unwrap();
+    reservation.org_set_actor(actor).await.unwrap();
+    reservation.org_set_tenant(tenant).await.unwrap();
+    assert!(
+        reservation
+            .budget_acquire_lease(tenant, scope, actor, session, lease, 1)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    reservation.commit().await.unwrap();
+    let mut confirmation = AuthStore::new(database.clone()).begin().await.unwrap();
+    confirmation.org_set_actor(actor).await.unwrap();
+    confirmation.org_set_tenant(tenant).await.unwrap();
+    assert!(
+        confirmation
+            .budget_lease_usable(tenant, scope, actor, session, lease, 1)
+            .await
+            .unwrap()
+    );
+    let lock_error = sqlx::query_scalar::<_, i32>(
+        "SELECT 1 FROM canteiro.budget_edit_leases
+         WHERE tenant_id=$1 AND scope_id=$2 FOR UPDATE NOWAIT",
+    )
+    .bind(tenant)
+    .bind(scope)
+    .fetch_one(&fixture.admin)
+    .await
+    .unwrap_err();
+    assert_eq!(
+        lock_error
+            .as_database_error()
+            .and_then(|error| error.code())
+            .as_deref(),
+        Some("55P03")
+    );
+    confirmation
+        .budget_release_lease(tenant, scope, actor, session, lease, 1)
+        .await
+        .unwrap();
+    confirmation.commit().await.unwrap();
+    // Restabelece a sessão da fixture para o ensaio de revogação posterior.
+    sqlx::query("UPDATE canteiro_auth.sessions SET password_version=1 WHERE id=$1")
+        .bind(revoked_after_preview)
+        .execute(&fixture.admin)
+        .await
+        .unwrap();
 
     let first_json = serde_json::to_string(&parsed).unwrap();
     let revoked_batch = Uuid::new_v4();
@@ -368,6 +496,73 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
             .unwrap(),
         Some(first_batch_id)
     );
+    // A chave do lote pertence ao ator na organização mesmo quando outra
+    // sessão tenta utilizá-la como identificador de edição ordinária.
+    assert!(
+        first
+            .budget_import_owned_key(tenant, actor, first_batch_id)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !first
+            .budget_import_exists(tenant, scope, actor, Uuid::new_v4(), first_batch_id)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !first
+            .budget_import_exists(tenant, Uuid::new_v4(), actor, session, first_batch_id)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !first
+            .budget_import_owned_key(tenant, actor, Uuid::new_v4())
+            .await
+            .unwrap()
+    );
+    assert!(
+        !first
+            .budget_import_owned_key(tenant, Uuid::new_v4(), first_batch_id)
+            .await
+            .unwrap()
+    );
+    // A mesma identidade de arquivo admite outra convenção, sem alterar
+    // a prévia anterior. Cada lote mantém sua própria interpretação.
+    let alternate_batch_id = Uuid::new_v4();
+    let mut alternate = parsed.clone();
+    alternate.lines[0].price = "250.00".parse().unwrap();
+    let alternate_json = serde_json::to_string(&alternate).unwrap();
+    let alternate_preview = NewBudgetImport {
+        id: alternate_batch_id,
+        locale: "canonical",
+        preview: &alternate_json,
+        ..first_preview
+    };
+    assert_eq!(
+        first.budget_import_stage(&alternate_preview).await.unwrap(),
+        Some(alternate_batch_id)
+    );
+    assert_eq!(
+        first
+            .budget_import_stage(&NewBudgetImport {
+                id: Uuid::new_v4(),
+                ..alternate_preview
+            })
+            .await
+            .unwrap(),
+        Some(alternate_batch_id)
+    );
+    let (_, original_preview) = first
+        .budget_import_ready_snapshot(tenant, scope, actor, session, first_batch_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<BudgetRevision>(&original_preview).unwrap(),
+        parsed
+    );
     assert!(
         !first
             .budget_import_mark_applied(
@@ -413,6 +608,38 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
             .await
             .unwrap()
     );
+    // A segunda interpretação não pode criar outra revisão 1 nem
+    // receber o recibo da revisão que pertence ao primeiro lote.
+    assert!(
+        first
+            .budget_write(&BudgetWrite {
+                tenant,
+                scope,
+                expected: None,
+                actor,
+                operation_key: alternate_batch_id,
+                fingerprint: &fingerprint,
+                reason: "Interpretação concorrente",
+                payload: &alternate_json,
+                state: "draft",
+            })
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        !first
+            .budget_import_mark_applied(
+                tenant,
+                scope,
+                actor,
+                session,
+                alternate_batch_id,
+                alternate_batch_id
+            )
+            .await
+            .unwrap()
+    );
     first.commit().await.unwrap();
     let expired_status: String = sqlx::query_scalar(
         "SELECT status FROM canteiro.budget_import_batches WHERE tenant_id=$1 AND id=$2",
@@ -432,6 +659,85 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
     .await
     .unwrap();
     assert_eq!(first_status, "applied");
+
+    // Uma reserva da primeira revisão não pode ser confirmada após sua gravação.
+    // Reproduz uma reserva remanescente de outro comando que avançou a revisão.
+    let superseded = Uuid::new_v4();
+    let previous_expiry: time::OffsetDateTime = sqlx::query_scalar(
+        "INSERT INTO canteiro.budget_edit_leases
+         (tenant_id,scope_id,actor_id,session_id,lease_id,version,expires_at)
+         VALUES($1,$2,$3,$4,$5,1,clock_timestamp()+interval '30 seconds')
+         RETURNING expires_at",
+    )
+    .bind(tenant)
+    .bind(scope)
+    .bind(actor)
+    .bind(session)
+    .bind(superseded)
+    .fetch_one(&fixture.admin)
+    .await
+    .unwrap();
+    let mut next_lease = AuthStore::new(database.clone()).begin().await.unwrap();
+    next_lease.org_set_actor(actor).await.unwrap();
+    next_lease.org_set_tenant(tenant).await.unwrap();
+    assert!(
+        !next_lease
+            .budget_lease_usable(tenant, scope, actor, session, superseded, 1)
+            .await
+            .unwrap()
+    );
+    for version in [1, 3] {
+        assert!(
+            next_lease
+                .budget_acquire_lease(tenant, scope, actor, session, superseded, version)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+    // Reusar a chave em nova revisão não deve herdar o prazo da anterior.
+    let current_lease = superseded;
+    let new_expiry = next_lease
+        .budget_acquire_lease(tenant, scope, actor, session, current_lease, 2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(new_expiry > previous_expiry);
+    assert_eq!(
+        next_lease
+            .budget_acquire_lease(tenant, scope, actor, session, current_lease, 2)
+            .await
+            .unwrap(),
+        Some(new_expiry)
+    );
+    assert!(
+        next_lease
+            .budget_lease_usable(tenant, scope, actor, session, current_lease, 2)
+            .await
+            .unwrap()
+    );
+    // A liberação atrasada da primeira revisão não pode apagar a segunda.
+    next_lease
+        .budget_release_lease(tenant, scope, actor, session, current_lease, 1)
+        .await
+        .unwrap();
+    assert!(
+        next_lease
+            .budget_lease_usable(tenant, scope, actor, session, current_lease, 2)
+            .await
+            .unwrap()
+    );
+    next_lease
+        .budget_release_lease(tenant, scope, actor, session, current_lease, 2)
+        .await
+        .unwrap();
+    assert!(
+        !next_lease
+            .budget_lease_usable(tenant, scope, actor, session, current_lease, 2)
+            .await
+            .unwrap()
+    );
+    next_lease.commit().await.unwrap();
 
     original.revision = 2;
     original.lines[9_999].quantity = "3.00".parse().unwrap();
@@ -569,18 +875,22 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
             .unwrap(),
         Some(batch_id)
     );
-    // O mesmo hash não pode ser reinterpretado como outro formato.
-    assert!(
-        stage
-            .budget_import_stage(&NewBudgetImport {
-                id: Uuid::new_v4(),
-                format: canteiro_domain::budget_csv::FORMAT_VERSION,
-                ..candidate
-            })
-            .await
-            .unwrap()
-            .is_none()
-    );
+    // O mesmo hash não pode ser reinterpretado como outro formato,
+    // inclusive quando a convenção decimal também muda.
+    for locale in ["pt-BR", "canonical"] {
+        assert!(
+            stage
+                .budget_import_stage(&NewBudgetImport {
+                    id: Uuid::new_v4(),
+                    format: canteiro_domain::budget_csv::FORMAT_VERSION,
+                    locale,
+                    ..candidate
+                })
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
     // Mesmo hash/versão, mas conteúdo diferente: não reaproveitar silenciosamente.
     assert!(
         stage
@@ -887,6 +1197,13 @@ async fn ten_thousand_csv_services_reimport_atomically_with_version_conflict() {
     assert_eq!(current.version, 2);
     let stored: BudgetRevision = serde_json::from_str(&current.payload).unwrap();
     assert_eq!(stored, original);
+    let summary = stored.summarize().unwrap();
+    assert_eq!(summary.total.to_string(), "6187769.12");
+    assert_eq!(summary.groups.len(), 2);
+    assert_eq!(summary.groups[0].group, "Acabamento");
+    assert_eq!(summary.groups[0].amount.to_string(), "6175269.12");
+    assert_eq!(summary.groups[1].group, "Obra");
+    assert_eq!(summary.groups[1].amount.to_string(), "12500.00");
     let historical = inspect.budget_history(tenant, scope).await.unwrap();
     assert_eq!(historical.len(), 2);
     assert_eq!(
@@ -956,12 +1273,35 @@ async fn historical_catalog_reference_is_not_limited_to_recent_headers() {
     .execute(&fixture.admin)
     .await
     .unwrap();
+    // Nem a identidade de execução pode publicar diretamente um catálogo vazio.
+    let mut direct = AuthStore::new(database.clone()).begin().await.unwrap();
+    direct.org_set_actor(actor).await.unwrap();
+    direct.org_set_tenant(tenant).await.unwrap();
+    let rejected = sqlx::query(
+        "INSERT INTO canteiro.cost_catalog_editions
+         (tenant_id,catalog_id,edition,source_title,source_organization,license,
+          locality,tax_regime,competence,published_on,expected_items,created_by,
+          state,published_at)
+         VALUES($1,'historico',203,'Fonte','Instituto','Licença','SC','Regular',
+          DATE '2026-11-01',DATE '2026-11-01',1,$2,'published',clock_timestamp())",
+    )
+    .bind(tenant)
+    .bind(actor)
+    .execute(&mut *direct.tx)
+    .await
+    .unwrap_err();
+    assert_eq!(
+        rejected.as_database_error().unwrap().code().as_deref(),
+        Some("23514")
+    );
+    drop(direct);
+
     sqlx::query(
         "INSERT INTO canteiro.cost_catalog_editions
          (tenant_id,catalog_id,edition,source_title,source_organization,license,
           locality,tax_regime,competence,published_on,expected_items,created_by)
          SELECT $1,'historico',n,'Fonte','Instituto','Licença','SC','Regular',
-          DATE '2026-11-01',DATE '2026-11-01',1,$2
+          DATE '2026-11-01',DATE '2026-11-01',CASE WHEN n=202 THEN 2 ELSE 1 END,$2
          FROM generate_series(1,202) AS n",
     )
     .bind(tenant)
@@ -987,6 +1327,53 @@ async fn historical_catalog_reference_is_not_limited_to_recent_headers() {
     .execute(&fixture.admin)
     .await
     .unwrap();
+
+    // Numeric NaN satisfaz price >= 0 no PostgreSQL, mas não é um preço.
+    let mut invalid_price = AuthStore::new(database.clone()).begin().await.unwrap();
+    invalid_price.org_set_actor(actor).await.unwrap();
+    invalid_price.org_set_tenant(tenant).await.unwrap();
+    let rejected = sqlx::query(
+        "INSERT INTO canteiro.cost_catalog_items
+         (tenant_id,catalog_id,edition,code,description,category,unit,price)
+         VALUES($1,'historico',202,'A','Serviço','service','m','NaN'::NUMERIC)",
+    )
+    .bind(tenant)
+    .execute(&mut *invalid_price.tx)
+    .await
+    .unwrap_err();
+    assert_eq!(
+        rejected.as_database_error().unwrap().code().as_deref(),
+        Some("23514")
+    );
+    drop(invalid_price);
+
+    sqlx::query(
+        "INSERT INTO canteiro.cost_catalog_items
+         (tenant_id,catalog_id,edition,code,description,category,unit,price)
+         VALUES($1,'historico',202,'A','Serviço','service','m',1)",
+    )
+    .bind(tenant)
+    .execute(&fixture.admin)
+    .await
+    .unwrap();
+
+    // Não é permitido diminuir a quantidade declarada para publicar um lote parcial.
+    let mut partial = AuthStore::new(database.clone()).begin().await.unwrap();
+    partial.org_set_actor(actor).await.unwrap();
+    partial.org_set_tenant(tenant).await.unwrap();
+    let rejected = sqlx::query(
+        "UPDATE canteiro.cost_catalog_editions SET expected_items=1,state='published'
+         WHERE tenant_id=$1 AND catalog_id='historico' AND edition=202",
+    )
+    .bind(tenant)
+    .execute(&mut *partial.tx)
+    .await
+    .unwrap_err();
+    assert_eq!(
+        rejected.as_database_error().unwrap().code().as_deref(),
+        Some("23514")
+    );
+    drop(partial);
 
     let mut tx = AuthStore::new(database.clone()).begin().await.unwrap();
     tx.org_set_actor(actor).await.unwrap();
@@ -1091,6 +1478,23 @@ async fn historical_catalog_reference_is_not_limited_to_recent_headers() {
     );
     denied.commit().await.unwrap();
 
+    // A fonte de uma nova edição não substitui o título do catálogo.
+    let short_source = crate::catalogs::NewCatalogEdition {
+        edition: 2,
+        source_title: "Á",
+        ..header
+    };
+    let mut publish = AuthStore::new(database.clone()).begin().await.unwrap();
+    publish.org_set_actor(actor).await.unwrap();
+    publish.org_set_tenant(tenant).await.unwrap();
+    assert!(
+        publish
+            .catalog_publish(&short_source, &items[..1])
+            .await
+            .unwrap()
+    );
+    publish.commit().await.unwrap();
+
     let mut inspect = AuthStore::new(database.clone()).begin().await.unwrap();
     inspect.org_set_actor(actor).await.unwrap();
     inspect.org_set_tenant(tenant).await.unwrap();
@@ -1102,6 +1506,87 @@ async fn historical_catalog_reference_is_not_limited_to_recent_headers() {
     assert_eq!(lines[0].code, "I00000");
     assert_eq!(lines[9_999].code, "I09999");
     assert_eq!(lines[9_999].price, "1234.560000");
+    let original = inspect
+        .catalog_header(tenant, scope, header.catalog_id, 1)
+        .await
+        .unwrap()
+        .unwrap();
+    let next = inspect
+        .catalog_header(tenant, scope, header.catalog_id, 2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(original.source_title, "Tabela volumosa");
+    assert_eq!(next.source_title, "Á");
+
+    let requested = vec![codes[9_999].clone(), codes[9_999].clone(), "ausente".into()];
+    let selected = inspect
+        .catalog_lines_for_codes(tenant, scope, header.catalog_id, 1, &requested)
+        .await
+        .unwrap();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].code, lines[9_999].code);
+    assert_eq!(selected[0].category, lines[9_999].category);
+    assert_eq!(selected[0].description, lines[9_999].description);
+    assert_eq!(selected[0].unit, lines[9_999].unit);
+    assert_eq!(selected[0].price, lines[9_999].price);
+    assert!(
+        inspect
+            .catalog_lines_for_codes(tenant, Uuid::new_v4(), header.catalog_id, 1, &requested)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        inspect
+            .catalog_lines_for_codes(tenant, scope, "historico", 202, &["A".into()])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // Um orçamento pequeno não carrega os demais 9.999 itens da tabela.
+    // Referências duplicadas, inexistentes ou de edição não publicada
+    // não podem aumentar a quantidade de resultados nem validar outro preço.
+    let references = [
+        (header.catalog_id.to_owned(), 1, codes[9_999].clone()),
+        (header.catalog_id.to_owned(), 1, codes[9_999].clone()),
+        (header.catalog_id.to_owned(), 1, "ausente".to_owned()),
+        ("historico".to_owned(), 1, "A".to_owned()),
+        ("historico".to_owned(), 202, "A".to_owned()),
+    ];
+    let selected = inspect
+        .catalog_references(tenant, scope, &references)
+        .await
+        .unwrap();
+    assert_eq!(selected.len(), 2);
+    assert_eq!(selected[0].catalog_id, header.catalog_id);
+    assert_eq!(selected[0].code, "I09999");
+    assert_eq!(selected[0].price, "1234.560000");
+    assert_eq!(selected[0].unit, "m");
+    assert_eq!(selected[1].catalog_id, "historico");
+    assert_eq!(selected[1].edition, 1);
+    assert_eq!(selected[1].price, "1.000000");
+    assert!(
+        inspect
+            .catalog_references(tenant, Uuid::new_v4(), &references)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let full: Vec<_> = codes
+        .iter()
+        .map(|code| (header.catalog_id.to_owned(), 1, code.clone()))
+        .collect();
+    let selected = inspect
+        .catalog_references(tenant, scope, &full)
+        .await
+        .unwrap();
+    assert_eq!(selected.len(), 10_000);
+    for (row, code) in selected.iter().zip(&codes) {
+        assert_eq!(&row.code, code);
+        assert_eq!(row.price, "1234.560000");
+    }
     inspect.commit().await.unwrap();
     database.close().await;
     fixture.cleanup().await;

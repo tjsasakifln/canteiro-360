@@ -62,7 +62,7 @@ async fn estimating_imports_reflow_and_work_by_keyboard_at_360_and_1280() -> Tes
         &owner,
         ScopeKind::Budget,
         "Orcamento de ensaio",
-        Some(contract),
+        Some(contract.clone()),
     )
     .await?;
     fixture_grant(
@@ -201,11 +201,21 @@ return {width:innerWidth,scroll:document.documentElement.scrollWidth,
         assert_eq!(
             browser
                 .execute(
+                    "return document.activeElement?.matches(\"form[action='/orcamentos/conferir-csv'] select[name='locale']\");"
+                )
+                .await?,
+            true,
+            "A convenção numérica deve seguir o orçamento"
+        );
+        browser.key(TAB).await?;
+        assert_eq!(
+            browser
+                .execute(
                     "return document.activeElement?.matches(\"form[action='/orcamentos/conferir-csv'] textarea[name='csv']\");"
                 )
                 .await?,
             true,
-            "The CSV editor must follow the budget selector in keyboard order"
+            "O campo CSV deve seguir a convenção numérica"
         );
         browser.key(TAB).await?;
         assert_eq!(
@@ -232,8 +242,18 @@ return {width:innerWidth,scroll:document.documentElement.scrollWidth,
             "O identificador da fonte deve vir após o escopo, inclusive no mobile"
         );
         browser
-            .tab_to("form[action='/orcamentos/catalogos/conferir'] textarea[name='csv']")
+            .tab_to("form[action='/orcamentos/catalogos/conferir'] select[name='locale']")
             .await?;
+        browser.key(TAB).await?;
+        assert_eq!(
+            browser
+                .execute(
+                    "return document.activeElement?.matches(\"form[action='/orcamentos/catalogos/conferir'] textarea[name='csv']\");"
+                )
+                .await?,
+            true,
+            "O CSV de preços deve seguir a convenção numérica"
+        );
         browser.key(TAB).await?;
         assert_eq!(
             browser
@@ -251,12 +271,94 @@ return {width:innerWidth,scroll:document.documentElement.scrollWidth,
     }
     // Publish two immutable editions through the authenticated application service.
     let context = authorized.context.ok_or("Missing estimating context")?;
+    // Register a new composition through the actual form, not the JSON API.
+    for width in [360, 1280] {
+        browser.viewport(width, 900, width == 360).await?;
+        browser
+            .navigate(&format!("{}/orcamentos", h.app_url))
+            .await?;
+        browser
+            .tab_to("details:has(form[action='/orcamentos/composicoes/criar']) > summary")
+            .await?;
+        browser.key(ENTER).await?;
+        browser
+            .tab_to("form[action='/orcamentos/composicoes/criar'] select[name='scope_id']")
+            .await?;
+        browser.key(TAB).await?;
+        assert_eq!(
+            browser
+                .execute("return document.activeElement?.matches(\"form[action='/orcamentos/composicoes/criar'] input[name='code']\");")
+                .await?,
+            true
+        );
+        let code = format!("FORM-{width}");
+        let fill = format!(
+            r#"const form=document.querySelector("form[action='/orcamentos/composicoes/criar']");
+const values={{scope_id:{scope},code:{code},description:'Composicao cadastrada por formulario',
+unit:'un',informed_cost:'100',cost_reason:'Cotacao documentada',bdi:'20',discount:'10',
+reason:'Cadastro de ensaio'}};
+for(const [name,value] of Object.entries(values)) form.elements.namedItem(name).value=value;
+return form.checkValidity() && document.documentElement.scrollWidth<=innerWidth;"#,
+            scope = serde_json::to_string(&budget)?,
+            code = serde_json::to_string(&code)?
+        );
+        assert_eq!(browser.execute(&fill).await?, true);
+        browser
+            .full_screenshot(&h.evidence.join(format!("composition-create-{width}.png")))
+            .await?;
+        browser
+            .tab_to("form[action='/orcamentos/composicoes/criar'] button[type='submit']")
+            .await?;
+        browser.key(ENTER).await?;
+        let heading = serde_json::to_string(&format!("{code} · revisão 1"))?;
+        browser
+            .wait(
+                &format!(
+                    "return Array.from(document.querySelectorAll('h3')).some(h=>h.textContent.trim()==={heading});"
+                ),
+                Duration::from_secs(5),
+            )
+            .await?;
+        let (record, memory) = h
+            .auth
+            .estimating_composition_memory(&editor.session, &context, &budget, &code)
+            .await?;
+        assert_eq!(record.version, 1);
+        assert!(memory.informed);
+        assert_eq!(memory.selling_price.to_string(), "108.000000");
+
+        // Reusing the creation form must never overwrite an existing revision.
+        assert_eq!(browser.execute(&fill).await?, true);
+        let rejected = browser
+            .execute(
+                r#"const form=document.querySelector("form[action='/orcamentos/composicoes/criar']");
+const valid=new URLSearchParams(new FormData(form));
+valid.set("informed_cost","999");
+const invalid=new URLSearchParams(valid);
+invalid.set("csrf","invalid");
+const post=body=>fetch(form.action,{method:"POST",body}).then(r=>r.status);
+return post(invalid).then(async csrf=>({csrf,duplicate:await post(valid)}));"#,
+            )
+            .await?;
+        assert_eq!(rejected, json!({"csrf":403,"duplicate":409}));
+        let (record, memory) = h
+            .auth
+            .estimating_composition_memory(&editor.session, &context, &budget, &code)
+            .await?;
+        assert_eq!(record.version, 1);
+        assert_eq!(memory.selling_price.to_string(), "108.000000");
+    }
     for edition in [1, 2] {
         let mut csv =
             String::from("CANTEIRO-CUSTOS-CSV-1\ncodigo;descricao;categoria;unidade;preco\n");
         for index in 1..=31 {
+            let unit = if edition == 2 && index == 31 {
+                "kg"
+            } else {
+                "m"
+            };
             csv.push_str(&format!(
-                "HIST-{index:02};Servico de ensaio;service;m;{edition}.00\n"
+                "HIST-{index:02};Servico de ensaio;service;{unit};{edition}.00\n"
             ));
         }
         let input = CatalogCsvImportCommand {
@@ -267,11 +369,21 @@ return {width:innerWidth,scroll:document.documentElement.scrollWidth,
             published_on: "2026-11-01".into(),
             source: CostSource {
                 title: "Tabela de ensaio".into(),
-                organization: "Fonte de ensaio".into(),
+                organization: if edition == 1 {
+                    "Fonte de ensaio original"
+                } else {
+                    "Fonte de ensaio revisada"
+                }
+                .into(),
                 license: "Uso interno".into(),
-                locality: "SC".into(),
-                tax_regime: "regular".into(),
-                competence: if edition == 1 { "2021-11" } else { "2026-11" }.into(),
+                locality: if edition == 1 { "RS" } else { "SC" }.into(),
+                tax_regime: if edition == 1 {
+                    "desonerado"
+                } else {
+                    "regular"
+                }
+                .into(),
+                competence: if edition == 1 { "2021-11" } else { "2099-11" }.into(),
             },
             reason: "Teste de comparacao historica".into(),
             csv,
@@ -282,10 +394,17 @@ return {width:innerWidth,scroll:document.documentElement.scrollWidth,
             .estimating_catalog_csv_preview(&editor.session, input.clone())
             .await?;
         assert_eq!(preview.items_total, 31);
+        if edition == 1 {
+            assert!(preview.previous_source.is_none());
+        }
         if edition == 2 {
             assert_eq!(preview.changed, 31);
             assert_eq!(preview.previous_edition, Some(1));
             assert_eq!(preview.previous_competence.as_deref(), Some("2021-11"));
+            let previous_source = preview.previous_source.as_ref().unwrap();
+            assert_eq!(previous_source.locality, "RS");
+            assert_eq!(previous_source.tax_regime, "desonerado");
+            assert_eq!(previous_source.license, "Uso interno");
             assert_eq!(preview.pages, 4);
             let last = h
                 .auth
@@ -300,6 +419,246 @@ return {width:innerWidth,scroll:document.documentElement.scrollWidth,
             .await?;
     }
 
+    // A calculated composition can start directly from the published price.
+    for width in [360, 1280] {
+        browser.viewport(width, 900, width == 360).await?;
+        browser
+            .navigate(&format!("{}/orcamentos", h.app_url))
+            .await?;
+        browser
+            .tab_to("details:has(form[action='/orcamentos/composicoes/criar-calculada']) > summary")
+            .await?;
+        browser.key(ENTER).await?;
+        let code = format!("CALC-{width}");
+        let fill = format!(
+            r#"const form=document.querySelector("form[action='/orcamentos/composicoes/criar-calculada']");
+const values={{scope_id:{scope},code:{code},description:'Composicao calculada por formulario',
+unit:'un',new_line_id:'INS-01',catalog_id:'historico-e2e',catalog_edition:'1',
+catalog_code:'HIST-01',coefficient:'2',line_unit:'m',bdi:'20',discount:'10',
+reason:'Cadastro calculado de ensaio'}};
+for(const [name,value] of Object.entries(values)) form.elements.namedItem(name).value=value;
+return form.checkValidity() && document.documentElement.scrollWidth<=innerWidth;"#,
+            scope = serde_json::to_string(&budget)?,
+            code = serde_json::to_string(&code)?
+        );
+        assert_eq!(browser.execute(&fill).await?, true);
+        let rejected = browser
+            .execute(
+                r#"const form=document.querySelector("form[action='/orcamentos/composicoes/criar-calculada']");
+const data=new URLSearchParams(new FormData(form));
+data.set("line_unit","kg");
+return fetch(form.action,{method:"POST",body:data}).then(r=>r.status);"#,
+            )
+            .await?;
+        assert_eq!(rejected, 400);
+        if width == 1280 {
+            browser
+                .tab_to("form[action='/orcamentos/composicoes/criar-calculada'] details > summary")
+                .await?;
+            browser.key(ENTER).await?;
+            assert_eq!(
+                browser
+                    .execute(
+                        r#"const form=document.querySelector("form[action='/orcamentos/composicoes/criar-calculada']");
+const values={catalog_edition:'2',catalog_code:'HIST-31',line_unit:'t',
+conversion_from:'kg',conversion_factor:'1000',conversion_reference:'Mil quilogramas por tonelada'};
+for(const [name,value] of Object.entries(values)) form.elements.namedItem(name).value=value;
+return form.checkValidity() && document.documentElement.scrollWidth<=innerWidth;"#,
+                    )
+                    .await?,
+                true
+            );
+        }
+        browser
+            .full_screenshot(
+                &h.evidence
+                    .join(format!("composition-create-calculated-{width}.png")),
+            )
+            .await?;
+        browser
+            .tab_to("form[action='/orcamentos/composicoes/criar-calculada'] button[type='submit']")
+            .await?;
+        browser.key(ENTER).await?;
+        let heading = serde_json::to_string(&format!("{code} · revisão 1"))?;
+        browser
+            .wait(
+                &format!(
+                    "return Array.from(document.querySelectorAll('h3')).some(h=>h.textContent.trim()==={heading});"
+                ),
+                Duration::from_secs(5),
+            )
+            .await?;
+        let (record, memory) = h
+            .auth
+            .estimating_composition_memory(&editor.session, &context, &budget, &code)
+            .await?;
+        assert_eq!(record.version, 1);
+        assert!(!memory.informed);
+        if width == 1280 {
+            assert_eq!(memory.direct_cost.to_string(), "4000.000000");
+            assert_eq!(memory.selling_price.to_string(), "4320.000000");
+            assert!(record.composition.lines[0].conversion.is_some());
+        } else {
+            assert_eq!(memory.direct_cost.to_string(), "2.000000");
+            assert_eq!(memory.selling_price.to_string(), "2.160000");
+            assert!(record.composition.lines[0].conversion.is_none());
+        }
+        assert_eq!(memory.line_details.len(), 1);
+    }
+
+    // Correct an existing conversion without removing the catalog reference.
+    for (width, version) in [(360, 2), (1280, 3)] {
+        browser.viewport(width, 900, width == 360).await?;
+        browser
+            .navigate(&format!("{}/orcamentos", h.app_url))
+            .await?;
+        let selector = "form:has(input[name='code'][value='CALC-1280']):has(input[name='change_kind'][value='line_conversion'])";
+        browser
+            .tab_to("details:has(> form > input[name='code'][value='CALC-1280'] ~ input[name='change_kind'][value='line_conversion']) > summary")
+            .await?;
+        browser.key(ENTER).await?;
+        if width == 1280 {
+            browser
+                .tab_to(&format!("{selector} > details > summary"))
+                .await?;
+            browser.key(ENTER).await?;
+        }
+        let fill = format!(
+            r#"const form=document.querySelector({selector});
+const values={values};
+for(const [name,value] of Object.entries(values)) form.elements.namedItem(name).value=value;
+return form.checkValidity() && document.documentElement.scrollWidth<=innerWidth;"#,
+            selector = serde_json::to_string(selector)?,
+            values = if width == 360 {
+                r#"{line_id:'INS-01',unit:'kg',coefficient:'2000',reason:'Retirar conversao'}"#
+            } else {
+                r#"{line_id:'INS-01',unit:'t',coefficient:'2',conversion_from:'kg',conversion_factor:'1000',conversion_reference:'Mil quilogramas por tonelada',reason:'Restaurar conversao'}"#
+            }
+        );
+        assert_eq!(browser.execute(&fill).await?, true);
+        let rejected = format!(
+            r#"const form=document.querySelector({selector});
+const data=new URLSearchParams(new FormData(form));
+data.set("unit","L");
+data.set("conversion_from","");
+data.set("conversion_factor","");
+data.set("conversion_reference","");
+return fetch(form.action,{{method:"POST",body:data}}).then(r=>r.status);"#,
+            selector = serde_json::to_string(selector)?
+        );
+        assert_eq!(browser.execute(&rejected).await?, 400);
+        let (unchanged, previous_memory) = h
+            .auth
+            .estimating_composition_memory(&editor.session, &context, &budget, "CALC-1280")
+            .await?;
+        assert_eq!(unchanged.version, version - 1);
+        assert_eq!(unchanged.composition.lines[0].id, "INS-01");
+        assert_eq!(
+            unchanged.composition.lines[0].coefficient.to_string(),
+            if width == 360 { "2" } else { "2000" }
+        );
+        assert_eq!(
+            unchanged.composition.lines[0].conversion.is_some(),
+            width == 360
+        );
+        assert_eq!(previous_memory.direct_cost.to_string(), "4000.000000");
+        browser
+            .full_screenshot(
+                &h.evidence
+                    .join(format!("composition-edit-conversion-{width}.png")),
+            )
+            .await?;
+        browser
+            .tab_to(&format!("{selector} button[type='submit']"))
+            .await?;
+        browser.key(ENTER).await?;
+        let heading = serde_json::to_string(&format!("CALC-1280 · revisão {version}"))?;
+        browser
+            .wait(
+                &format!(
+                    "return Array.from(document.querySelectorAll('h3')).some(h=>h.textContent.trim()==={heading});"
+                ),
+                Duration::from_secs(5),
+            )
+            .await?;
+        let (record, memory) = h
+            .auth
+            .estimating_composition_memory(&editor.session, &context, &budget, "CALC-1280")
+            .await?;
+        assert_eq!(record.version, version);
+        assert_eq!(record.composition.lines[0].id, "INS-01");
+        assert_eq!(
+            record.composition.lines[0].coefficient.to_string(),
+            if width == 360 { "2000" } else { "2" }
+        );
+        assert_eq!(
+            record.composition.lines[0].conversion.is_some(),
+            width == 1280
+        );
+        assert_eq!(memory.direct_cost.to_string(), "4000.000000");
+    }
+
+    // A nested source uses direct cost, not the child's negotiated selling price.
+    for width in [360, 1280] {
+        browser.viewport(width, 900, width == 360).await?;
+        browser
+            .navigate(&format!("{}/orcamentos", h.app_url))
+            .await?;
+        browser
+            .tab_to("details:has(form[action='/orcamentos/composicoes/criar-calculada']) > summary")
+            .await?;
+        browser.key(ENTER).await?;
+        let code = format!("NESTED-{width}");
+        let fill = format!(
+            r#"const form=document.querySelector("form[action='/orcamentos/composicoes/criar-calculada']");
+const values={{scope_id:{scope},code:{code},description:'Composicao com fonte existente',
+unit:'un',new_line_id:'SUB-01',source_kind:'composition',source_code:'CALC-360',
+coefficient:'3',line_unit:'un',bdi:'10',discount:'0',reason:'Cadastro de subcomposicao'}};
+for(const [name,value] of Object.entries(values)) form.elements.namedItem(name).value=value;
+return form.checkValidity() && document.documentElement.scrollWidth<=innerWidth;"#,
+            scope = serde_json::to_string(&budget)?,
+            code = serde_json::to_string(&code)?
+        );
+        assert_eq!(browser.execute(&fill).await?, true);
+        let rejected = browser
+            .execute(
+                r#"const form=document.querySelector("form[action='/orcamentos/composicoes/criar-calculada']");
+const data=new URLSearchParams(new FormData(form));
+data.set("source_code",data.get("code"));
+return fetch(form.action,{method:"POST",body:data}).then(r=>r.status);"#,
+            )
+            .await?;
+        assert_eq!(rejected, 400);
+        browser
+            .full_screenshot(
+                &h.evidence
+                    .join(format!("composition-create-nested-{width}.png")),
+            )
+            .await?;
+        browser
+            .tab_to("form[action='/orcamentos/composicoes/criar-calculada'] button[type='submit']")
+            .await?;
+        browser.key(ENTER).await?;
+        let heading = serde_json::to_string(&format!("{code} · revisão 1"))?;
+        browser
+            .wait(
+                &format!(
+                    "return Array.from(document.querySelectorAll('h3')).some(h=>h.textContent.trim()==={heading});"
+                ),
+                Duration::from_secs(5),
+            )
+            .await?;
+        let (record, memory) = h
+            .auth
+            .estimating_composition_memory(&editor.session, &context, &budget, &code)
+            .await?;
+        assert_eq!(record.version, 1);
+        assert!(!memory.informed);
+        assert_eq!(memory.direct_cost.to_string(), "6.000000");
+        assert_eq!(memory.selling_price.to_string(), "6.600000");
+        assert_eq!(memory.line_details.len(), 1);
+    }
+
     for width in [360, 1280] {
         browser.viewport(width, 900, width == 360).await?;
         browser
@@ -308,9 +667,9 @@ return {width:innerWidth,scroll:document.documentElement.scrollWidth,
         let fill = format!(
             r#"const form=document.querySelector("form[action='/orcamentos/catalogos/conferir']");
 const values={{scope_id:{scope},catalog_id:'historico-e2e',edition:'3',
-published_on:'2026-11-01',source_title:'Tabela de ensaio',source_organization:'Fonte de ensaio',
-source_license:'Uso interno',source_locality:'SC',source_tax_regime:'regular',
-source_competence:'2026-11',reason:'Teste de previa integral',
+published_on:'2026-11-01',source_title:'Tabela de ensaio',source_organization:'Fonte de ensaio nova',
+source_license:'Uso interno',source_locality:'PR',source_tax_regime:'desonerado',
+source_competence:'2099-12',reason:'Teste de previa integral',
 csv:'CANTEIRO-CUSTOS-CSV-1\ncodigo;descricao;categoria;unidade;preco\n'+
 Array.from({{length:31}},(_,i)=>'HIST-'+String(i+1).padStart(2,'0')+
 ';Servico de ensaio;service;m;3,00').join('\n')}};
@@ -331,7 +690,7 @@ return form.checkValidity();"#,
             .await?;
         assert_eq!(
             browser
-                .execute("return document.body.innerText.includes('Alterado: HIST-10') && !document.body.innerText.includes('Alterado: HIST-31');")
+                .execute("return document.body.innerText.includes('Competência futura:') && document.body.innerText.includes('Alterado: HIST-10') && !document.body.innerText.includes('Alterado: HIST-31') && document.body.innerText.includes('Bases diferentes:') && !document.body.innerText.includes('Variação do preço unitário (depois menos antes)') && document.body.innerText.includes('Localidade anterior: SC') && document.body.innerText.includes('Regime anterior: regular') && document.body.innerText.includes('Fonte de ensaio revisada') && document.body.innerText.includes('Fonte de ensaio nova') && document.body.innerText.includes('A identificação da fonte mudou') && document.body.innerText.includes('A localidade da fonte mudou') && document.body.innerText.includes('O regime tributário da fonte mudou');")
                 .await?,
             true
         );
@@ -350,17 +709,89 @@ return form.checkValidity();"#,
             .await?;
         let preview_report = browser
             .execute(
-                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,last:document.body.innerText.includes('Alterado: HIST-31'),first:document.body.innerText.includes('Alterado: HIST-01'),pending:document.body.innerText.includes('Nenhuma linha foi publicada')};",
+                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,last:document.body.innerText.includes('Alterado: HIST-31'),first:document.body.innerText.includes('Alterado: HIST-01'),pending:document.body.innerText.includes('Nenhuma linha foi publicada'),incompatible:document.body.innerText.includes('Unidades diferentes: não há variação de preço comparável')};",
             )
             .await?;
         assert_eq!(preview_report["width"], width);
         assert_eq!(preview_report["last"], true);
         assert_eq!(preview_report["first"], false);
         assert_eq!(preview_report["pending"], true);
+        assert_eq!(preview_report["incompatible"], true);
         assert!(preview_report["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
         browser
             .full_screenshot(&h.evidence.join(format!("catalog-preview-{width}.png")))
             .await?;
+
+        // With the same source and unit, only genuinely equivalent descriptions
+        // may show a price difference. The preview must still publish nothing.
+        browser
+            .navigate(&format!("{}/orcamentos", h.app_url))
+            .await?;
+        assert_eq!(browser.execute(&fill).await?, true);
+        assert_eq!(
+            browser
+                .execute(
+                    r#"const form=document.querySelector("form[action='/orcamentos/catalogos/conferir']");
+const values={source_organization:'Fonte de ensaio revisada',source_locality:'SC',
+source_tax_regime:'regular',csv:'CANTEIRO-CUSTOS-CSV-1\ncodigo;descricao;categoria;unidade;preco\n'+
+Array.from({length:31},(_,i)=>'HIST-'+String(i+1).padStart(2,'0')+
+';'+(i===0?'Especificacao revisada':'Servico de ensaio')+
+';service;'+(i===30?'kg':'m')+';'+(i<2?'3,00':'2,00')).join('\n')};
+for(const [name,value] of Object.entries(values)) form.elements.namedItem(name).value=value;
+return form.checkValidity();"#,
+                )
+                .await?,
+            true
+        );
+        browser
+            .tab_to("form[action='/orcamentos/catalogos/conferir'] button[type='submit']")
+            .await?;
+        browser.key(ENTER).await?;
+        browser
+            .wait(
+                "return Array.from(document.querySelectorAll('h4')).some(h=>h.textContent.trim()==='Alterado: HIST-01');",
+                Duration::from_secs(5),
+            )
+            .await?;
+        let compatibility = browser
+            .execute(
+                r#"const articles=Array.from(document.querySelectorAll('article.record-summary'));
+const row=code=>articles.find(a=>a.querySelector('h4')?.textContent.trim()==='Alterado: '+code)?.innerText||'';
+const changed=row('HIST-01'), equivalent=row('HIST-02');
+return {changed:changed.includes('Descrição alterada:')&&!changed.includes('Variação do preço unitário'),
+equivalent:equivalent.includes('Variação do preço unitário (depois menos antes)')&&!equivalent.includes('Descrição alterada:'),
+pending:document.body.innerText.includes('Nenhuma linha foi publicada'),
+scroll:document.documentElement.scrollWidth};"#,
+            )
+            .await?;
+        assert_eq!(compatibility["changed"], true);
+        assert_eq!(compatibility["equivalent"], true);
+        assert_eq!(compatibility["pending"], true);
+        assert!(compatibility["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
+        browser
+            .full_screenshot(
+                &h.evidence
+                    .join(format!("catalog-compatibility-{width}.png")),
+            )
+            .await?;
+
+        // The banner alone is not proof: check the actual persisted edition
+        // through the same authenticated read service used by the consultation.
+        let original = h
+            .auth
+            .estimating_catalog(&editor.session, &context, &budget, "historico-e2e", 2)
+            .await?;
+        assert_eq!(original.items.len(), 31);
+        let item = original.get("HIST-01").unwrap();
+        assert_eq!(item.price.to_string(), "2.000000");
+        assert_eq!(item.description, "Servico de ensaio");
+        assert!(
+            h.auth
+                .estimating_catalog(&editor.session, &context, &budget, "historico-e2e", 3)
+                .await
+                .is_err(),
+            "A preview must not publish edition 3"
+        );
 
         browser
             .navigate(&format!("{}/orcamentos", h.app_url))
@@ -378,7 +809,7 @@ return form.checkValidity();"#,
             .await?;
         assert_eq!(
             browser
-                .execute("return document.body.innerText.includes('HIST-30') && !document.body.innerText.includes('HIST-31') && document.body.innerText.includes('Base histórica anterior') && document.body.innerText.includes('competência 2021-11');")
+                .execute("return document.body.innerText.includes('HIST-30') && !document.body.innerText.includes('HIST-31') && document.body.innerText.includes('Base histórica anterior') && document.body.innerText.includes('Competência futura da edição posterior') && document.body.innerText.includes('competência 2021-11') && document.body.innerText.includes('Fonte de ensaio original') && document.body.innerText.includes('Fonte de ensaio revisada') && document.body.innerText.includes('A identificação da fonte mudou') && document.body.innerText.includes('Bases diferentes:') && !document.body.innerText.includes('Variação do preço unitário (depois menos antes)') && document.body.innerText.includes('A localidade da fonte mudou') && document.body.innerText.includes('O regime tributário da fonte mudou');")
                 .await?,
             true
         );
@@ -393,13 +824,14 @@ return form.checkValidity();"#,
             .await?;
         let report = browser
             .execute(
-                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,last:document.body.innerText.includes('HIST-31'),first:document.body.innerText.includes('HIST-01'),historical:document.body.innerText.includes('Base histórica anterior')};",
+                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,last:document.body.innerText.includes('HIST-31'),first:document.body.innerText.includes('HIST-01'),historical:document.body.innerText.includes('Base histórica anterior'),incompatible:document.body.innerText.includes('Unidades diferentes: não há variação de preço comparável')};",
             )
             .await?;
         assert_eq!(report["width"], width);
         assert_eq!(report["last"], true);
         assert_eq!(report["first"], false);
         assert_eq!(report["historical"], true);
+        assert_eq!(report["incompatible"], true);
         assert!(report["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
         browser
             .full_screenshot(&h.evidence.join(format!("catalog-history-{width}.png")))
@@ -420,7 +852,7 @@ return form.checkValidity();"#,
             .await?;
         assert_eq!(
             browser
-                .execute("return document.body.innerText.includes('Base histórica') && document.body.innerText.includes('Localidade: SC') && document.body.innerText.includes('HIST-30') && !document.body.innerText.includes('HIST-31');")
+                .execute("return document.body.innerText.includes('Base histórica') && document.body.innerText.includes('Localidade: RS') && document.body.innerText.includes('Regime: desonerado') && document.body.innerText.includes('HIST-30') && !document.body.innerText.includes('HIST-31');")
                 .await?,
             true
         );
@@ -474,6 +906,108 @@ return form.checkValidity();"#,
             .await?;
     }
 
+    // Exercise the real publication confirmation and direct read-only receipt
+    // route, with a distinct immutable catalog for each viewport.
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    for width in [360, 1280] {
+        browser.viewport(width, 900, width == 360).await?;
+        browser
+            .navigate(&format!("{}/orcamentos", h.app_url))
+            .await?;
+        let catalog = format!("recibo-e2e-{width}");
+        let (locale, price) = if width == 360 {
+            ("pt_br", "1.234,56")
+        } else {
+            ("canonical", "1234.56")
+        };
+        let fill = format!(
+            r#"const form=document.querySelector("form[action='/orcamentos/catalogos/conferir']");
+const values={{scope_id:{scope},catalog_id:{catalog},edition:'1',
+published_on:'2026-11-01',source_title:'Tabela de recibo',source_organization:'Fonte de ensaio',
+source_license:'Uso interno',source_locality:'SC',source_tax_regime:'regular',
+source_competence:'2021-11',reason:'Teste de publicacao por teclado',locale:'{locale}',
+csv:'CANTEIRO-CUSTOS-CSV-1\ncodigo;descricao;categoria;unidade;preco\nREC-01;Servico publicado;service;m;{price}'}};
+for(const [name,value] of Object.entries(values)) form.elements.namedItem(name).value=value;
+return form.checkValidity();"#,
+            scope = serde_json::to_string(&budget)?,
+            catalog = serde_json::to_string(&catalog)?
+        );
+        assert_eq!(browser.execute(&fill).await?, true);
+        browser
+            .tab_to("form[action='/orcamentos/catalogos/conferir'] button[type='submit']")
+            .await?;
+        browser.key(ENTER).await?;
+        browser
+            .wait(
+                "return !!document.querySelector(\"form[action='/orcamentos/catalogos/publicar-csv']\");",
+                Duration::from_secs(5),
+            )
+            .await?;
+        let preview = browser
+            .execute(
+                r#"const f=document.querySelector("form[action='/orcamentos/catalogos/publicar-csv']");
+return {locale:f?.elements.locale.value,text:document.body.innerText};"#,
+            )
+            .await?;
+        assert_eq!(preview["locale"], locale);
+        assert!(
+            preview["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("R$ 1234.56")
+        );
+        browser
+            .tab_to("form[action='/orcamentos/catalogos/publicar-csv'] button.primary-button")
+            .await?;
+        browser.key(ENTER).await?;
+        browser
+            .wait(
+                "return document.querySelector('h1')?.textContent.trim()==='Tabela publicada';",
+                Duration::from_secs(5),
+            )
+            .await?;
+        let receipt = browser
+            .execute(
+                r#"const f=document.querySelector("form[action='/orcamentos/catalogos/consultar']");
+return {width:innerWidth,scroll:document.documentElement.scrollWidth,catalog:f?.elements.catalog_id.value,
+edition:f?.elements.edition.value,scope:f?.elements.scope_id.value,method:f?.method,
+historical:document.body.innerText.includes('Base histórica'),
+source:document.body.innerText.includes('Competência: 2021-11')&&document.body.innerText.includes('Localidade: SC')&&document.body.innerText.includes('Regime: regular')};"#,
+            )
+            .await?;
+        assert_eq!(receipt["width"], width);
+        assert_eq!(receipt["catalog"], catalog);
+        assert_eq!(receipt["edition"], "1");
+        assert_eq!(receipt["scope"], budget);
+        assert_eq!(receipt["method"], "get");
+        assert_eq!(receipt["historical"], true);
+        assert_eq!(receipt["source"], true);
+        assert!(receipt["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
+        browser
+            .full_screenshot(&h.evidence.join(format!("catalog-published-{width}.png")))
+            .await?;
+        browser
+            .tab_to("form[action='/orcamentos/catalogos/consultar'] button")
+            .await?;
+        browser.key(ENTER).await?;
+        browser
+            .wait(
+                "return location.pathname==='/orcamentos/catalogos/consultar' && document.body.innerText.includes('REC-01');",
+                Duration::from_secs(5),
+            )
+            .await?;
+        let published = browser
+            .execute(
+                "return {catalog:new URLSearchParams(location.search).get('catalog_id'),text:document.body.innerText};",
+            )
+            .await?;
+        assert_eq!(published["catalog"], catalog);
+        let text = published["text"].as_str().unwrap_or_default();
+        assert!(text.contains("R$ 1234.56"));
+        assert!(text.contains("Consulta somente para leitura"));
+    }
+    tokio::time::sleep(Duration::from_secs(61)).await;
+
     // A memória deve mostrar a regra explícita e o preço histórico antes da conversão.
     h.auth
         .estimating_composition_write(
@@ -507,8 +1041,8 @@ return form.checkValidity();"#,
                         }
                     }],
                     "incidences": [],
-                    "bdi": "0",
-                    "discount": "0"
+                    "bdi": "20",
+                    "discount": "10"
                 }
             }))?,
         )
@@ -551,7 +1085,11 @@ return form.checkValidity();"#,
                     "unit": "un",
                     "cost_mode": {"mode":"informed","cost":"12.50","reason":"Pesquisa de ensaio"},
                     "lines": references,
-                    "incidences": [],
+                    "incidences": (1..=201).map(|number| json!({
+                        "id": format!("taxa-{number:03}"),
+                        "percent": "5",
+                        "base_lines": [format!("referencia-{number:03}")]
+                    })).collect::<Vec<_>>(),
                     "bdi": "0",
                     "discount": "0"
                 }
@@ -595,7 +1133,7 @@ return form.checkValidity();"#,
             .await?;
         let report = browser
             .execute(
-                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,revision:document.body.innerText.includes('revisão 1'),reason:document.body.innerText.includes('Pesquisa de ensaio'),conversion:document.body.innerText.includes('Referencia inativa de dois metros'),source:document.body.innerText.includes('HIST-01'),informed:document.body.innerText.includes('Custo unitário informado: R$ 12.500000'),inactive:document.body.innerText.includes('utilizadas para calcular o preço informado'),noCalculatedCost:!document.body.innerText.includes('parcela R$')};",
+                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,revision:document.body.innerText.includes('revisão 1'),reason:document.body.innerText.includes('Pesquisa de ensaio'),conversion:document.body.innerText.includes('Referencia inativa de dois metros'),source:document.body.innerText.includes('HIST-01'),informed:document.body.innerText.includes('Custo unitário informado: R$ 12.500000'),inactive:document.body.innerText.includes('utilizadas para calcular o preço informado'),noCalculatedCost:!document.body.innerText.includes('parcela R$'),declaredIncidence:document.body.innerText.includes('Incidência inativa taxa-001') && document.body.innerText.includes('Base declarada: referencia-001') && document.body.innerText.includes('Alíquota declarada 5') && document.body.innerText.includes('não aplicada')};",
             )
             .await?;
         assert_eq!(report["width"], width);
@@ -606,6 +1144,7 @@ return form.checkValidity();"#,
         assert_eq!(report["informed"], true);
         assert_eq!(report["inactive"], true);
         assert_eq!(report["noCalculatedCost"], true);
+        assert_eq!(report["declaredIncidence"], true);
         assert!(report["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
         browser
             .full_screenshot(&h.evidence.join(format!("composition-memory-{width}.png")))
@@ -629,12 +1168,13 @@ return form.checkValidity();"#,
             .await?;
         let last_page = browser
             .execute(
-                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,first:document.body.innerText.includes('referencia-001'),last:document.body.innerText.includes('referencia-201'),informed:document.body.innerText.includes('Custo unitário informado: R$ 12.500000')};",
+                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,first:document.body.innerText.includes('referencia-001'),last:document.body.innerText.includes('referencia-201'),lastIncidence:document.body.innerText.includes('Incidência inativa taxa-201') && !document.body.innerText.includes('Incidência inativa taxa-001'),informed:document.body.innerText.includes('Custo unitário informado: R$ 12.500000')};",
             )
             .await?;
         assert_eq!(last_page["width"], width);
         assert_eq!(last_page["first"], false);
         assert_eq!(last_page["last"], true);
+        assert_eq!(last_page["lastIncidence"], true);
         assert_eq!(last_page["informed"], true);
         assert!(last_page["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
         browser
@@ -668,7 +1208,7 @@ return form.checkValidity();"#,
             .await?;
         let report = browser
             .execute(
-                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,source:document.body.innerText.includes('HIST-01'),rule:document.body.innerText.includes('Peca de dois metros'),original:document.body.innerText.includes('1.000000 / m'),converted:document.body.innerText.includes('2.000000'),total:document.body.innerText.includes('6.000000')};",
+                "return {width:innerWidth,scroll:document.documentElement.scrollWidth,source:document.body.innerText.includes('HIST-01'),rule:document.body.innerText.includes('Peca de dois metros'),original:document.body.innerText.includes('1.000000 / m'),converted:document.body.innerText.includes('2.000000'),total:document.body.innerText.includes('6.000000'),unit:document.body.innerText.includes('Unidade da composição: un'),parameters:document.body.innerText.includes('BDI 20% · desconto 10%'),formula:document.body.innerText.includes('R$ 6.000000 × (1 + 20 / 100) × (1 − 10 / 100)'),selling:document.body.innerText.includes('R$ 6.480000 / un'),linked:document.body.innerText.includes('Composições vinculadas entram pelo custo direto, sem seu BDI ou desconto')};",
             )
             .await?;
         assert_eq!(report["width"], width);
@@ -677,6 +1217,11 @@ return form.checkValidity();"#,
         assert_eq!(report["original"], true);
         assert_eq!(report["converted"], true);
         assert_eq!(report["total"], true);
+        assert_eq!(report["unit"], true);
+        assert_eq!(report["parameters"], true);
+        assert_eq!(report["formula"], true);
+        assert_eq!(report["selling"], true);
+        assert_eq!(report["linked"], true);
         assert!(report["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
         browser
             .full_screenshot(
@@ -684,6 +1229,30 @@ return form.checkValidity();"#,
                     .join(format!("composition-conversion-{width}.png")),
             )
             .await?;
+        browser
+            .tab_to(".composition-source-navigation button")
+            .await?;
+        browser.key(ENTER).await?;
+        browser
+            .wait(
+                "return location.pathname === '/orcamentos/catalogos/consultar' && document.querySelector('h1')?.textContent.includes('historico-e2e');",
+                Duration::from_secs(5),
+            )
+            .await?;
+        let origin = browser
+            .execute(
+                "return {edition:new URLSearchParams(location.search).get('edition'),scope:new URLSearchParams(location.search).get('scope_id'),text:document.body.innerText,scroll:document.documentElement.scrollWidth};",
+            )
+            .await?;
+        assert_eq!(origin["edition"], "1");
+        assert_eq!(origin["scope"], budget);
+        assert!(
+            origin["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("HIST-01")
+        );
+        assert!(origin["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
     }
 
     // O ciclo precisa chegar ao usuário e não pode alterar a revisão persistida.
@@ -844,6 +1413,26 @@ return form.checkValidity();"#,
         .await?;
     assert_eq!(fresh.as_str().map(str::len), Some(43));
     assert_ne!(fresh.as_str(), Some(fingerprint));
+    browser
+        .tab_to(".composition-source-navigation button")
+        .await?;
+    browser.key(ENTER).await?;
+    browser
+        .wait(
+            "return new URLSearchParams(location.search).get('code') === 'MEM-E2E' && document.querySelector('h1')?.textContent.includes('MEM-E2E');",
+            Duration::from_secs(5),
+        )
+        .await?;
+    assert_eq!(
+        browser
+            .execute("return document.body.innerText.includes('revisão 2') && document.body.innerText.includes('Custo unitário informado: R$ 13.500000');")
+            .await?,
+        true
+    );
+
+    // Keep the same network and session, but let the real 120/60s context
+    // quota renew between independent journeys. Do not reset its database bucket.
+    tokio::time::sleep(Duration::from_secs(61)).await;
 
     // Stage a budget of 31 services and inspect the persisted batch, not a new upload.
     let actor = h
@@ -896,6 +1485,29 @@ return form.checkValidity();"#,
         period[15] = percentage.into();
         csv.push_str(&format!("{}\n", period.join(";")));
     }
+    // The preview must not stage an otherwise valid file for an unknown work.
+    let unknown_work = uuid::Uuid::new_v4();
+    let invalid_csv = csv.replacen(
+        &format!(";v1;{};", variation[6]),
+        &format!(";v1;{unknown_work};"),
+        1,
+    );
+    assert_ne!(invalid_csv, csv);
+    assert!(
+        h.auth
+            .estimating_budget_import_preview(
+                &editor.session,
+                canteiro_contracts::estimating::BudgetImportPreviewCommand {
+                    context: context.clone(),
+                    scope_id: budget.clone(),
+                    locale: NumberLocale::PtBr,
+                    csv: invalid_csv,
+                },
+            )
+            .await
+            .is_err(),
+        "A preview must not stage a budget for an inaccessible work"
+    );
     let mut batch = String::new();
     for width in [360, 1280] {
         browser.viewport(width, 900, width == 360).await?;
@@ -931,6 +1543,26 @@ return {batch:f.elements.batch_id.value,hasFile:!!f.elements.csv,scroll:document
         } else {
             assert_eq!(batch, id);
         }
+        browser.tab_to("details > summary").await?;
+        browser.key(ENTER).await?;
+        let details = browser
+            .execute(
+                "return {open:document.querySelector('details').open,text:document.querySelector('details').innerText,scroll:document.documentElement.scrollWidth};",
+            )
+            .await?;
+        assert_eq!(details["open"], true);
+        let text = details["text"].as_str().ok_or("Missing import details")?;
+        for expected in [
+            "Variação: v1",
+            "Grupo: Obra",
+            "Etapa: Execucao",
+            "Subetapa: Servicos",
+            "Origem: preço manual",
+        ] {
+            assert!(text.contains(expected), "Missing {expected}");
+        }
+        assert!(details["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
+        browser.key(ENTER).await?;
         browser
             .tab_to("form[action='/orcamentos/publicar-lote'] input[name='reason']")
             .await?;
@@ -1030,6 +1662,46 @@ return {batch:f.elements.batch_id.value,hasFile:!!f.elements.csv,scroll:document
             .estimating_budget_execute(&editor.session, forged)
             .await
             .is_err()
+    );
+    // Even the exact client-side snapshot cannot consume a staged batch key.
+    // Only the dedicated confirmation command may create the import receipt.
+    let preview = h
+        .auth
+        .estimating_budget_import_preview(
+            &editor.session,
+            canteiro_contracts::estimating::BudgetImportPreviewCommand {
+                context: context.clone(),
+                scope_id: budget.clone(),
+                locale: NumberLocale::PtBr,
+                csv: csv.clone(),
+            },
+        )
+        .await?;
+    assert_eq!(
+        preview.batch_id.as_deref(),
+        Some(command.operation_key.as_str())
+    );
+    let mut forged = command.clone();
+    forged.change = BudgetChange::Save {
+        snapshot: preview.snapshot,
+    };
+    let rejected = h
+        .auth
+        .estimating_budget_execute(&editor.session, forged)
+        .await
+        .expect_err("A staged batch key must not authorize a client snapshot");
+    assert!(
+        rejected
+            .message()
+            .contains("A chave do lote exige o comando de confirmação")
+    );
+    let after_rejection = h.auth.estimating_context(&editor.session).await?;
+    assert!(
+        after_rejection
+            .budgets
+            .iter()
+            .all(|record| record.scope_id != budget),
+        "Rejecting the forged confirmation must leave the budget unwritten"
     );
     let saved = h
         .auth
@@ -1284,6 +1956,10 @@ return {batch:f.elements.batch_id.value,version:f.elements.expected_version.valu
             .await?;
     }
 
+    // The import journey performs many authenticated requests in seconds.
+    // Respect the fixed 60-second window before the separate schedule journey.
+    tokio::time::sleep(Duration::from_secs(61)).await;
+
     // A longer schedule must expose its final period without truncation.
     browser
         .navigate(&format!("{}/orcamentos", h.app_url))
@@ -1494,6 +2170,179 @@ return !!nav && !nav.querySelector('a[rel="next"]') && new URL(nav.querySelector
     assert_eq!(unchanged_budget.version, revised_budget.version);
     assert_eq!(unchanged_budget.snapshot, revised_budget.snapshot);
 
+    // Exercise the new classification form against the real server, preserving
+    // the price, quantity, history and schedule on both supported viewports.
+    for (width, version, group) in [(360, 4, "Infraestrutura"), (1280, 5, "Fundacoes")] {
+        browser.viewport(width, 900, width == 360).await?;
+        browser
+            .navigate(&format!("{}/orcamentos", h.app_url))
+            .await?;
+        browser
+            .execute(
+                r#"const f=document.querySelector("form[action='/orcamentos/servicos/editar']");
+f.elements.item_id.value="import-01";
+return true;"#,
+            )
+            .await?;
+        browser
+            .tab_to("form[action='/orcamentos/servicos/editar'] button[type='submit']")
+            .await?;
+        browser.key(ENTER).await?;
+        browser
+            .wait(
+                "return location.pathname==='/orcamentos/servicos/editar' && !!document.querySelector('input[value=classify]');",
+                Duration::from_secs(10),
+            )
+            .await?;
+        let script = format!(
+            r#"const f=document.querySelector("input[value=classify]").form;
+f.elements.group.value={};
+f.elements.stage.value="Estacas";
+f.elements.substage.value="Perfuracao";
+f.elements.reason.value="Reclassificacao de ensaio";
+return f.elements.expected_version.value;"#,
+            serde_json::to_string(group)?
+        );
+        assert_eq!(browser.execute(&script).await?, version.to_string());
+        let rejected = browser
+            .execute(
+                r#"const form=document.querySelector("input[value=classify]").form;
+const stale=new URLSearchParams(new FormData(form));
+stale.set("expected_version",String(Number(stale.get("expected_version"))-1));
+const invalid=new URLSearchParams(new FormData(form));
+invalid.set("csrf","invalid");
+const post=body=>fetch(form.action,{method:"POST",body}).then(r=>r.status);
+return post(stale).then(async conflict=>({conflict,csrf:await post(invalid)}));"#,
+            )
+            .await?;
+        assert_eq!(rejected, json!({"conflict":409,"csrf":403}));
+        let before_classification = h.auth.estimating_context(&editor.session).await?;
+        let before = before_classification
+            .budgets
+            .iter()
+            .find(|record| record.scope_id == budget)
+            .ok_or("Missing budget after rejected classifications")?;
+        assert_eq!(before.version, version);
+        // Simulate the race after the form read but before lease acquisition:
+        // an outdated desired revision must not reserve the next valid one.
+        assert!(
+            h.auth
+                .estimating_budget_lease_for_revision(
+                    &editor.session,
+                    BudgetLeaseCommand {
+                        context: context.clone(),
+                        scope_id: budget.clone(),
+                        lease_key: uuid::Uuid::new_v4().to_string(),
+                    },
+                    u32::try_from(version)?,
+                )
+                .await
+                .is_err()
+        );
+        // The keyboard submission below must still acquire the valid lease.
+        assert!(
+            browser
+                .execute("return document.documentElement.scrollWidth;")
+                .await?
+                .as_u64()
+                .unwrap_or(u64::MAX)
+                <= u64::from(width)
+        );
+        browser.tab_to("input[name='group']").await?;
+        browser
+            .full_screenshot(
+                &h.evidence
+                    .join(format!("budget-classification-{width}.png")),
+            )
+            .await?;
+        for _ in 0..4 {
+            browser.key(TAB).await?;
+        }
+        assert_eq!(
+            browser
+                .execute(
+                    "return document.activeElement===document.querySelector('input[value=classify]').form.querySelector('button[type=submit]');",
+                )
+                .await?,
+            true
+        );
+        browser.key(ENTER).await?;
+        browser
+            .wait(
+                "return location.pathname==='/orcamentos/servicos/salvar' && document.querySelector('h1')?.textContent.includes('Orçamento');",
+                Duration::from_secs(10),
+            )
+            .await?;
+        let current = h.auth.estimating_context(&editor.session).await?;
+        let record = current
+            .budgets
+            .iter()
+            .find(|record| record.scope_id == budget)
+            .ok_or("Missing budget after classification")?;
+        assert_eq!(record.version, version + 1);
+        assert_eq!(record.reason, "Reclassificacao de ensaio");
+        let mut expected = revised_budget.snapshot.clone();
+        expected.revision = u32::try_from(version + 1)?;
+        expected.edit_line_classification("import-01", group, "Estacas", "Perfuracao")?;
+        assert_eq!(record.snapshot, expected);
+    }
+
+    let other_budget = create_scope(
+        &h,
+        &owner,
+        ScopeKind::Budget,
+        "Orcamento de outro escopo",
+        Some(contract),
+    )
+    .await?;
+    fixture_grant(
+        &h,
+        &owner,
+        &editor,
+        &other_budget,
+        AccessRole::Budgeter,
+        vec![AccessAction::View, AccessAction::EditBudget],
+    )
+    .await?;
+    let other_context = h
+        .auth
+        .estimating_context(&editor.session)
+        .await?
+        .context
+        .ok_or("Missing second estimating context")?;
+    let mut other = CatalogCsvImportCommand {
+        context: other_context,
+        scope_id: other_budget,
+        catalog_id: "historico-outro-e2e".into(),
+        edition: 50,
+        published_on: "2026-11-01".into(),
+        source: CostSource {
+            title: "Tabela de ensaio".into(),
+            organization: "Fonte de ensaio".into(),
+            license: "Uso interno".into(),
+            locality: "SC".into(),
+            tax_regime: "regular".into(),
+            competence: "2026-11".into(),
+        },
+        reason: "Teste de identidade entre escopos".into(),
+        csv: "CANTEIRO-CUSTOS-CSV-1\ncodigo;descricao;categoria;unidade;preco\nA;Servico;service;m;1.00".into(),
+        locale: NumberLocale::Canonical,
+    };
+    let independent = h
+        .auth
+        .estimating_catalog_csv_preview(&editor.session, other.clone())
+        .await?;
+    assert_eq!(independent.items_total, 1);
+    assert_eq!(independent.previous_edition, None);
+    other.catalog_id = "historico-e2e".into();
+    assert!(
+        h.auth
+            .estimating_catalog_csv_preview(&editor.session, other)
+            .await
+            .is_err(),
+        "Uma identidade já vinculada não pode ter prévia em outro escopo"
+    );
+
     write_json(
         &h.evidence.join("estimating-interface.json"),
         &json!({
@@ -1506,6 +2355,8 @@ return !!nav && !nav.querySelector('a[rel="next"]') && new URL(nav.querySelector
                 "budget_and_catalog_imports_visible",
                 "tab_order_budget_csv_preview",
                 "tab_order_catalog_csv_preview",
+                "composition_initial_registration_keyboard_360_1280",
+                "catalog_preview_rejects_cross_scope_identity",
                 "historical_catalog_page_two_keyboard",
                 "historical_catalog_edition_page_two_keyboard",
                 "historical_catalog_explicit_edition_keyboard",
@@ -1513,6 +2364,7 @@ return !!nav && !nav.querySelector('a[rel="next"]') && new URL(nav.querySelector
                 "persisted_batch_confirmation_and_replay",
                 "financial_schedule_keyboard_and_exact_amounts_360_1280",
                 "financial_schedule_page_two_keyboard_and_scope_revision_rejection",
+                "classification_stale_lease_cannot_block_valid_keyboard_edit",
                 "xlsx_download_native_upload_keyboard_preview",
                 "xlsx_keyboard_confirmation_persisted_revision_and_consumed_batch"
             ],
@@ -1554,7 +2406,7 @@ async fn technical_notice_opens_exact_record_and_revoked_link_reveals_nothing() 
         "number":"",
         "issuer":"",
         "valid_from":"2026-01-01",
-        "valid_until":"2027-01-01",
+        "valid_until":ctx.today,
         "activity_on":"2026-11-01",
         "registered_on":null,
         "rrt_timing":null,
@@ -1585,6 +2437,11 @@ async fn technical_notice_opens_exact_record_and_revoked_link_reveals_nothing() 
     let notices = h.auth.notices_context(&editor.session).await?;
     assert_eq!(notices.notices.len(), 1);
     assert_eq!(notices.notices[0].destination, destination);
+    assert!(notices.notices[0].essential);
+    assert_eq!(
+        notices.notices[0].due_on,
+        saved.obligation.spec.valid_until.map(|day| day.to_string())
+    );
 
     let http = reqwest::Client::new();
     let url = format!("{}/api/notices/context", h.app_url);
@@ -1602,6 +2459,7 @@ async fn technical_notice_opens_exact_record_and_revoked_link_reveals_nothing() 
     assert_eq!(first.notices.len(), 1);
     assert_eq!(first.notices[0].event_id, notices.notices[0].event_id);
     assert_eq!(first.notices[0].destination, destination);
+    assert!(first.notices[0].essential);
     let second = http
         .get(format!("{url}?page=2"))
         .header(reqwest::header::COOKIE, &cookie)
@@ -1649,6 +2507,18 @@ async fn technical_notice_opens_exact_record_and_revoked_link_reveals_nothing() 
             .await?;
         assert_eq!(report["width"], width);
         assert!(report["scroll"].as_u64().unwrap_or(u64::MAX) <= u64::from(width));
+        assert_eq!(
+            browser
+                .execute("return document.body.innerText.includes('Vence hoje') || document.body.innerText.includes('Prazo vencido');")
+                .await?,
+            true
+        );
+        assert_eq!(
+            browser
+                .execute("return document.body.innerText.includes('Aviso essencial');")
+                .await?,
+            true
+        );
         browser
             .full_screenshot(&h.evidence.join(format!("notice-destination-{width}.png")))
             .await?;
@@ -1802,6 +2672,7 @@ async fn technical_notice_opens_exact_record_and_revoked_link_reveals_nothing() 
                 "idempotent_obligation_event",
                 "exact_destination_keyboard_360_1280",
                 "persisted_grouping_toggle_keyboard_360_1280",
+                "deadline_reminder_visible_360_1280",
                 "empty_inbox_page_and_return_keyboard_360_1280",
                 "authorized_api_pagination_and_revocation",
                 "get_does_not_confirm",

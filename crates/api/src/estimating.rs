@@ -63,6 +63,14 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             post(composition_edit_description_form),
         )
         .route(
+            "/orcamentos/composicoes/criar",
+            post(composition_create_form),
+        )
+        .route(
+            "/orcamentos/composicoes/criar-calculada",
+            post(composition_create_form),
+        )
+        .route(
             "/orcamentos/cronograma/consultar",
             get(budget_schedule_page),
         )
@@ -516,8 +524,130 @@ async fn composition_write(
         Err(e) => application_failure(e),
     }
 }
+/// Cria a primeira revisão de uma composição com custo informado documentado.
+fn new_informed_composition(data: &BTreeMap<String, String>) -> Option<Composition> {
+    let composition = Composition {
+        code: field(data, "code").to_owned(),
+        description: field(data, "description").to_owned(),
+        unit: field(data, "unit").parse().ok()?,
+        cost_mode: canteiro_domain::compositions::CostMode::Informed {
+            cost: field(data, "informed_cost").parse().ok()?,
+            reason: field(data, "cost_reason").to_owned(),
+        },
+        lines: Vec::new(),
+        incidences: Vec::new(),
+        bdi: field(data, "bdi").parse().ok()?,
+        discount: field(data, "discount").parse().ok()?,
+    };
+    composition.validate().ok()?;
+    Some(composition)
+}
+
+/// A primeira revisão calculada parte de um catálogo ou composição existente.
+/// A existência, o escopo e a unidade da fonte são validados pelo serviço.
+fn new_composition_from_form(data: &BTreeMap<String, String>) -> Option<Composition> {
+    use canteiro_domain::compositions::{ComponentLine, ComponentSource, CostMode};
+
+    match field(data, "cost_mode") {
+        "" | "informed" => new_informed_composition(data),
+        "formula" => {
+            let source = match field(data, "source_kind") {
+                "" | "catalog" if field(data, "source_code").is_empty() => {
+                    ComponentSource::Catalog {
+                        catalog_id: field(data, "catalog_id").to_owned(),
+                        edition: field(data, "catalog_edition").parse().ok()?,
+                        code: field(data, "catalog_code").to_owned(),
+                    }
+                }
+                "composition"
+                    if field(data, "catalog_id").is_empty()
+                        && field(data, "catalog_edition").is_empty()
+                        && field(data, "catalog_code").is_empty()
+                        && field(data, "source_code") != field(data, "code") =>
+                {
+                    ComponentSource::Composition {
+                        code: field(data, "source_code").to_owned(),
+                    }
+                }
+                _ => return None,
+            };
+            let composition = Composition {
+                code: field(data, "code").to_owned(),
+                description: field(data, "description").to_owned(),
+                unit: field(data, "unit").parse().ok()?,
+                cost_mode: CostMode::Formula,
+                lines: vec![ComponentLine {
+                    id: field(data, "new_line_id").to_owned(),
+                    source,
+                    coefficient: field(data, "coefficient").parse().ok()?,
+                    unit: field(data, "line_unit").parse().ok()?,
+                    conversion: composition_conversion_from_form_for_unit(data, "line_unit")?,
+                }],
+                incidences: Vec::new(),
+                bdi: field(data, "bdi").parse().ok()?,
+                discount: field(data, "discount").parse().ok()?,
+            };
+            composition.validate().ok()?;
+            Some(composition)
+        }
+        _ => None,
+    }
+}
+
+async fn composition_create_form(
+    auth: Option<Extension<AuthHttp>>,
+    headers: HeaderMap,
+    input: Result<Form<BTreeMap<String, String>>, axum::extract::rejection::FormRejection>,
+) -> Response {
+    let Ok(Form(data)) = input else {
+        return bad_input();
+    };
+    let headers = match form_headers(headers, &data) {
+        Ok(value) => value,
+        Err(error) => return *error,
+    };
+    let (auth, token) = match authenticated(auth, &headers, true) {
+        Ok(value) => value,
+        Err(error) => return *error,
+    };
+    let context = match form_context(&data) {
+        Ok(value) => value,
+        Err(_) => return bad_input(),
+    };
+    let Some(composition) = new_composition_from_form(&data) else {
+        return bad_input();
+    };
+    let command = CompositionWriteCommand {
+        context,
+        scope_id: field(&data, "scope_id").to_owned(),
+        operation_key: uuid::Uuid::new_v4().to_string(),
+        // Nunca atualiza uma composição existente, mesmo se o código coincidir.
+        expected_version: None,
+        reason: field(&data, "reason").to_owned(),
+        composition,
+    };
+    match auth
+        .service()
+        .estimating_composition_write(&token, command)
+        .await
+    {
+        Ok(_) => match auth.service().estimating_context(&token).await {
+            Ok(ctx) => html_page(canteiro_web::estimating::page(ctx), StatusCode::OK),
+            Err(error) => application_failure(error),
+        },
+        Err(error) => application_failure(error),
+    }
+}
+
 fn composition_conversion_from_form(
     data: &BTreeMap<String, String>,
+) -> Option<Option<canteiro_domain::catalogs::UnitConversion>> {
+    composition_conversion_from_form_for_unit(data, "unit")
+}
+
+fn composition_conversion_from_form_for_unit(
+    data: &BTreeMap<String, String>,
+    target_field: &str,
 ) -> Option<Option<canteiro_domain::catalogs::UnitConversion>> {
     let from = field(data, "conversion_from");
     let factor = field(data, "conversion_factor");
@@ -527,7 +657,7 @@ fn composition_conversion_from_form(
     }
     let conversion = canteiro_domain::catalogs::UnitConversion {
         from: from.parse().ok()?,
-        to: field(data, "unit").parse().ok()?,
+        to: field(data, target_field).parse().ok()?,
         factor: factor.parse().ok()?,
         reference: reference.to_owned(),
     };
@@ -555,6 +685,15 @@ fn changed_composition_from_form(
                 .iter_mut()
                 .find(|line| line.id == line_id)?;
             line.coefficient = field(data, "coefficient").parse().ok()?;
+        }
+        "line_conversion" => {
+            let line = composition
+                .lines
+                .iter_mut()
+                .find(|line| line.id == field(data, "line_id"))?;
+            line.unit = field(data, "unit").parse().ok()?;
+            line.coefficient = field(data, "coefficient").parse().ok()?;
+            line.conversion = composition_conversion_from_form(data)?;
         }
         "duplicate_line" => {
             let original = composition
@@ -792,6 +931,157 @@ mod composition_form_tests {
         units::MeasureUnit,
     };
 
+    #[test]
+    fn creation_requires_documented_cost_and_valid_percentages() {
+        let mut data = [
+            ("code", "NEW-01"),
+            ("description", "Composição de ensaio"),
+            ("unit", "un"),
+            ("informed_cost", "100"),
+            ("cost_reason", "Cotação documentada"),
+            ("bdi", "20"),
+            ("discount", "10"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect::<BTreeMap<_, _>>();
+        let composition = new_informed_composition(&data).unwrap();
+        assert_eq!(composition.code, "NEW-01");
+        assert!(composition.lines.is_empty());
+        assert!(matches!(composition.cost_mode, CostMode::Informed { .. }));
+        for (key, invalid) in [
+            ("informed_cost", "-1"),
+            ("cost_reason", ""),
+            ("discount", "150"),
+            ("unit", "invalid"),
+            ("code", "=formula"),
+        ] {
+            let previous = data.insert(key.to_owned(), invalid.to_owned()).unwrap();
+            assert!(new_informed_composition(&data).is_none(), "{key}");
+            data.insert(key.to_owned(), previous);
+        }
+    }
+
+    #[test]
+    fn calculated_creation_requires_a_valid_initial_catalog_line() {
+        let mut data = [
+            ("cost_mode", "formula"),
+            ("code", "NEW-02"),
+            ("description", "Composição calculada"),
+            ("unit", "un"),
+            ("new_line_id", "INS-01"),
+            ("catalog_id", "SINAPI"),
+            ("catalog_edition", "1"),
+            ("catalog_code", "ITEM-01"),
+            ("coefficient", "2"),
+            ("line_unit", "m"),
+            ("bdi", "20"),
+            ("discount", "10"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect::<BTreeMap<_, _>>();
+        let composition = new_composition_from_form(&data).unwrap();
+        assert!(matches!(composition.cost_mode, CostMode::Formula));
+        assert_eq!(composition.unit, MeasureUnit::Unit);
+        assert_eq!(composition.lines.len(), 1);
+        assert!(matches!(
+            &composition.lines[0].source,
+            ComponentSource::Catalog { edition: 1, .. }
+        ));
+        for (key, invalid) in [
+            ("cost_mode", "invalid"),
+            ("catalog_edition", "0"),
+            ("catalog_code", ""),
+            ("new_line_id", "=formula"),
+            ("coefficient", "-1"),
+            ("line_unit", "invalid"),
+        ] {
+            let previous = data.insert(key.to_owned(), invalid.to_owned()).unwrap();
+            assert!(new_composition_from_form(&data).is_none(), "{key}");
+            data.insert(key.to_owned(), previous);
+        }
+    }
+
+    #[test]
+    fn calculated_creation_accepts_nested_source_without_ambiguous_catalog() {
+        let mut data = [
+            ("cost_mode", "formula"),
+            ("code", "NEW-04"),
+            ("description", "Composição com referência"),
+            ("unit", "un"),
+            ("new_line_id", "SUB-01"),
+            ("source_kind", "composition"),
+            ("source_code", "BASE-01"),
+            ("coefficient", "2"),
+            ("line_unit", "un"),
+            ("bdi", "0"),
+            ("discount", "0"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect::<BTreeMap<_, _>>();
+        let composition = new_composition_from_form(&data).unwrap();
+        assert!(matches!(
+            &composition.lines[0].source,
+            ComponentSource::Composition { code } if code == "BASE-01"
+        ));
+        for (key, invalid) in [
+            ("source_code", "NEW-04"),
+            ("source_code", ""),
+            ("source_kind", "invalid"),
+        ] {
+            let previous = data.insert(key.to_owned(), invalid.to_owned()).unwrap();
+            assert!(new_composition_from_form(&data).is_none(), "{key}");
+            data.insert(key.to_owned(), previous);
+        }
+        for key in ["catalog_id", "catalog_edition", "catalog_code"] {
+            data.insert(key.to_owned(), "1".to_owned());
+            assert!(new_composition_from_form(&data).is_none(), "{key}");
+            data.remove(key);
+        }
+    }
+
+    #[test]
+    fn calculated_creation_validates_documented_conversion_to_line_unit() {
+        let mut data = [
+            ("cost_mode", "formula"),
+            ("code", "NEW-03"),
+            ("description", "Composição calculada"),
+            ("unit", "un"),
+            ("new_line_id", "INS-01"),
+            ("catalog_id", "SINAPI"),
+            ("catalog_edition", "1"),
+            ("catalog_code", "ITEM-01"),
+            ("coefficient", "2"),
+            ("line_unit", "kg"),
+            ("bdi", "0"),
+            ("discount", "0"),
+            ("conversion_from", "t"),
+            ("conversion_factor", "0.001"),
+            (
+                "conversion_reference",
+                "Uma tonelada equivale a mil quilogramas",
+            ),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect::<BTreeMap<_, _>>();
+        let composition = new_composition_from_form(&data).unwrap();
+        let conversion = composition.lines[0].conversion.as_ref().unwrap();
+        assert_eq!(conversion.to, "kg".parse::<MeasureUnit>().unwrap());
+        assert_ne!(conversion.to, composition.unit);
+        for (key, invalid) in [
+            ("conversion_from", "kg"),
+            ("conversion_factor", "0"),
+            ("conversion_reference", ""),
+        ] {
+            let previous = data.insert(key.to_owned(), invalid.to_owned()).unwrap();
+            assert!(new_composition_from_form(&data).is_none(), "{key}");
+            data.insert(key.to_owned(), previous);
+        }
+    }
+
     fn saved() -> Composition {
         Composition {
             code: "COMP-01".into(),
@@ -877,6 +1167,55 @@ mod composition_form_tests {
         fields.insert("line_id".into(), "insumo-01".into());
         fields.insert("coefficient".into(), "-1".into());
         assert!(changed_composition_from_form(original, &fields).is_none());
+    }
+
+    #[test]
+    fn line_conversion_change_preserves_source_and_line_identity() {
+        let original = saved();
+        let mut fields = [
+            ("change_kind", "line_conversion"),
+            ("line_id", "insumo-01"),
+            ("unit", "kg"),
+            ("coefficient", "1000"),
+            ("conversion_from", "t"),
+            ("conversion_factor", "0.001"),
+            ("conversion_reference", "Conversão técnica documentada"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect::<BTreeMap<_, _>>();
+        let changed = changed_composition_from_form(original.clone(), &fields).unwrap();
+        assert_eq!(changed.lines[0].source, original.lines[0].source);
+        assert_eq!(changed.lines[0].id, original.lines[0].id);
+        assert_eq!(changed.lines[0].coefficient.to_string(), "1000");
+        assert_eq!(original.lines[0].coefficient.to_string(), "1");
+        assert_eq!(changed.incidences, original.incidences);
+        assert_eq!(changed.lines[0].unit, "kg".parse::<MeasureUnit>().unwrap());
+        assert!(changed.lines[0].conversion.is_some());
+        for (key, invalid) in [
+            ("line_id", "absent"),
+            ("unit", "invalid"),
+            ("coefficient", ""),
+            ("coefficient", "-1"),
+            ("conversion_from", "kg"),
+            ("conversion_factor", "0"),
+            ("conversion_reference", ""),
+        ] {
+            let previous = fields.insert(key.to_owned(), invalid.to_owned()).unwrap();
+            assert!(changed_composition_from_form(original.clone(), &fields).is_none());
+            fields.insert(key.to_owned(), previous);
+        }
+        for key in [
+            "conversion_from",
+            "conversion_factor",
+            "conversion_reference",
+        ] {
+            fields.remove(key);
+        }
+        fields.insert("unit".into(), "un".into());
+        fields.insert("coefficient".into(), "1".into());
+        let reverted = changed_composition_from_form(changed, &fields).unwrap();
+        assert_eq!(reverted.lines, original.lines);
     }
 
     #[test]
@@ -1342,14 +1681,10 @@ async fn budget_save_line_form(
         Some(value) => value,
         None => return bad_input(),
     };
-    let quantity = match field(&data, "quantity").parse::<canteiro_domain::decimal::Quantity>() {
-        Ok(value) => value,
-        Err(_) => return bad_input(),
-    };
-    let price = match field(&data, "price").parse::<canteiro_domain::decimal::UnitPrice>() {
-        Ok(value) => value,
-        Err(_) => return bad_input(),
-    };
+    let operation = field(&data, "operation");
+    if !matches!(operation, "" | "classify") {
+        return bad_input();
+    }
     let page = match auth.service().estimating_context(&token).await {
         Ok(value) => value,
         Err(error) => return application_failure(error),
@@ -1381,22 +1716,57 @@ async fn budget_save_line_form(
         return response;
     };
     let mut snapshot = record.snapshot;
-    if snapshot
-        .edit_line_values(&item_id, quantity, price)
-        .is_err()
-    {
-        return bad_input();
-    }
+    let change = if operation == "classify" {
+        if snapshot
+            .edit_line_classification(
+                &item_id,
+                field(&data, "group"),
+                field(&data, "stage"),
+                field(&data, "substage"),
+            )
+            .is_err()
+        {
+            return bad_input();
+        }
+        BudgetChange::EditLineClassification {
+            line_id: item_id,
+            group: field(&data, "group").to_owned(),
+            stage: field(&data, "stage").to_owned(),
+            substage: field(&data, "substage").to_owned(),
+        }
+    } else {
+        let quantity = match field(&data, "quantity").parse::<canteiro_domain::decimal::Quantity>()
+        {
+            Ok(value) => value,
+            Err(_) => return bad_input(),
+        };
+        let price = match field(&data, "price").parse::<canteiro_domain::decimal::UnitPrice>() {
+            Ok(value) => value,
+            Err(_) => return bad_input(),
+        };
+        if snapshot
+            .edit_line_values(&item_id, quantity, price)
+            .is_err()
+        {
+            return bad_input();
+        }
+        BudgetChange::EditLineValues {
+            line_id: item_id,
+            quantity,
+            price,
+        }
+    };
     let lease_key = uuid::Uuid::new_v4().to_string();
     let lease = auth
         .service()
-        .estimating_budget_lease(
+        .estimating_budget_lease_for_revision(
             &token,
             BudgetLeaseCommand {
                 context: context.clone(),
                 scope_id: scope_id.clone(),
                 lease_key: lease_key.clone(),
             },
+            revision,
         )
         .await;
     match lease {
@@ -1419,11 +1789,7 @@ async fn budget_save_line_form(
         expected_version: Some(version),
         lease_key: Some(lease_key),
         reason: field(&data, "reason").to_owned(),
-        change: BudgetChange::EditLineValues {
-            line_id: item_id,
-            quantity,
-            price,
-        },
+        change,
     };
     match auth
         .service()
@@ -1514,13 +1880,14 @@ async fn budget_transfer_line_form(
     let lease_key = uuid::Uuid::new_v4().to_string();
     match auth
         .service()
-        .estimating_budget_lease(
+        .estimating_budget_lease_for_revision(
             &token,
             BudgetLeaseCommand {
                 context: context.clone(),
                 scope_id: scope_id.clone(),
                 lease_key: lease_key.clone(),
             },
+            revision,
         )
         .await
     {
@@ -1656,13 +2023,14 @@ async fn budget_save_schedule_form(
     let lease_key = uuid::Uuid::new_v4().to_string();
     match auth
         .service()
-        .estimating_budget_lease(
+        .estimating_budget_lease_for_revision(
             &token,
             BudgetLeaseCommand {
                 context: context.clone(),
                 scope_id: scope_id.clone(),
                 lease_key: lease_key.clone(),
             },
+            revision,
         )
         .await
     {
@@ -2029,6 +2397,15 @@ async fn page(auth: Option<Extension<AuthHttp>>, headers: HeaderMap) -> Response
     }
 }
 
+// Older submitted forms used pt-BR exclusively; reject unknown explicit conventions.
+fn csv_form_locale(data: &BTreeMap<String, String>) -> Result<NumberLocale, ()> {
+    match data.get("locale").map(String::as_str) {
+        None | Some("pt_br") => Ok(NumberLocale::PtBr),
+        Some("canonical") => Ok(NumberLocale::Canonical),
+        _ => Err(()),
+    }
+}
+
 fn catalog_csv_from_form(data: &BTreeMap<String, String>) -> Result<CatalogCsvImportCommand, ()> {
     let context = form_context(data).map_err(|_| ())?;
     let edition = field(data, "edition").parse::<u32>().map_err(|_| ())?;
@@ -2048,7 +2425,7 @@ fn catalog_csv_from_form(data: &BTreeMap<String, String>) -> Result<CatalogCsvIm
         },
         reason: field(data, "reason").to_owned(),
         csv: field(data, "csv").to_owned(),
-        locale: NumberLocale::PtBr,
+        locale: csv_form_locale(data)?,
     })
 }
 
@@ -2114,17 +2491,24 @@ async fn catalog_csv_publish_form(
     let Ok(input) = catalog_csv_from_form(&data) else {
         return bad_input();
     };
+    let expected_context = input.context.clone();
     match auth
         .service()
         .estimating_catalog_csv_publish(&token, input)
         .await
     {
         Ok(header) => match auth.service().estimating_context(&token).await {
-            Ok(ctx) => html_page(
+            Ok(ctx) if ctx.context.as_ref() == Some(&expected_context) => html_page(
                 canteiro_web::estimating::catalog_csv_published(ctx, header),
                 StatusCode::OK,
             ),
-            Err(error) => application_failure(error),
+            _ => {
+                tracing::warn!("Publicação concluída sem contexto confirmado para o recibo.");
+                html_page(
+                    canteiro_web::estimating::catalog_csv_published_without_context(),
+                    StatusCode::OK,
+                )
+            }
         },
         Err(error) => application_failure(error),
     }
@@ -2196,11 +2580,14 @@ async fn preview_form(
         Ok(value) => value,
         Err(_) => return bad_input(),
     };
+    let Ok(locale) = csv_form_locale(&data) else {
+        return bad_input();
+    };
     let command = BudgetImportPreviewCommand {
         context,
         scope_id: field(&data, "scope_id").to_owned(),
         csv: field(&data, "csv").to_owned(),
-        locale: NumberLocale::PtBr,
+        locale,
     };
     match auth
         .service()
@@ -2257,11 +2644,14 @@ async fn publish_budget_csv_form(
             _ => return bad_input(),
         }
     };
+    let Ok(locale) = csv_form_locale(&data) else {
+        return bad_input();
+    };
     let input = BudgetImportPreviewCommand {
         context: context.clone(),
         scope_id: field(&data, "scope_id").to_owned(),
         csv: field(&data, "csv").to_owned(),
-        locale: NumberLocale::PtBr,
+        locale,
     };
     // Refazer toda a validação no servidor: o resultado mostrado na prévia
     // não é uma autorização para gravar um CSV alterado ou uma revisão antiga.
@@ -2291,13 +2681,15 @@ async fn publish_budget_csv_form(
     let lease_key = uuid::Uuid::new_v4().to_string();
     let lease = match auth
         .service()
-        .estimating_budget_lease(
+        .estimating_budget_import_lease(
             &token,
             BudgetLeaseCommand {
                 context: context.clone(),
                 scope_id: input.scope_id.clone(),
                 lease_key: lease_key.clone(),
             },
+            &confirmed_batch_id,
+            expected_version,
         )
         .await
     {
@@ -2436,7 +2828,25 @@ async fn publish_budget_batch_form(
 
 #[cfg(test)]
 mod budget_import_batch_confirmation_tests {
-    use super::confirmed_import_batch_id;
+    use super::{confirmed_import_batch_id, csv_form_locale};
+    use canteiro_contracts::estimating::NumberLocale;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn csv_form_accepts_only_supported_number_conventions() {
+        let mut data = BTreeMap::new();
+        assert_eq!(csv_form_locale(&data), Ok(NumberLocale::PtBr));
+        for (value, expected) in [
+            ("pt_br", Ok(NumberLocale::PtBr)),
+            ("canonical", Ok(NumberLocale::Canonical)),
+            ("", Err(())),
+            ("auto", Err(())),
+            ("PT_BR", Err(())),
+        ] {
+            data.insert("locale".to_owned(), value.to_owned());
+            assert_eq!(csv_form_locale(&data), expected);
+        }
+    }
 
     #[test]
     fn confirmation_requires_a_canonical_staged_batch_without_fallback() {

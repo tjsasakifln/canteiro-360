@@ -106,12 +106,26 @@ pub fn export_from_csv(csv: &str, locale: NumberLocale) -> Result<Vec<u8>, CellE
         error.row += 1;
         error
     })?;
-    if rows.first().is_none_or(|row| {
-        row.iter()
-            .map(String::as_str)
-            .ne(crate::budget_csv::HEADER.iter().copied())
-    }) {
-        return Err(error(2, 1, "Cabeçalho oficial do orçamento inválido."));
+    let header = rows
+        .first()
+        .ok_or_else(|| error(2, 1, "Cabeçalho oficial do orçamento ausente."))?;
+    if let Some(index) = crate::budget_csv::HEADER
+        .iter()
+        .enumerate()
+        .position(|(index, expected)| header.get(index).map(String::as_str) != Some(*expected))
+    {
+        return Err(error(
+            2,
+            index + 1,
+            "Cabeçalho oficial do orçamento inválido.",
+        ));
+    }
+    if header.len() != SHEET_COLUMNS {
+        return Err(error(
+            2,
+            SHEET_COLUMNS + 1,
+            "Quantidade de colunas do cabeçalho inválida.",
+        ));
     }
     let mut sheet = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">"#,
@@ -164,13 +178,28 @@ fn u16le(out: &mut Vec<u8>, value: u16) {
 fn u32le(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());
 }
+const fn crc32_table() -> [u32; 256] {
+    let mut table = [0; 256];
+    let mut index = 0;
+    while index < table.len() {
+        let mut crc = index as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & 0_u32.wrapping_sub(crc & 1));
+            bit += 1;
+        }
+        table[index] = crc;
+        index += 1;
+    }
+    table
+}
+
+const CRC32_TABLE: [u32; 256] = crc32_table();
+
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = !0_u32;
-    for byte in data {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xedb8_8320 & 0_u32.wrapping_sub(crc & 1));
-        }
+    for &byte in data {
+        crc = (crc >> 8) ^ CRC32_TABLE[usize::from(crc as u8 ^ byte)];
     }
     !crc
 }
@@ -396,15 +425,9 @@ fn unpack_official(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
         } else {
             data_end
         };
-        let decoded = if method == 8 {
-            inflate_part(data, size)?
-        } else {
-            data.to_vec()
-        };
-        if crc32(&decoded) != checksum {
-            return None;
-        }
-        parts[index] = Some(decoded);
+        // Preserve borrowed slices until the entire ZIP structure is validated.
+        // A malformed archive must not trigger decompression or large allocations.
+        parts[index] = Some((method, size, checksum, data));
         ranges.push((offset, offset.checked_add(entry_end)?));
     }
     if !central.is_empty() {
@@ -421,7 +444,18 @@ fn unpack_official(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
     if next != central_start {
         return None;
     }
-    parts.into_iter().collect()
+    parts
+        .into_iter()
+        .map(|part| {
+            let (method, size, checksum, data) = part?;
+            let decoded = if method == 8 {
+                inflate_part(data, size)?
+            } else {
+                data.to_vec()
+            };
+            (crc32(&decoded) == checksum).then_some(decoded)
+        })
+        .collect()
 }
 
 const SHARED_CONTENT_TYPE: &str = r#"<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>"#;
@@ -470,7 +504,7 @@ fn same_xml(actual: &[u8], expected: &str) -> bool {
     })
 }
 
-fn official_workbook(bytes: &[u8]) -> Result<(String, Vec<String>), CellError> {
+fn official_workbook(bytes: &[u8]) -> Result<(String, Vec<String>, Option<usize>), CellError> {
     let invalid = || error(1, 1, "Pacote XLSX fora do formato oficial seguro.");
     let mut parts = unpack_official(bytes).ok_or_else(invalid)?;
     let has_shared = parts.len() == 6;
@@ -491,19 +525,19 @@ fn official_workbook(bytes: &[u8]) -> Result<(String, Vec<String>), CellError> {
     {
         return Err(invalid());
     }
-    let shared = if has_shared {
+    let (shared, declared_count) = if has_shared {
         let xml = parts.pop().ok_or_else(invalid)?;
-        read_shared_strings(std::str::from_utf8(&xml).map_err(|_| invalid())?)?
+        read_shared_strings_with_count(std::str::from_utf8(&xml).map_err(|_| invalid())?)?
     } else {
-        Vec::new()
+        (Vec::new(), None)
     };
     let sheet = String::from_utf8(parts.pop().ok_or_else(invalid)?).map_err(|_| invalid())?;
-    Ok((sheet, shared))
+    Ok((sheet, shared, declared_count))
 }
 
 #[cfg(test)]
 fn official_sheet(bytes: &[u8]) -> Result<String, CellError> {
-    official_workbook(bytes).map(|(sheet, _)| sheet)
+    official_workbook(bytes).map(|(sheet, _, _)| sheet)
 }
 
 const SHEET_START: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#;
@@ -654,30 +688,42 @@ fn decode_text(raw: &str, row: usize, col: usize) -> Result<String, CellError> {
 const SHARED_START: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main""#;
 const MAX_SHARED_STRINGS: usize = 250_000;
 
-fn read_shared_strings(xml: &str) -> Result<Vec<String>, CellError> {
+fn read_shared_strings_with_count(xml: &str) -> Result<(Vec<String>, Option<usize>), CellError> {
     let invalid = || error(1, 1, "Tabela de textos XLSX fora do formato seguro.");
     let mut rest = xml_body(xml)
         .strip_prefix(xml_body(SHARED_START))
         .ok_or_else(invalid)?;
     let mut unique = None;
-    if let Some(tail) = rest.strip_prefix(" count=\"") {
-        let (count, tail) = tail.split_once('"').ok_or_else(invalid)?;
-        let count = count.parse::<usize>().map_err(|_| invalid())?;
-        if count > MAX_SHEET_ROWS * SHEET_COLUMNS {
+    let mut declared_count = None;
+    // A ordem de atributos XML não altera o significado da tabela.
+    // Somente estes dois atributos são permitidos, uma vez cada.
+    loop {
+        let trimmed = xml_space(rest);
+        if let Some(tail) = trimmed.strip_prefix('>') {
+            rest = tail;
+            break;
+        }
+        if trimmed.len() == rest.len() {
             return Err(invalid());
         }
-        rest = tail;
-    }
-    if let Some(tail) = rest.strip_prefix(" uniqueCount=\"") {
-        let (count, tail) = tail.split_once('"').ok_or_else(invalid)?;
-        let count = count.parse::<usize>().map_err(|_| invalid())?;
-        if count > MAX_SHARED_STRINGS {
+        let (tail, slot, maximum) = if let Some(tail) = trimmed.strip_prefix("count=\"") {
+            (tail, &mut declared_count, MAX_SHEET_ROWS * SHEET_COLUMNS)
+        } else if let Some(tail) = trimmed.strip_prefix("uniqueCount=\"") {
+            (tail, &mut unique, MAX_SHARED_STRINGS)
+        } else {
+            return Err(invalid());
+        };
+        let (raw, tail) = tail.split_once('"').ok_or_else(invalid)?;
+        if slot.is_some() || raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
             return Err(invalid());
         }
-        unique = Some(count);
+        let count = raw.parse::<usize>().map_err(|_| invalid())?;
+        if count > maximum {
+            return Err(invalid());
+        }
+        *slot = Some(count);
         rest = tail;
     }
-    rest = rest.strip_prefix('>').ok_or_else(invalid)?;
     let mut values = Vec::new();
     loop {
         rest = xml_space(rest);
@@ -706,7 +752,12 @@ fn read_shared_strings(xml: &str) -> Result<Vec<String>, CellError> {
     if unique.is_some_and(|expected| expected != values.len()) {
         return Err(invalid());
     }
-    Ok(values)
+    Ok((values, declared_count))
+}
+
+#[cfg(test)]
+fn read_shared_strings(xml: &str) -> Result<Vec<String>, CellError> {
+    read_shared_strings_with_count(xml).map(|(values, _)| values)
 }
 
 // Native SpreadsheetML numbers use a dot regardless of the workbook locale.
@@ -798,17 +849,22 @@ fn inline_cell(mut rest: &str, row: usize, col: usize) -> Result<(String, &str),
 }
 
 fn cell_value(rest: &str) -> Option<(&str, &str)> {
-    let rest = xml_space(rest).strip_prefix("<v>")?;
+    let rest = xml_space(rest);
+    if let Some(tail) = rest.strip_prefix("<v/>") {
+        return Some(("", xml_space(tail).strip_prefix("</c>")?));
+    }
+    let rest = rest.strip_prefix("<v>")?;
     let (raw, tail) = rest.split_once("</v>")?;
     let tail = xml_space(tail).strip_prefix("</c>")?;
     Some((raw, tail))
 }
 
-fn read_row(
+fn read_row_with_count(
     rest: &mut &str,
     row: usize,
     locale: NumberLocale,
     shared: &[String],
+    references: &mut usize,
 ) -> Result<Vec<String>, CellError> {
     let invalid = |col| error(row, col, "Linha ou célula fora do formato XLSX oficial.");
     let prefix = format!("<row r=\"{row}\"");
@@ -845,7 +901,14 @@ fn read_row(
         }) {
             return Err(error(row, index + 1, "Fórmula XLSX não permitida."));
         }
-        if let Some(next) = suffix.strip_prefix(" t=\"inlineStr\">") {
+        if let Some(next) = suffix
+            .strip_prefix(" t=\"n\"/>")
+            .or_else(|| suffix.strip_prefix(" t=\"inlineStr\"/>"))
+        {
+            // Explicitly typed empty cells carry no value. Required columns
+            // are still checked by the authoritative CSV schema.
+            *rest = next;
+        } else if let Some(next) = suffix.strip_prefix(" t=\"inlineStr\">") {
             let (value, next) = inline_cell(next, row, index + 1)?;
             *cell = value;
             *rest = next;
@@ -865,20 +928,22 @@ fn read_row(
                 ));
             }
             cell.clone_from(value);
+            *references += 1;
             *rest = next;
         } else if let Some(next) = suffix
             .strip_prefix(" t=\"n\">")
             .or_else(|| suffix.strip_prefix('>'))
         {
             if let Some(tail) = xml_space(next).strip_prefix("</c>") {
-                if !suffix.starts_with('>') {
-                    return Err(invalid(index + 1));
-                }
                 *rest = tail;
             } else {
                 let (raw, next) = cell_value(next).ok_or_else(|| invalid(index + 1))?;
-                *cell = native_number(raw, &record_type, index, locale)
-                    .ok_or_else(|| invalid(index + 1))?;
+                // An explicitly empty value is blank, not numeric zero.
+                // The CSV schema still requires values in mandatory columns.
+                if !raw.is_empty() {
+                    *cell = native_number(raw, &record_type, index, locale)
+                        .ok_or_else(|| invalid(index + 1))?;
+                }
                 *rest = next;
             }
         } else if let Some(next) = suffix.strip_prefix("/>") {
@@ -913,6 +978,40 @@ fn read_row(
     Ok(cells)
 }
 
+#[cfg(test)]
+fn read_row(
+    rest: &mut &str,
+    row: usize,
+    locale: NumberLocale,
+    shared: &[String],
+) -> Result<Vec<String>, CellError> {
+    read_row_with_count(rest, row, locale, shared, &mut 0)
+}
+
+// Count the expanded CSV before growing its buffer. Shared-string references
+// can expand a small XLSX into a much larger transport.
+fn append_import_row(cells: &[String], csv: &mut String, row: usize) -> Result<(), CellError> {
+    let mut remaining = MAX_BYTES.saturating_sub(csv.len());
+    let too_large = |col| error(row, col, "Dados XLSX acima do limite de importação.");
+    for (index, cell) in cells.iter().enumerate() {
+        let mut bytes = cell.len() + usize::from(index > 0);
+        if cell
+            .bytes()
+            .any(|b| matches!(b, b';' | b'"' | b'\n' | b'\r'))
+        {
+            bytes += 2 + cell.bytes().filter(|&b| b == b'"').count();
+        }
+        remaining = remaining
+            .checked_sub(bytes)
+            .ok_or_else(|| too_large(index + 1))?;
+    }
+    if remaining < 2 {
+        return Err(too_large(cells.len().max(1)));
+    }
+    crate::budget_csv::csv_row(cells, csv);
+    Ok(())
+}
+
 /// Reimports the versioned package, stored or DEFLATE, with canonical XML or plain shared strings.
 /// General Office XML variants are not supported by this strict reader.
 /// Reuses the authoritative CSV semantic validation without persisting anything.
@@ -931,7 +1030,8 @@ pub fn preview_import_with_locale(
 pub fn preview_import_with_format(
     bytes: &[u8],
 ) -> Result<(crate::budgets::BudgetRevision, NumberLocale, &'static str), CellError> {
-    let (sheet, shared) = official_workbook(bytes)?;
+    let (sheet, shared, declared_count) = official_workbook(bytes)?;
+    let mut references = 0;
     let mut rest = xml_body(&sheet)
         .strip_prefix(xml_body(SHEET_START))
         .ok_or_else(|| error(1, 1, "Cabeçalho XML não reconhecido."))?;
@@ -942,7 +1042,13 @@ pub fn preview_import_with_format(
         .strip_prefix("<sheetData>")
         .ok_or_else(|| error(1, 1, "Dados XML não reconhecidos."))?;
     rest = xml_space(rest);
-    let version = read_row(&mut rest, 1, NumberLocale::Canonical, &shared)?;
+    let version = read_row_with_count(
+        &mut rest,
+        1,
+        NumberLocale::Canonical,
+        &shared,
+        &mut references,
+    )?;
     let (xlsx_version, csv_version) = match version[0].as_str() {
         XLSX_VERSION => (XLSX_VERSION, FORMAT_VERSION),
         XLSX_VERSION_WITH_INDEX => (XLSX_VERSION_WITH_INDEX, FORMAT_VERSION_WITH_INDEX),
@@ -965,8 +1071,6 @@ pub fn preview_import_with_format(
         _ => return Err(error(1, 2, "Convenção decimal XLSX inválida.")),
     };
     let mut csv = format!("{csv_version}\r\n");
-    let mut starts = vec![1];
-    let mut physical = 2;
     let mut row = 2;
     loop {
         rest = xml_space(rest);
@@ -979,17 +1083,21 @@ pub fn preview_import_with_format(
         if row > max_sheet_rows {
             return Err(error(row, 1, "Limite de registros XLSX excedido."));
         }
-        let cells = read_row(&mut rest, row, locale, &shared)?;
-        starts.push(physical);
-        physical += cells
-            .iter()
-            .map(|value| value.bytes().filter(|&b| b == b'\n').count())
-            .sum::<usize>()
-            + 1;
-        crate::budget_csv::csv_row(&cells, &mut csv);
-        if csv.len() > MAX_BYTES {
-            return Err(error(row, 1, "Dados XLSX acima do limite de importação."));
+        let cells = read_row_with_count(&mut rest, row, locale, &shared, &mut references)?;
+        // Recuse o cabeçalho incompatível antes de processar milhares de serviços.
+        if row == 2
+            && let Some(index) = cells
+                .iter()
+                .zip(crate::budget_csv::HEADER)
+                .position(|(actual, expected)| actual.as_str() != *expected)
+        {
+            return Err(error(
+                row,
+                index + 1,
+                "Cabeçalho oficial do orçamento inválido.",
+            ));
         }
+        append_import_row(&cells, &mut csv, row)?;
         row += 1;
     }
     if declared_last_row.is_some_and(|last| last < row - 1) {
@@ -1005,12 +1113,17 @@ pub fn preview_import_with_format(
     for value in &shared {
         validate_budget_cell(value, 1, 1)?;
     }
-    crate::budget_csv::preview_import(&csv, locale)
-        .map(|snapshot| (snapshot, locale, xlsx_version))
-        .map_err(|mut err| {
-            err.row = starts.partition_point(|&start| start <= err.row).max(1);
-            err
-        })
+    if declared_count.is_some_and(|count| count != references) {
+        return Err(error(
+            1,
+            1,
+            "Contagem de referências a textos XLSX inconsistente.",
+        ));
+    }
+    // As células aceitas são de linha única e os registros são sequenciais.
+    // A linha física do CSV coincide com a linha XLSX, inclusive quando falta
+    // uma linha obrigatória depois do último registro presente.
+    crate::budget_csv::preview_import(&csv, locale).map(|snapshot| (snapshot, locale, xlsx_version))
 }
 
 #[cfg(test)]
@@ -1038,6 +1151,25 @@ pub(crate) fn recompress_for_test(bytes: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expanded_xlsx_row_is_bounded_before_writing_and_reports_the_cell() {
+        let cells = vec!["x".to_owned(), "é;\"".to_owned()];
+        let mut csv = "a".repeat(MAX_BYTES - 8);
+        let err = append_import_row(&cells, &mut csv, 10_004).unwrap_err();
+        assert_eq!((err.row, err.column), (10_004, 2));
+        assert_eq!(csv.len(), MAX_BYTES - 8);
+
+        csv.truncate(MAX_BYTES - 10);
+        let err = append_import_row(&cells, &mut csv, 10_004).unwrap_err();
+        assert_eq!((err.row, err.column), (10_004, 2));
+        assert_eq!(csv.len(), MAX_BYTES - 10);
+
+        csv.truncate(MAX_BYTES - 11);
+        append_import_row(&cells, &mut csv, 10_004).unwrap();
+        assert_eq!(csv.len(), MAX_BYTES);
+        assert!(csv.ends_with("x;\"é;\"\"\"\r\n"));
+    }
 
     #[test]
     fn official_archive_rejects_tampered_and_additional_parts() {
@@ -1182,6 +1314,26 @@ mod tests {
     }
 
     #[test]
+    fn large_archive_rejects_gap_before_central_directory() {
+        let mut csv = format!("{FORMAT_VERSION}\r\n");
+        csv.push_str(&crate::budget_csv::HEADER.join(";"));
+        csv.push_str("\r\n");
+        for _ in 0..10_000 {
+            csv.push_str("ITEM;;;;;;;;;;;;00001;Descrição;m;1;2;;\r\n");
+        }
+        let original = export_from_csv(&csv, NumberLocale::Canonical).unwrap();
+        for mut bytes in [original.clone(), recompress_for_test(&original)] {
+            assert!(official_sheet(&bytes).is_ok());
+            let end = bytes.len() - 22;
+            let start = dword(&bytes, end + 16) as usize;
+            let shifted = (start + 1) as u32;
+            bytes[end + 16..end + 20].copy_from_slice(&shifted.to_le_bytes());
+            bytes.insert(start, 0);
+            assert!(official_sheet(&bytes).is_err());
+        }
+    }
+
+    #[test]
     fn strict_xml_rejects_formula_markup_and_external_entities() {
         assert_eq!(
             decode_text("A&amp;B _x005F_x000D_", 3, 2).unwrap(),
@@ -1238,6 +1390,31 @@ mod tests {
         assert!(cells[..4].iter().all(String::is_empty));
         assert_eq!(cells[4], "ITEM");
         assert!(row.is_empty());
+
+        let mut row =
+            r#"<row r="3"><c r="A3" t="n"/><c r="B3" t="inlineStr"/><c r="C3" t="n"> </c></row>"#;
+        let cells = read_row(&mut row, 3, NumberLocale::Canonical, &[]).unwrap();
+        assert!(cells.iter().all(String::is_empty));
+        assert!(row.is_empty());
+
+        let mut row = r#"<row r="3"><c r="A3" t="n"><v/></c><c r="B3"><v></v></c></row>"#;
+        let cells = read_row(&mut row, 3, NumberLocale::Canonical, &[]).unwrap();
+        assert!(cells.iter().all(String::is_empty));
+        assert!(row.is_empty());
+
+        for body in ["<v/><v>0</v>", "<v> </v>", "<f/><v/>"] {
+            let row = format!(r#"<row r="3"><c r="A3" t="n">{body}</c></row>"#);
+            assert!(read_row(&mut row.as_str(), 3, NumberLocale::Canonical, &[]).is_err());
+        }
+        let mut missing_index = r#"<row r="3"><c r="A3" t="s"><v/></c></row>"#;
+        assert!(read_row(&mut missing_index, 3, NumberLocale::Canonical, &[]).is_err());
+
+        // Other typed empty values are ambiguous, especially shared-string
+        // cells with no index. Do not reinterpret them as blanks.
+        for kind in ["s", "b", "e", "str"] {
+            let row = format!(r#"<row r="3"><c r="A3" t="{kind}"/></row>"#);
+            assert!(read_row(&mut row.as_str(), 3, NumberLocale::Canonical, &[]).is_err());
+        }
 
         let mut formula = r#"<row r="3"><c r="A3" t="inlineStr"><is><t>=1+1</t></is></c></row>"#;
         assert!(read_row(&mut formula, 3, NumberLocale::Canonical, &[]).is_err());
@@ -1307,7 +1484,9 @@ mod tests {
 
     #[test]
     fn native_numbers_roundtrip_ten_thousand_services_without_float_conversion() {
-        use crate::budgets::{BudgetLine, BudgetRevision, BudgetState, BudgetVariation};
+        use crate::budgets::{
+            BudgetLine, BudgetRevision, BudgetSchedule, BudgetState, BudgetVariation, PeriodBasis,
+        };
         use crate::units::MeasureUnit;
 
         let original = BudgetRevision {
@@ -1315,29 +1494,53 @@ mod tests {
             revision: 3,
             status: BudgetState::Review,
             responsible_id: format!("{:032x}", 1_u8).parse().unwrap(),
-            variations: vec![BudgetVariation {
-                id: "v1".into(),
-                work_id: format!("{:032x}", 2_u8).parse().unwrap(),
-                scope: "Obra fictícia".into(),
-            }],
+            variations: vec![
+                BudgetVariation {
+                    id: "v1".into(),
+                    work_id: format!("{:032x}", 2_u8).parse().unwrap(),
+                    scope: "Obra fictícia A".into(),
+                },
+                BudgetVariation {
+                    id: "v2".into(),
+                    work_id: format!("{:032x}", 3_u8).parse().unwrap(),
+                    scope: "Obra fictícia B".into(),
+                },
+            ],
             lines: (0..10_000)
                 .map(|i| BudgetLine {
                     id: format!("item-{i}"),
-                    variation_id: "v1".into(),
-                    group: "Pavimento".into(),
-                    stage: "Revestimento".into(),
+                    variation_id: if i % 2 == 0 { "v1" } else { "v2" }.into(),
+                    group: if i % 4 < 2 { "Pavimento" } else { "Cobertura" }.into(),
+                    stage: if i % 4 < 2 {
+                        "Revestimento"
+                    } else {
+                        "Estrutura"
+                    }
+                    .into(),
                     substage: "Preparação".into(),
                     code: format!("{i:05}"),
                     description: "Descrição técnica".into(),
-                    unit: MeasureUnit::SquareMetre,
+                    unit: if i % 2 == 0 {
+                        MeasureUnit::SquareMetre
+                    } else {
+                        MeasureUnit::CubicMetre
+                    },
                     quantity: "1234.56".parse().unwrap(),
                     price: "78.90".parse().unwrap(),
-                    catalog_id: Some("ref-2021".into()),
-                    catalog_edition: Some(3),
+                    catalog_id: (i % 2 == 0).then(|| "ref-2021".into()),
+                    catalog_edition: (i % 2 == 0).then_some(3),
                     price_adjustment: None,
                 })
                 .collect(),
-            schedule: None,
+            schedule: Some(
+                BudgetSchedule::linear(
+                    "2026-11-01".parse().unwrap(),
+                    90,
+                    PeriodBasis::Fixed30Days,
+                    3,
+                )
+                .unwrap(),
+            ),
         };
         let csv = crate::budget_csv::export_csv(&original, NumberLocale::PtBr).unwrap();
         let package = export_from_csv(&csv, NumberLocale::PtBr).unwrap();
@@ -1368,6 +1571,24 @@ mod tests {
             csv
         );
         assert_eq!(imported.lines[0].code, "00000");
+        assert_eq!(imported, original);
+        assert_eq!(imported.summarize().unwrap(), original.summarize().unwrap());
+        assert_eq!(imported.summarize().unwrap().groups.len(), 4);
+
+        // A célula vazia explícita não vira zero: a última quantidade
+        // continua obrigatória, mesmo após 9.999 serviços válidos.
+        let last_quantity = r#"<c r="P10005" t="n"> <v>1.23456E+3</v> </c>"#;
+        assert!(sheet.contains(last_quantity));
+        let invalid = sheet.replace(last_quantity, r#"<c r="P10005" t="n"><v/></c>"#);
+        let invalid = stored_zip(&[
+            (PART_NAMES[0], CONTENT_TYPES.as_bytes()),
+            (PART_NAMES[1], ROOT_RELS.as_bytes()),
+            (PART_NAMES[2], WORKBOOK.as_bytes()),
+            (PART_NAMES[3], WORKBOOK_RELS.as_bytes()),
+            (PART_NAMES[4], invalid.as_bytes()),
+        ]);
+        let error = preview_import(&invalid).unwrap_err();
+        assert_eq!((error.row, error.column), (10_005, 16));
 
         let streamed = stream_last_entry(recompress_for_test(&bytes), true);
         let (imported, locale) = preview_import_with_locale(&streamed).unwrap();
@@ -1385,6 +1606,14 @@ mod tests {
         );
         let values = read_shared_strings(&xml).unwrap();
         assert_eq!(values, ["ITEM", "00001", ""]);
+        let reordered = xml.replace(
+            " count=\"3\" uniqueCount=\"3\"",
+            "\n uniqueCount=\"3\"\t count=\"3\"",
+        );
+        assert_eq!(
+            read_shared_strings_with_count(&reordered).unwrap(),
+            (values.clone(), Some(3))
+        );
         let pretty = format!(
             "{SHARED_START} uniqueCount=\"2\">\n  <si>\n    <t xml:space=\"preserve\">  A  </t>\n  </si>\n  <si>\n    <t/>\n  </si>\n</sst>"
         );
@@ -1404,6 +1633,11 @@ mod tests {
         for body in [
             r#" uniqueCount="2"><si><t>abc</t></si></sst>"#,
             r#" uniqueCount="250001"></sst>"#,
+            r#" count="0" count="0"></sst>"#,
+            r#" uniqueCount="0" uniqueCount="0"></sst>"#,
+            r#" count="0"uniqueCount="0"></sst>"#,
+            r#" count="+0"></sst>"#,
+            r#" count="0" unknown="0"></sst>"#,
             r#"><si><t>&external;</t></si></sst>"#,
             r#"><si><r><t>abc</t></r></si></sst>"#,
         ] {
@@ -1474,6 +1708,30 @@ mod tests {
                 csv
             );
         }
+        for count in [9_999, 10_001] {
+            let incorrect = shared.replace("count=\"10000\"", &format!("count=\"{count}\""));
+            let mut altered = parts;
+            altered[5].1 = incorrect.as_bytes();
+            let err = preview_import(&stored_zip(&altered)).unwrap_err();
+            assert_eq!((err.row, err.column), (1, 1));
+            assert!(err.cause.contains("Contagem de referências"));
+        }
+        let reordered = shared.replace(
+            " count=\"10000\" uniqueCount=\"1\"",
+            "\n uniqueCount=\"1\" count=\"10000\"",
+        );
+        let mut altered = parts;
+        altered[5].1 = reordered.as_bytes();
+        let (imported, locale) = preview_import_with_locale(&stored_zip(&altered)).unwrap();
+        assert_eq!(locale, NumberLocale::PtBr);
+        assert_eq!(
+            crate::budget_csv::export_csv(&imported, locale).unwrap(),
+            csv
+        );
+        let optional_count = shared.replace(" count=\"10000\"", "");
+        let mut altered = parts;
+        altered[5].1 = optional_count.as_bytes();
+        assert!(preview_import(&stored_zip(&altered)).is_ok());
         let variants: Vec<_> = parts
             .iter()
             .map(|&(name, data)| {
@@ -1661,6 +1919,61 @@ mod tests {
     }
 
     #[test]
+    fn invalid_xlsx_header_is_reported_before_later_corrupt_cells() {
+        let mut csv = format!("{FORMAT_VERSION}\r\n");
+        csv.push_str(&crate::budget_csv::HEADER.join(";"));
+        csv.push_str("\r\n");
+        for _ in 0..10_000 {
+            csv.push_str("ITEM;;;;;;;;;;;;00001;Descrição;m;1;2;;\r\n");
+        }
+        let bytes = export_from_csv(&csv, NumberLocale::Canonical).unwrap();
+        let mut parts = unpack_official(&bytes).unwrap();
+        let sheet = String::from_utf8(parts[4].clone()).unwrap();
+        let sheet = sheet
+            .replacen(">descricao<", ">descrição incorreta<", 1)
+            .replacen(
+                r#"<c r="Q10002" t="inlineStr"><is><t xml:space="preserve">2</t></is></c>"#,
+                r#"<c r="Q10002"><f>1+1</f></c>"#,
+                1,
+            );
+        assert!(sheet.contains(">descrição incorreta<"));
+        assert!(sheet.contains(r#"<c r="Q10002"><f>1+1</f></c>"#));
+        parts[4] = sheet.into_bytes();
+        let named: Vec<_> = PART_NAMES
+            .iter()
+            .zip(&parts)
+            .map(|(name, part)| (*name, part.as_slice()))
+            .collect();
+        let err = preview_import(&stored_zip(&named)).unwrap_err();
+        assert_eq!((err.row, err.column), (2, 14));
+        assert_eq!(err.cause, "Cabeçalho oficial do orçamento inválido.");
+    }
+
+    #[test]
+    fn missing_required_xlsx_rows_report_the_missing_row() {
+        let csv = format!(
+            "{FORMAT_VERSION}\r\n{}\r\n",
+            crate::budget_csv::HEADER.join(";")
+        );
+        let bytes = export_from_csv(&csv, NumberLocale::Canonical).unwrap();
+        let err = preview_import(&bytes).unwrap_err();
+        assert_eq!((err.row, err.column), (3, 1));
+        assert_eq!(err.cause, "Metadados ausentes.");
+
+        let mut parts = unpack_official(&bytes).unwrap();
+        let sheet = String::from_utf8(parts[4].clone()).unwrap();
+        let (prefix, _) = sheet.split_once("<row r=\"2\">").unwrap();
+        parts[4] = format!("{prefix}</sheetData></worksheet>").into_bytes();
+        let named: Vec<_> = PART_NAMES
+            .iter()
+            .zip(&parts)
+            .map(|(name, part)| (*name, part.as_slice()))
+            .collect();
+        let err = preview_import(&stored_zip(&named)).unwrap_err();
+        assert_eq!((err.row, err.column), (2, 1));
+    }
+
+    #[test]
     fn malformed_xlsx_cell_reports_its_actual_column() {
         let mut formula = r#"<row r="3"><c r="Q3"><f>1+1</f></c></row>"#;
         let error = read_row(&mut formula, 3, NumberLocale::Canonical, &[]).unwrap_err();
@@ -1727,6 +2040,14 @@ mod tests {
     }
 
     #[test]
+    fn crc_matches_zip_reference_for_all_byte_values_and_large_parts() {
+        let bytes: Vec<u8> = (0..=u8::MAX).collect();
+        assert_eq!(crc32(&[]), 0);
+        assert_eq!(crc32(&bytes), 0x2905_8c73);
+        assert_eq!(crc32(&bytes.repeat(4096)), 0x04d0_e435);
+    }
+
+    #[test]
     fn text_is_escaped_without_creating_formula_or_external_relationship() {
         let mut out = String::new();
         worksheet_cell(&mut out, 5, 14, "A&B <f> _x000D_\r").unwrap();
@@ -1748,6 +2069,22 @@ mod tests {
         csv.push_str("ITEM;;;;;;;;;;;;00001;=1+1;m;1;2;;\r\n");
         let error = export_from_csv(&csv, NumberLocale::Canonical).unwrap_err();
         assert_eq!((error.row, error.column), (10_002, 14));
+    }
+
+    #[test]
+    fn xlsx_export_identifies_invalid_or_missing_header_columns() {
+        let mut header = crate::budget_csv::HEADER.to_vec();
+        header[13] = "campo_invalido";
+        let csv = format!("{FORMAT_VERSION}\r\n{}\r\n", header.join(";"));
+        let err = export_from_csv(&csv, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((err.row, err.column), (2, 14));
+
+        let csv = format!(
+            "{FORMAT_VERSION}\r\n{}\r\n",
+            crate::budget_csv::HEADER[..18].join(";")
+        );
+        let err = export_from_csv(&csv, NumberLocale::Canonical).unwrap_err();
+        assert_eq!((err.row, err.column), (2, 19));
     }
 
     #[test]

@@ -28,14 +28,38 @@ pub(super) async fn load_catalog(
     catalog: &str,
     edition: u32,
 ) -> Result<CatalogEdition, AuthError> {
+    load_catalog_selection(tx, tenant, scope, catalog, edition, None).await
+}
+
+// Uma seleção é usada apenas no cálculo, nunca como uma edição para publicação
+// ou comparação histórica.
+pub(super) async fn load_catalog_selection(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    scope: Uuid,
+    catalog: &str,
+    edition: u32,
+    codes: Option<&[String]>,
+) -> Result<CatalogEdition, AuthError> {
     let edition_number = i32::try_from(edition).map_err(|_| invalid("Edição inválida."))?;
     let header = tx
         .catalog_header(tenant, scope, catalog, edition_number)
         .await?
         .ok_or_else(record_denied)?;
-    let rows = tx
-        .catalog_lines(tenant, scope, catalog, edition_number)
-        .await?;
+    let rows = if let Some(codes) = codes {
+        let selected = tx
+            .catalog_lines_for_codes(tenant, scope, catalog, edition_number, codes)
+            .await?;
+        if selected.len() != codes.len() {
+            return Err(invalid(
+                "O código do insumo não existe na edição informada.",
+            ));
+        }
+        selected
+    } else {
+        tx.catalog_lines(tenant, scope, catalog, edition_number)
+            .await?
+    };
     let items = rows
         .into_iter()
         .map(|r| {
@@ -91,6 +115,41 @@ fn edition_from_csv(input: &CatalogCsvImportCommand) -> Result<CatalogEdition, A
         items,
     )
     .map_err(|_| invalid("Confira a identificação, fonte, licença, edição e linhas de preços."))
+}
+
+async fn queued_catalog_import(
+    input: CatalogCsvImportCommand,
+) -> Result<
+    (
+        (CatalogCsvImportCommand, CatalogEdition),
+        super::budgets::ImportPermits<'static>,
+    ),
+    AuthError,
+> {
+    super::budgets::queued_import(move || {
+        let edition = edition_from_csv(&input)?;
+        Ok((input, edition))
+    })
+    .await
+}
+
+// A primeira publicação cria também o cabeçalho do catálogo, cujo título
+// precisa de dois caracteres no PostgreSQL. Edições seguintes mantêm o
+// título original e podem ter uma fonte de um único caractere.
+fn validate_catalog_identity(
+    existing: Option<Uuid>,
+    scope: Uuid,
+    source_title: &str,
+) -> Result<(), AuthError> {
+    if existing.is_some_and(|existing| existing != scope) {
+        return Err(record_conflict());
+    }
+    if existing.is_none() && source_title.chars().count() < 2 {
+        return Err(invalid(
+            "Informe um título de fonte com ao menos dois caracteres para o novo catálogo.",
+        ));
+    }
+    Ok(())
 }
 
 const PREVIEW_PAGE_SIZE: usize = 10;
@@ -192,6 +251,11 @@ impl AuthService {
         {
             return Err(record_conflict());
         }
+        validate_catalog_identity(
+            tx.catalog_scope(a.tenant, &edition.catalog_id).await?,
+            scope,
+            &edition.source.title,
+        )?;
         let rows = edition
             .items
             .values()
@@ -255,6 +319,22 @@ impl AuthService {
         })
     }
     /// Uma consulta autenticada, sem gravação, de todos os preços e da variação histórica.
+    async fn authorize_catalog_import(
+        &self,
+        token: &str,
+        input: &CatalogCsvImportCommand,
+    ) -> Result<(), AuthError> {
+        reason(&input.reason)?;
+        let scope = id(&input.scope_id)?;
+        let (mut tx, access) = self.record_access(token, Some(&input.context)).await?;
+        let a = access.ok_or_else(record_denied)?;
+        require_budget(&a, scope, AccessAction::EditBudget, tx.now().await?)?;
+        self.record_revalidate(&mut tx, token, &a, scope, AccessAction::EditBudget)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn estimating_catalog_csv_preview(
         &self,
         token: &str,
@@ -272,8 +352,9 @@ impl AuthService {
     ) -> Result<CatalogCsvPreviewReply, AuthError> {
         self.limit("estimating-catalog-import-preview", token, 10, 60)
             .await?;
-        reason(&input.reason)?;
-        let edition = edition_from_csv(&input)?;
+        self.authorize_catalog_import(token, &input).await?;
+        let ((input, edition), _permits) = queued_catalog_import(input).await?;
+        // Revalida a autorização após a espera e o processamento do arquivo.
         let scope = id(&input.scope_id)?;
         let (mut tx, access) = self.record_access(token, Some(&input.context)).await?;
         let a = access.ok_or_else(record_denied)?;
@@ -286,12 +367,19 @@ impl AuthService {
         {
             return Err(record_conflict());
         }
+        // A prévia não pode oferecer a criação de uma edição que a
+        // publicação recusaria por pertencer a outro escopo da empresa.
+        validate_catalog_identity(
+            tx.catalog_scope(a.tenant, &edition.catalog_id).await?,
+            scope,
+            &edition.source.title,
+        )?;
         let previous = tx
             .catalog_previous_header(a.tenant, scope, &edition.catalog_id, edition_number)
             .await?;
         let (
             previous_edition,
-            previous_competence,
+            previous_source,
             page,
             pages,
             included,
@@ -319,7 +407,7 @@ impl AuthService {
                 preview_window(included.max(changed).max(removed), requested_page);
             (
                 Some(previous.edition as u32),
-                Some(old.source.competence),
+                Some(old.source),
                 page,
                 pages,
                 included,
@@ -379,7 +467,10 @@ impl AuthService {
             items_total: edition.items.len(),
             sample: edition.items.values().take(20).cloned().collect(),
             previous_edition,
-            previous_competence,
+            previous_competence: previous_source
+                .as_ref()
+                .map(|source| source.competence.clone()),
+            previous_source,
             page,
             pages,
             included,
@@ -399,7 +490,8 @@ impl AuthService {
     ) -> Result<CatalogHeader, AuthError> {
         self.limit("estimating-catalog-import-publish", token, 10, 60)
             .await?;
-        let edition = edition_from_csv(&input)?;
+        self.authorize_catalog_import(token, &input).await?;
+        let ((input, edition), _permits) = queued_catalog_import(input).await?;
         self.estimating_catalog_publish(
             token,
             CatalogPublishCommand {
@@ -418,6 +510,18 @@ mod import_diagnostics_tests {
     use super::*;
 
     #[test]
+    fn first_catalog_title_matches_database_constraint() {
+        let scope = Uuid::nil();
+        for title in ["A", "Á"] {
+            let error = validate_catalog_identity(None, scope, title).unwrap_err();
+            assert!(error.message().contains("dois caracteres"));
+            assert!(validate_catalog_identity(Some(scope), scope, title).is_ok());
+        }
+        assert!(validate_catalog_identity(None, scope, "ÁB").is_ok());
+        assert!(validate_catalog_identity(Some(Uuid::from_u128(1)), scope, "Fonte").is_err());
+    }
+
+    #[test]
     fn preview_pages_cover_ten_thousand_differences() {
         assert_eq!(preview_window(0, 1), (1, 1, 0));
         assert_eq!(preview_window(31, 2), (2, 4, 10));
@@ -425,9 +529,9 @@ mod import_diagnostics_tests {
         assert_eq!(preview_window(10_000, 0), (1, 1000, 0));
     }
 
-    #[test]
-    fn catalog_import_reports_physical_row_and_column_without_publication() {
-        let command = CatalogCsvImportCommand {
+    #[tokio::test]
+    async fn catalog_import_reports_physical_row_and_column_without_publication() {
+        let mut command = CatalogCsvImportCommand {
             context: ReliabilityScope {
                 organization_id: Uuid::nil().to_string(),
                 context_version: 1,
@@ -451,8 +555,31 @@ mod import_diagnostics_tests {
             ),
             locale: canteiro_domain::budget_csv::NumberLocale::PtBr,
         };
-        let error = edition_from_csv(&command).unwrap_err();
+        let Err(error) = queued_catalog_import(command.clone()).await else {
+            panic!("a fórmula não pode ser importada");
+        };
         assert!(error.message().contains("Linha 3, coluna 5"));
+        assert!(error.message().contains("Conteúdo executável"));
+
+        // Exercita a mesma fila da prévia e da publicação com um lote completo.
+        use std::fmt::Write;
+        command.csv = format!(
+            "{}\ncodigo;descricao;categoria;unidade;preco\n",
+            canteiro_domain::catalog_csv::FORMAT_VERSION
+        );
+        for index in 1..=10_000 {
+            writeln!(&mut command.csv, "I{index};Serviço;service;m;1,25").unwrap();
+        }
+        let ((mut command, edition), permits) = queued_catalog_import(command).await.unwrap();
+        assert_eq!(edition.items.len(), 10_000);
+        assert!(edition.items.contains_key("I10000"));
+        drop(permits);
+        let last = command.csv.rfind(";1,25").unwrap();
+        command.csv.replace_range(last..last + 5, ";=2+2");
+        let Err(error) = queued_catalog_import(command).await else {
+            panic!("a última célula deve invalidar o lote completo");
+        };
+        assert!(error.message().contains("Linha 10002, coluna 5"));
         assert!(error.message().contains("Conteúdo executável"));
     }
 }
