@@ -162,7 +162,8 @@ async fn validate_runtime(
                        'canteiro.financial_statement_entries'::regclass,'canteiro.financial_settlements'::regclass, \
                        'canteiro.financial_reconciliations'::regclass,'canteiro.work_cost_estimates'::regclass, \
                        'canteiro.financial_operations'::regclass,'canteiro.work_technical_closures'::regclass, \
-                       'canteiro.work_receptions'::regclass,'canteiro.work_delivery_events'::regclass) \
+                       'canteiro.work_receptions'::regclass,'canteiro.work_delivery_events'::regclass, \
+                       'canteiro.contract_closures'::regclass) \
                        AND (has_table_privilege(current_user,oid,'UPDATE,DELETE,TRUNCATE') OR has_any_column_privilege(current_user,oid,'UPDATE'))) \
          AND NOT has_any_column_privilege(current_user,'canteiro.measurement_book_events','INSERT') \
          AND NOT has_any_column_privilege(current_user,'canteiro.measurement_book_artifacts','INSERT') \

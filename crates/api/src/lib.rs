@@ -6,6 +6,7 @@ mod calculations;
 mod commercial;
 mod commercial_pages;
 pub mod config;
+mod contract_closure;
 mod contract_start;
 mod documents;
 pub mod error;
@@ -77,6 +78,7 @@ pub fn router(config: &Config) -> Router {
         .merge(authorized_requests::routes())
         .merge(finance::routes())
         .merge(measurement_corrections::routes())
+        .merge(contract_closure::routes())
         .merge(work_receptions::routes())
         .merge(formal_amendments::routes())
         .merge(measurement_book::routes())

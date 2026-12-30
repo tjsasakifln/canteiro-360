@@ -85,8 +85,10 @@ impl AuthError {
     }
 }
 impl From<AuthStoreError> for AuthError {
-    fn from(_: AuthStoreError) -> Self {
-        Self::unavailable()
+    fn from(error: AuthStoreError) -> Self {
+        error.rule().map_or_else(Self::unavailable, |rule| {
+            Self::new(AuthErrorKind::InvalidInput, "rule_refused", rule)
+        })
     }
 }
 

@@ -34,6 +34,7 @@ pub mod notifications;
 pub mod estimating;
 
 pub mod commercial;
+pub mod contract_closure;
 pub mod contract_start;
 pub mod execution_planning;
 

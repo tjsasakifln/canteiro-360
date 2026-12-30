@@ -150,7 +150,7 @@ impl Finance<'_> {
             deductions,
         }
     }
-    async fn settle(
+    pub(super) async fn settle(
         &self,
         title: EntityId,
         open: &str,
@@ -167,7 +167,7 @@ impl Finance<'_> {
         })
         .await
     }
-    async fn authorize(
+    pub(super) async fn authorize(
         &self,
         kind: ContractAuthorizationKind,
         amount: &str,
@@ -184,7 +184,11 @@ impl Finance<'_> {
         })
         .await
     }
-    async fn approve(&self, scope: EntityId, request: EntityId) -> Result<(), AuthError> {
+    pub(super) async fn approve(
+        &self,
+        scope: EntityId,
+        request: EntityId,
+    ) -> Result<(), AuthError> {
         let (person, context, _) = &self.x.approvals[0];
         let grant = self
             .grants

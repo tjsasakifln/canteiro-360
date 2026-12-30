@@ -1430,6 +1430,8 @@ mod measurement_book_tests;
 #[path = "pre_amendments/tests.rs"]
 mod pre_amendments_tests;
 
+#[path = "contract_closure/tests.rs"]
+mod contract_closure_tests;
 #[path = "finance/tests.rs"]
 mod finance_tests;
 #[path = "formal_amendments/tests.rs"]

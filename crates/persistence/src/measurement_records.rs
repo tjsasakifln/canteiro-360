@@ -548,7 +548,10 @@ impl AuthTransaction {
         &mut self,
         w: &MeasurementVersionWrite<'_>,
     ) -> Result<bool, AuthStoreError> {
-        let version = w.expected_version.checked_add(1).ok_or(AuthStoreError)?;
+        let version = w
+            .expected_version
+            .checked_add(1)
+            .ok_or(AuthStoreError::default())?;
         let head_changed = if w.expected_version == 0 {
             sqlx::query(
                 "INSERT INTO canteiro.measurement_records

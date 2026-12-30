@@ -1276,6 +1276,7 @@ mod execution_planning;
 mod work_diary;
 
 mod authorized_requests;
+mod contract_closure;
 mod execution_pause;
 mod finance;
 mod formal_amendments;

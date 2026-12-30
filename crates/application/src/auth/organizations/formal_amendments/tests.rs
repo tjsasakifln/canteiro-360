@@ -92,7 +92,7 @@ pub(super) async fn seed_change(f: &Fixture, x: &FinalFixture) -> ChangeFixture 
     }
 }
 
-async fn detail(f: &Fixture, x: &FinalFixture) -> AmendmentContract {
+pub(super) async fn detail(f: &Fixture, x: &FinalFixture) -> AmendmentContract {
     f.service
         .pre_amendment_page(&x.graph.owner.token, None, Some(x.graph.contract), None)
         .await

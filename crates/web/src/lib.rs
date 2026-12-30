@@ -20,6 +20,8 @@ mod calculations;
 #[cfg(feature = "ssr")]
 pub mod commercial;
 #[cfg(feature = "ssr")]
+pub mod contract_closure;
+#[cfg(feature = "ssr")]
 pub mod contract_start;
 mod documents;
 #[cfg(feature = "ssr")]

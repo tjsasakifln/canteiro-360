@@ -229,7 +229,7 @@ impl AuthTransaction {
         previous
             .checked_add(1)
             .and_then(|next| u32::try_from(next).ok())
-            .ok_or(AuthStoreError)
+            .ok_or(AuthStoreError::default())
     }
 
     /// Após adquirir o bloqueio da empresa, protege ao menos um gestor

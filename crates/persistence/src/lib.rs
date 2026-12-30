@@ -44,6 +44,7 @@ pub mod execution_planning;
 pub mod work_diary;
 
 pub mod authorized_requests;
+pub mod contract_closure;
 pub mod execution_pause;
 pub mod finance;
 pub mod formal_amendments;

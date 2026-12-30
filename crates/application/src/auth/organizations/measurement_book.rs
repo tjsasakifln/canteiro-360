@@ -380,7 +380,7 @@ async fn source(database: &Database, lease: &BookLease) -> Result<BookSource, So
     let member = tx.org_member(k.tenant, job.requested_by).await?;
     let permissions = Snapshot::load_permissions(&mut tx, k.tenant)
         .await
-        .map_err(|_| AuthStoreError)?;
+        .map_err(|_| AuthStoreError::default())?;
     let now = tx.now().await?;
     if member.is_none_or(|m| !m.effective)
         || ![k.work, k.contract].into_iter().all(|scope| {

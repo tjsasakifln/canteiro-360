@@ -126,7 +126,7 @@ impl AuthTransaction {
             .fetch_optional(&mut *self.tx)
             .await?;
             if original != Some((notice.scope, notice.target, notice.due, notice.essential)) {
-                return Err(AuthStoreError);
+                return Err(AuthStoreError::default());
             }
         }
         Ok(inserted)
