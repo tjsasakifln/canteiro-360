@@ -1,5 +1,7 @@
 # Canteiro 360
 
+> **In English:** Canteiro 360 is construction project management software for private projects in Brazil, written in Rust with PostgreSQL. It covers the dashboard, budget, progress measurement, approvals and documents, with multi-company isolation, verified sign-up, sessions and two-factor authentication. CI runs the scenarios against a real PostgreSQL 17 instance. In active development. Docs below are in Portuguese.
+
 Gestão de obras e projetos privados no Brasil, com a disciplina operacional documentada nos manuais públicos do SICOP/SC e uma experiência de uso própria, rápida e intuitiva.
 
 **Situação atual:** fundação Rust e persistência PostgreSQL das issues 1 e 2 integradas. A implementação da issue 3 acrescenta sistema visual e percursos demonstrativos de painel, orçamento, medição, aprovação e documentos, com dados fictícios. O aceite integral da issue 3 permanece condicionado ao teste com três profissionais exigido no escopo. O produto permanece em desenvolvimento, sem liberação para clientes. A entrega comercial da versão 1.0 depende da execução e aprovação das **72 issues em ordem numérica**, incluindo os testes e pilotos exigidos na última etapa.
