@@ -1789,3 +1789,6 @@ async fn pause_literal_dates_and_new_pause_on_the_resume_day_body() {
     );
     f.close().await;
 }
+
+#[path = "contract_measurements_tests.rs"]
+mod contract_measurements_tests;

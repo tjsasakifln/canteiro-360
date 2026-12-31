@@ -7,7 +7,13 @@ use canteiro_contracts::contracts::*;
 use canteiro_contracts::parties::Choice;
 use leptos::{ev, prelude::*};
 
-fn field(k: K, id: String, label: &'static str, kind: &'static str, value: String) -> AnyView {
+pub(super) fn field(
+    k: K,
+    id: String,
+    label: &'static str,
+    kind: &'static str,
+    value: String,
+) -> AnyView {
     let read = {
         let (id, value) = (id.clone(), value);
         move || {
@@ -52,7 +58,13 @@ fn pick(
     .into_any()
 }
 
-fn go(k: K, id: String, label: String, primary: bool, act: impl Fn() + 'static) -> AnyView {
+pub(super) fn go(
+    k: K,
+    id: String,
+    label: String,
+    primary: bool,
+    act: impl Fn() + 'static,
+) -> AnyView {
     view! {
         <button type="button" id=id class=if primary { "primary-button" } else { "secondary-button" }
             disabled=move || k.busy.get() on:click=move |_| act()>{label}</button>
@@ -77,14 +89,14 @@ fn docs(v: &[DocumentChoice]) -> Vec<Choice> {
         .collect()
 }
 
-fn lines(v: &[PauseLine]) -> AnyView {
+pub(super) fn lines(v: &[PauseLine]) -> AnyView {
     view! {
         <dl class="summary-list">{v.iter().map(|l| view! { <div><dt>{l.label.clone()}</dt><dd>{l.value.clone()}</dd></div> }).collect_view()}</dl>
     }
     .into_any()
 }
 
-fn pending(title: &'static str, v: &[String]) -> AnyView {
+pub(super) fn pending(title: &'static str, v: &[String]) -> AnyView {
     view! {
         <div class="permission-notice" hidden=v.is_empty()><h5>{title}</h5>
             <ul>{v.iter().map(|m| view! { <li>{m.clone()}</li> }).collect_view()}</ul></div>

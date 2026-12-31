@@ -327,6 +327,61 @@ pub enum ContractCommand {
         #[serde(default)]
         document_id: String,
     },
+    /// Issue 31: prepara a capa da medição (rascunho) com contrato e obra, tipo, período,
+    /// situação do cronograma, ritmo, percentual físico acumulado e evidências existentes.
+    /// Número, competência e anterior são do banco; quantitativos e valores são da issue 32.
+    PrepareMeasurement {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        measurement: Box<MeasurementInput>,
+    },
+    /// Issue 31: grava o rascunho da capa. Mudar contrato ou obra com evidências escolhidas
+    /// exige `confirm_context_change`; as evidências são conferidas de novo no novo contexto.
+    SaveMeasurement {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        measurement_id: String,
+        measurement_version: i64,
+        measurement: Box<MeasurementInput>,
+        #[serde(default)]
+        confirm_context_change: bool,
+    },
+    /// Issue 31: `act` é register (consolida o Sem avanço), reopen (com motivo) ou discard
+    /// (rascunho nunca consolidado, com motivo).
+    DecideMeasurement {
+        context: ContractContext,
+        contract_id: String,
+        expected_version: i64,
+        act: String,
+        target_id: String,
+        target_version: i64,
+        #[serde(default)]
+        reason: String,
+    },
+}
+
+/// Issue 31: capa da medição como digitada. `target` é `contrato:obra`; datas AAAA-MM-DD;
+/// percentual com vírgula ou ponto e até duas casas; evidências `tipo:identificador`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MeasurementInput {
+    pub target: String,
+    pub kind: String,
+    pub stage: String,
+    pub period_start: String,
+    pub period_end: String,
+    pub schedule_status: String,
+    #[serde(default)]
+    pub delay_reason: String,
+    pub pace: String,
+    #[serde(default)]
+    pub physical_percent: String,
+    #[serde(default)]
+    pub justification: String,
+    #[serde(default)]
+    pub evidence: Vec<String>,
 }
 
 /// Issue 30: conteúdo da ordem de paralisação como digitado (frente vazia é o contrato
@@ -426,7 +481,10 @@ impl ContractCommand {
             | Self::DecidePause { context, .. }
             | Self::PrepareResume { context, .. }
             | Self::PrepareAdjustment { context, .. }
-            | Self::RecordIrregular { context, .. } => context,
+            | Self::RecordIrregular { context, .. }
+            | Self::PrepareMeasurement { context, .. }
+            | Self::SaveMeasurement { context, .. }
+            | Self::DecideMeasurement { context, .. } => context,
         }
     }
     pub fn contract_id(&self) -> &str {
@@ -459,7 +517,10 @@ impl ContractCommand {
             | Self::DecidePause { contract_id, .. }
             | Self::PrepareResume { contract_id, .. }
             | Self::PrepareAdjustment { contract_id, .. }
-            | Self::RecordIrregular { contract_id, .. } => contract_id,
+            | Self::RecordIrregular { contract_id, .. }
+            | Self::PrepareMeasurement { contract_id, .. }
+            | Self::SaveMeasurement { contract_id, .. }
+            | Self::DecideMeasurement { contract_id, .. } => contract_id,
         }
     }
     pub fn expected_version(&self) -> Option<i64> {
@@ -547,6 +608,15 @@ impl ContractCommand {
                 expected_version, ..
             }
             | Self::RecordIrregular {
+                expected_version, ..
+            }
+            | Self::PrepareMeasurement {
+                expected_version, ..
+            }
+            | Self::SaveMeasurement {
+                expected_version, ..
+            }
+            | Self::DecideMeasurement {
                 expected_version, ..
             } => Some(*expected_version),
         }
@@ -727,6 +797,58 @@ pub struct ContractDetail {
     /// Issue 30: paralisação, retomada e ajuste de prazo.
     #[serde(default)]
     pub pause: Box<PauseView>,
+    /// Issue 31: capa e cronologia das medições.
+    #[serde(default)]
+    pub measurement: Box<MeasurementView>,
+}
+
+/// Capa e cronologia das medições (issue 31). Textos já formatados; o servidor decide cada
+/// ato. Reaproveita as linhas, escolhas e botões da paralisação.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct MeasurementView {
+    /// A execução começou pela ordem de início: a medição existe a partir daqui.
+    pub available: bool,
+    pub note: String,
+    /// Próximo período da cronologia, como texto, para orientar.
+    pub next_label: String,
+    /// Medições, da mais recente para a mais antiga.
+    pub items: Vec<MeasurementItemView>,
+    pub can_prepare: bool,
+    pub prepare_blocker: String,
+    /// Rascunho aberto que a pessoa pode editar (identificador e versão em `draft_id`).
+    pub can_edit: bool,
+    pub draft_id: String,
+    pub draft_version: i64,
+    /// Valores do formulário: do rascunho aberto ou sugeridos para a nova capa.
+    pub form: MeasurementInput,
+    /// O rascunho tem evidências escolhidas: mudar contrato ou obra pede confirmação.
+    pub draft_has_evidence: bool,
+    /// Contrato e obra possíveis (`contrato:obra`).
+    pub targets: Vec<PauseChoice>,
+    pub kinds: Vec<PauseChoice>,
+    pub stages: Vec<PauseChoice>,
+    pub schedules: Vec<PauseChoice>,
+    pub paces: Vec<PauseChoice>,
+    /// Evidências existentes do contexto e do período do formulário.
+    pub evidences: Vec<PauseChoice>,
+    pub ruleset: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct MeasurementItemView {
+    pub id: String,
+    pub version: i64,
+    pub number: i32,
+    pub title: String,
+    /// draft, consolidated, discarded.
+    pub state: String,
+    pub state_label: String,
+    pub lines: Vec<PauseLine>,
+    pub evidence: Vec<String>,
+    /// O que impede o próximo ato agora, com a saída real.
+    pub pending: Vec<String>,
+    /// Botões: `act` de DecideMeasurement.
+    pub actions: Vec<PauseActionView>,
 }
 
 /// Paralisação, retomada e ajuste de prazo (issue 30). Textos já formatados; datas do

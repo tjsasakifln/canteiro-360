@@ -12,6 +12,7 @@ use leptos::{ev, prelude::*};
 use leptos_meta::Title;
 use std::collections::BTreeMap;
 
+mod measurement;
 mod pause;
 mod schedule;
 mod services;
@@ -808,7 +809,7 @@ fn detail(s: &ContractState, d: &ContractDetail) -> AnyView {
             <h2 id="ct-detail-heading" tabindex="-1">{format!("Contrato {}", d.code)}</h2>
             <p class="status-line">{format!("{}. Situação: {}.", d.state_label, d.execution_label)}{if d.operable { " Pode ser usado nas próximas etapas." } else { " Ainda não autoriza execução, medição nem faturamento." }}</p>
             <p>{d.next_step.clone()}</p>
-            <nav class="ct-jump" aria-label="Seções do contrato" hidden=!d.start_order.available><a href="#ordem-inicio">"Ir para a ordem de início"</a><a href="#paralisacao" hidden=!d.pause.available>"Ir para a paralisação"</a></nav>
+            <nav class="ct-jump" aria-label="Seções do contrato" hidden=!d.start_order.available><a href="#ordem-inicio">"Ir para a ordem de início"</a><a href="#paralisacao" hidden=!d.pause.available>"Ir para a paralisação"</a><a href="#medicoes" hidden=!d.measurement.available>"Ir para as medições"</a></nav>
             <p id="ct-base-warning" class="ct-warning" role="note" hidden=d.base_warning.is_empty()>{d.base_warning.clone()}</p>
             <p hidden=d.return_reason.is_empty()>{format!("Devolvido ao rascunho: {}", d.return_reason)}</p>
             <p hidden=d.discard_reason.is_empty()>{format!("Descartado: {}", d.discard_reason)}</p>
@@ -821,6 +822,7 @@ fn detail(s: &ContractState, d: &ContractDetail) -> AnyView {
             {schedule::schedule(d)}
             {start_order::start_order(d)}
             {pause::pause(d)}
+            {measurement::measurement(d)}
             <section class="parties-part" aria-labelledby="ct-acts-heading" hidden=!(d.can_submit || d.can_formalize || needs_reason || !d.formalize_blocker.is_empty())>
                 <h3 id="ct-acts-heading">"Envio e formalização"</h3>
                 <p hidden=d.formalize_blocker.is_empty()>{d.formalize_blocker.clone()}</p>

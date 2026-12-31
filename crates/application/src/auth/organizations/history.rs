@@ -551,6 +551,22 @@ pub(crate) const ACTION_LABELS: &[(&str, &str)] = &[
         "contract_pause_irregular_recorded",
         "Execução irregular registrada durante a paralisação",
     ),
+    // Issue 31: capa e cronologia das medições.
+    ("contract_measurement_prepared", "Capa de medição preparada"),
+    ("contract_measurement_saved", "Rascunho da medição gravado"),
+    (
+        "contract_measurement_context_changed",
+        "Contrato ou obra do rascunho da medição alterado",
+    ),
+    (
+        "contract_measurement_registered",
+        "Competência sem avanço registrada",
+    ),
+    ("contract_measurement_reopened", "Medição reaberta"),
+    (
+        "contract_measurement_discarded",
+        "Rascunho da medição descartado",
+    ),
     // Issue 28: diário de obra, fotos e revisões.
     ("field_diary_created", "Folha do diário de obra aberta"),
     ("field_diary_saved", "Rascunho do diário de obra gravado"),
@@ -1390,6 +1406,12 @@ fn review_role(action: &str) -> Option<&'static str> {
             Some("Quem formaliza o contrato")
         }
         "contract_term_adjustment_approved" => Some("Quem aprova alterações do contrato"),
+        // Issue 31 (decisão 0029): a medição é preparada por quem registra a execução da
+        // obra e consolidada ou reaberta por quem confere a medição.
+        "contract_measurement_registered" | "contract_measurement_reopened" => {
+            Some("Quem confere a medição")
+        }
+        a if a.starts_with("contract_measurement_") => Some("Quem prepara a medição"),
         a if a.starts_with("contract_") => Some("Gestor do contrato"),
         // Issue 28 (decisão 0026): no diário, a função no lugar do e-mail.
         "field_diary_confirmed" => Some("Quem confere o diário da obra"),
@@ -1458,6 +1480,11 @@ const FREE_TEXT_KEYS: &[&str] = &[
     "memoria_ajuste",
     "motivo_descarte_paralisacao",
     "descricao_ocorrencia",
+    // Issue 31: justificativa do Sem avanço, motivo do atraso, da reabertura e do descarte.
+    "justificativa_medicao",
+    "motivo_atraso",
+    "motivo_reabertura",
+    "motivo_descarte_medicao",
     // Issue 28: motivo da revisão e da devolução do diário de obra.
     "motivo_diario",
     // Issue 29: motivo da devolução da correção e da nova revisão da advertência.

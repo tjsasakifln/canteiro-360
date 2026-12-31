@@ -108,3 +108,14 @@ Regras PA-01 e PA-02 (Adaptadas), com as decisões do produto da [decisão 0028]
 - Registro de ajuste de prazo: depois da retomada, o gestor prepara o registro com justificativa e documento; o sistema calcula dias, término anterior, novo término e a memória. Quem tem Aprovar alteração aprova; depois de aprovado o cronograma com esse término (seção Cronograma), o gestor aplica uma única vez. O prazo formal da frente muda; a vigência, o preço e o escopo não. Paralisação parcial só muda o prazo daquele grupo.
 - Durante a paralisação, o diário não aceita serviço da frente parada naquele dia; o gestor pode registrar ocorrência de execução irregular, que não autoriza o fato nem libera cobrança. Documentos, qualidade, cronograma, caixa de pendências e histórico continuam disponíveis. A lista completa está em [ISSUE-030](validacao/ISSUE-030.md).
 - Quem só consulta vê a linha do tempo e os atos, sem formulários e sem os textos livres de outras pessoas.
+
+## Medições: capa, competência e cronologia (issue 31)
+
+Regras MED01, MED02, MED03 e MED06, com as decisões do produto da [decisão 0029](decisoes/0029-medicoes-capa-cronologia.md), pendentes de confirmação.
+
+- A seção "Medições" aparece na ficha do contrato com o atalho "Ir para as medições". Antes da ordem de início autorizada, explica que a medição existe a partir daí.
+- Quem tem Registrar execução na obra (e Consultar no contrato) prepara a capa: obra do contrato, tipo, parcial ou final, período, cronograma (com motivo se atrasado), ritmo, percentual físico acumulado, justificativa e evidências existentes (folhas confirmadas do diário no período, documentos e não conformidades). A ficha sugere o próximo período da cronologia e explica os dois tipos: **Sem avanço** registra a competência sem execução, com valor zero e sem parcela faturável; **Medição financeira** terá quantitativos e valores (issue 32) e, nesta versão, fica em rascunho.
+- Uma capa aberta por contrato; o número é dado pelo sistema. Período sobreposto ou com lacuna em relação à última medição é recusado com o número e as datas dela. Medição financeira de mês inteiro paralisado é recusada; a ficha sugere Sem avanço.
+- Mudar o contrato ou a obra do rascunho com evidências pede confirmação; confirmada, as evidências são conferidas de novo e as que não servem saem (a mensagem diz quantas).
+- Quem tem Conferir medição, com verificação em duas etapas e sem ter escrito o rascunho, registra o Sem avanço a partir do último dia do período e reabre a última medição registrada, com motivo. Medição com sucessora não é reaberta; a mensagem diz qual é a sucessora e, se ela estiver em rascunho, que basta descartá-la.
+- Quem só consulta vê a cronologia, sem formulários.

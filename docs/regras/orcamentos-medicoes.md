@@ -317,6 +317,8 @@ Mensagens de erro indicam a linha atingida, o valor permitido e como corrigir. F
 
 **Aceite:** Uma requisição de quantitativos sem capa válida ou com item de contrato diferente é recusada, sem gravação parcial.
 
+**Estado nesta versão (issue 31, [decisão 0029](../decisoes/0029-medicoes-capa-cronologia.md), M1, M2):** a capa nasce em rascunho com contrato, uma obra do próprio contrato (chave estrangeira no banco), número e período, antes de qualquer quantitativo. Os quantitativos chegam na issue 32 e usarão essa capa.
+
 ### MED02
 
 **Origem:** Documentada. **Implementação:** [issue 31](../issues/031.md). **Fonte:** [SIC-003; pp.35-36 impressas, PDF pp.36-37](https://www.sicop.sc.gov.br/download/sicop/AT-SICOP-ModuloMedicao.2010.0002.pdf).
@@ -327,6 +329,8 @@ Mensagens de erro indicam a linha atingida, o valor permitido e como corrigir. F
 
 **Aceite:** Data final anterior à inicial é recusada; indicar cronograma atrasado solicita motivo; dados de medição financeira permanecem distintos do registro mensal sem avanço.
 
+**Estado nesta versão (issue 31, decisão 0029, M5, M6, M11):** fim antes do início é recusado; o período fica num mês civil e segue a cronologia (primeira no início da ordem de início; depois, no dia seguinte à última elegível, sem sobreposição nem lacuna); cronograma Atrasado exige motivo; o percentual financeiro é da issue 32.
+
 ### MED03
 
 **Origem:** Decisão. **Implementação:** [issue 31](../issues/031.md). **Fonte:** [SIC-003; p.35 impressa, PDF p.36; confronto com SIC-039 p.1](https://www.sicop.sc.gov.br/download/sicop/AT-SICOP-ModuloMedicao.2010.0002.pdf).
@@ -336,6 +340,8 @@ Mensagens de erro indicam a linha atingida, o valor permitido e como corrigir. F
 **Comportamento do Canteiro 360:** Resolver a divergência com registro de competência sem avanço, valor zero e sem título financeiro. Medição financeira ordinária exige total do período estritamente positivo. Correções financeiras seguem fluxo próprio auditado.
 
 **Aceite:** Registrar competência sem avanço preserva o acumulado e não gera fatura. Tentar concluir medição financeira ordinária de valor zero ou negativo é recusado com indicação do fluxo adequado.
+
+**Estado nesta versão (issue 31, decisão 0029, M7, M8):** o Sem avanço é registrado com valor zero, justificativa e o acumulado anterior, e nenhuma medição libera faturamento (restrição do banco). A medição financeira fica em rascunho, sem valor, até os quantitativos (issue 32) e o total positivo (issue 36).
 
 ### MED04
 
@@ -366,6 +372,8 @@ Mensagens de erro indicam a linha atingida, o valor permitido e como corrigir. F
 **Comportamento do Canteiro 360:** Permitir redução do percentual físico quando decorrer de nova base de escopo formalmente aprovada. Preservar quantidades, valores e percentuais históricos com a versão do denominador usado. Redução de execução efetivamente reconhecida segue correção própria; aditivo não autoriza apagar execução. Mostrar a causa da mudança do percentual e não o equiparar automaticamente ao financeiro.
 
 **Aceite:** Com 40 unidades executadas sobre 100, o avanço é 40%; aditivo válido que eleva o escopo a 200 permite exibir 20% sobre a nova base, mantendo as 40 unidades e os valores reconhecidos. Sem alteração formal de base, informar 39% após 40% continua bloqueado no fluxo ordinário.
+
+**Estado nesta versão (issue 31, decisão 0029, M9):** informar percentual físico acumulado abaixo do anterior é recusado na aplicação e no banco, e a mensagem diz que a nova base depende do aditivo, que ainda não existe (issue 40).
 
 ### MED07
 

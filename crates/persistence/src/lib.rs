@@ -19,6 +19,7 @@ mod error;
 pub mod field_diaries;
 pub mod history;
 pub mod inbox;
+pub mod measurements;
 mod migration;
 pub mod organizations;
 pub mod parties;

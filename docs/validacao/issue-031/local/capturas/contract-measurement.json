@@ -1,0 +1,14 @@
+{
+  "contract": "capa Sem avanço preparada e conferida",
+  "error_keeps_input": true,
+  "keyboard": [
+    "preparar capa (recusa)",
+    "preparar capa",
+    "registrar sem avanço quando o período terminou"
+  ],
+  "registered": false,
+  "widths": [
+    360,
+    1280
+  ]
+}

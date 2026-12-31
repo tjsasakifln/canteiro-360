@@ -2,7 +2,8 @@
 //! validado e limitado, e contrato de outra empresa ou inexistente com a mesma resposta.
 //! Desde a issue 24, também os atos de serviços contratados; desde a issue 25, o critério de
 //! entrega da etapa do preço global; desde a issue 26, os atos e a exportação do cronograma;
-//! desde a issue 27, os atos da ordem de início; desde a issue 30, os atos da paralisação.
+//! desde a issue 27, os atos da ordem de início; desde a issue 30, os atos da paralisação;
+//! desde a issue 31, a capa, o rascunho e as decisões da medição.
 use super::*;
 
 #[tokio::test]
@@ -123,6 +124,20 @@ async fn contracts_http_requires_csrf_and_key_and_answers_the_same_outside_acces
         json!({"command":"record_irregular","context":context(&current),"contract_id":Uuid::new_v4(),
             "expected_version":1,"pause_id":Uuid::new_v4(),"pause_version":1,"occurred_on":"2026-03-11",
             "description":"Execução fictícia durante a paralisação"}),
+        // Issue 31: capa, rascunho e decisões da medição.
+        json!({"command":"prepare_measurement","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1,"measurement":{"target":format!("{}:{}", Uuid::new_v4(), Uuid::new_v4()),
+            "kind":"no_progress","stage":"partial","period_start":"2026-03-01","period_end":"2026-03-31",
+            "schedule_status":"on_time","pace":"normal","justification":"Chuva fictícia contínua no mês inteiro",
+            "evidence":[]}}),
+        json!({"command":"save_measurement","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1,"measurement_id":Uuid::new_v4(),"measurement_version":1,
+            "measurement":{"target":format!("{}:{}", Uuid::new_v4(), Uuid::new_v4()),"kind":"financial",
+            "stage":"partial","period_start":"2026-03-01","period_end":"2026-03-31","schedule_status":"on_time",
+            "pace":"normal","physical_percent":"10,00"},"confirm_context_change":true}),
+        json!({"command":"decide_measurement","context":context(&current),"contract_id":Uuid::new_v4(),
+            "expected_version":1,"act":"reopen","target_id":Uuid::new_v4(),"target_version":1,
+            "reason":"Correção fictícia do ritmo"}),
     ] {
         let no_csrf = post(body.to_string(), None, key()).await;
         assert_eq!(no_csrf.status, StatusCode::FORBIDDEN, "{}", no_csrf.text);
@@ -133,6 +148,16 @@ async fn contracts_http_requires_csrf_and_key_and_answers_the_same_outside_acces
         extra["line_total"] = json!("1.00");
         let unknown = post(extra.to_string(), Some(csrf.clone()), key()).await;
         assert_eq!(unknown.status, StatusCode::BAD_REQUEST, "{}", unknown.text);
+        // Issue 31: campo desconhecido dentro da capa também é recusado (valor do período
+        // não vem do navegador).
+        if let Some(m) = body.get("measurement") {
+            let mut inner = body.clone();
+            let mut m = m.clone();
+            m["period_amount"] = json!("100.00");
+            inner["measurement"] = m;
+            let r = post(inner.to_string(), Some(csrf.clone()), key()).await;
+            assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.text);
+        }
     }
     for bad in ["?contrato=nao-e-id", "?outro=1"] {
         let r = get(&f, &a, &format!("/api/contratos/contexto{bad}")).await;

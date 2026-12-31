@@ -161,6 +161,8 @@ O ensaio de qualidade (`tools/e2e/tests/quotations/quality.rs`, issue 29) usa a 
 
 O ensaio da paralisação (`tools/e2e/tests/quotations/contract_pause.rs`, issue 30) autoriza o início pela API, envia os termos assinados e a foto fictícios e usa a tela pelo teclado: o gestor abre a ordem, recebe a recusa sem foto com o texto mantido e prepara; quem formaliza autoriza; o gestor prepara a retomada de 3 dias e quem formaliza autoriza; o gestor prepara o registro de ajuste; quem só consulta vê a seção sem formulários. Capturas a 360 e 1280 px.
 
+O ensaio da medição (`tools/e2e/tests/quotations/contract_measurement.rs`, issue 31) autoriza o início pela API e usa a tela pelo teclado: quem registra a execução tenta preparar a capa Sem avanço com justificativa curta, recebe a recusa com o texto mantido e prepara; quem confere registra o Sem avanço quando o período já terminou (ou a ficha mostra a data a partir da qual é possível); quem só consulta vê a cronologia sem formulários. Capturas a 360 e 1280 px.
+
 Medidas, imagens e resultados ficam em `target/evidence/`. O workflow preserva esse diretório como artefato associado ao commit. As evidências anteriores da fundação permanecem no [registro da issue 1](validacao/ISSUE-001.md); não substituem a execução da revisão atual.
 
 ## 7. Banco real na integração contínua

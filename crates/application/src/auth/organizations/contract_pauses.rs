@@ -290,7 +290,7 @@ impl Pauses {
     }
     /// Prazo formal da frente (cálculos 9.3): término da ordem de início mais os dias dos
     /// ajustes aplicados no contrato inteiro e na própria frente.
-    fn formal_end(&self, l: &Loaded, front: Option<&str>) -> Option<CivilDate> {
+    pub(super) fn formal_end(&self, l: &Loaded, front: Option<&str>) -> Option<CivilDate> {
         let base = civil(&l.starts.authorized()?.end_date)?;
         let extra: u32 = self
             .adjustments

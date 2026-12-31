@@ -1,0 +1,6 @@
+Issue 31: medições, competências e sequência cronológica (capa, cronologia, Sem avanço e Medição financeira, rascunho e evidências).
+Base: 8b30119 (ramo claude/charming-curie-n1nhbt), com as alterações da issue 31 na árvore de trabalho; o commit da entrega contém este arquivo.
+Migração: crates/persistence/migrations/0059_measurements.sql, SHA-384 512540ec678197124777c8d5780e2143f599a77096467059418109128a8f77b9821eed6000a3a4dfe3e49ba216410097.
+PostgreSQL local 16.15 (integração contínua: 17.7, não executada aqui). Navegador: Chrome for Testing 156 em /opt/cft/chrome-linux64.
+Conteúdo: dev-migrate.log (primeira aplicação, retirada e reaplicação), regras-desligadas.log (11 provas), codigo-sha256-inicio.txt e codigo-sha256-fim.txt (iguais), gates/ (registros e horários), capturas/ (360 e 1280 px e registro do ensaio), SHA256SUMS.
+Dados fictícios em todos os testes; chaves lidas de arquivo fora do repositório e não registradas.

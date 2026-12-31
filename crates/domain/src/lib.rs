@@ -19,6 +19,7 @@ pub mod decimal;
 pub mod documents;
 pub mod field_diary;
 pub mod global_price;
+pub mod measurement;
 pub mod notifications;
 pub mod parties;
 pub mod pause;

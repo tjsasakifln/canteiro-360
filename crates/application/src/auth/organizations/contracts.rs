@@ -59,6 +59,11 @@ mod pauses;
 use canteiro_contracts::contracts::PauseView;
 use pauses::{Pauses, load_pauses};
 
+#[path = "contract_measurements.rs"]
+mod measurements;
+use canteiro_contracts::contracts::MeasurementView;
+use measurements::{Measurements, load_measurements};
+
 fn forbidden(code: &'static str, message: &'static str) -> AuthError {
     AuthError::new(AuthErrorKind::Forbidden, code, message)
 }
@@ -396,6 +401,7 @@ struct Loaded {
     schedules: Schedules,
     starts: StartOrders,
     pauses: Pauses,
+    measurements: Measurements,
 }
 
 async fn load(
@@ -428,6 +434,7 @@ async fn load(
     let schedules = Box::pin(load_schedules(tx, tenant, contract)).await?;
     let starts = Box::pin(load_start_orders(tx, tenant, contract)).await?;
     let pauses = Box::pin(load_pauses(tx, tenant, contract)).await?;
+    let measurements = Box::pin(load_measurements(tx, tenant, contract)).await?;
     Ok(Loaded {
         c,
         works,
@@ -444,6 +451,7 @@ async fn load(
         schedules,
         starts,
         pauses,
+        measurements,
     })
 }
 
@@ -999,6 +1007,15 @@ async fn contract_state(
         &|author| see_reasons || author == Some(actor.id),
     ))
     .await?;
+    let measurement = Box::pin(measurements::measurement_view(
+        tx,
+        actor,
+        tenant,
+        &l,
+        see_people,
+        &|author| see_reasons || author == Some(actor.id),
+    ))
+    .await?;
     let status = status_of(&l.c);
     let c = &l.c;
     let base_warning = if instrument == InstrumentState::Formalized && !l.bases_current {
@@ -1198,6 +1215,7 @@ async fn contract_state(
         schedule: Box::new(schedule),
         start_order: Box::new(start_order),
         pause: Box::new(pause),
+        measurement: Box::new(measurement),
     });
     Ok(state)
 }
@@ -1233,6 +1251,9 @@ fn act(command: &ContractCommand) -> &'static str {
         ContractCommand::PrepareResume { .. } => "contracts.prepare_resume",
         ContractCommand::PrepareAdjustment { .. } => "contracts.prepare_adjustment",
         ContractCommand::RecordIrregular { .. } => "contracts.record_irregular",
+        ContractCommand::PrepareMeasurement { .. } => "contracts.prepare_measurement",
+        ContractCommand::SaveMeasurement { .. } => "contracts.save_measurement",
+        ContractCommand::DecideMeasurement { .. } => "contracts.decide_measurement",
     }
 }
 
@@ -1668,6 +1689,10 @@ impl AuthService {
             }
             // Issue 30 (decisão 0028): cada ato da paralisação com o seu papel.
             ContractCommand::DecidePause { act, .. } => pauses::precheck(act, &me, actor.mfa)?,
+            // Issue 31 (decisão 0029): os papéis da medição são da obra; conferidos no ato.
+            ContractCommand::PrepareMeasurement { .. }
+            | ContractCommand::SaveMeasurement { .. }
+            | ContractCommand::DecideMeasurement { .. } => {}
             ContractCommand::Create { .. }
             | ContractCommand::Formalize { .. }
             | ContractCommand::Return { .. }
@@ -1819,6 +1844,14 @@ impl AuthService {
                 scope.name
             ));
         }
+        // Issue 31: a troca de contrato do rascunho trava os dois contratos em ordem.
+        if let ContractCommand::SaveMeasurement { measurement, .. } = command
+            && let Some((other, _)) =
+                measurements::target_of(&measurement.target).filter(|(o, _)| *o != contract)
+        {
+            tx.measurement_lock_contracts(tenant, &[contract, other])
+                .await?;
+        }
         let l = Box::pin(load(tx, tenant, contract, true)).await?;
         if command.expected_version() != Some(l.c.version) {
             return Err(version_conflict());
@@ -1889,6 +1922,17 @@ impl AuthService {
             return Box::pin(self.contract_pause_apply(tx, actor, tenant, contract, &l, command))
                 .await;
         }
+        if matches!(
+            command,
+            ContractCommand::PrepareMeasurement { .. }
+                | ContractCommand::SaveMeasurement { .. }
+                | ContractCommand::DecideMeasurement { .. }
+        ) {
+            return Box::pin(
+                self.contract_measurement_apply(tx, actor, tenant, contract, &l, command),
+            )
+            .await;
+        }
         if matches!(command, ContractCommand::SaveStageCriterion { .. }) {
             draft_only()?;
             return Box::pin(self.contract_stage_apply(tx, actor, tenant, contract, &l, command))
@@ -1912,7 +1956,10 @@ impl AuthService {
             | ContractCommand::DecidePause { .. }
             | ContractCommand::PrepareResume { .. }
             | ContractCommand::PrepareAdjustment { .. }
-            | ContractCommand::RecordIrregular { .. } => Err(AuthError::unavailable()),
+            | ContractCommand::RecordIrregular { .. }
+            | ContractCommand::PrepareMeasurement { .. }
+            | ContractCommand::SaveMeasurement { .. }
+            | ContractCommand::DecideMeasurement { .. } => Err(AuthError::unavailable()),
             ContractCommand::SaveCover {
                 cover: input_cover, ..
             } => {

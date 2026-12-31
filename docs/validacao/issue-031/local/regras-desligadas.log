@@ -1,0 +1,242 @@
+Issue 31: regras desligadas, uma de cada vez, com todas as camadas da regra desligadas juntas.
+Cada prova grava o SHA-256 do arquivo antes, desligado e restaurado por cópia (cópia de
+segurança com o caminho completo no nome), roda o teste da regra e registra a falha na
+asserção do próprio teste. Banco de teste: PostgreSQL 16.15 local (a CI usa 17.7). Os bancos
+de teste são criados do zero pelas migrações do arquivo desligado em cada execução.
+Rodada sobre o código final (uma rodada anterior, sobre código que depois mudou só em
+mensagens e na regra P11, teve as provas P1 a P10 falhando do mesmo modo e foi substituída).
+
+== P1 duas capas concorrentes (critério 1)
+regra: Uma capa aberta por contrato, número sob a trava: aplicação (rascunho aberto), gatilho do banco (rascunho aberto) e índice único do rascunho desligados juntos; duas capas concorrentes passam
+teste: measurement_concurrent_covers_never_share_a_number
+trecho original (crates/application/src/auth/organizations/contract_measurements.rs, 1x): if let Some(d) = ms.draft() { return Err(conflict( "contract_measurement_open_draft",
+trecho desligado: if let Some(d) = ms.draft().filter(|_| false) { return Err(conflict( "contract_measurement_open_draft",
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): IF EXISTS (SELECT 1 FROM canteiro.measurements m WHERE m.tenant_id = NEW.tenant_id AND m.contract_id = NEW.contract_id AND m.state = 'draft') THEN PERFORM canteiro.contract_refuse('O contrato já tem uma medição em rascunho, e tem
+trecho desligado: IF false THEN PERFORM canteiro.contract_refuse('O contrato já tem uma medição em rascunho, e tem
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): CREATE UNIQUE INDEX measurements_open ON canteiro.measurements(tenant_id, contract_id) WHERE state = 'draft';
+trecho desligado: CREATE UNIQUE INDEX measurements_open ON canteiro.measurements(tenant_id, contract_id) WHERE false AND state = 'draft';
+desligado: crates/application/src/auth/organizations/contract_measurements.rs sha256 antes ebbaa9cbaa7ff23a6c6c1964a86caca023f1f76a721cc73f611d66bd46fde1eb depois 239c26a62a48477ab43990cea10589de3e0bd27ee8ccff715a6b4fb654776c89
+desligado: crates/persistence/migrations/0059_measurements.sql sha256 antes 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 depois 43d4cb14568b89c832ddba6f19747c386bd93498700c0c50d96e0c4c1fc2a2cd
+restaurado por cópia: crates/application/src/auth/organizations/contract_measurements.rs sha256 ebbaa9cbaa7ff23a6c6c1964a86caca023f1f76a721cc73f611d66bd46fde1eb igual ao original: True
+restaurado por cópia: crates/persistence/migrations/0059_measurements.sql sha256 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 igual ao original: True
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 measurement_concurrent_covers_never_share_a_number
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::contract_pauses_tests::contract_measurements_tests::measurement_concurrent_cover
+contract_measurement_chronology: A medição nº 1 ainda está em rascunho: a próxima capa segue da última medição consolidada. Peça a quem tem Conferir medição na obra que registre esse rascunho, ou descarte-o. Nada foi gravado.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 260 filtered out; finished in 12.84s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+resultado: FALHOU (esperado)
+
+== P2 trava do contrato na gravação da capa (critério 1, barreira determinística)
+regra: A segunda transação espera a trava do contrato e então vê a primeira capa: trava do gatilho e índices únicos do rascunho e da competência desligados juntos
+teste: measurement_concurrent_covers_never_share_a_number
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): IF TG_OP = 'UPDATE' AND OLD.contract_id IS DISTINCT FROM NEW.contract_id THEN PERFORM 1 FROM canteiro.contracts WHERE tenant_id = NEW.tenant_id AND id IN (OLD.contract_id, NEW.contract_id) ORDER BY id FOR UPDATE; ELSE PERFORM 1 FROM canteiro.contracts WHERE tenant_id = NEW.tenant_id AND id = NEW.contract_id FOR UPDATE; END IF;
+trecho desligado: IF false THEN PERFORM 1; END IF;
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): CREATE UNIQUE INDEX measurements_open ON canteiro.measurements(tenant_id, contract_id) WHERE state = 'draft';
+trecho desligado: CREATE UNIQUE INDEX measurements_open ON canteiro.measurements(tenant_id, contract_id) WHERE false AND state = 'draft';
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): CREATE UNIQUE INDEX measurements_competence ON canteiro.measurements(tenant_id, contract_id, competence) WHERE state <> 'discarded';
+trecho desligado: CREATE UNIQUE INDEX measurements_competence ON canteiro.measurements(tenant_id, contract_id, competence) WHERE false AND state <> 'discarded';
+desligado: crates/persistence/migrations/0059_measurements.sql sha256 antes 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 depois 343db43f694b2295e6589c22d4c848446ed4ab59fb9166efd314dbf3d148d81d
+restaurado por cópia: crates/persistence/migrations/0059_measurements.sql sha256 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 igual ao original: True
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 measurement_concurrent_covers_never_share_a_number
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::contract_pauses_tests::contract_measurements_tests::measurement_concurrent_cover
+error returned from database: duplicate key value violates unique constraint "measurements_number" at line 666
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+error returned from database: duplicate key value violates unique constraint "measurements_number" at line 666
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 260 filtered out; finished in 13.24s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+resultado: FALHOU (esperado)
+
+== P3 período sobreposto e anterior inconsistente (critério 2)
+regra: A cronologia segue a última medição elegível e o conflito é indicado: domínio (sobreposição e lacuna), cronologia do banco e índice único da competência desligados juntos
+teste: measurement_cover_chronology_and_no_progress
+trecho original (crates/domain/src/measurement.rs, 1x): Some(p) if start <= p.end => {
+trecho desligado: Some(p) if false && start <= p.end => {
+trecho original (crates/domain/src/measurement.rs, 1x): Some(p) if start > expected => {
+trecho desligado: Some(p) if false && start > expected => {
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): IF p_start <= prev.period_end THEN
+trecho desligado: IF false AND p_start <= prev.period_end THEN
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): IF p_start > expected THEN
+trecho desligado: IF false AND p_start > expected THEN
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): CREATE UNIQUE INDEX measurements_competence ON canteiro.measurements(tenant_id, contract_id, competence) WHERE state <> 'discarded';
+trecho desligado: CREATE UNIQUE INDEX measurements_competence ON canteiro.measurements(tenant_id, contract_id, competence) WHERE false AND state <> 'discarded';
+desligado: crates/domain/src/measurement.rs sha256 antes a52591a97f3e3f7e4789a5d824f62e2f5882a829cfb268b1dbbf635cda692cd9 depois fcb8fbea811dd12742cf8981b96f74e2b808e18074526d7c7ace43f1f6de5815
+desligado: crates/persistence/migrations/0059_measurements.sql sha256 antes 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 depois 90881aacf93b08406ca5a3a23a3731347b5f7c65c574ee35de33bb669219eeff
+restaurado por cópia: crates/domain/src/measurement.rs sha256 a52591a97f3e3f7e4789a5d824f62e2f5882a829cfb268b1dbbf635cda692cd9 igual ao original: True
+restaurado por cópia: crates/persistence/migrations/0059_measurements.sql sha256 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 igual ao original: True
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 measurement_cover_chronology_and_no_progress
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::contract_pauses_tests::contract_measurements_tests::measurement_cover_chronology
+assertion `left == right` failed
+  left: "contract_measurement_percent"
+ right: "contract_measurement_chronology"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 260 filtered out; finished in 16.17s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+resultado: FALHOU (esperado)
+
+== P4 Sem avanço com valor zero e sem parcela faturável (critério 3)
+regra: O Sem avanço grava valor zero e preserva o acumulado: valor zero do gatilho e restrição do banco desligados juntos (a liberação continua sem coluna gravável pelo papel de execução)
+teste: measurement_cover_chronology_and_no_progress
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): CHECK (kind = 'financial' OR (stage = 'partial' AND justification IS NOT NULL AND period_amount = 0)),
+trecho desligado: CHECK (kind = 'financial' OR (stage = 'partial' AND justification IS NOT NULL)),
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): CHECK (kind = 'no_progress' OR period_amount IS NULL),
+trecho desligado: CHECK (true),
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): NEW.period_amount := 0;
+trecho desligado: NEW.period_amount := NULL;
+desligado: crates/persistence/migrations/0059_measurements.sql sha256 antes 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 depois 200040b98735112b09cc9cf73da582159d4e621464254a1fc4ff64e64339816a
+restaurado por cópia: crates/persistence/migrations/0059_measurements.sql sha256 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 igual ao original: True
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 measurement_cover_chronology_and_no_progress
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::contract_pauses_tests::contract_measurements_tests::measurement_cover_chronology
+assertion `left == right` failed
+  left: "1 nulo false 0 2026-08-01"
+ right: "1 0 false 0 2026-08-01"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 260 filtered out; finished in 15.30s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+resultado: FALHOU (esperado)
+
+== P5 mudar contrato ou obra com evidências exige confirmação (critério 4)
+regra: Sem confirmação a mudança é recusada e o banco não aceita contexto novo com evidências antigas: aplicação (confirmação), gatilho do banco e chave estrangeira da evidência desligados juntos
+teste: measurement_context_change_needs_confirmation_and_revalidates
+trecho original (crates/application/src/auth/organizations/contract_measurements.rs, 1x): if has_evidence > 0 && !confirm_context_change {
+trecho desligado: if false && has_evidence > 0 && !confirm_context_change {
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): IF EXISTS (SELECT 1 FROM canteiro.measurement_evidence e WHERE e.tenant_id = OLD.tenant_id AND e.measurement_id = OLD.id) THEN PERFORM canteiro.contract_refuse('Mudar o contrato
+trecho desligado: IF false THEN PERFORM canteiro.contract_refuse('Mudar o contrato
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): FOREIGN KEY (tenant_id, measurement_id, contract_id, work_id) REFERENCES canteiro.measurements(tenant_id, id, contract_id, work_id),
+trecho desligado: FOREIGN KEY (tenant_id, measurement_id) REFERENCES canteiro.measurements(tenant_id, id),
+desligado: crates/application/src/auth/organizations/contract_measurements.rs sha256 antes ebbaa9cbaa7ff23a6c6c1964a86caca023f1f76a721cc73f611d66bd46fde1eb depois d95a3290a29fc8f6aca40b724f75bae30697b60216d426b8166e362595723d9b
+desligado: crates/persistence/migrations/0059_measurements.sql sha256 antes 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 depois d83ea1bd2b55947750c27b3bb79a4805448bcd438bea218304309d78a32f0bbc
+restaurado por cópia: crates/application/src/auth/organizations/contract_measurements.rs sha256 ebbaa9cbaa7ff23a6c6c1964a86caca023f1f76a721cc73f611d66bd46fde1eb igual ao original: True
+restaurado por cópia: crates/persistence/migrations/0059_measurements.sql sha256 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 igual ao original: True
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 measurement_context_change_needs_confirmation_and_revalidates
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::contract_pauses_tests::contract_measurements_tests::measurement_context_change_n
+mudança de contexto com evidência devia ser recusada pelo banco
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 260 filtered out; finished in 13.98s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+resultado: FALHOU (esperado)
+
+== P6 reabrir com sucessora consolidada (critério 5)
+regra: Só a última medição, sem sucessora viva, é reaberta: aplicação e gatilho do banco desligados juntos
+teste: measurement_reopen_with_successor_is_refused_under_the_lock
+trecho original (crates/application/src/auth/organizations/contract_measurements.rs, 1x): if let Some(s) = ms.successor(&m) {
+trecho desligado: if let Some(s) = ms.successor(&m).filter(|_| false) {
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): IF FOUND AND succ.state = 'consolidated' THEN
+trecho desligado: IF false AND succ.state = 'consolidated' THEN
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): ELSIF FOUND THEN PERFORM canteiro.contract_refuse('A medição nº ' || succ.number || ', em rascunho
+trecho desligado: ELSIF false THEN PERFORM canteiro.contract_refuse('A medição nº ' || succ.number || ', em rascunho
+desligado: crates/application/src/auth/organizations/contract_measurements.rs sha256 antes ebbaa9cbaa7ff23a6c6c1964a86caca023f1f76a721cc73f611d66bd46fde1eb depois 2cff362d4bc372cde3e60eaefe8f99754317c21125a83b66c8a9805b77bb7a61
+desligado: crates/persistence/migrations/0059_measurements.sql sha256 antes 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 depois 24db776d43facd6b4ebd84fddfd581631b056b105f183dd4e76b829b7ef57016
+restaurado por cópia: crates/application/src/auth/organizations/contract_measurements.rs sha256 ebbaa9cbaa7ff23a6c6c1964a86caca023f1f76a721cc73f611d66bd46fde1eb igual ao original: True
+restaurado por cópia: crates/persistence/migrations/0059_measurements.sql sha256 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 igual ao original: True
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 measurement_reopen_with_successor_is_refused_under_the_lock
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::contract_pauses_tests::contract_measurements_tests::measurement_reopen_with_succ
+o ato devia ser recusado: ContractResponse { state: ContractState { current_user_email: "md3-confere-62a564e9-43b2-4a34-be3c-ce91ae9cd72b@example.test", organization: Some(OrganizationSummary { id: "990a457a-7bd1-496b-8231-e8daaa4e2cfc", name: "Construtora Fictícia md3", role: Member, version: 87, valid_until: None }), context_version: 2, contracts: [ContractSummary { id: "a5d17509-f54a-4cd5-8710-4a511f7d3bab", code: "CT-00001/2026", object: "Construção fictícia do bloco A", kind: "Construção", state: "formalized", state_label: "Formalizado", execution_label: "Em andamento", counterparty: "Cli [... cortado]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 260 filtered out; finished in 15.70s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+resultado: FALHOU (esperado)
+
+== P7 conferência e trava na mesma transação ao reabrir (critério 5, barreira determinística)
+regra: A reabertura espera a trava do contrato enquanto outra transação grava a sucessora e então a vê: trava do gatilho e índices únicos do rascunho e da competência desligados juntos
+teste: measurement_reopen_with_successor_is_refused_under_the_lock
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): IF TG_OP = 'UPDATE' AND OLD.contract_id IS DISTINCT FROM NEW.contract_id THEN PERFORM 1 FROM canteiro.contracts WHERE tenant_id = NEW.tenant_id AND id IN (OLD.contract_id, NEW.contract_id) ORDER BY id FOR UPDATE; ELSE PERFORM 1 FROM canteiro.contracts WHERE tenant_id = NEW.tenant_id AND id = NEW.contract_id FOR UPDATE; END IF;
+trecho desligado: IF false THEN PERFORM 1; END IF;
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): CREATE UNIQUE INDEX measurements_open ON canteiro.measurements(tenant_id, contract_id) WHERE state = 'draft';
+trecho desligado: CREATE UNIQUE INDEX measurements_open ON canteiro.measurements(tenant_id, contract_id) WHERE false AND state = 'draft';
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): CREATE UNIQUE INDEX measurements_competence ON canteiro.measurements(tenant_id, contract_id, competence) WHERE state <> 'discarded';
+trecho desligado: CREATE UNIQUE INDEX measurements_competence ON canteiro.measurements(tenant_id, contract_id, competence) WHERE false AND state <> 'discarded';
+desligado: crates/persistence/migrations/0059_measurements.sql sha256 antes 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 depois 343db43f694b2295e6589c22d4c848446ed4ab59fb9166efd314dbf3d148d81d
+restaurado por cópia: crates/persistence/migrations/0059_measurements.sql sha256 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 igual ao original: True
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 measurement_reopen_with_successor_is_refused_under_the_lock
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::contract_pauses_tests::contract_measurements_tests::measurement_reopen_with_succ
+a reabertura devia esperar a trava do contrato
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 260 filtered out; finished in 22.38s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+resultado: FALHOU (esperado)
+
+== P8 percentual físico abaixo do anterior (MED06)
+regra: No fluxo ordinário o acumulado não diminui: domínio e gatilho do banco desligados juntos
+teste: measurement_cover_chronology_and_no_progress
+trecho original (crates/domain/src/measurement.rs, 1x): if a < b { return Err(MeasurementError::PercentBelow {
+trecho desligado: if false && a < b { return Err(MeasurementError::PercentBelow {
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): IF prev.id IS NOT NULL AND NEW.physical_percent < prev.physical_percent THEN
+trecho desligado: IF false AND prev.id IS NOT NULL AND NEW.physical_percent < prev.physical_percent THEN
+desligado: crates/domain/src/measurement.rs sha256 antes a52591a97f3e3f7e4789a5d824f62e2f5882a829cfb268b1dbbf635cda692cd9 depois be970cd442a30381376d74ec2efba028ecaf0f44b5c08d66dc1aec386bc6c416
+desligado: crates/persistence/migrations/0059_measurements.sql sha256 antes 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 depois 32ed9282031d12671b762797e7ae8f48d997f1939523686ed8112a71f32b028f
+restaurado por cópia: crates/domain/src/measurement.rs sha256 a52591a97f3e3f7e4789a5d824f62e2f5882a829cfb268b1dbbf635cda692cd9 igual ao original: True
+restaurado por cópia: crates/persistence/migrations/0059_measurements.sql sha256 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 igual ao original: True
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 measurement_cover_chronology_and_no_progress
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::contract_pauses_tests::contract_measurements_tests::measurement_cover_chronology
+o ato devia ser recusado: ContractResponse { state: ContractState { current_user_email: "md1-registra-d26364c6-3393-464d-ae2d-b7071152b298@example.test", organization: Some(OrganizationSummary { id: "f558073f-bd88-4665-87d2-9be93b2eae67", name: "Construtora Fictícia md1", role: Member, version: 87, valid_until: None }), context_version: 2, contracts: [ContractSummary { id: "68da7b93-435c-4ab6-9ee4-6ee5856b2f87", code: "CT-00001/2026", object: "Construção fictícia do bloco A", kind: "Construção", state: "formalized", state_label: "Formalizado", execution_label: "Em andamento", counterparty: "Cl [... cortado]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 260 filtered out; finished in 20.07s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+resultado: FALHOU (esperado)
+
+== P9 medição financeira em período inteiro de paralisação (PA-01)
+regra: Período inteiro dentro de paralisação do contrato inteiro é registrado como Sem avanço: aplicação e conferência do banco desligadas juntas
+teste: measurement_respects_whole_contract_pause_and_status
+trecho original (crates/application/src/auth/organizations/contract_measurements.rs, 1x): if kind == Kind::Financial && let Some(p) = md::paused_whole(start, end, &ms.whole_pauses())
+trecho desligado: if kind == Kind::Financial && let Some(p) = md::paused_whole(start, end, &ms.whole_pauses()).filter(|_| false)
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): IF pause_no IS NOT NULL THEN
+trecho desligado: IF false AND pause_no IS NOT NULL THEN
+desligado: crates/application/src/auth/organizations/contract_measurements.rs sha256 antes ebbaa9cbaa7ff23a6c6c1964a86caca023f1f76a721cc73f611d66bd46fde1eb depois cd6a92fa29dc50c9f8e32e0d791cb34bf0b03c060a3d3bbb77eec92f2cade39e
+desligado: crates/persistence/migrations/0059_measurements.sql sha256 antes 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 depois f6960b7e3865fc446c8ec127dc2ff08bd0c033d42f54015f11b0f989307efc77
+restaurado por cópia: crates/application/src/auth/organizations/contract_measurements.rs sha256 ebbaa9cbaa7ff23a6c6c1964a86caca023f1f76a721cc73f611d66bd46fde1eb igual ao original: True
+restaurado por cópia: crates/persistence/migrations/0059_measurements.sql sha256 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 igual ao original: True
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 measurement_respects_whole_contract_pause_and_status
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::contract_pauses_tests::contract_measurements_tests::measurement_respects_whole_c
+o ato devia ser recusado: ContractResponse { state: ContractState { current_user_email: "md5-registra-cb484c97-725f-4058-941b-49068eb8baa9@example.test", organization: Some(OrganizationSummary { id: "c782b27d-2959-40a6-a948-2bf47cad6212", name: "Construtora Fictícia md5", role: Member, version: 87, valid_until: None }), context_version: 2, contracts: [ContractSummary { id: "a95c9bb8-aa89-45ac-82df-692aea3ab261", code: "CT-00001/2026", object: "Construção fictícia do bloco A", kind: "Construção", state: "formalized", state_label: "Formalizado", execution_label: "Paralisado", counterparty: "Clie [... cortado]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 260 filtered out; finished in 15.81s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+resultado: FALHOU (esperado)
+
+== P11 medição reaberta continua Sem avanço
+regra: A reaberta não vira Medição financeira, que não é registrada nesta versão: aplicação e gatilho do banco desligados juntos
+teste: measurement_reopen_with_successor_is_refused_under_the_lock
+trecho original (crates/application/src/auth/organizations/contract_measurements.rs, 1x): if kind == Kind::Financial && this.is_some_and(|m| m.first_consolidated_at.is_some()) {
+trecho desligado: if false && kind == Kind::Financial && this.is_some_and(|m| m.first_consolidated_at.is_some()) {
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): IF OLD.first_consolidated_at IS NOT NULL AND NEW.kind = 'financial' THEN
+trecho desligado: IF false AND OLD.first_consolidated_at IS NOT NULL AND NEW.kind = 'financial' THEN
+desligado: crates/application/src/auth/organizations/contract_measurements.rs sha256 antes ebbaa9cbaa7ff23a6c6c1964a86caca023f1f76a721cc73f611d66bd46fde1eb depois 5d2548ae84ac4f81b8a13f086aa2ad575ac1d7424d46de8b8953c72ddaee885c
+desligado: crates/persistence/migrations/0059_measurements.sql sha256 antes 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 depois a16bd2f570b48ff9c86b78a3c08e5ad49b7d4116a1de9d27b158bfcc75892768
+restaurado por cópia: crates/application/src/auth/organizations/contract_measurements.rs sha256 ebbaa9cbaa7ff23a6c6c1964a86caca023f1f76a721cc73f611d66bd46fde1eb igual ao original: True
+restaurado por cópia: crates/persistence/migrations/0059_measurements.sql sha256 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 igual ao original: True
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 measurement_reopen_with_successor_is_refused_under_the_lock
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::contract_pauses_tests::contract_measurements_tests::measurement_reopen_with_succ
+o ato devia ser recusado: continua desse tipo
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 260 filtered out; finished in 17.31s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+resultado: FALHOU (esperado)
+
+== P10 quem escreveu não registra (segregação)
+regra: Quem escreveu o rascunho não consolida: aplicação, gatilho e restrição do banco desligados juntos
+teste: measurement_cover_chronology_and_no_progress
+trecho original (crates/application/src/auth/organizations/contract_measurements.rs, 1x): if m.editors.contains(&actor.id) { return Err(segregation());
+trecho desligado: if false && m.editors.contains(&actor.id) { return Err(segregation());
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): IF actor = ANY(OLD.editors) THEN
+trecho desligado: IF false AND actor = ANY(OLD.editors) THEN
+trecho original (crates/persistence/migrations/0059_measurements.sql, 1x): CHECK (consolidated_by IS NULL OR NOT consolidated_by = ANY(editors)),
+trecho desligado: CHECK (true),
+desligado: crates/application/src/auth/organizations/contract_measurements.rs sha256 antes ebbaa9cbaa7ff23a6c6c1964a86caca023f1f76a721cc73f611d66bd46fde1eb depois e6b903bb6f654b02a03dcb0027192092f0d0ee12c9d0894f8e391deae165c6fc
+desligado: crates/persistence/migrations/0059_measurements.sql sha256 antes 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 depois 45495d0d2a7ab7403ee011253268616cb1735cf91b4231f27b741b2345b513f7
+restaurado por cópia: crates/application/src/auth/organizations/contract_measurements.rs sha256 ebbaa9cbaa7ff23a6c6c1964a86caca023f1f76a721cc73f611d66bd46fde1eb igual ao original: True
+restaurado por cópia: crates/persistence/migrations/0059_measurements.sql sha256 546b889a4eb39395870602c24a308361ac3eb17a429f25467022814338560960 igual ao original: True
+$ cargo test --locked -p canteiro-application --lib -- --ignored --test-threads=1 measurement_cover_chronology_and_no_progress
+thread 'auth::organizations::tests::access_tests::documents_tests::technical_tests::catalogs_tests::budgets_tests::budget_reviews_tests::quotations_tests::contracts_tests::contracts_review_tests::contract_services_tests::contract_stages_tests::contract_schedules_tests::contract_start_orders_tests::field_diaries_tests::contract_pauses_tests::contract_measurements_tests::measurement_cover_chronology
+o ato devia ser recusado: não registra a própria medição
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 260 filtered out; finished in 18.04s
+error: test failed, to rerun pass `-p canteiro-application --lib`
+resultado: FALHOU (esperado)

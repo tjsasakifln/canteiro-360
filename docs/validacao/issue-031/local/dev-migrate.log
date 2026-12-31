@@ -1,0 +1,38 @@
+$ CANTEIRO_ENV=development CANTEIRO_DATABASE_URL=postgres://canteiro_development_runtime@127.0.0.1:5432/canteiro_development CANTEIRO_MIGRATION_DATABASE_URL=postgres://canteiro_development_migrator@127.0.0.1:5432/canteiro_development cargo run --locked -p canteiro-persistence --bin canteiro-db -- migrate
+# 2026-12-30T23:46:50Z
+Migrações verificadas e usuário de execução conferido.
+rc=0
+# versão e checksum gravados pelo migrador (SHA-384):
+59|87e074b08e079d0cd8d1de724f0947be2118bb15a0a019c2a3b89e8cd2c604283c8877a95d0f144a28eeec0864a2e278|true
+# SHA-384 do arquivo:
+87e074b08e079d0cd8d1de724f0947be2118bb15a0a019c2a3b89e8cd2c604283c8877a95d0f144a28eeec0864a2e278  crates/persistence/migrations/0059_measurements.sql
+# dono das tabelas novas:
+measurement_evidence canteiro_development_migrator
+measurements canteiro_development_migrator
+
+# Reaplicação: depois da primeira aplicação acima, a migração 0059 (ainda não integrada) mudou
+# (mensagens que ofereciam saída inexistente e a regra da medição reaberta continuar Sem avanço).
+# O migrador retirou os objetos da 0059 e a linha 59 do registro de migrações, e a migração foi aplicada de novo.
+# 2026-12-31T00:03:16Z
+$ psql -U canteiro_development_migrator -d canteiro_development -c "BEGIN; DROP TABLE canteiro.measurement_evidence; DROP TABLE canteiro.measurements; DROP FUNCTION canteiro.measurement_period_refusal; DROP FUNCTION canteiro.measurement_last_live; DROP FUNCTION canteiro.measurement_evidence_options; DROP FUNCTION canteiro.guard_measurement; DROP FUNCTION canteiro.guard_measurement_evidence; DELETE FROM _sqlx_migrations WHERE version=59; COMMIT;"
+BEGIN
+DROP TABLE
+DROP TABLE
+DROP FUNCTION
+DROP FUNCTION
+DROP FUNCTION
+DROP FUNCTION
+DROP FUNCTION
+DELETE 1
+COMMIT
+$ CANTEIRO_ENV=development CANTEIRO_DATABASE_URL=postgres://canteiro_development_runtime@127.0.0.1:5432/canteiro_development CANTEIRO_MIGRATION_DATABASE_URL=postgres://canteiro_development_migrator@127.0.0.1:5432/canteiro_development cargo run --locked -p canteiro-persistence --bin canteiro-db -- migrate
+# 2026-12-31T00:05:33Z
+Migrações verificadas e usuário de execução conferido.
+rc=0
+# versão e checksum gravados pelo migrador (SHA-384):
+59|512540ec678197124777c8d5780e2143f599a77096467059418109128a8f77b9821eed6000a3a4dfe3e49ba216410097|true
+# SHA-384 do arquivo:
+512540ec678197124777c8d5780e2143f599a77096467059418109128a8f77b9821eed6000a3a4dfe3e49ba216410097  crates/persistence/migrations/0059_measurements.sql
+# dono das tabelas novas:
+measurement_evidence canteiro_development_migrator
+measurements canteiro_development_migrator

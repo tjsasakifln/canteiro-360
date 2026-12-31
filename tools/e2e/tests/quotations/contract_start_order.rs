@@ -854,3 +854,6 @@ mod quality;
 // Issue 30: paralisação, retomada e ajuste de prazo.
 #[path = "contract_pause.rs"]
 mod contract_pause;
+// Issue 31: capa e cronologia das medições.
+#[path = "contract_measurement.rs"]
+mod contract_measurement;
