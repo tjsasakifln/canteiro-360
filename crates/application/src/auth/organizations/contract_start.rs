@@ -573,6 +573,9 @@ impl AuthService {
                     && pending.is_empty()
                     && authorize_for(&a, scope, draft.declared_value, now).is_ok();
                 let execution_state = match order.as_ref() {
+                    _ if tx.contract_closed_on(a.tenant, scope).await?.is_some() => {
+                        ExecutionState::Ended
+                    }
                     Some(_)
                         if tx
                             .measurement_final_contract_complete(a.tenant, scope)

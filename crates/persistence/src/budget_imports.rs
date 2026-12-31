@@ -32,7 +32,8 @@ impl AuthTransaction {
         &mut self,
         batch: &NewBudgetImport<'_>,
     ) -> Result<Option<Uuid>, AuthStoreError> {
-        let payload: Value = serde_json::from_str(batch.preview).map_err(|_| AuthStoreError)?;
+        let payload: Value =
+            serde_json::from_str(batch.preview).map_err(|_| AuthStoreError::default())?;
         if !payload.is_object()
             || batch.base_version.is_some_and(|version| version <= 0)
             || batch.included < 0
@@ -47,7 +48,7 @@ impl AuthTransaction {
                     | canteiro_domain::budget_xlsx::XLSX_VERSION_WITH_INDEX
             )
         {
-            return Err(AuthStoreError);
+            return Err(AuthStoreError::default());
         }
         // A chave estrangeira da sessão confirma apenas sua existência. Exija
         // também a identidade, a etapa e a validade da sessão que cria o lote.
@@ -98,7 +99,7 @@ impl AuthTransaction {
                 return Ok(None);
             }
             let previous: BudgetRevision =
-                serde_json::from_str(&stored.payload).map_err(|_| AuthStoreError)?;
+                serde_json::from_str(&stored.payload).map_err(|_| AuthStoreError::default())?;
             // A prévia persistida também deve respeitar as operações explícitas
             // exigidas pelo domínio; uma chamada direta não pode contorná-las.
             if revision.validate_catalog_lineage(&previous).is_err()

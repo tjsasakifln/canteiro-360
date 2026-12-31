@@ -382,6 +382,7 @@ pub enum ExecutionState {
     InProgress,
     Paused,
     Completed,
+    Ended,
 }
 
 impl ExecutionState {
@@ -392,6 +393,7 @@ impl ExecutionState {
             Self::InProgress => "Em andamento",
             Self::Paused => "Paralisado",
             Self::Completed => "Execução concluída, recebimento separado",
+            Self::Ended => "Encerrado, com saldos e obrigações preservados",
         }
     }
 }

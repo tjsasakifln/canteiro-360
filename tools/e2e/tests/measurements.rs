@@ -1,6 +1,8 @@
 //! Verificação autenticada de execução e medição no navegador, com dados fictícios.
 #[path = "measurements/closing_journey.rs"]
 mod closing_journey;
+#[path = "measurements/collaboration_journey.rs"]
+mod collaboration_journey;
 #[path = "measurements/finance_journey.rs"]
 mod finance_journey;
 #[allow(dead_code)]
@@ -47,6 +49,15 @@ struct Graph {
     contract: String,
     start: String,
     measurement_end: String,
+}
+
+async fn database() -> TestResult<Database> {
+    Ok(Database::connect(
+        &DatabaseSettings::from_external_url(&std::env::var("CANTEIRO_DATABASE_URL")?)?,
+        DatabaseEnvironment::Development,
+        TransactionLimits::default(),
+    )
+    .await?)
 }
 
 async fn new_scope(
@@ -406,13 +417,7 @@ async fn graph(h: &Harness) -> TestResult<Graph> {
         .state
         .current_user_id
         .parse::<Uuid>()?;
-    let db = Database::connect(
-        &DatabaseSettings::from_external_url(&std::env::var("CANTEIRO_DATABASE_URL")?)?,
-        DatabaseEnvironment::Development,
-        TransactionLimits::default(),
-    )
-    .await?;
-    let store = AuthStore::new(db);
+    let store = AuthStore::new(database().await?);
     let mut tx = store.begin().await?;
     let today = tx.now().await?.date();
     tx.commit().await?;

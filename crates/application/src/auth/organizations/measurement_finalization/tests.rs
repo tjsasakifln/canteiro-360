@@ -376,12 +376,12 @@ impl FinalFixture {
     }
 
     /// Somente a capa financeira, sem quantidade apurada.
-    pub(super) async fn open(
+    pub(super) async fn try_open(
         &self,
         f: &Fixture,
         day: CivilDate,
         purpose: MeasurementPurpose,
-    ) -> (ReviewTarget, i64) {
+    ) -> Result<(ReviewTarget, i64), crate::auth::AuthError> {
         let g = &self.graph;
         let target = ReviewTarget {
             work: g.work,
@@ -418,9 +418,17 @@ impl FinalFixture {
                     },
                 },
             )
-            .await
-            .unwrap();
-        (target, registered.version)
+            .await?;
+        Ok((target, registered.version))
+    }
+
+    pub(super) async fn open(
+        &self,
+        f: &Fixture,
+        day: CivilDate,
+        purpose: MeasurementPurpose,
+    ) -> (ReviewTarget, i64) {
+        self.try_open(f, day, purpose).await.unwrap()
     }
 
     pub(super) async fn confirmation(

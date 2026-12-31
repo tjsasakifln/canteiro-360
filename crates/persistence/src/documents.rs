@@ -269,7 +269,7 @@ impl AuthTransaction {
             let affected = sqlx::query("UPDATE canteiro.documents SET active_version=$3 WHERE tenant_id=$1 AND id=$2 AND active_version=$4")
                 .bind(tenant).bind(document).bind(version).bind(upload.expected_version).execute(&mut *self.tx).await?.rows_affected();
             if affected != 1 {
-                return Err(AuthStoreError);
+                return Err(AuthStoreError::default());
             }
         }
         sqlx::query("INSERT INTO canteiro.document_versions(tenant_id,document_id,version,sha256,content,content_type,file_name,description,category,created_by,scanner) SELECT tenant_id,$3,$4,sha256,content,content_type,file_name,description,category,$5,'clamav-instream' FROM canteiro.document_uploads WHERE tenant_id=$1 AND id=$2 AND status='quarantine'")

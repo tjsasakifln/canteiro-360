@@ -575,6 +575,7 @@ impl AuthService {
         use canteiro_domain::contracts::ExecutionState;
         let day = super::super::contract_start::today(now)?.as_naive_date();
         let execution_state = match order {
+            _ if tx.contract_closed_on(a.tenant, id).await?.is_some() => ExecutionState::Ended,
             Some(_) if tx.measurement_final_contract_complete(a.tenant, id).await? => {
                 ExecutionState::Completed
             }
@@ -588,6 +589,7 @@ impl AuthService {
             Some(_) => ExecutionState::Authorized,
             None => ExecutionState::NotStarted,
         };
+        let editable = editable && execution_state != ExecutionState::Ended;
         tx.commit().await?;
         Ok(ContractView {
             version: row.version,

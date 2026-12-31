@@ -687,5 +687,51 @@ pub(crate) fn render(data: BookSource) -> Result<(Vec<u8>, Vec<u8>), RenderError
     Ok((pdf, xlsx))
 }
 
+/// Relatórios usam os mesmos arquivos do caderno, com outra origem de dados.
+pub(crate) fn render_report(
+    title: &str,
+    footer: &str,
+    cover: Vec<(String, String)>,
+    columns: &'static [&'static str],
+    rows: Vec<Vec<ReportValue>>,
+) -> Result<(Vec<u8>, Vec<u8>), RenderError> {
+    let sheets = [
+        Sheet {
+            tab: "Capa",
+            title: "Posição",
+            cols: &["Campo", "Conteúdo"],
+            rows: cover
+                .into_iter()
+                .map(|(name, value)| vec![text(name), text(value)])
+                .collect(),
+        },
+        Sheet {
+            tab: "Dados",
+            title: "Registros",
+            cols: columns,
+            rows: rows
+                .into_iter()
+                .map(|row| {
+                    row.into_iter()
+                        .map(|v| match v {
+                            ReportValue::Text(value) => Cell::Text(value),
+                            ReportValue::Number(value) => Cell::Number(value, false),
+                            ReportValue::Money(value) => money(value),
+                        })
+                        .collect()
+                })
+                .collect(),
+        },
+    ];
+    let xlsx = xlsx::write(&sheets)?;
+    Ok((pdf::listing(title, footer, &sheets)?, xlsx))
+}
+
+pub(crate) enum ReportValue {
+    Text(String),
+    Number(String),
+    Money(Money),
+}
+
 #[cfg(test)]
 mod tests;

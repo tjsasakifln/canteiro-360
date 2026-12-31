@@ -32,7 +32,7 @@ async fn direct_purchase_needs_decision_before_title_and_cash() -> TestResult {
 }
 
 /// Abre o formulário pelo teclado, preenche e envia com Enter no botão.
-async fn submit(browser: &Browser, form: &str, fields: &[(&str, &str)]) -> TestResult {
+pub(super) async fn submit(browser: &Browser, form: &str, fields: &[(&str, &str)]) -> TestResult {
     let selector = format!("form[aria-label={}]", serde_json::to_string(form)?);
     let summary = format!("details:has(> {selector}) > summary");
     let closed = browser
@@ -105,7 +105,7 @@ async fn capture(
     Ok(())
 }
 
-async fn expect(browser: &Browser, tokens: &[&str]) -> TestResult {
+pub(super) async fn expect(browser: &Browser, tokens: &[&str]) -> TestResult {
     let content = browser.text("main").await?;
     for token in tokens {
         assert!(content.contains(token), "Falta {token} em:\n{content}");
@@ -140,7 +140,7 @@ async fn prepare(h: &Harness, g: &Graph) -> TestResult {
     Ok(())
 }
 
-async fn isolated(h: &Harness, g: &Graph, url: &str) -> TestResult {
+pub(super) async fn isolated(h: &Harness, g: &Graph, url: &str) -> TestResult {
     assert!(!h.http.get(url).send().await?.status().is_success());
     let body = h
         .http

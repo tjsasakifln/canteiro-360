@@ -86,6 +86,111 @@ fn pair(
     })
 }
 
+/// Quadro econômico das obras que a pessoa pode consultar.
+pub(in crate::auth::organizations) struct Economics {
+    pub scopes: Vec<FinanceScope>,
+    pub works: Vec<WorkEconomics>,
+    pub portfolio: EconomicsPair,
+    facts: Facts,
+}
+
+#[allow(clippy::too_many_lines)]
+pub(in crate::auth::organizations) async fn economics(
+    tx: &mut AuthTransaction,
+    a: &RecordAccess,
+    now: OffsetDateTime,
+) -> Result<Economics, AuthError> {
+    let mut page = Partial::default();
+    let contracts = contracts(tx, a, now).await?;
+    let ids = contracts.iter().map(|c| c.0).collect::<Vec<_>>();
+    sync_releases(tx, a.tenant, a.actor.id, &ids).await?;
+    let works = a
+        .snapshot
+        .scopes
+        .iter()
+        .filter(|s| s.kind == "work" && a.permits(s.id, AccessAction::View, now))
+        .map(|s| Ok((entity(s.id)?, s.name.clone())))
+        .collect::<Result<BTreeMap<_, _>, AuthError>>()?;
+    for (id, contract, name) in &contracts {
+        page.scopes.push(FinanceScope {
+            id: entity(*id)?,
+            name: name.clone(),
+            contract: true,
+            direction: Some(Direction::of(contract.draft().perspective)),
+            works: contract
+                .draft()
+                .work_allocations
+                .iter()
+                .filter_map(|w| Some((w.work.id, works.get(&w.work.id)?.clone())))
+                .collect(),
+        });
+    }
+    for (id, name) in &works {
+        if may_read(a, id.as_uuid(), now) {
+            page.scopes.push(FinanceScope {
+                id: *id,
+                name: name.clone(),
+                contract: false,
+                direction: None,
+                works: vec![(*id, name.clone())],
+            });
+        }
+    }
+    let scopes = page
+        .scopes
+        .iter()
+        .map(|s| s.id.as_uuid())
+        .collect::<Vec<_>>();
+    let facts = facts(tx, a.tenant, &scopes).await?;
+    let mut board = board(tx, a, &contracts, &facts, &works, now).await?;
+    // Sem papel financeiro em nenhum registro da obra, ela não aparece.
+    let relevant = page
+        .scopes
+        .iter()
+        .flat_map(|s| s.works.iter().map(|w| w.0))
+        .collect::<BTreeSet<_>>();
+    board.works.retain(|work, _| relevant.contains(work));
+    let estimates = tx
+        .work_estimates(
+            a.tenant,
+            &board.works.keys().map(|w| w.as_uuid()).collect::<Vec<_>>(),
+        )
+        .await?;
+    let (mut cost, mut revenue, mut uncontracted) =
+        (EconomicStages::empty(), EconomicStages::empty(), zero());
+    for (work, sheet) in board.works {
+        let estimate = estimates.iter().find(|e| e.0 == work.as_uuid());
+        let value = estimate
+            .map(|e| stored_money(&e.2))
+            .transpose()?
+            .unwrap_or_else(zero);
+        cost = cost.combine(sheet.cost).map_err(failure)?;
+        revenue = revenue.combine(sheet.revenue).map_err(failure)?;
+        uncontracted = add(uncontracted, value).map_err(failure)?;
+        let mut sources = sheet.sources;
+        sources.sort_by_key(|s| (s.direction == Direction::Receivable, s.stage));
+        page.works.push(WorkEconomics {
+            work,
+            name: works.get(&work).cloned().unwrap_or_default(),
+            figures: pair(sheet.cost, sheet.revenue, value)?,
+            estimate_version: estimate.map_or(0, |e| e.1),
+            may_estimate: may_record(a, work.as_uuid(), now),
+            sources,
+        });
+    }
+    Ok(Economics {
+        scopes: page.scopes,
+        works: page.works,
+        portfolio: pair(cost, revenue, uncontracted)?,
+        facts,
+    })
+}
+#[derive(Default)]
+struct Partial {
+    scopes: Vec<FinanceScope>,
+    works: Vec<WorkEconomics>,
+}
+
 impl AuthService {
     pub async fn finance_page(
         &self,
@@ -119,47 +224,13 @@ impl AuthService {
         page.context = Some(a.context.clone());
         page.organization.clone_from(&a.organization_name);
         page.may_record = a.snapshot.scopes.iter().any(|s| may_record(&a, s.id, now));
-        let contracts = contracts(&mut tx, &a, now).await?;
-        let ids = contracts.iter().map(|c| c.0).collect::<Vec<_>>();
-        sync_releases(&mut tx, a.tenant, a.actor.id, &ids).await?;
-        let works = a
-            .snapshot
-            .scopes
-            .iter()
-            .filter(|s| s.kind == "work" && a.permits(s.id, AccessAction::View, now))
-            .map(|s| Ok((entity(s.id)?, s.name.clone())))
-            .collect::<Result<BTreeMap<_, _>, AuthError>>()?;
-        for (id, contract, name) in &contracts {
-            page.scopes.push(FinanceScope {
-                id: entity(*id)?,
-                name: name.clone(),
-                contract: true,
-                direction: Some(Direction::of(contract.draft().perspective)),
-                works: contract
-                    .draft()
-                    .work_allocations
-                    .iter()
-                    .filter_map(|w| Some((w.work.id, works.get(&w.work.id)?.clone())))
-                    .collect(),
-            });
-        }
-        for (id, name) in &works {
-            if may_read(&a, id.as_uuid(), now) {
-                page.scopes.push(FinanceScope {
-                    id: *id,
-                    name: name.clone(),
-                    contract: false,
-                    direction: None,
-                    works: vec![(*id, name.clone())],
-                });
-            }
-        }
-        let scopes = page
-            .scopes
-            .iter()
-            .map(|s| s.id.as_uuid())
-            .collect::<Vec<_>>();
-        let facts = facts(&mut tx, a.tenant, &scopes).await?;
+        let Economics {
+            scopes,
+            works,
+            portfolio,
+            facts,
+        } = economics(&mut tx, &a, now).await?;
+        (page.scopes, page.works, page.portfolio) = (scopes, works, portfolio);
         if page.may_record {
             page.accounts = tx
                 .financial_accounts(a.tenant)
@@ -183,43 +254,6 @@ impl AuthService {
                 })
                 .collect::<Result<_, AuthError>>()?;
         }
-        let mut board = board(&mut tx, &a, &contracts, &facts, &works, now).await?;
-        // Sem papel financeiro em nenhum registro da obra, ela não aparece.
-        let relevant = page
-            .scopes
-            .iter()
-            .flat_map(|s| s.works.iter().map(|w| w.0))
-            .collect::<BTreeSet<_>>();
-        board.works.retain(|work, _| relevant.contains(work));
-        let estimates = tx
-            .work_estimates(
-                a.tenant,
-                &board.works.keys().map(|w| w.as_uuid()).collect::<Vec<_>>(),
-            )
-            .await?;
-        let (mut cost, mut revenue, mut uncontracted) =
-            (EconomicStages::empty(), EconomicStages::empty(), zero());
-        for (work, sheet) in board.works {
-            let estimate = estimates.iter().find(|e| e.0 == work.as_uuid());
-            let value = estimate
-                .map(|e| stored_money(&e.2))
-                .transpose()?
-                .unwrap_or_else(zero);
-            cost = cost.combine(sheet.cost).map_err(failure)?;
-            revenue = revenue.combine(sheet.revenue).map_err(failure)?;
-            uncontracted = add(uncontracted, value).map_err(failure)?;
-            let mut sources = sheet.sources;
-            sources.sort_by_key(|s| (s.direction == Direction::Receivable, s.stage));
-            page.works.push(WorkEconomics {
-                work,
-                name: works.get(&work).cloned().unwrap_or_default(),
-                figures: pair(sheet.cost, sheet.revenue, value)?,
-                estimate_version: estimate.map_or(0, |e| e.1),
-                may_estimate: may_record(&a, work.as_uuid(), now),
-                sources,
-            });
-        }
-        page.portfolio = pair(cost, revenue, uncontracted)?;
         page.cash = cash(&facts)?;
         if let Some(id) = selected {
             let scope = page

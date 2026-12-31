@@ -20,6 +20,8 @@ mod calculations;
 #[cfg(feature = "ssr")]
 pub mod commercial;
 #[cfg(feature = "ssr")]
+pub mod contract_closure;
+#[cfg(feature = "ssr")]
 pub mod contract_start;
 mod documents;
 #[cfg(feature = "ssr")]
@@ -34,6 +36,8 @@ pub mod form_components;
 #[cfg(feature = "ssr")]
 pub mod formal_amendments;
 mod http;
+#[cfg(feature = "ssr")]
+pub mod maintenance;
 #[cfg(feature = "ssr")]
 pub mod measurement_adjustment;
 #[cfg(feature = "ssr")]
@@ -54,15 +58,23 @@ pub mod notifications;
 pub mod obligations;
 mod organizations;
 mod parties;
+#[cfg(feature = "ssr")]
+pub mod portal;
 mod portfolio;
 #[cfg(feature = "ssr")]
 pub mod pre_amendments;
+#[cfg(feature = "ssr")]
+pub mod project_control;
+#[cfg(feature = "ssr")]
+pub mod project_schedule;
 #[cfg(feature = "ssr")]
 pub mod projects;
 mod prototype;
 #[cfg(feature = "ssr")]
 pub mod record_form;
 mod reliability;
+#[cfg(feature = "ssr")]
+pub mod reports;
 #[cfg(feature = "ssr")]
 pub mod work_diary;
 #[cfg(feature = "ssr")]

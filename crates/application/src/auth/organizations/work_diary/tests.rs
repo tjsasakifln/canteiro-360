@@ -383,5 +383,11 @@ async fn diary_retries_preserve_confirmed_history_and_photo_scope() {
                 (SELECT count(*) FROM canteiro.work_diary_photo_links WHERE tenant_id=$1 AND version=2)",
     ).bind(graph.tenant).fetch_one(&f.admin).await.unwrap();
     assert_eq!(counts, (1, 5, 1));
+    super::reports_tests::assert_listed(
+        &f,
+        &graph.approver,
+        &[canteiro_domain::reports::ReportKind::Diary],
+    )
+    .await;
     f.close().await;
 }

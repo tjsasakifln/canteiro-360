@@ -1430,11 +1430,23 @@ mod measurement_book_tests;
 #[path = "pre_amendments/tests.rs"]
 mod pre_amendments_tests;
 
+#[path = "contract_closure/tests.rs"]
+mod contract_closure_tests;
 #[path = "finance/tests.rs"]
 mod finance_tests;
 #[path = "formal_amendments/tests.rs"]
 mod formal_amendments_tests;
+#[path = "maintenance/tests.rs"]
+mod maintenance_tests;
 #[path = "measurement_corrections/tests.rs"]
 mod measurement_corrections_tests;
+#[path = "portal/tests.rs"]
+mod portal_tests;
+#[path = "project_control/tests.rs"]
+mod project_control_tests;
+#[path = "project_schedule/tests.rs"]
+mod project_schedule_tests;
+#[path = "reports/tests.rs"]
+mod reports_tests;
 #[path = "work_receptions/tests.rs"]
 mod work_receptions_tests;

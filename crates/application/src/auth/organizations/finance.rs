@@ -37,7 +37,7 @@ use canteiro_persistence::{
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-mod page;
+pub(super) mod page;
 
 const READERS: [AccessAction; 3] = [
     AccessAction::RecordPayment,

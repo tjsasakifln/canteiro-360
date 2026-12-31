@@ -6,6 +6,7 @@ mod calculations;
 mod commercial;
 mod commercial_pages;
 pub mod config;
+mod contract_closure;
 mod contract_start;
 mod documents;
 pub mod error;
@@ -15,6 +16,7 @@ mod execution_planning;
 mod finance;
 mod formal_amendments;
 mod forms;
+mod maintenance;
 mod measurement_adjustment;
 mod measurement_book;
 mod measurement_corrections;
@@ -26,11 +28,16 @@ mod notifications;
 mod obligations;
 mod organizations;
 mod parties;
+mod portal;
 mod portfolio;
 mod pre_amendments;
+mod project_control;
+mod project_schedule;
 mod projects;
 mod record_form;
+mod record_page;
 mod reliability;
+mod reports;
 mod work_diary;
 mod work_quality;
 mod work_receptions;
@@ -50,6 +57,24 @@ use tower::ServiceExt;
 use tower_http::{
     compression::CompressionLayer, services::ServeDir, set_header::SetResponseHeaderLayer,
 };
+
+/// Só a página inicial pública pode ser indexada.
+async fn robots() -> &'static str {
+    "User-agent: *\nAllow: /$\nAllow: /pkg/\nDisallow: /\n"
+}
+
+/// Páginas de registro, erros e downloads nunca entram em buscadores.
+async fn keep_private(request: Request<Body>, next: Next) -> Response {
+    let public = matches!(request.uri().path(), "/" | "/robots.txt");
+    let mut response = next.run(request).await;
+    if !public {
+        response.headers_mut().insert(
+            "x-robots-tag",
+            HeaderValue::from_static("noindex, nofollow, noarchive"),
+        );
+    }
+    response
+}
 
 pub fn router(config: &Config) -> Router {
     let options = config.leptos_options();
@@ -77,6 +102,12 @@ pub fn router(config: &Config) -> Router {
         .merge(authorized_requests::routes())
         .merge(finance::routes())
         .merge(measurement_corrections::routes())
+        .merge(contract_closure::routes())
+        .merge(maintenance::routes())
+        .merge(portal::routes())
+        .merge(reports::routes())
+        .merge(project_control::routes())
+        .merge(project_schedule::routes())
         .merge(work_receptions::routes())
         .merge(formal_amendments::routes())
         .merge(measurement_book::routes())
@@ -105,6 +136,7 @@ pub fn router(config: &Config) -> Router {
             "/api/prototipo/{organization}/medicoes/preview",
             axum::routing::post(forms::preview).layer(axum::extract::DefaultBodyLimit::max(16_384)),
         )
+        .route("/robots.txt", get(robots))
         .route(
             "/healthz",
             get(|| async { Json(canteiro_application::liveness()) }),
@@ -140,6 +172,7 @@ pub fn router(config: &Config) -> Router {
             header::REFERRER_POLICY,
             HeaderValue::from_static("no-referrer"),
         ))
+        .layer(middleware::from_fn(keep_private))
         .layer(CompressionLayer::new())
         .with_state(options)
 }

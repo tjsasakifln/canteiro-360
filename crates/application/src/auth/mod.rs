@@ -39,6 +39,10 @@ impl AuthError {
             message: message.into(),
         }
     }
+    /// Preenchimento recusado antes de chegar ao serviço.
+    pub fn refused_input(message: impl Into<String>) -> Self {
+        Self::new(AuthErrorKind::InvalidInput, "invalid_input", message)
+    }
     fn unavailable() -> Self {
         Self::new(
             AuthErrorKind::Unavailable,
@@ -85,8 +89,10 @@ impl AuthError {
     }
 }
 impl From<AuthStoreError> for AuthError {
-    fn from(_: AuthStoreError) -> Self {
-        Self::unavailable()
+    fn from(error: AuthStoreError) -> Self {
+        error.rule().map_or_else(Self::unavailable, |rule| {
+            Self::new(AuthErrorKind::InvalidInput, "rule_refused", rule)
+        })
     }
 }
 

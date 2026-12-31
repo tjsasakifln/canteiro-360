@@ -543,5 +543,11 @@ async fn work_quality_closes_only_with_evidence_and_preserves_warning_delivery_a
         Some("Recebida. A equipe pedirá vistoria conjunta.")
     );
     assert!(!view.can_reply);
+    super::reports_tests::assert_listed(
+        &f,
+        &g.owner,
+        &[canteiro_domain::reports::ReportKind::Quality],
+    )
+    .await;
     f.close().await;
 }

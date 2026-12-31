@@ -17,8 +17,12 @@ pub use values::{
 pub mod documents;
 pub mod obligations;
 pub mod parties;
+pub mod portal;
 pub mod portfolio;
+pub mod project_control;
+pub mod project_schedule;
 pub mod projects;
+pub mod reports;
 
 pub mod budget_csv;
 pub mod budget_lifecycle;
@@ -27,6 +31,7 @@ pub mod budgets;
 pub mod catalog_csv;
 pub mod catalogs;
 pub mod compositions;
+pub mod contract_closure;
 pub mod contract_start;
 pub mod contracts;
 pub mod execution_planning;
@@ -38,6 +43,7 @@ pub mod work_diary;
 pub mod execution_pause;
 pub mod finance;
 pub mod formal_amendments;
+pub mod maintenance;
 pub mod measurement_adjustment;
 pub mod measurement_calculation;
 pub mod measurement_finalization;

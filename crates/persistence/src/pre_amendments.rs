@@ -105,7 +105,7 @@ impl AuthTransaction {
                 (c.tenant_id,c.kind,c.scope_id,c.id,c.current_version)
            WHERE c.tenant_id=$1 AND c.kind='contract' AND c.scope_id=ANY($2)
              AND jsonb_typeof(v.payload#>'{contract,formalization}')='object'
-           ORDER BY c.contract_year DESC,c.contract_sequence DESC LIMIT 100",
+           ORDER BY c.contract_year DESC,c.contract_sequence DESC LIMIT 5000",
         )
         .bind(tenant)
         .bind(scopes)

@@ -26,14 +26,19 @@ pub mod reliability;
 pub mod documents;
 pub mod obligations;
 pub mod parties;
+pub mod portal;
 pub mod portfolio;
+pub mod project_control;
+pub mod project_schedule;
 pub mod projects;
+pub mod reports;
 
 pub mod notifications;
 
 pub mod estimating;
 
 pub mod commercial;
+pub mod contract_closure;
 pub mod contract_start;
 pub mod execution_planning;
 
@@ -43,6 +48,7 @@ pub mod authorized_requests;
 pub mod execution_pause;
 pub mod finance;
 pub mod formal_amendments;
+pub mod maintenance;
 pub mod measurement_adjustment;
 pub mod measurement_book;
 pub mod measurement_finalization;

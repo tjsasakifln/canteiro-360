@@ -5,12 +5,29 @@ use sqlx::{Postgres, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-#[derive(Debug, thiserror::Error)]
+/// Estado do PostgreSQL reservado às recusas de regra escritas para a pessoa.
+const RULE_REFUSED: &str = "CT360";
+
+#[derive(Debug, Default, thiserror::Error)]
 #[error("Acesso temporariamente indisponível.")]
-pub struct AuthStoreError;
+pub struct AuthStoreError {
+    rule: Option<String>,
+}
+impl AuthStoreError {
+    /// Texto de uma regra do banco que recusou o registro. Outras falhas
+    /// continuam sem detalhe.
+    pub fn rule(self) -> Option<String> {
+        self.rule
+    }
+}
 impl From<sqlx::Error> for AuthStoreError {
-    fn from(_: sqlx::Error) -> Self {
-        Self
+    fn from(error: sqlx::Error) -> Self {
+        Self {
+            rule: error
+                .as_database_error()
+                .filter(|e| e.code().as_deref() == Some(RULE_REFUSED))
+                .map(|e| e.message().to_owned()),
+        }
     }
 }
 
@@ -328,7 +345,7 @@ impl AuthTransaction {
         let inserted = sqlx::query("INSERT INTO canteiro_auth.mail_outbox(id,invitation_tenant_id,invitation_id,invitation_expires_at,payload) SELECT id,tenant_id,id,LEAST(expires_at,COALESCE(membership_valid_until,expires_at)),$3 FROM canteiro.organization_invites WHERE tenant_id=$1 AND id=$2 AND revoked_at IS NULL AND accepted_at IS NULL")
             .bind(tenant).bind(invitation).bind(payload).execute(&mut *self.tx).await?.rows_affected();
         if inserted != 1 {
-            return Err(AuthStoreError);
+            return Err(AuthStoreError::default());
         }
         Ok(())
     }

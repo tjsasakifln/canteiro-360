@@ -92,7 +92,7 @@ pub(super) async fn seed_change(f: &Fixture, x: &FinalFixture) -> ChangeFixture 
     }
 }
 
-async fn detail(f: &Fixture, x: &FinalFixture) -> AmendmentContract {
+pub(super) async fn detail(f: &Fixture, x: &FinalFixture) -> AmendmentContract {
     f.service
         .pre_amendment_page(&x.graph.owner.token, None, Some(x.graph.contract), None)
         .await
@@ -427,6 +427,15 @@ async fn formal_amendment_applies_once_after_the_last_definitive_and_keeps_histo
         .execute(&f.admin)
         .await;
     assert!(direct.is_err());
+    super::reports_tests::assert_listed(
+        &f,
+        &x.graph.owner,
+        &[
+            canteiro_domain::reports::ReportKind::Amendments,
+            canteiro_domain::reports::ReportKind::PreAmendments,
+        ],
+    )
+    .await;
 }
 
 #[tokio::test]
