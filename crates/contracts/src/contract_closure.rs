@@ -51,6 +51,8 @@ pub struct ClosureDetail {
     pub history: Vec<ClosureView>,
     pub documents: Vec<VerifiedDocument>,
     pub may_close: bool,
+    /// Compromissos aguardando decisão, que não podem mais ser aprovados.
+    pub pending: i64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -51,6 +51,13 @@ fn remaining(d: &ClosureDetail) -> AnyView {
         "/privado/medicoes",
         "Abrir medições",
     )];
+    if d.pending > 0 {
+        items.push((
+            format!("Recusar ou retirar {} pedido(s) de compromisso que o encerramento impede de aprovar", d.pending),
+            "/privado/decisoes",
+            "Abrir decisões",
+        ));
+    }
     if let Some(b) = &d.balances {
         let mut push = |value: canteiro_domain::decimal::Money, text: &str| {
             if !value.value().is_zero() {

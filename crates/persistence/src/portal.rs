@@ -39,7 +39,12 @@ const SHARE: &str = "SELECT jsonb_build_object('id',s.id,'purpose',s.purpose,'ti
         'reference',jsonb_build_object('id',s.document_id,'version',s.document_version::TEXT),
         'name',(SELECT f.file_name FROM canteiro.document_versions f
             WHERE (f.tenant_id,f.document_id,f.version)=(s.tenant_id,s.document_id,s.document_version))) END,
-    'events',(SELECT COALESCE(jsonb_agg(jsonb_build_object('kind',e.kind,'author',u.email,'reason',e.reason,'body',e.payload,
+    'events',(SELECT COALESCE(jsonb_agg(jsonb_build_object('kind',e.kind,'author',u.email,'reason',e.reason,
+        -- A situação do envio é a de agora, não a do momento em que chegou.
+        'body',e.payload||CASE WHEN e.kind='uploaded' THEN jsonb_build_object('status',COALESCE((SELECT CASE d.status
+            WHEN 'accepted' THEN 'Arquivo verificado e guardado.' WHEN 'rejected' THEN 'Arquivo recusado pela verificação.'
+            ELSE 'Aguardando verificação de segurança.' END FROM canteiro.document_uploads d
+            WHERE (d.tenant_id,d.id)=(e.tenant_id,(e.payload->>'upload')::UUID)),'')) ELSE '{}'::JSONB END,
         'recorded_at',to_char(e.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) ORDER BY e.version),'[]')
         FROM canteiro.portal_events e JOIN canteiro_auth.users u ON u.id=e.actor_id
         WHERE (e.tenant_id,e.share_id)=(s.tenant_id,s.id)))::TEXT

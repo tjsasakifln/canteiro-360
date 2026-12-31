@@ -377,6 +377,12 @@ async fn an_upload_request_accepts_one_new_file_and_ends_with_the_share() {
     let events = &sent.iter().find(|s| s.id == share).unwrap().events;
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].body["file_name"], "certidao.txt");
+    assert!(
+        events[0].body["status"]
+            .as_str()
+            .unwrap()
+            .contains("verificação")
+    );
     let scope: Uuid =
         sqlx::query_scalar("SELECT scope_id FROM canteiro.document_uploads WHERE id=$1")
             .bind(
@@ -406,4 +412,47 @@ async fn an_upload_request_accepts_one_new_file_and_ends_with_the_share() {
     .await
     .unwrap();
     assert!(send(Uuid::new_v4()).await.is_err());
+}
+
+// Regressões da revisão independente das etapas #50 a #59.
+#[tokio::test]
+#[ignore = "requer PostgreSQL local isolado"]
+async fn a_guest_only_uploads_through_the_item() {
+    use canteiro_contracts::documents::*;
+    let f = Fixture::new(12).await;
+    let x = seed_final_fixture(&f).await;
+    let d = Desk::new(&f, &x).await;
+    let share = d
+        .share(d.a().0, SharePurpose::Upload, "Certidão", None)
+        .await;
+    let sent = f
+        .service
+        .document_upload_new(
+            &d.a().0.token,
+            UploadDocument {
+                scope: DocumentScope {
+                    organization_id: d.a().1.organization_id.clone(),
+                    context_version: d.a().1.context_version,
+                    scope_id: x.graph.work.to_string(),
+                },
+                operation_key: Uuid::new_v4().to_string(),
+                document_id: None,
+                expected_version: 0,
+                file_name: "outro.txt".into(),
+                description: "Sem passar pelo item".into(),
+                category: "evidence".into(),
+                content_base64: "Y29udGV1ZG8=".into(),
+            },
+        )
+        .await;
+    assert!(sent.is_err());
+    let events = d
+        .sent()
+        .await
+        .into_iter()
+        .find(|s| s.id == share)
+        .unwrap()
+        .events
+        .len();
+    assert_eq!(events, 0);
 }

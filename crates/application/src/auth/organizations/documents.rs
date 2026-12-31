@@ -79,6 +79,14 @@ fn edit_permitted(
         .any(|action| snapshot.permits(actor, scope, *action, zero(), at))
 }
 
+/// Envio pedido em um item do portal, registrado na mesma transação do arquivo.
+pub(super) struct GuestUpload<'a> {
+    pub share: Uuid,
+    pub operation: Uuid,
+    pub fingerprint: &'a [u8],
+    pub reason: &'a str,
+}
+
 struct DocumentAccess {
     tenant: Uuid,
     actor: Actor,
@@ -154,6 +162,7 @@ impl AuthService {
         token: &str,
         scope: &DocumentScope,
         edit: bool,
+        guest: bool,
     ) -> Result<(AuthTransaction, DocumentAccess), AuthError> {
         let (mut tx, actor) = self.organization_transaction(token).await?;
         let tenant = id(&scope.organization_id)?;
@@ -176,7 +185,7 @@ impl AuthService {
                 .maintenance_roles(tenant, resource, actor.id)
                 .await?
                 .is_empty();
-        let invited = edit && tx.portal_may_upload(tenant, resource, actor.id).await?;
+        let invited = guest && edit && tx.portal_may_upload(tenant, resource, actor.id).await?;
         let access = DocumentAccess {
             linked,
             invited,
@@ -251,7 +260,7 @@ impl AuthService {
         before: Option<&str>,
     ) -> Result<DocumentsList, AuthError> {
         self.limit("documents-read", token, 120, 60).await?;
-        let (mut tx, access) = self.document_access(token, scope, false).await?;
+        let (mut tx, access) = self.document_access(token, scope, false, false).await?;
         let before = before
             .map(|v| {
                 parse_utc_rfc3339(v).ok_or_else(|| invalid("Atualize a lista para continuar."))
@@ -321,10 +330,22 @@ impl AuthService {
         token: &str,
         input: UploadDocument,
     ) -> Result<DocumentUploadResult, AuthError> {
+        self.document_upload_as(token, input, None).await
+    }
+
+    /// Quem envia pelo portal só chega aqui com o item que pediu o arquivo.
+    pub(super) async fn document_upload_as(
+        &self,
+        token: &str,
+        input: UploadDocument,
+        guest: Option<GuestUpload<'_>>,
+    ) -> Result<DocumentUploadResult, AuthError> {
         self.limit("documents-upload", token, 30, 60).await?;
         // Autorizar antes de decodificar ou analisar conteúdo controlado pelo cliente.
         // A transação é encerrada para não bloquear a organização durante a análise.
-        let (mut tx, access) = self.document_access(token, &input.scope, true).await?;
+        let (mut tx, access) = self
+            .document_access(token, &input.scope, true, guest.is_some())
+            .await?;
         let limited = access.only_linked(tx.now().await?);
         if limited && (input.category != "evidence" || input.document_id.is_some()) {
             return Err(invalid(
@@ -403,7 +424,9 @@ impl AuthService {
             .map_err(|_| AuthError::unavailable())?,
         )
         .to_vec();
-        let (mut tx, access) = self.document_access(token, &input.scope, true).await?;
+        let (mut tx, access) = self
+            .document_access(token, &input.scope, true, guest.is_some())
+            .await?;
         let upload_id = if let Some(row) = tx.document_upload_by_key(access.tenant, key).await? {
             access.owns_upload(&row)?;
             if row.fingerprint != fingerprint {
@@ -455,6 +478,22 @@ impl AuthService {
                 category: &input.category,
             })
             .await?;
+            if let Some(g) = &guest {
+                tx.portal_event_insert(
+                    g.share,
+                    "uploaded",
+                    &serde_json::json!({ "upload": upload, "file_name": input.file_name })
+                        .to_string(),
+                    g.reason,
+                    &canteiro_persistence::portal::PortalOperation {
+                        tenant: access.tenant,
+                        actor: access.actor.id,
+                        operation: g.operation,
+                        fingerprint: g.fingerprint,
+                    },
+                )
+                .await?;
+            }
             upload
         };
         self.document_revalidate(token, &mut tx, &access).await?;
@@ -479,7 +518,7 @@ impl AuthService {
         scope: &DocumentScope,
         upload: Uuid,
     ) -> Result<DocumentUploadResult, AuthError> {
-        let (mut tx, access) = self.document_access(token, scope, true).await?;
+        let (mut tx, access) = self.document_access(token, scope, true, true).await?;
         let row = tx
             .document_upload(access.tenant, upload)
             .await?
@@ -496,7 +535,7 @@ impl AuthService {
         tx.commit().await?;
         // Não manter bloqueios da organização enquanto um serviço externo trabalha.
         let verdict = scanner::scan(&bytes).await;
-        let (mut tx, access) = self.document_access(token, scope, true).await?;
+        let (mut tx, access) = self.document_access(token, scope, true, true).await?;
         let row = tx
             .document_upload(access.tenant, upload)
             .await?
@@ -567,7 +606,9 @@ impl AuthService {
         input: DocumentLinkRequest,
     ) -> Result<DocumentLink, AuthError> {
         self.limit("documents-link", token, 60, 60).await?;
-        let (mut tx, access) = self.document_access(token, &input.scope, false).await?;
+        let (mut tx, access) = self
+            .document_access(token, &input.scope, false, false)
+            .await?;
         let document = id(&input.document_id)?;
         let row = tx
             .document_version(access.tenant, document, input.version)
@@ -621,7 +662,7 @@ impl AuthService {
         if !crypto::token_valid(ticket) {
             return Err(unavailable_document());
         }
-        let (mut tx, access) = self.document_access(token, scope, false).await?;
+        let (mut tx, access) = self.document_access(token, scope, false, false).await?;
         let ticket = tx
             .document_ticket(
                 access.tenant,
@@ -659,7 +700,9 @@ impl AuthService {
         input: RecordDocumentSignature,
     ) -> Result<(), AuthError> {
         self.limit("documents-signature", token, 30, 60).await?;
-        let (mut tx, access) = self.document_access(token, &input.scope, true).await?;
+        let (mut tx, access) = self
+            .document_access(token, &input.scope, true, false)
+            .await?;
         if access.only_linked(tx.now().await?) {
             return Err(unavailable_document());
         }

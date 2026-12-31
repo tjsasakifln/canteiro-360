@@ -2,7 +2,7 @@
 use super::{
     authorized_requests::entity,
     contract_start::today,
-    documents::DocumentDownload,
+    documents::{DocumentDownload, GuestUpload},
     projects::{RecordAccess, operation_id, reason, record_denied, repeated_conflict},
     *,
 };
@@ -39,6 +39,11 @@ fn may_share(a: &RecordAccess, scope: Uuid, now: OffsetDateTime) -> bool {
         ]
         .into_iter()
         .any(|action| a.permits(scope, action, now))
+}
+
+fn crypto_digest(content: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(content))
 }
 
 async fn received(
@@ -445,48 +450,43 @@ impl AuthService {
         if s.purpose != SharePurpose::Upload.key() {
             return Err(record_denied());
         }
-        tx.commit().await?;
-        let sent = self
-            .document_upload_new(
-                token,
-                UploadDocument {
-                    scope: DocumentScope {
-                        organization_id: context.organization_id.clone(),
-                        context_version: context.context_version,
-                        scope_id: s.scope_id.to_string(),
-                    },
-                    operation_key: operation_key.to_owned(),
-                    document_id: None,
-                    expected_version: 0,
-                    file_name: file_name.clone(),
-                    description: why.clone(),
-                    category: "evidence".into(),
-                    content_base64: STANDARD.encode(content),
-                },
-            )
-            .await?;
-        let payload = serde_json::json!({
-            "upload": sent.upload_id, "file_name": file_name, "status": sent.message,
-        })
-        .to_string();
-        let print = crypto::hash("portal-upload-v1", &format!("{}:{why}", sent.upload_id));
-        let (mut tx, a) = self.record_access(token, Some(context)).await?;
-        let a = a.ok_or_else(record_denied)?;
-        let s = received(&mut tx, &a, share).await?;
+        let print = crypto::hash(
+            "portal-upload-v2",
+            &format!("{share}:{file_name}:{why}:{}", crypto_digest(&content)),
+        );
         if let Some(receipt) = repeated(&mut tx, &a, operation, &print).await? {
             tx.commit().await?;
             return Ok(receipt);
         }
-        self.portal_record(
+        tx.commit().await?;
+        // O arquivo e o registro do envio entram juntos, com o item ainda ativo.
+        self.document_upload_as(
             token,
-            tx,
-            &a,
-            &s,
-            PortalEventKind::Uploaded,
-            &payload,
-            &why,
-            (operation, &print),
+            UploadDocument {
+                scope: DocumentScope {
+                    organization_id: context.organization_id.clone(),
+                    context_version: context.context_version,
+                    scope_id: s.scope_id.to_string(),
+                },
+                operation_key: operation_key.to_owned(),
+                document_id: None,
+                expected_version: 0,
+                file_name,
+                description: why.clone(),
+                category: "evidence".into(),
+                content_base64: STANDARD.encode(content),
+            },
+            Some(GuestUpload {
+                share: s.id,
+                operation,
+                fingerprint: &print,
+                reason: &why,
+            }),
         )
-        .await
+        .await?;
+        Ok(PortalReceipt {
+            id: share,
+            repeated: false,
+        })
     }
 }

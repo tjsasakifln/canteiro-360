@@ -114,7 +114,24 @@ impl AuthTransaction {
         .await?)
     }
 
-    /// Último dia de medição vigente ou de diário registrado.
+    /// Pedidos que perderam a base com o encerramento e precisam ser recusados.
+    pub async fn contract_pending_commitments(
+        &mut self,
+        tenant: Uuid,
+        contract: Uuid,
+    ) -> Result<i64, AuthStoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT count(*) FROM canteiro.authorized_requests r WHERE (r.tenant_id,r.contract_id)=($1,$2)
+               AND r.kind IN ('commitment','advance') AND canteiro.request_outcome(r.tenant_id,r.id)='pending'
+               AND NOT EXISTS (SELECT 1 FROM canteiro.maintenance_measurements m WHERE (m.tenant_id,m.billing_id)=(r.tenant_id,r.id))",
+        )
+        .bind(tenant)
+        .bind(contract)
+        .fetch_one(&mut *self.tx)
+        .await?)
+    }
+
+    /// Último dia de medição vigente, de diário ou de manutenção executada.
     pub async fn contract_last_activity(
         &mut self,
         tenant: Uuid,
@@ -126,7 +143,9 @@ impl AuthTransaction {
                   ON (v.tenant_id,v.contract_id,v.work_id,v.id,v.version)=
                      (r.tenant_id,r.contract_id,r.work_id,r.id,r.current_version)
                 WHERE (r.tenant_id,r.contract_id)=($1,$2) AND v.state<>'superseded'),
-               (SELECT max(d.record_day) FROM canteiro.work_diaries d WHERE (d.tenant_id,d.contract_id)=($1,$2)))",
+               (SELECT max(d.record_day) FROM canteiro.work_diaries d WHERE (d.tenant_id,d.contract_id)=($1,$2)),
+               (SELECT max(m.performed_on) FROM canteiro.maintenance_reports m WHERE (m.tenant_id,m.contract_id)=($1,$2)
+                  AND canteiro.maintenance_report_outcome(m.tenant_id,m.id)<>'refused'))",
         )
         .bind(tenant)
         .bind(contract)

@@ -110,6 +110,12 @@ async fn balances(
     for row in tx.measured_totals(tenant, &[id]).await? {
         measured = add(measured, stored_money(&row.base_amount)?).map_err(failure)?;
     }
+    // A manutenção é executada fora da medição comum e reduz o mesmo saldo.
+    let consumed = stored_money(&tx.maintenance_consumed(tenant, id).await?)?;
+    let unexecuted = sub(sub(contracted, measured).map_err(failure)?, consumed).map_err(failure)?;
+    for (_, _, _, amount) in tx.maintenance_measured(tenant, &[id]).await? {
+        measured = add(measured, stored_money(&amount)?).map_err(failure)?;
+    }
     for origin in tx.financial_origins(tenant, &[id]).await? {
         to_invoice = add(to_invoice, stored_money(&origin.open)?).map_err(failure)?;
     }
@@ -134,7 +140,7 @@ async fn balances(
     Ok(ClosureBalances {
         contracted,
         measured,
-        unexecuted: sub(contracted, measured).map_err(failure)?,
+        unexecuted,
         to_invoice,
         open_titles,
         retained: stored_money(&tx.retention_open(tenant, id).await?)?,
@@ -370,6 +376,11 @@ async fn detail(
         history,
         documents,
         may_close,
+        pending: if sees_finance {
+            tx.contract_pending_commitments(a.tenant, scope).await?
+        } else {
+            0
+        },
     })
 }
 

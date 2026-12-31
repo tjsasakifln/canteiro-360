@@ -433,6 +433,7 @@ fn ten_thousand_rows_keep_every_line_in_all_files() {
         cut_at: "2030-01-01T12:00:00Z".into(),
         version: REPORT_VERSION,
         calculation_policy: "C360-DECIMAL-1".into(),
+        basis: vec![],
         rows: (0..10_000).map(row).collect(),
         totals: vec![],
     };
@@ -445,4 +446,211 @@ fn ten_thousand_rows_keep_every_line_in_all_files() {
     let csv = String::from_utf8(csv(&document)).unwrap();
     assert_eq!(csv.matches("SV-").count(), 10_000);
     assert!(csv.contains("\"'=Serviço"));
+}
+
+// Regressões da revisão independente das etapas #50 a #59.
+async fn revoke_scope(f: &Fixture, person: Uuid, scope: EntityId) {
+    let mut tx = f.admin.begin().await.unwrap();
+    for (sql, bind) in [
+        (
+            "ALTER TABLE canteiro.access_grants DISABLE TRIGGER USER",
+            false,
+        ),
+        (
+            "UPDATE canteiro.access_grants SET revoked_at=clock_timestamp(),version=version+1 WHERE user_id=$1 AND scope_id=$2 AND revoked_at IS NULL",
+            true,
+        ),
+        (
+            "ALTER TABLE canteiro.access_grants ENABLE TRIGGER USER",
+            false,
+        ),
+    ] {
+        let q = sqlx::query(sql);
+        let q = if bind {
+            q.bind(person).bind(scope.as_uuid())
+        } else {
+            q
+        };
+        q.execute(&mut *tx).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL local isolado"]
+async fn a_stored_portfolio_closes_when_one_contract_is_revoked() {
+    let f = Fixture::new(12).await;
+    let x = seed_final_fixture(&f).await;
+    let _fin = with_titles(&f, &x).await;
+    let g = &x.graph;
+    let owner = (&g.owner, &x.owner_context);
+    let filter = ReportFilter::new(ReportKind::Portfolio);
+    let asked = desk(
+        &f,
+        owner,
+        Uuid::new_v4(),
+        DeskChange::Generate {
+            filter: filter.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(run_next(&f.database).await.unwrap());
+    // Perde o contrato inteiro e conserva o papel financeiro na obra.
+    revoke_scope(&f, g.owner.id, g.contract).await;
+    let now = live(&f, &g.owner, filter.clone()).await;
+    let closed = f
+        .service
+        .report_download(&g.owner.token, asked.id, ReportFormat::Csv)
+        .await
+        .unwrap_err();
+    assert_eq!(closed.kind(), AuthErrorKind::Forbidden);
+    assert!(!format!("{:?}", now.totals).contains("1000"));
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL local isolado"]
+async fn a_stored_report_closes_when_its_work_is_revoked() {
+    let f = Fixture::new(12).await;
+    let x = seed_final_fixture(&f).await;
+    let g = &x.graph;
+    let owner = (&g.owner, &x.owner_context);
+    let mut filter = ReportFilter::new(ReportKind::Contracts);
+    filter.work = Some(g.work);
+    let asked = desk(
+        &f,
+        owner,
+        Uuid::new_v4(),
+        DeskChange::Generate {
+            filter: filter.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(run_next(&f.database).await.unwrap());
+    revoke_scope(&f, g.owner.id, g.work).await;
+    assert!(
+        f.service
+            .report_page(&g.owner.token, None, filter.clone(), None, 1)
+            .await
+            .is_err()
+    );
+    assert!(
+        f.service
+            .report_page(&g.owner.token, None, filter, Some(asked.id), 1)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL local isolado"]
+async fn titles_by_work_add_up_to_the_contract() {
+    let f = Fixture::new(12).await;
+    let x = seed_final_fixture(&f).await;
+    let _fin = with_titles(&f, &x).await;
+    let g = &x.graph;
+    let second = Uuid::new_v4();
+    let t = TenantId::from_uuid(g.tenant).unwrap();
+    // O contrato passa a atender uma segunda obra.
+    let mut tx = f.admin.begin().await.unwrap();
+    for sql in [
+        "INSERT INTO canteiro.access_scopes SELECT (jsonb_populate_record(s,jsonb_build_object('id',$3::UUID,'name','Segunda obra'))).* FROM canteiro.access_scopes s WHERE (s.tenant_id,s.id)=($1,$2)",
+        "INSERT INTO canteiro.portfolio_works SELECT (jsonb_populate_record(s,jsonb_build_object('id',$3::UUID,'title','Segunda obra'))).* FROM canteiro.portfolio_works s WHERE (s.tenant_id,s.id)=($1,$2)",
+    ] {
+        sqlx::query(sql)
+            .bind(g.tenant)
+            .bind(g.work.as_uuid())
+            .bind(second)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    // Contrato e origem financeira repartidos em 60% e 40%.
+    for sql in [
+        "ALTER TABLE canteiro.commercial_versions DISABLE TRIGGER USER",
+        "ALTER TABLE canteiro.financial_origins DISABLE TRIGGER USER",
+    ] {
+        sqlx::query(sql).execute(&mut *tx).await.unwrap();
+    }
+    for sql in [
+        "UPDATE canteiro.commercial_versions SET payload=jsonb_set(jsonb_set(payload,'{contract,draft,work_allocations}',jsonb_build_array(jsonb_set(payload#>'{contract,draft,work_allocations,0}','{declared_percent}','\"60\"'),jsonb_set(replace((payload#>'{contract,draft,work_allocations,0}')::TEXT,$2::TEXT,$3::TEXT)::JSONB,'{declared_percent}','\"40\"'))),'{contract,works}',(payload#>'{contract,works}')||replace((payload#>'{contract,works}')::TEXT,$2::TEXT,$3::TEXT)::JSONB) WHERE id=$1",
+        "UPDATE canteiro.financial_origins SET shares=jsonb_build_array(jsonb_build_object('work',$2::TEXT,'percent','60'),jsonb_build_object('work',$3::TEXT,'percent','40')) WHERE contract_id=$1",
+    ] {
+        sqlx::query(sql)
+            .bind(g.contract.as_uuid())
+            .bind(g.work.as_uuid().to_string())
+            .bind(second.to_string())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    for sql in [
+        "ALTER TABLE canteiro.commercial_versions ENABLE TRIGGER USER",
+        "ALTER TABLE canteiro.financial_origins ENABLE TRIGGER USER",
+    ] {
+        sqlx::query(sql).execute(&mut *tx).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+    let second = EntityId::from_uuid(second).unwrap();
+    scoped_grant(&f, t, &g.owner, &g.owner, second, ("viewer", &["view"], 0)).await;
+    for (work, expected) in [
+        (None, "600.00"),
+        (Some(g.work), "360.00"),
+        (Some(second), "240.00"),
+    ] {
+        let mut filter = ReportFilter::new(ReportKind::Payables);
+        filter.work = work;
+        let d = live(&f, &g.owner, filter).await;
+        let open = d
+            .totals
+            .iter()
+            .find(|t| t.0 == "Em aberto")
+            .map_or(ReportCell::Money(money("0")), |t| t.1.clone());
+        assert_eq!(open, ReportCell::Money(money(expected)));
+    }
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL local isolado"]
+async fn a_viewer_opens_the_origin_of_a_measurement() {
+    let f = Fixture::new(12).await;
+    let x = seed_final_fixture(&f).await;
+    let _fin = with_titles(&f, &x).await;
+    let g = &x.graph;
+    let t = TenantId::from_uuid(g.tenant).unwrap();
+    revoke(&f, g.supplier.id).await;
+    for scope in [g.work, g.contract] {
+        scoped_grant(
+            &f,
+            t,
+            &g.owner,
+            &g.supplier,
+            scope,
+            ("viewer", &["view"], 0),
+        )
+        .await;
+    }
+    let _ = f.current_scope(&g.supplier).await;
+    let page = f
+        .service
+        .finance_page(&g.supplier.token, None, None)
+        .await
+        .unwrap();
+    assert!(page.scopes.is_empty());
+    let c = live(&f, &g.supplier, ReportFilter::new(ReportKind::Contracts)).await;
+    assert_eq!(c.rows[0].cells[5], ReportCell::Text(String::new()));
+    let d = live(&f, &g.supplier, ReportFilter::new(ReportKind::Measurements)).await;
+    assert!(!d.rows.is_empty());
+    assert!(
+        d.rows
+            .iter()
+            .all(|r| r.link.starts_with("/privado/caderno-medicao?"))
+    );
+    let own = live(&f, &g.owner, ReportFilter::new(ReportKind::Measurements)).await;
+    assert!(
+        own.rows[0]
+            .link
+            .starts_with("/privado/medicoes/definitiva?")
+    );
 }

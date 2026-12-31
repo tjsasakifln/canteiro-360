@@ -46,6 +46,8 @@ pub struct LinkWrite<'a> {
     pub starts_on: Date,
     pub ends_on: Option<Date>,
     pub approval_limit: Option<String>,
+    /// Fornecedora que a executora representa.
+    pub supplier: Option<Uuid>,
 }
 
 pub struct RequestWrite<'a> {
@@ -99,7 +101,7 @@ pub struct MeasurementWrite<'a> {
     pub billing: Option<Uuid>,
 }
 
-const ORDER_JSON: &str = "SELECT jsonb_build_object('id',o.order_id,'version',o.version,'state',o.state,'lot',o.lot_id,
+const ORDER_JSON: &str = "SELECT jsonb_build_object('id',o.order_id,'version',o.version,'state',o.state,'lot',o.lot_id,'supplier',l.supplier_id,
     'lot_name',l.name,'supplier_name',p.name,'total',o.total::TEXT,
     'reserved',canteiro.maintenance_order_reserved(o.tenant_id,o.order_id)::TEXT,
     'consumed',(SELECT COALESCE(SUM(x.amount),0)::TEXT FROM canteiro.maintenance_consumptions x
@@ -388,6 +390,7 @@ impl AuthTransaction {
         self.rows(
             "SELECT jsonb_build_object('id',l.id,'user',l.user_id,'email',u.email,'role',l.role,'starts_on',l.starts_on,
                 'ends_on',LEAST(l.ends_on,e.ended_on),'approval_limit',l.approval_limit::TEXT,
+                'supplier_name',(SELECT p.name FROM canteiro.parties p WHERE (p.tenant_id,p.id)=(l.tenant_id,l.supplier_id)),
                 'active',e.link_id IS NULL AND (clock_timestamp() AT TIME ZONE 'America/Sao_Paulo')::DATE
                     BETWEEN l.starts_on AND COALESCE(l.ends_on,'infinity'))::TEXT
              FROM canteiro.maintenance_links l JOIN canteiro_auth.users u ON u.id=l.user_id
@@ -406,8 +409,8 @@ impl AuthTransaction {
     ) -> Result<(), AuthStoreError> {
         sqlx::query(
             "INSERT INTO canteiro.maintenance_links
-               (tenant_id,id,work_id,user_id,role,starts_on,ends_on,approval_limit,actor_id,operation_key,fingerprint,reason)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8::NUMERIC,$9,$10,$11,$12)",
+               (tenant_id,id,work_id,user_id,role,starts_on,ends_on,approval_limit,actor_id,operation_key,fingerprint,reason,supplier_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8::NUMERIC,$9,$10,$11,$12,$13)",
         )
         .bind(o.tenant)
         .bind(w.id)
@@ -421,6 +424,7 @@ impl AuthTransaction {
         .bind(o.operation)
         .bind(o.fingerprint)
         .bind(o.reason)
+        .bind(w.supplier)
         .execute(&mut *self.tx)
         .await?;
         Ok(())
@@ -850,7 +854,8 @@ impl AuthTransaction {
     ) -> Result<Vec<String>, AuthStoreError> {
         self.rows(
             "SELECT jsonb_build_object('id',m.measurement_id,'version',m.version,'sequence',m.sequence,'state',m.state,
-                'lot_name',l.name,'amount',m.amount::TEXT,'reason',m.reason,
+                'lot_name',l.name,'amount',m.amount::TEXT,'reason',m.reason,'supplier',l.supplier_id,'contract',m.contract_id,
+                'returnable',m.state='billed' AND canteiro.request_outcome(m.tenant_id,m.billing_id) IN ('rejected','withdrawn'),
                 'reports',(SELECT count(*) FROM canteiro.maintenance_measurement_reports r
                     WHERE (r.tenant_id,r.measurement_id)=(m.tenant_id,m.measurement_id)))::TEXT
              FROM canteiro.maintenance_measurements m
@@ -869,6 +874,7 @@ impl AuthTransaction {
     ) -> Result<Option<StoredMaintenanceMeasurement>, AuthStoreError> {
         Ok(sqlx::query_as(
             "SELECT m.contract_id,m.lot_id,m.work_id,m.version,m.sequence,m.state,m.amount::TEXT AS amount,l.supplier_id,
+                m.state='billed' AND canteiro.request_outcome(m.tenant_id,m.billing_id) IN ('rejected','withdrawn') AS returnable,
                 (SELECT max(r.performed_on) FROM canteiro.maintenance_measurement_reports x
                     JOIN canteiro.maintenance_reports r ON (r.tenant_id,r.id)=(x.tenant_id,x.report_id)
                     WHERE (x.tenant_id,x.measurement_id)=(m.tenant_id,m.measurement_id)) AS performed_on
@@ -964,6 +970,68 @@ impl AuthTransaction {
         .await?)
     }
 
+    /// Fornecedoras que a pessoa representa neste ativo, com vínculo vigente.
+    pub async fn maintenance_represents(
+        &mut self,
+        tenant: Uuid,
+        work: Uuid,
+        user: Uuid,
+    ) -> Result<Vec<Uuid>, AuthStoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT DISTINCT l.supplier_id FROM canteiro.maintenance_links l
+             WHERE (l.tenant_id,l.work_id,l.user_id)=($1,$2,$3) AND l.supplier_id IS NOT NULL
+               AND canteiro.maintenance_executes($1,$2,$3,l.supplier_id)",
+        )
+        .bind(tenant)
+        .bind(work)
+        .bind(user)
+        .fetch_all(&mut *self.tx)
+        .await?)
+    }
+
+    pub async fn maintenance_lot_supplier(
+        &mut self,
+        tenant: Uuid,
+        lot: Uuid,
+    ) -> Result<Uuid, AuthStoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT supplier_id FROM canteiro.maintenance_lots WHERE (tenant_id,lot_id)=($1,$2)",
+        )
+        .bind(tenant)
+        .bind(lot)
+        .fetch_one(&mut *self.tx)
+        .await?)
+    }
+
+    /// Medido e executado pela manutenção em cada contrato e obra.
+    pub async fn maintenance_measured(
+        &mut self,
+        tenant: Uuid,
+        contracts: &[Uuid],
+    ) -> Result<Vec<(Uuid, Uuid, i64, String)>, AuthStoreError> {
+        Ok(sqlx::query_as(
+            "SELECT contract_id,work_id,sequence,amount::TEXT FROM canteiro.maintenance_measurements
+             WHERE tenant_id=$1 AND contract_id=ANY($2) AND state<>'cancelled' ORDER BY contract_id,sequence",
+        )
+        .bind(tenant)
+        .bind(contracts)
+        .fetch_all(&mut *self.tx)
+        .await?)
+    }
+    pub async fn maintenance_consumed(
+        &mut self,
+        tenant: Uuid,
+        contract: Uuid,
+    ) -> Result<String, AuthStoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT COALESCE(SUM(amount),0)::NUMERIC(38,2)::TEXT FROM canteiro.maintenance_consumptions WHERE (tenant_id,contract_id)=($1,$2)",
+        )
+        .bind(tenant)
+        .bind(contract)
+        .fetch_one(&mut *self.tx)
+        .await?)
+    }
+
     /// Pessoas com um papel vigente neste ativo.
     pub async fn maintenance_people(
         &mut self,
@@ -1022,5 +1090,6 @@ pub struct StoredMaintenanceMeasurement {
     pub state: String,
     pub amount: String,
     pub supplier_id: Uuid,
+    pub returnable: bool,
     pub performed_on: Option<Date>,
 }

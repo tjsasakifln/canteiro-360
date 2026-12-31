@@ -135,6 +135,7 @@ impl<'a> Field<'a> {
                     starts_on: self.today,
                     ends_on: None,
                     approval_limit: (role == MaintenanceRole::Coordinator).then(|| money(limit)),
+                    supplier: (role == MaintenanceRole::Executor).then_some(self.supplier),
                 },
             )
             .await
@@ -661,6 +662,7 @@ async fn demand_needs_link_photo_and_decision_and_keeps_its_history() {
             starts_on: c.today,
             ends_on: None,
             approval_limit: None,
+            supplier: None,
         },
     )
     .await
@@ -951,4 +953,568 @@ async fn reserve_execution_measure_and_billing_debit_the_limit_only_once() {
     )
     .await;
     f.close().await;
+}
+
+// Regressões da revisão independente das etapas #50 a #59.
+#[tokio::test]
+#[ignore = "requer PostgreSQL local isolado"]
+async fn a_revision_keeps_services_still_under_check() {
+    let f = Fixture::new(12).await;
+    let x = seed_final_fixture(&f).await;
+    let c = Field::new(&f, &x).await;
+    c.staff("5000").await;
+    let lot = c.ready_lot("Lote", "500").await;
+    let request = c.approved_request().await;
+    c.act(
+        MaintenanceRole::Inspector,
+        c.draft(request, lot, vec![qty("A", "1"), qty("B", "10")]),
+    )
+    .await
+    .unwrap();
+    c.move_order(request, OrderState::Submitted).await.unwrap();
+    c.move_order(request, OrderState::Issued).await.unwrap();
+    let order = c.order(request).await;
+    let evidence = vec![photo(&f, &x, x.graph.work).await];
+    let report = c
+        .act(
+            MaintenanceRole::Executor,
+            MaintenanceChange::Report {
+                order: order.id,
+                performed_on: c.today,
+                items: vec![qty("A", "1"), qty("B", "10")],
+                evidence,
+            },
+        )
+        .await
+        .unwrap();
+    // Com a execução em conferência, a revisão retira o serviço B.
+    for items in [vec![qty("A", "1")], vec![qty("A", "1"), qty("B", "9")]] {
+        let message = c
+            .refused(
+                MaintenanceRole::Inspector,
+                MaintenanceChange::SaveOrder {
+                    request,
+                    order: Some(Target {
+                        id: order.id,
+                        expected_version: order.version,
+                    }),
+                    lot,
+                    due_on: c.today,
+                    items,
+                },
+            )
+            .await;
+        assert!(message.contains("aguardam conferência"), "{message}");
+    }
+    c.act(
+        MaintenanceRole::Inspector,
+        decide(report, 0, ReportOutcome::Confirmed),
+    )
+    .await
+    .unwrap();
+    let r = c
+        .detail(MaintenanceRole::Inspector, Some(request))
+        .await
+        .trail
+        .unwrap()
+        .reports
+        .remove(0);
+    let view = c.lot(lot).await;
+    assert_eq!(r.outcome, ReportOutcome::Confirmed);
+    assert_eq!(r.items.len(), 2);
+    assert_eq!(view.balance.consumed, money("209.99"));
+}
+
+async fn measured(c: &Field<'_>, lot: EntityId) -> (EntityId, EntityId, EntityId) {
+    let request = c.approved_request().await;
+    c.act(
+        MaintenanceRole::Inspector,
+        c.draft(request, lot, vec![qty("A", "0.5")]),
+    )
+    .await
+    .unwrap();
+    c.move_order(request, OrderState::Submitted).await.unwrap();
+    c.move_order(request, OrderState::Issued).await.unwrap();
+    let order = c.order(request).await.id;
+    let report = c.report(order, "A", "0.5").await.unwrap();
+    c.act(
+        MaintenanceRole::Inspector,
+        decide(report, 0, ReportOutcome::Confirmed),
+    )
+    .await
+    .unwrap();
+    let m = c
+        .act(
+            MaintenanceRole::Inspector,
+            MaintenanceChange::Measure {
+                reports: vec![report],
+            },
+        )
+        .await
+        .unwrap();
+    (request, report, m)
+}
+fn step(id: EntityId, version: i64, to: MeasurementState) -> MaintenanceChange {
+    MaintenanceChange::MoveMeasurement {
+        measurement: Target {
+            id,
+            expected_version: version,
+        },
+        to,
+    }
+}
+fn bill(id: EntityId, version: i64) -> MaintenanceChange {
+    MaintenanceChange::Bill {
+        measurement: Target {
+            id,
+            expected_version: version,
+        },
+        cost_centre: "Manutenção".into(),
+    }
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL local isolado"]
+async fn a_rejected_billing_returns_the_measurement() {
+    use canteiro_contracts::authorized_requests::*;
+    let f = Fixture::new(12).await;
+    let x = seed_final_fixture(&f).await;
+    let _fin = seed_finance(&f, &x).await;
+    let c = Field::new(&f, &x).await;
+    c.staff("5000").await;
+    let lot = c.ready_lot("Lote", "100").await;
+    let (_, report, m) = measured(&c, lot).await;
+    c.act(
+        MaintenanceRole::Executor,
+        step(m, 1, MeasurementState::Validated),
+    )
+    .await
+    .unwrap();
+    c.act(MaintenanceRole::Inspector, bill(m, 2)).await.unwrap();
+    let billing: Uuid = sqlx::query_scalar(
+        "SELECT billing_id FROM canteiro.maintenance_measurements WHERE measurement_id=$1",
+    )
+    .bind(m.as_uuid())
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    // O financeiro recusa (centro de custo errado, por exemplo).
+    let (person, context, _) = &x.approvals[0];
+    let grant: Uuid = sqlx::query_scalar("SELECT id FROM canteiro.access_grants WHERE user_id=$1 AND scope_id=$2 AND 'authorize_payment'=ANY(actions) AND revoked_at IS NULL")
+        .bind(person.id).bind(x.graph.contract.as_uuid()).fetch_one(&f.admin).await.unwrap();
+    let r = f
+        .service
+        .request_decide(
+            &person.token,
+            DecisionCommand {
+                context: context.clone(),
+                request: EntityId::from_uuid(billing).unwrap(),
+                operation_key: Uuid::new_v4().to_string(),
+                reason: "Centro de custo errado".into(),
+                decision: RequestDecision::Decide {
+                    grant: EntityId::from_uuid(grant).unwrap(),
+                    grant_version: EntityVersion::INITIAL,
+                    approve: false,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.outcome, RequestOutcome::Rejected);
+    let back = |version| MaintenanceChange::ReturnBilling {
+        measurement: Target {
+            id: m,
+            expected_version: version,
+        },
+    };
+    let shown = c.detail(MaintenanceRole::Inspector, None).await;
+    assert!(shown.may_bill && shown.measurements[0].returnable);
+    c.act(MaintenanceRole::Inspector, back(3)).await.unwrap();
+    // Corrigido o centro de custo, a mesma medição é cobrada outra vez.
+    c.act(MaintenanceRole::Inspector, bill(m, 4)).await.unwrap();
+    c.refused(MaintenanceRole::Inspector, back(5)).await;
+    // Pedido retirado por quem propôs também devolve.
+    let billing: Uuid = sqlx::query_scalar(
+        "SELECT billing_id FROM canteiro.maintenance_measurements WHERE measurement_id=$1",
+    )
+    .bind(m.as_uuid())
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    f.service
+        .request_decide(
+            &x.graph.owner.token,
+            DecisionCommand {
+                context: x.owner_context.clone(),
+                request: EntityId::from_uuid(billing).unwrap(),
+                operation_key: Uuid::new_v4().to_string(),
+                reason: "Execução errada".into(),
+                decision: RequestDecision::Withdraw,
+            },
+        )
+        .await
+        .unwrap();
+    c.act(MaintenanceRole::Inspector, back(5)).await.unwrap();
+    c.act(
+        MaintenanceRole::Inspector,
+        step(m, 6, MeasurementState::Cancelled),
+    )
+    .await
+    .unwrap();
+    c.act(
+        MaintenanceRole::Inspector,
+        MaintenanceChange::Measure {
+            reports: vec![report],
+        },
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL local isolado"]
+async fn a_closure_counts_maintenance_and_keeps_its_billing() {
+    let f = Fixture::new(12).await;
+    let x = seed_final_fixture(&f).await;
+    let fin = seed_finance(&f, &x).await;
+    let c = Field::new(&f, &x).await;
+    c.staff("5000").await;
+    let lot = c.ready_lot("Lote", "100").await;
+    let (_, _, m) = measured(&c, lot).await;
+    c.act(
+        MaintenanceRole::Executor,
+        step(m, 1, MeasurementState::Validated),
+    )
+    .await
+    .unwrap();
+    let page = || async {
+        f.service
+            .closure_page(&x.graph.owner.token, None, Some(x.graph.contract))
+            .await
+            .unwrap()
+            .detail
+            .unwrap()
+    };
+    let d = page().await;
+    let b = d.balances.unwrap();
+    assert_eq!((b.measured, b.unexecuted), (money("50"), money("950")));
+    assert!(d.situation.last_activity.is_some_and(|l| l == c.today));
+    assert!(c.detail(MaintenanceRole::Inspector, None).await.may_bill);
+    let yesterday =
+        CivilDate::from_naive_date(c.today.as_naive_date().previous_day().unwrap()).unwrap();
+    let signed = pdf(&f, &x, x.graph.contract, "Rescisão").await;
+    let close = |effective_on| {
+        f.service.closure_execute(
+            &x.graph.owner.token,
+            ClosureCommand {
+                context: x.owner_context.clone(),
+                contract: x.graph.contract,
+                expected_version: 0,
+                operation_key: Uuid::new_v4().to_string(),
+                kind: ClosureKind::Termination,
+                form: Some(TerminationForm::Mutual),
+                effective_on,
+                document: Some(signed),
+                reason: "Rescisão de ensaio".into(),
+            },
+        )
+    };
+    let early = close(yesterday).await.unwrap_err();
+    assert_eq!(early.kind(), AuthErrorKind::InvalidInput);
+    close(c.today).await.unwrap();
+    assert!(c.detail(MaintenanceRole::Inspector, None).await.may_bill);
+    c.act(MaintenanceRole::Inspector, bill(m, 2)).await.unwrap();
+    let _ = fin;
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL local isolado"]
+async fn another_supplier_neither_sees_nor_validates_and_nobody_validates_alone() {
+    let f = Fixture::new(12).await;
+    let x = seed_final_fixture(&f).await;
+    let c = Field::new(&f, &x).await;
+    c.staff("5000").await;
+    // approvals[0] é a executora da fornecedora B, sem relação com o lote de A.
+    let b = &x.approvals[0];
+    let other = party(
+        &f,
+        &x.graph.owner,
+        "Outra mantenedora",
+        PartyRole::Supplier,
+        None,
+        None,
+    )
+    .await;
+    let link = |user: Uuid, role, supplier| MaintenanceChange::Link {
+        user: EntityId::from_uuid(user).unwrap(),
+        role,
+        starts_on: c.today,
+        ends_on: None,
+        approval_limit: None,
+        supplier: Some(supplier),
+    };
+    c.act(
+        MaintenanceRole::Inspector,
+        link(b.0.id, MaintenanceRole::Executor, other),
+    )
+    .await
+    .unwrap();
+    let lot = c.ready_lot("Lote da A", "100").await;
+    let (request, _, m) = measured(&c, lot).await;
+    let seen = c.detail(MaintenanceRole::Requester, Some(request)).await;
+    let trail = seen.trail.as_ref().unwrap();
+    assert!(trail.orders.is_empty() && trail.reports.is_empty() && seen.measurements.is_empty());
+    let message = c
+        .refused(
+            MaintenanceRole::Requester,
+            step(m, 1, MeasurementState::Validated),
+        )
+        .await;
+    assert!(message.contains("fornecedora deste lote"), "{message}");
+    let own = c.detail(MaintenanceRole::Executor, Some(request)).await;
+    assert_eq!(own.trail.unwrap().orders.len(), 1);
+    assert_eq!(own.measurements.len(), 1);
+
+    // Uma pessoa com os dois papéis informa, confirma, mede e valida sozinha.
+    c.act(
+        MaintenanceRole::Inspector,
+        link(x.graph.owner.id, MaintenanceRole::Executor, c.supplier),
+    )
+    .await
+    .unwrap();
+    let lot = c.ready_lot("Outro", "100").await;
+    let request = c.approved_request().await;
+    c.act(
+        MaintenanceRole::Inspector,
+        c.draft(request, lot, vec![qty("A", "0.5")]),
+    )
+    .await
+    .unwrap();
+    c.move_order(request, OrderState::Submitted).await.unwrap();
+    c.move_order(request, OrderState::Issued).await.unwrap();
+    let order = c.order(request).await.id;
+    let evidence = vec![photo(&f, &x, x.graph.work).await];
+    let me = MaintenanceRole::Inspector;
+    let report = c
+        .act(
+            me,
+            MaintenanceChange::Report {
+                order,
+                performed_on: c.today,
+                items: vec![qty("A", "0.5")],
+                evidence,
+            },
+        )
+        .await
+        .unwrap();
+    c.act(me, decide(report, 0, ReportOutcome::Confirmed))
+        .await
+        .unwrap();
+    let m = c
+        .act(
+            me,
+            MaintenanceChange::Measure {
+                reports: vec![report],
+            },
+        )
+        .await
+        .unwrap();
+    let message = c.refused(me, step(m, 1, MeasurementState::Validated)).await;
+    assert!(message.contains("Quem preparou"), "{message}");
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL local isolado"]
+async fn the_maintenance_report_follows_the_link_on_the_asset() {
+    use canteiro_contracts::reports::ReportCell;
+    use canteiro_domain::reports::*;
+    let f = Fixture::new(12).await;
+    let x = seed_final_fixture(&f).await;
+    let c = Field::new(&f, &x).await;
+    c.staff("5000").await;
+    let lot = c.ready_lot("Lote", "100").await;
+    measured(&c, lot).await;
+    let listed = |token: String| {
+        let service = &f.service;
+        async move {
+            service
+                .report_page(
+                    &token,
+                    None,
+                    ReportFilter::new(ReportKind::Maintenance),
+                    None,
+                    1,
+                )
+                .await
+                .unwrap()
+                .document
+                .unwrap()
+        }
+    };
+    // Quem só solicita vê a demanda, sem valores.
+    let mine = listed(c.who(MaintenanceRole::Requester).0.token.clone()).await;
+    assert_eq!(mine.rows.len(), 1);
+    assert_eq!(mine.rows[0].cells[6], ReportCell::Text(String::new()));
+    let l = c
+        .detail(MaintenanceRole::Inspector, None)
+        .await
+        .links
+        .into_iter()
+        .find(|l| l.role == MaintenanceRole::Requester)
+        .unwrap();
+    c.act(
+        MaintenanceRole::Inspector,
+        MaintenanceChange::EndLink {
+            link: l.id,
+            on: c.today,
+        },
+    )
+    .await
+    .unwrap();
+    let token = &c.who(MaintenanceRole::Requester).0.token;
+    assert!(
+        f.service
+            .maintenance_page(token, None, Some((x.graph.work, None)))
+            .await
+            .is_err()
+    );
+    assert!(listed(token.clone()).await.rows.is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL local isolado"]
+async fn lots_never_exceed_what_is_left_of_the_contract() {
+    use super::formal_amendments_tests as fa;
+    let f = Fixture::new(12).await;
+    let x = seed_final_fixture(&f).await;
+    let c = Field::new(&f, &x).await;
+    let change = fa::seed_change(&f, &x).await;
+    let (target, version) = x
+        .ready(
+            &f,
+            x.graph.day,
+            canteiro_domain::measurement_records::MeasurementPurpose::Partial,
+            "10",
+        )
+        .await;
+    let receipt = x.consolidate(&f, target, version).await;
+    x.approve(&f, target, &receipt).await;
+    let c2 = &c;
+    c2.staff("5000").await;
+    // Dez por cento já foram medidos pelos serviços comuns.
+    let over = c
+        .agreement(AgreementChange::SaveLot {
+            lot: None,
+            expected_version: 0,
+            terms: c.terms("Tudo", "1000", "0"),
+        })
+        .await
+        .unwrap_err();
+    assert!(over.message().contains("saldo do contrato"), "{over:?}");
+    c.ready_lot("Saldo", "900").await;
+    let service = fa::detail(&f, &x).await.works[0].services[0].id.clone();
+    let proposal = fa::release(&f, &x, &change, vec![fa::delta(&service, "-20")], None).await;
+    let next = execution_end(x.graph.day, 1).unwrap();
+    let command = fa::formalize(&f, &x, fa::request(&f, &x, proposal, next).await).await;
+    let refused = f
+        .service
+        .formal_amendment_execute(&x.graph.owner.token, command)
+        .await
+        .unwrap_err();
+    assert!(refused.message().contains("Ajuste os lotes"), "{refused:?}");
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL local isolado"]
+async fn the_author_does_not_approve_the_demand_and_measured_is_not_executed() {
+    use canteiro_domain::reports::*;
+    let f = Fixture::new(12).await;
+    let x = seed_final_fixture(&f).await;
+    let c = Field::new(&f, &x).await;
+    c.staff("5000").await;
+    c.act(
+        MaintenanceRole::Inspector,
+        MaintenanceChange::Link {
+            user: EntityId::from_uuid(x.approvals[0].0.id).unwrap(),
+            role: MaintenanceRole::Coordinator,
+            starts_on: c.today,
+            ends_on: None,
+            approval_limit: Some(money("100")),
+            supplier: None,
+        },
+    )
+    .await
+    .unwrap();
+    let who = MaintenanceRole::Requester;
+    let p = photo(&f, &x, x.graph.work).await;
+    let id = c
+        .act(
+            who,
+            MaintenanceChange::SaveRequest {
+                request: None,
+                input: RequestInput {
+                    kind: RequestKind::Corrective,
+                    priority: Priority::High,
+                    observed_on: c.today,
+                    description: "Pedido próprio".into(),
+                    photos: vec![p],
+                },
+            },
+        )
+        .await
+        .unwrap();
+    c.act(who, move_request(id, 1, RequestState::Forwarded))
+        .await
+        .unwrap();
+    let message = c
+        .refused(who, move_request(id, 2, RequestState::Approved))
+        .await;
+    assert!(message.contains("não o aprova"), "{message}");
+    c.act(
+        MaintenanceRole::Coordinator,
+        move_request(id, 2, RequestState::Approved),
+    )
+    .await
+    .unwrap();
+    // Executado e não medido aparece como "Medido".
+    let lot = c.ready_lot("Lote", "100").await;
+    c.act(
+        MaintenanceRole::Inspector,
+        c.draft(id, lot, vec![qty("A", "0.5")]),
+    )
+    .await
+    .unwrap();
+    c.move_order(id, OrderState::Submitted).await.unwrap();
+    c.move_order(id, OrderState::Issued).await.unwrap();
+    let r = c.report(c.order(id).await.id, "A", "0.5").await.unwrap();
+    c.act(
+        MaintenanceRole::Inspector,
+        decide(r, 0, ReportOutcome::Confirmed),
+    )
+    .await
+    .unwrap();
+    let t = c
+        .detail(MaintenanceRole::Inspector, None)
+        .await
+        .totals
+        .unwrap();
+    let d = f
+        .service
+        .report_page(
+            &x.graph.owner.token,
+            None,
+            ReportFilter::new(ReportKind::Maintenance),
+            None,
+            1,
+        )
+        .await
+        .unwrap()
+        .document
+        .unwrap();
+    assert_eq!(t.measured, money("0"));
+    let measured = d.totals.iter().find(|t| t.0 == "Medido").unwrap();
+    assert_eq!(
+        measured.1,
+        canteiro_contracts::reports::ReportCell::Money(money("0.00"))
+    );
 }

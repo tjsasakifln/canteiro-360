@@ -231,6 +231,7 @@ impl RecordPage for Trail {
                 } else {
                     Some(s.decimal("approval_limit", DecimalKind::Money, "a alçada")?)
                 },
+                supplier: s.optional("supplier", "a fornecedora")?,
             },
             "end_link" => MaintenanceChange::EndLink {
                 link: s.parse("link", "o vínculo")?,
@@ -288,6 +289,9 @@ impl RecordPage for Trail {
             "bill" => MaintenanceChange::Bill {
                 measurement: target("measurement")?,
                 cost_centre: s.owned("cost_centre"),
+            },
+            "return_billing" => MaintenanceChange::ReturnBilling {
+                measurement: target("measurement")?,
             },
             _ => return Err("Escolha uma operação disponível.".into()),
         };

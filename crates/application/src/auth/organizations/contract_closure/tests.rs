@@ -370,3 +370,34 @@ async fn cancelled_draft_cannot_be_signed_later_and_hides_values_without_finance
     assert!(other.page().await.situation.closed_on.is_none());
     f.close().await;
 }
+
+// Regressões da revisão independente das etapas #50 a #59.
+#[tokio::test]
+#[ignore = "requer PostgreSQL local isolado"]
+async fn a_pending_advance_is_not_approved_after_termination() {
+    let f = Fixture::new(12).await;
+    let x = seed_final_fixture(&f).await;
+    let g = &x.graph;
+    let fin = seed_finance(&f, &x).await;
+    let pending = fin
+        .authorize(ContractAuthorizationKind::Advance, "100")
+        .await
+        .unwrap();
+    let c = Closing {
+        f: &f,
+        x: &x,
+        contract: g.contract,
+    };
+    let signed = pdf(&f, &x, g.contract, "Termo de rescisão").await;
+    let today = c.page().await.situation.today;
+    c.send(
+        c.command(ClosureKind::Termination, today, Some(signed))
+            .await,
+    )
+    .await
+    .unwrap();
+    assert!(advance(&fin, g.contract, "50").await.is_err());
+    assert_eq!(c.page().await.pending, 1);
+    let refused = fin.approve(g.contract, pending).await.unwrap_err();
+    assert!(refused.message().contains("encerrado"), "{refused:?}");
+}

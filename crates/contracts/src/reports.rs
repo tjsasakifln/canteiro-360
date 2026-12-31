@@ -29,6 +29,9 @@ pub struct ReportDocument {
     pub cut_at: String,
     pub version: u32,
     pub calculation_policy: String,
+    /// Registros financeiros que formaram os valores. Todos são exigidos ao reabrir.
+    #[serde(default)]
+    pub basis: Vec<EntityId>,
     pub rows: Vec<ReportRow>,
     pub totals: Vec<(String, ReportCell)>,
 }

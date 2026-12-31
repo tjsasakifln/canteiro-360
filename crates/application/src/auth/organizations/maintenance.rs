@@ -114,7 +114,7 @@ fn needs(change: &MaintenanceChange) -> &'static [MaintenanceRole] {
             MeasurementState::Divergent | MeasurementState::Validated => &[Executor],
             _ => &[Inspector],
         },
-        MaintenanceChange::Bill { .. } => &[],
+        MaintenanceChange::Bill { .. } | MaintenanceChange::ReturnBilling { .. } => &[],
     }
 }
 
@@ -129,6 +129,7 @@ fn check_role(
         MaintenanceChange::Link { .. }
             | MaintenanceChange::EndLink { .. }
             | MaintenanceChange::Bill { .. }
+            | MaintenanceChange::ReturnBilling { .. }
             | MaintenanceChange::Decide { .. }
             | MaintenanceChange::MoveOrder {
                 to: OrderState::Issued | OrderState::Cancelled | OrderState::Concluded,
@@ -141,7 +142,7 @@ fn check_role(
     let allowed = match change {
         MaintenanceChange::Link { .. } | MaintenanceChange::EndLink { .. } => who.manages,
         // A permissão financeira é conferida no contrato da medição.
-        MaintenanceChange::Bill { .. } => true,
+        MaintenanceChange::Bill { .. } | MaintenanceChange::ReturnBilling { .. } => true,
         _ => wanted.iter().any(|r| who.is(*r)),
     };
     if allowed {
@@ -156,6 +157,8 @@ struct Outcome {
     note: String,
     /// Pedido a abrir pelo aviso, papel avisado e prazo.
     notify: Vec<(Uuid, MaintenanceRole, Option<CivilDate>)>,
+    /// Fornecedora do lote, para não avisar a executora de outra.
+    supplier: Option<Uuid>,
 }
 
 impl AuthService {
@@ -194,6 +197,15 @@ impl AuthService {
         for (request, role, due) in done.notify {
             for person in tx.maintenance_people(a.tenant, work, role.key()).await? {
                 if person == a.actor.id {
+                    continue;
+                }
+                if role == MaintenanceRole::Executor
+                    && let Some(supplier) = done.supplier
+                    && !tx
+                        .maintenance_represents(a.tenant, work, person)
+                        .await?
+                        .contains(&supplier)
+                {
                     continue;
                 }
                 tx.user_notice_send(&NewNotice {
@@ -297,6 +309,7 @@ async fn record(
         id,
         note,
         notify: vec![],
+        supplier: None,
     };
     Ok(match change {
         MaintenanceChange::Link {
@@ -305,6 +318,7 @@ async fn record(
             starts_on,
             ends_on,
             approval_limit,
+            supplier,
         } => {
             let person = user.as_uuid();
             if ends_on.is_some_and(|end| end < *starts_on)
@@ -314,6 +328,20 @@ async fn record(
                 return Err(invalid(
                     "Confira o período. A coordenação exige alçada em reais; os outros papéis não usam alçada.",
                 ));
+            }
+            if (*role == MaintenanceRole::Executor) != supplier.is_some() {
+                return Err(invalid(
+                    "Informe a fornecedora que a executora representa. Os outros papéis não usam fornecedora.",
+                ));
+            }
+            if let Some(supplier) = supplier
+                && !tx
+                    .party_names(a.tenant)
+                    .await?
+                    .iter()
+                    .any(|p| p.0 == supplier.as_uuid())
+            {
+                return Err(invalid("Selecione uma fornecedora do cadastro."));
             }
             let now = tx.now().await?;
             if !a
@@ -334,6 +362,7 @@ async fn record(
                     starts_on: starts_on.as_naive_date(),
                     ends_on: ends_on.map(CivilDate::as_naive_date),
                     approval_limit: approval_limit.map(|v| v.to_string()),
+                    supplier: supplier.map(EntityId::as_uuid),
                 },
                 op,
             )
@@ -412,6 +441,11 @@ async fn record(
                     current.state.label()
                 )));
             }
+            if *to == RequestState::Approved && current.author.as_uuid() == a.actor.id {
+                return Err(invalid(
+                    "Quem fez o pedido não o aprova. Peça a análise a outra pessoa da coordenação.",
+                ));
+            }
             if *to == RequestState::Forwarded {
                 input.ready().map_err(failure)?;
             }
@@ -441,6 +475,7 @@ async fn record(
                     to.label()
                 ),
                 notify,
+                supplier: None,
             }
         }
         MaintenanceChange::SaveOrder {
@@ -613,6 +648,7 @@ async fn record(
                     .map(|(role, due)| (row.request_id, role, due))
                     .into_iter()
                     .collect(),
+                supplier: Some(tx.maintenance_lot_supplier(a.tenant, row.lot_id).await?),
             }
         }
         MaintenanceChange::Report {
@@ -656,6 +692,7 @@ async fn record(
                     "Execução informada em {performed_on}. O saldo continua reservado até a confirmação técnica."
                 ),
                 notify: vec![(row.request_id, MaintenanceRole::Inspector, None)],
+                supplier: None,
             }
         }
         MaintenanceChange::Decide {
@@ -762,7 +799,7 @@ async fn record(
                 ) | (
                     MeasurementState::Divergent,
                     MeasurementState::Conference | MeasurementState::Cancelled
-                )
+                ) | (MeasurementState::Validated, MeasurementState::Cancelled)
             );
             if !allowed {
                 return Err(invalid(format!(
@@ -774,6 +811,32 @@ async fn record(
             quiet(
                 measurement.id.as_uuid(),
                 format!("Medição de manutenção {}: {}.", row.sequence, to.label()),
+            )
+        }
+        MaintenanceChange::ReturnBilling { measurement } => {
+            let row = measurement_at(tx, a, work, *measurement).await?;
+            let now = tx.now().await?;
+            a.require(row.contract_id, AccessAction::RecordPayment, now)?;
+            if !row.returnable {
+                return Err(invalid(
+                    "A medição só volta depois que a cobrança é recusada ou retirada em Decisões.",
+                ));
+            }
+            write_measurement(
+                tx,
+                measurement.id.as_uuid(),
+                &row,
+                MeasurementState::Validated,
+                None,
+                op,
+            )
+            .await?;
+            quiet(
+                measurement.id.as_uuid(),
+                format!(
+                    "Medição de manutenção {} recuperada após recusa da cobrança.",
+                    row.sequence
+                ),
             )
         }
         MaintenanceChange::Bill {

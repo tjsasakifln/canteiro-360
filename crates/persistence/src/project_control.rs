@@ -54,7 +54,7 @@ impl AuthTransaction {
         project: Uuid,
     ) -> Result<Vec<String>, AuthStoreError> {
         Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "{RECORD} r.project_id=$2 ORDER BY r.kind,r.sequence DESC LIMIT 2000"
+            "{RECORD} r.project_id=$2 ORDER BY r.kind,r.sequence DESC"
         )))
         .bind(tenant)
         .bind(project)
