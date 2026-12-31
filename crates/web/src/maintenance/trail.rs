@@ -518,7 +518,7 @@ fn measurements(form: &FormPage<'_>, d: &MaintenanceDetail) -> Option<AnyView> {
         .map(|m| {
             let target = (m.id, m.version);
             let mut acts = Vec::new();
-            if has(d, MaintenanceRole::Executor) && m.state == MeasurementState::Conference {
+            if d.represents.contains(&m.supplier) && m.state == MeasurementState::Conference {
                 acts.push(step(form, d, "move_measurement", "measurement", target, "validated", (
                     "Validar medição", "Confirma que quantidades e valor correspondem ao serviço feito.", "Validar medição", "Observação")));
                 acts.push(step(form, d, "move_measurement", "measurement", target, "divergent", (
@@ -529,7 +529,7 @@ fn measurements(form: &FormPage<'_>, d: &MaintenanceDetail) -> Option<AnyView> {
                     acts.push(step(form, d, "move_measurement", "measurement", target, "conference", (
                         "Responder divergência", "Devolve a mesma medição para validação da executora. Para mudar execuções, cancele e meça outra vez.", "Responder", "Resposta")));
                 }
-                if matches!(m.state, MeasurementState::Conference | MeasurementState::Divergent) {
+                if matches!(m.state, MeasurementState::Conference | MeasurementState::Divergent | MeasurementState::Validated) {
                     acts.push(step(form, d, "move_measurement", "measurement", target, "cancelled", (
                         "Cancelar medição", "As execuções voltam a ficar disponíveis para medir. O consumo não muda.", "Cancelar medição", "Motivo")));
                 }
@@ -545,6 +545,10 @@ fn measurements(form: &FormPage<'_>, d: &MaintenanceDetail) -> Option<AnyView> {
                         {f.text("cost_centre", "Centro de custo", "", 120)}{f.text("reason", "Conferência realizada", "", 500)}
                     },
                 ));
+            }
+            if d.may_bill && m.returnable {
+                acts.push(step(form, d, "return_billing", "measurement", target, "validated", (
+                    "Recuperar cobrança recusada", "A medição volta a ficar validada para novo envio ou cancelamento.", "Recuperar medição", "Motivo")));
             }
             view! {
                 <article class="foundation-card"><h3>{format!("Medição {} · {}", m.sequence, m.state.label())}</h3>
@@ -567,7 +571,10 @@ fn links(form: &FormPage<'_>, d: &MaintenanceDetail) -> Option<AnyView> {
         .map(|l| {
             vec![
                 l.email.clone(),
-                l.role.label().into(),
+                l.supplier_name.as_ref().map_or_else(
+                    || l.role.label().to_owned(),
+                    |s| format!("{} · {s}", l.role.label()),
+                ),
                 display_date(l.starts_on),
                 l.ends_on.map_or_else(|| "Sem término".into(), display_date),
                 l.approval_limit
@@ -583,6 +590,7 @@ fn links(form: &FormPage<'_>, d: &MaintenanceDetail) -> Option<AnyView> {
     let acts = d.may_manage.then(|| {
         let f = form.draft("link");
         let people = d.members.iter().map(|(id, e)| (id.to_string(), e.clone())).collect();
+        let suppliers = d.suppliers.iter().map(|(id, name)| (id.to_string(), name.clone())).collect();
         let roles = MaintenanceRole::ALL.iter().map(|r| (r.key().to_owned(), r.label().to_owned())).collect();
         let ends = d
             .links
@@ -601,6 +609,7 @@ fn links(form: &FormPage<'_>, d: &MaintenanceDetail) -> Option<AnyView> {
                 view! {
                     {hidden_value("work", d.work)}{f.select("user", "Pessoa", "", people, true)}{f.select("role", "Papel", "", roles, true)}
                     {f.date("starts_on", "Início", d.today, true)}{f.date("ends_on", "Fim, se houver", "", false)}
+                    {f.select("supplier", "Fornecedora, obrigatória para a executora", "", suppliers, false)}
                     {f.optional("approval_limit", "Alçada da coordenação por ordem (R$)", "", 30)}{f.text("reason", "Fundamento", "", 500)}
                 })}
             {ends}

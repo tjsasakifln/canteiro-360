@@ -652,3 +652,43 @@ async fn risks_and_changes_never_create_cost_or_amendment_and_problems_close_wit
     );
     f.close().await;
 }
+
+// Regressões da revisão independente das etapas #50 a #59.
+#[tokio::test]
+#[ignore = "requer PostgreSQL local isolado"]
+async fn many_distributions_do_not_hide_revisions_or_grants() {
+    let f = Fixture::new(12).await;
+    let x = seed_final_fixture(&f).await;
+    let s = Studio::new(&f, &x).await;
+    let design = s.design("Estrutura", "EST-01").await;
+    let r0 = s.issue(design, "R00").await;
+    s.act(
+        Who::Editor,
+        ControlChange::Grant {
+            user: uid(&x.graph.supplier),
+            until: s.today,
+            input: GrantInput {
+                disciplines: ["estrutura".into()].into(),
+                designs: [].into(),
+            },
+        },
+    )
+    .await
+    .unwrap();
+    assert!(s.download(Who::Supplier, r0).await.is_ok());
+    // Equivale a 20 revisões distribuídas a 100 pessoas (limite de cada ato).
+    let mut tx = f.admin.begin().await.unwrap();
+    for sql in [
+        "ALTER TABLE canteiro.project_records DISABLE TRIGGER USER",
+        "INSERT INTO canteiro.project_records SELECT (jsonb_populate_record(r,jsonb_build_object('id',gen_random_uuid(),'version',1,'kind','distribution','sequence',n,'state','sent','parent_id',r.id,'holder_id',r.author_id,'operation_key',gen_random_uuid(),'payload','{}'::JSONB))).* FROM canteiro.project_items r CROSS JOIN generate_series(1,2000) n WHERE r.kind='revision'",
+        "ALTER TABLE canteiro.project_records ENABLE TRIGGER USER",
+    ] {
+        sqlx::query(sql).execute(&mut *tx).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+    let d = s.detail(Who::Editor, None).await;
+    let n = |k| d.records.iter().filter(|r| r.kind == k).count();
+    assert_eq!((n(RecordKind::Revision), n(RecordKind::Grant)), (1, 1));
+    assert!(s.download(Who::Supplier, r0).await.is_ok());
+    assert!(s.download(Who::Editor, r0).await.is_ok());
+}

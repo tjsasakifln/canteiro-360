@@ -275,6 +275,8 @@ impl ScheduleInput {
         let n = self.tasks.len();
         // Intervalos abertos no fim: uma tarefa ocupa de `start` até antes de `end`.
         let (mut start, mut end) = (vec![0_u32; n], vec![0_u32; n]);
+        // Marco que ocorre no fim da última predecessora, e não por data própria ou corte.
+        let mut driven = vec![false; n];
         for &i in &order {
             let t = &self.tasks[i];
             if let Some(day) = t.started_on {
@@ -294,9 +296,13 @@ impl ScheduleInput {
             for d in &t.after {
                 from = from.max(end[at[d.task.as_str()]].saturating_add(d.lag));
             }
+            let after = from;
+            let mut own = 0;
             if let Some(day) = t.not_before {
-                from = from.max(axis.index(day)?);
+                own = axis.index(day)?;
+                from = from.max(own);
             }
+            driven[i] = after > status && t.not_before.is_none_or(|_| after > own);
             start[i] = from.max(status);
             end[i] = start[i] + t.duration;
             if end[i] > MAX_DAYS {
@@ -323,7 +329,7 @@ impl ScheduleInput {
             let show = |s: u32, e: u32| {
                 if e > s {
                     (s, e - 1)
-                } else if t.after.is_empty() {
+                } else if t.after.is_empty() || (!driven[i] && e == end[i]) {
                     (s, s)
                 } else {
                     (s.saturating_sub(1), s.saturating_sub(1))
@@ -605,5 +611,21 @@ mod tests {
         assert_eq!(dates(&s.plan().unwrap(), "B").0, "2030-07-04");
         s.tasks[1].not_before = Some(day("2030-07-06"));
         assert_eq!(dates(&s.plan().unwrap(), "B").0, "2030-07-08");
+    }
+
+    #[test]
+    fn a_milestone_respects_its_own_date_and_the_status_date() {
+        let mut s = schedule(vec![task("A", 2, &[]), task("M", 0, &["A"])]);
+        let held = dates(&s.plan().unwrap(), "A").1;
+        assert_eq!(dates(&s.plan().unwrap(), "M").0, held);
+        s.tasks[1].not_before = Some(day("2030-07-15"));
+        let plan = s.plan().unwrap();
+        assert_eq!(dates(&plan, "M").0, "2030-07-15");
+        assert_eq!(plan.ends_on, day("2030-07-15"));
+        s.tasks[1].not_before = None;
+        s.tasks[0].started_on = Some(day("2030-07-01"));
+        s.tasks[0].finished_on = Some(day("2030-07-02"));
+        s.status_on = day("2030-07-10");
+        assert_eq!(dates(&s.plan().unwrap(), "M").0, "2030-07-10");
     }
 }

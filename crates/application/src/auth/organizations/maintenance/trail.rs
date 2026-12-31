@@ -73,7 +73,14 @@ async fn detail(
     let now = tx.now().await?;
     let decides = who.is(MaintenanceRole::Coordinator) || who.is(MaintenanceRole::Inspector);
     // Valores aparecem para quem decide, fiscaliza ou executa, não para quem só solicita.
-    let sees_values = decides || who.is(MaintenanceRole::Executor);
+    // A executora vê só o que é da fornecedora que representa.
+    let represents = tx
+        .maintenance_represents(a.tenant, id, a.actor.id)
+        .await?
+        .into_iter()
+        .map(entity)
+        .collect::<Result<Vec<_>, _>>()?;
+    let sees_values = decides || !represents.is_empty();
     let mine = |r: &RequestView| r.state != RequestState::Draft || r.author.as_uuid() == a.actor.id;
     let requests = read_all::<RequestView>(tx.maintenance_requests(a.tenant, id).await?)?
         .into_iter()
@@ -99,7 +106,7 @@ async fn detail(
                 )?;
                 if !decides {
                     // A executora recebe a versão autorizada, não a proposta em análise.
-                    orders.retain(|o| !o.authorized.is_empty());
+                    orders.retain(|o| !o.authorized.is_empty() && represents.contains(&o.supplier));
                     for order in &mut orders {
                         order.items.clone_from(&order.authorized);
                     }
@@ -128,10 +135,15 @@ async fn detail(
         }
     };
     let lots = tx.maintenance_work_lots(a.tenant, id).await?;
-    let may_bill = a.actor.mfa
-        && lots
-            .iter()
-            .any(|l| a.permits(l.1, AccessAction::RecordPayment, now));
+    // Pelas medições, para que o contrato encerrado continue cobrando o executado.
+    let pays = |contract: EntityId| a.permits(contract.as_uuid(), AccessAction::RecordPayment, now);
+    let every = read_all::<MeasurementView>(tx.maintenance_measurements(a.tenant, id).await?)?;
+    let may_bill = a.actor.mfa && every.iter().any(|m| pays(m.contract));
+    let sees_totals = decides || (may_bill && every.iter().all(|m| pays(m.contract)));
+    let measurements = every
+        .into_iter()
+        .filter(|m| decides || represents.contains(&m.supplier) || (may_bill && pays(m.contract)))
+        .collect();
     let manages = who.manages && a.actor.mfa;
     Ok(MaintenanceDetail {
         work,
@@ -150,6 +162,12 @@ async fn detail(
         } else {
             vec![]
         },
+        suppliers: if manages {
+            pair_all(tx.party_names(a.tenant).await?)?
+        } else {
+            vec![]
+        },
+        represents,
         requests,
         trail,
         lots: if decides {
@@ -170,12 +188,8 @@ async fn detail(
         } else {
             vec![]
         },
-        measurements: if sees_values || may_bill {
-            read_all(tx.maintenance_measurements(a.tenant, id).await?)?
-        } else {
-            vec![]
-        },
-        totals: if decides || may_bill {
+        measurements,
+        totals: if sees_totals {
             Some(read(&tx.maintenance_totals(a.tenant, id).await?)?)
         } else {
             None

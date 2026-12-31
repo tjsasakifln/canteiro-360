@@ -133,6 +133,9 @@ pub enum MaintenanceChange {
         starts_on: CivilDate,
         ends_on: Option<CivilDate>,
         approval_limit: Option<Money>,
+        /// Obrigatória para a executora e ausente nos outros papéis.
+        #[serde(default)]
+        supplier: Option<EntityId>,
     },
     EndLink {
         link: EntityId,
@@ -180,6 +183,10 @@ pub enum MaintenanceChange {
         measurement: Target,
         cost_centre: String,
     },
+    /// Recupera a medição cuja cobrança foi recusada ou retirada.
+    ReturnBilling {
+        measurement: Target,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -201,6 +208,7 @@ pub struct LinkView {
     pub starts_on: CivilDate,
     pub ends_on: Option<CivilDate>,
     pub approval_limit: Option<Money>,
+    pub supplier_name: Option<String>,
     pub active: bool,
 }
 
@@ -263,6 +271,7 @@ pub struct OrderView {
     pub state: OrderState,
     pub lot: EntityId,
     pub lot_name: String,
+    pub supplier: EntityId,
     pub supplier_name: String,
     pub total: Money,
     pub reserved: Money,
@@ -285,6 +294,10 @@ pub struct MeasurementView {
     pub amount: Money,
     pub reason: String,
     pub reports: i64,
+    pub supplier: EntityId,
+    pub contract: EntityId,
+    /// Cobrança recusada ou retirada, que pode voltar para novo envio.
+    pub returnable: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -323,6 +336,9 @@ pub struct MaintenanceDetail {
     pub may_bill: bool,
     pub links: Vec<LinkView>,
     pub members: Vec<(EntityId, String)>,
+    pub suppliers: Vec<(EntityId, String)>,
+    /// Fornecedoras que a pessoa representa neste ativo.
+    pub represents: Vec<EntityId>,
     pub requests: Vec<RequestView>,
     pub trail: Option<RequestTrail>,
     pub lots: Vec<LotChoice>,

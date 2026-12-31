@@ -225,9 +225,12 @@ impl ReportKind {
                 "Somente a revisão definitiva vigente de cada medição, já sem supressões aprovadas."
             }
             Self::Receivables | Self::Payables => {
-                "Títulos ativos. O valor em aberto é o líquido menos as baixas não estornadas."
+                "Títulos ativos. O valor em aberto é o líquido menos as baixas não estornadas. Com uma obra escolhida, cada título mostra só a parcela dela."
             }
             Self::Services => "Serviços do orçamento vinculado ao contrato, antes dos aditivos.",
+            Self::Maintenance => {
+                "Pedidos dos ativos em que você atua. Ordens mostra o autorizado e Medido, o que já entrou em medição."
+            }
             Self::Diary => "Somente registros confirmados, na revisão mais recente.",
             Self::Documents => "Todas as revisões guardadas dos arquivos que você pode consultar.",
             _ => "Registros que você pode consultar, na situação da data de corte.",

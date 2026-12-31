@@ -328,7 +328,10 @@ fn source(kind: ReportKind) -> Option<String> {
                 ("money", "(SELECT COALESCE(sum(o.total),0)::NUMERIC(38,2) FROM canteiro.maintenance_orders o
                     WHERE (o.tenant_id,o.request_id)=(q.tenant_id,q.request_id) AND o.state IN ('issued','concluded'))"),
                 ("money", "(SELECT COALESCE(sum(m.amount),0)::NUMERIC(38,2) FROM canteiro.maintenance_consumptions m JOIN canteiro.maintenance_orders o
-                    ON (o.tenant_id,o.order_id)=(m.tenant_id,m.order_id) WHERE (o.tenant_id,o.request_id)=(q.tenant_id,q.request_id))"),
+                    ON (o.tenant_id,o.order_id)=(m.tenant_id,m.order_id) WHERE (o.tenant_id,o.request_id)=(q.tenant_id,q.request_id)
+                    AND EXISTS (SELECT 1 FROM canteiro.maintenance_measurement_reports z JOIN canteiro.maintenance_measurements y
+                        ON (y.tenant_id,y.measurement_id)=(z.tenant_id,z.measurement_id)
+                        WHERE (z.tenant_id,z.report_id)=(m.tenant_id,m.report_id) AND y.state<>'cancelled'))"),
             ])
         ),
         ReportKind::Documents => format!(

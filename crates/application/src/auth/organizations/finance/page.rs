@@ -311,6 +311,33 @@ async fn facts(
     })
 }
 
+/// Parte de cada obra em um título, pelas origens que o formam.
+fn title_weights(facts: &Facts, title: Uuid) -> Result<Vec<(EntityId, ExactDecimal)>, AuthError> {
+    let mut weights = BTreeMap::<EntityId, ExactDecimal>::new();
+    for item in facts.allocations.iter().filter(|x| x.title_id == title) {
+        let origin = facts
+            .origins
+            .get(&item.origin_id)
+            .ok_or_else(AuthError::unavailable)?;
+        for (work, part) in
+            apportion(stored_money(&item.amount)?, &shares(origin)?).map_err(failure)?
+        {
+            let slot = weights.entry(work).or_insert(ExactDecimal::ZERO);
+            *slot = slot.checked_add(part.value()).map_err(failure)?;
+        }
+    }
+    Ok(weights.into_iter().collect())
+}
+
+impl Economics {
+    pub fn title_shares(
+        &self,
+        title: EntityId,
+    ) -> Result<Vec<(EntityId, ExactDecimal)>, AuthError> {
+        title_weights(&self.facts, title.as_uuid())
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 async fn board(
     tx: &mut AuthTransaction,
@@ -383,6 +410,16 @@ async fn board(
             sub(total, stored_money(&row.base_amount)?).map_err(failure)?,
         )?;
     }
+    for (contract, work, sequence, amount) in tx.maintenance_measured(a.tenant, &ids).await? {
+        let (way, name) = &ways[&contract];
+        board.put(
+            entity(work)?,
+            EconomicStage::Measured,
+            *way,
+            &format!("{name} · medição de manutenção {sequence}"),
+            stored_money(&amount)?,
+        )?;
+    }
     for (contract, work, amount) in tx.adjustment_credits(a.tenant, &ids).await? {
         let (way, name) = &ways[&contract];
         board.put(
@@ -409,7 +446,6 @@ async fn board(
     let day = today(now)?;
     for title in facts.titles.iter().filter(|t| t.active) {
         let way = direction(&title.direction)?;
-        let mut weights = BTreeMap::<EntityId, ExactDecimal>::new();
         for item in facts.allocations.iter().filter(|x| x.title_id == title.id) {
             let origin = facts
                 .origins
@@ -418,8 +454,6 @@ async fn board(
             for (work, part) in
                 apportion(stored_money(&item.amount)?, &shares(origin)?).map_err(failure)?
             {
-                let slot = weights.entry(work).or_insert(ExactDecimal::ZERO);
-                *slot = slot.checked_add(part.value()).map_err(failure)?;
                 if kind(origin)?.is_cost() {
                     board.put(
                         work,
@@ -431,7 +465,7 @@ async fn board(
                 }
             }
         }
-        let weights = weights.into_iter().collect::<Vec<_>>();
+        let weights = title_weights(facts, title.id)?;
         let open = open_amount(title)?;
         let mut retained = zero();
         for d in facts

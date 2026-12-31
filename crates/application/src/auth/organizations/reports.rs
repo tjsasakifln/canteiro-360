@@ -3,7 +3,10 @@
 use super::{
     access::Snapshot,
     authorized_requests::entity,
-    finance::{may_read, page::economics},
+    finance::{
+        may_read,
+        page::{Economics, economics},
+    },
     projects::{RecordAccess, operation_id, record_denied, repeated_conflict},
     work_quality::reads_quality,
     *,
@@ -17,7 +20,7 @@ use canteiro_domain::{
     CivilDate, EntityId,
     access::AccessAction,
     decimal::{Money, POLICY_ID},
-    finance::add,
+    finance::{add, split, sub},
     maintenance::{OrderState, Priority, RequestKind, RequestState},
     portfolio::WorkInput,
     reports::*,
@@ -82,49 +85,135 @@ fn row_allowed(
         && (kind != ReportKind::Quality
             || matches!(scopes, [work, contract] if reads_quality(a, work.as_uuid(), contract.as_uuid(), now)))
 }
-fn allowed(a: &RecordAccess, kind: ReportKind, now: OffsetDateTime) -> BTreeSet<Uuid> {
+/// O que a pessoa consulta em um tipo de relatório, no momento.
+struct Reach {
+    scopes: BTreeSet<Uuid>,
+    /// Registros em que ela vê também os valores.
+    values: BTreeSet<Uuid>,
+}
+async fn reach(
+    tx: &mut AuthTransaction,
+    a: &RecordAccess,
+    kind: ReportKind,
+    now: OffsetDateTime,
+) -> Result<Reach, AuthError> {
     let (view, finance) = visible(a, now);
-    match kind {
-        // A obra aparece na carteira pelo papel financeiro em um dos contratos.
+    let manages = |s: &Uuid, acts: &[AccessAction]| acts.iter().any(|act| a.permits(*s, *act, now));
+    let mut values = finance.iter().copied().collect::<BTreeSet<_>>();
+    let scopes = match kind {
         ReportKind::Receivables | ReportKind::Payables => finance,
         // Motivos internos e autores ficam com quem gere ou decide no registro.
         ReportKind::History => view
             .into_iter()
             .filter(|s| {
                 finance.contains(s)
-                    || [
-                        AccessAction::ManagePortfolio,
-                        AccessAction::ApproveChange,
-                        AccessAction::TechnicalAccept,
-                    ]
-                    .into_iter()
-                    .any(|act| a.permits(*s, act, now))
+                    || manages(
+                        s,
+                        &[
+                            AccessAction::ManagePortfolio,
+                            AccessAction::ApproveChange,
+                            AccessAction::TechnicalAccept,
+                        ],
+                    )
             })
             .collect(),
+        // A mesma regra da página: vínculo no ativo ou gestão da carteira.
+        ReportKind::Maintenance => {
+            let linked = tx.maintenance_linked_works(a.tenant, a.actor.id).await?;
+            values.clear();
+            for work in &linked {
+                if tx
+                    .maintenance_roles(a.tenant, *work, a.actor.id)
+                    .await?
+                    .iter()
+                    .any(|r| r == "coordinator" || r == "inspector")
+                {
+                    values.insert(*work);
+                }
+            }
+            view.into_iter()
+                .filter(|s| linked.contains(s) || manages(s, &[AccessAction::ManagePortfolio]))
+                .collect()
+        }
         _ => view,
-    }
-    .into_iter()
-    .collect()
+    };
+    Ok(Reach {
+        scopes: scopes.into_iter().collect(),
+        values,
+    })
 }
 
-/// Valor do contrato exige papel financeiro nele, como nas demais páginas.
-const fn contract_values(kind: ReportKind) -> &'static [usize] {
+/// Colunas de valor que exigem mais que a consulta ao registro.
+const fn guarded_values(kind: ReportKind) -> &'static [usize] {
     match kind {
         ReportKind::Contracts => &[5],
         ReportKind::Amendments => &[3],
         ReportKind::Services => &[7, 8],
+        ReportKind::Maintenance => &[6, 7],
         _ => &[],
     }
 }
 fn priced(kind: ReportKind, row: &ReportRow) -> bool {
-    contract_values(kind)
+    guarded_values(kind)
         .iter()
         .any(|i| !matches!(&row.cells[*i], ReportCell::Text(v) if v.is_empty()))
 }
-fn reads_values(row: &ReportRow, finance: &[Uuid]) -> bool {
+fn reads_values(row: &ReportRow, reach: &Reach) -> bool {
     row.scopes
         .first()
-        .is_some_and(|contract| finance.contains(&contract.as_uuid()))
+        .is_some_and(|s| reach.values.contains(&s.as_uuid()))
+}
+
+/// O caderno abre com a consulta. A página definitiva exige papel na medição.
+fn measurement_link(a: &RecordAccess, row: &mut ReportRow, now: OffsetDateTime) {
+    let [contract, work] = row.scopes[..] else {
+        return;
+    };
+    let acts = [
+        AccessAction::ReviewMeasurement,
+        AccessAction::ApproveMeasurement,
+    ];
+    if !acts.iter().any(|act| a.permits(work.as_uuid(), *act, now))
+        && !a.permits(contract.as_uuid(), AccessAction::EditContractRecord, now)
+    {
+        row.link = row
+            .link
+            .replace("/privado/medicoes/definitiva", "/privado/caderno-medicao");
+    }
+}
+
+/// Título de contrato com várias obras: só a parcela da obra escolhida.
+fn title_part(
+    board: &Economics,
+    work: EntityId,
+    mut row: ReportRow,
+) -> Result<Option<ReportRow>, AuthError> {
+    let title = row
+        .link
+        .rsplit_once("&titulo=")
+        .and_then(|(_, id)| id.parse::<EntityId>().ok())
+        .ok_or_else(AuthError::unavailable)?;
+    let shares = board.title_shares(title)?;
+    if !shares.iter().any(|(w, _)| *w == work) {
+        return Ok(None);
+    }
+    let mut part = |i: usize| -> Result<Money, AuthError> {
+        let ReportCell::Money(whole) = row.cells[i] else {
+            return Err(AuthError::unavailable());
+        };
+        let own = split(whole, &shares)
+            .map_err(failure)?
+            .into_iter()
+            .find(|(w, _)| *w == work)
+            .map_or_else(nothing, |(_, v)| v);
+        let own = cents(own)?;
+        row.cells[i] = ReportCell::Money(own);
+        Ok(own)
+    };
+    part(4)?;
+    let (net, settled) = (part(5)?, part(6)?);
+    row.cells[7] = ReportCell::Money(cents(sub(net, settled).map_err(failure)?)?);
+    Ok(Some(row))
 }
 
 /// O quadro econômico já soma cada contrato uma vez por obra.
@@ -150,8 +239,8 @@ async fn economic_rows(
     a: &RecordAccess,
     filter: &ReportFilter,
     now: OffsetDateTime,
+    board: Economics,
 ) -> Result<(Vec<ReportRow>, usize), AuthError> {
-    let board = economics(tx, a, now).await?;
     let places = tx
         .portfolio_list(a.tenant)
         .await?
@@ -297,14 +386,14 @@ fn finance_link(a: &RecordAccess, work: EntityId, now: OffsetDateTime) -> String
 }
 
 /// Divergências de valor, visíveis só para quem já consulta esses valores.
-async fn value_checks(
-    tx: &mut AuthTransaction,
+fn value_checks(
+    board: Economics,
     a: &RecordAccess,
     work: Option<EntityId>,
     now: OffsetDateTime,
 ) -> Result<Vec<ReportRow>, AuthError> {
     let mut rows = Vec::new();
-    for w in economics(tx, a, now).await?.works {
+    for w in board.works {
         if work.is_some_and(|id| id != w.work) {
             continue;
         }
@@ -424,15 +513,31 @@ async fn build(
     now: OffsetDateTime,
 ) -> Result<ReportDocument, AuthError> {
     let kind = filter.kind;
-    let set = allowed(a, kind, now);
+    let reach = reach(tx, a, kind, now).await?;
+    let set = &reach.scopes;
+    let titles = matches!(kind, ReportKind::Receivables | ReportKind::Payables);
+    let mut board = if matches!(
+        kind,
+        ReportKind::Portfolio | ReportKind::Municipality | ReportKind::Consistency
+    ) || (titles && filter.work.is_some())
+    {
+        Some(economics(tx, a, now).await?)
+    } else {
+        None
+    };
+    let basis = board
+        .as_ref()
+        .map(|b| b.scopes.iter().map(|s| s.id).collect())
+        .unwrap_or_default();
     if let Some(work) = filter.work
-        && !(set.contains(&work.as_uuid()) || a.permits(work.as_uuid(), AccessAction::View, now))
+        && !a.permits(work.as_uuid(), AccessAction::View, now)
     {
         return Err(record_denied());
     }
     let mut works = None;
     let mut rows = if matches!(kind, ReportKind::Portfolio | ReportKind::Municipality) {
-        let (rows, n) = economic_rows(tx, a, filter, now).await?;
+        let board = board.take().ok_or_else(AuthError::unavailable)?;
+        let (rows, n) = economic_rows(tx, a, filter, now, board).await?;
         works = Some(n);
         rows
     } else {
@@ -445,7 +550,7 @@ async fn build(
                     scopes: &scopes,
                     from: filter.from.map(CivilDate::as_naive_date),
                     to: filter.to.map(CivilDate::as_naive_date),
-                    work: filter.work.map(EntityId::as_uuid),
+                    work: filter.work.filter(|_| !titles).map(EntityId::as_uuid),
                 },
             )
             .await?;
@@ -465,20 +570,29 @@ async fn build(
             })
             .collect::<Result<Vec<_>, AuthError>>()?
     };
+    if let (true, Some(work), Some(board)) = (titles, filter.work, &board) {
+        rows = rows
+            .into_iter()
+            .filter_map(|row| title_part(board, work, row).transpose())
+            .collect::<Result<_, _>>()?;
+    }
     if kind == ReportKind::Consistency {
-        rows.extend(value_checks(tx, a, filter.work, now).await?);
+        let board = board.take().ok_or_else(AuthError::unavailable)?;
+        rows.extend(value_checks(board, a, filter.work, now)?);
         let rank = |r: &ReportRow| match r.cells.first() {
             Some(ReportCell::Text(k)) => Consistency::parse(k),
             _ => None,
         };
         rows.sort_by_key(rank);
     }
-    rows.retain(|r| row_allowed(a, kind, &r.scopes, &set, now));
-    let finance = visible(a, now).1;
+    rows.retain(|r| row_allowed(a, kind, &r.scopes, set, now));
     for row in &mut rows {
         relabel(kind, &mut row.cells);
-        if !reads_values(row, &finance) {
-            for i in contract_values(kind) {
+        if kind == ReportKind::Measurements {
+            measurement_link(a, row, now);
+        }
+        if !reads_values(row, &reach) {
+            for i in guarded_values(kind) {
                 row.cells[*i] = ReportCell::Text(String::new());
             }
         }
@@ -513,6 +627,7 @@ async fn build(
         cut_at: now.to_rfc3339(),
         version: REPORT_VERSION,
         calculation_policy: POLICY_ID.to_owned(),
+        basis,
         rows,
         totals: sums,
     })
@@ -1058,37 +1173,22 @@ async fn stored(
             .ok_or_else(record_denied)?,
     )?;
     let kind = document.filter.kind;
-    let set = allowed(a, kind, now);
-    let finance = visible(a, now).1;
-    let mut still = document.rows.iter().all(|r| {
-        row_allowed(a, kind, &r.scopes, &set, now)
-            && (!priced(kind, r) || reads_values(r, &finance))
-    });
-    if still
-        && matches!(
-            kind,
-            ReportKind::Portfolio | ReportKind::Municipality | ReportKind::Consistency
-        )
-    {
-        // Valores econômicos dependem também do papel financeiro atual.
-        let now_works = economics(tx, a, now)
-            .await?
-            .works
-            .into_iter()
-            .map(|w| w.work)
-            .collect::<BTreeSet<_>>();
-        still = kind == ReportKind::Consistency
-            && document.rows.iter().all(|r| {
-                !r.link.starts_with("/privado/financeiro")
-                    || r.scopes.iter().all(|s| now_works.contains(s))
-            })
-            || kind != ReportKind::Consistency
-                && document
-                    .rows
-                    .iter()
-                    .flat_map(|r| &r.scopes)
-                    .all(|s| now_works.contains(s));
-    }
+    let reach = reach(tx, a, kind, now).await?;
+    let (_, finance) = visible(a, now);
+    let named =
+        |id: Option<EntityId>| id.is_none_or(|id| a.permits(id.as_uuid(), AccessAction::View, now));
+    let economic = matches!(kind, ReportKind::Portfolio | ReportKind::Municipality);
+    // O valor soma vários registros. Sem um deles, o arquivo não abre.
+    let still = named(document.filter.work)
+        && document
+            .basis
+            .iter()
+            .all(|s| finance.contains(&s.as_uuid()))
+        && !(economic && document.basis.is_empty() && !document.rows.is_empty())
+        && document.rows.iter().all(|r| {
+            row_allowed(a, kind, &r.scopes, &reach.scopes, now)
+                && (!priced(kind, r) || reads_values(r, &reach))
+        });
     if still {
         Ok(document)
     } else {
