@@ -840,11 +840,23 @@ pub fn simulate(file: &ParsedFile, reference: &Reference<'_>) -> Simulation {
                         Ok(calculated) => {
                             result.calculated = Some(calculated);
                             result.difference = difference(*informed, calculated).ok();
-                            let fits = sum(&mut totals.balances_informed, *informed)
-                                & sum(&mut totals.balances_calculated, calculated)
-                                & adjustment
-                                    .is_none_or(|a| sum(&mut totals.adjustment_informed, a));
-                            if !fits {
+                            // Soma em cópias e só grava se todas couberem: a linha
+                            // recusada por estouro não entra em total nenhum.
+                            let mut next = (
+                                totals.balances_informed,
+                                totals.balances_calculated,
+                                totals.adjustment_informed,
+                            );
+                            let fits = sum(&mut next.0, *informed)
+                                & sum(&mut next.1, calculated)
+                                & adjustment.is_none_or(|a| sum(&mut next.2, a));
+                            if fits {
+                                (
+                                    totals.balances_informed,
+                                    totals.balances_calculated,
+                                    totals.adjustment_informed,
+                                ) = next;
+                            } else {
                                 result.error = Some(overflow());
                             }
                         }

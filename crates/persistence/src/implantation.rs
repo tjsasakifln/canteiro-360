@@ -413,6 +413,50 @@ impl AuthTransaction {
         )
     }
 
+    /// Lotes vivos do contrato que prendem a decomposição: versão da
+    /// decomposição usada na carga, situação e se o lote aceito ainda pode ser
+    /// revertido.
+    pub async fn implantation_plan_bindings(
+        &mut self,
+        tenant: Uuid,
+        contract: Uuid,
+    ) -> Result<Vec<(Option<i64>, String, bool)>, AuthStoreError> {
+        Ok(sqlx::query_as(
+            "SELECT x.global_plan_version,x.state,
+                    x.state='accepted' AND canteiro.implantation_revertible(x.tenant_id,x.id)
+               FROM (SELECT b.tenant_id,b.id,b.global_plan_version,canteiro.implantation_state(b.tenant_id,b.id) AS state
+                       FROM canteiro.implantation_batches b WHERE (b.tenant_id,b.contract_id)=($1,$2)) x
+              WHERE x.state IN ('loaded','simulated','accepted')",
+        )
+        .bind(tenant)
+        .bind(contract)
+        .fetch_all(&mut *self.tx)
+        .await?)
+    }
+
+    /// Primeira vigência futura de cronograma aprovado com outra decomposição.
+    pub async fn implantation_upcoming_plan_change(
+        &mut self,
+        tenant: Uuid,
+        contract: Uuid,
+        plan: Option<i64>,
+        today: time::Date,
+    ) -> Result<Option<time::Date>, AuthStoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT min(s.effective_on) FROM canteiro.contract_execution_schedules s
+               JOIN canteiro.contract_execution_schedule_approvals ap
+                 ON (ap.tenant_id,ap.contract_id,ap.version)=(s.tenant_id,s.contract_id,s.version)
+              WHERE (s.tenant_id,s.contract_id)=($1,$2) AND s.effective_on>$4
+                AND s.global_plan_version IS DISTINCT FROM $3",
+        )
+        .bind(tenant)
+        .bind(contract)
+        .bind(plan)
+        .bind(today)
+        .fetch_one(&mut *self.tx)
+        .await?)
+    }
+
     /// Atos do contrato depois do aceite do lote: títulos, pedidos e aditivos.
     pub async fn implantation_posterior_acts(
         &mut self,

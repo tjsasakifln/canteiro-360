@@ -283,24 +283,71 @@ pub(super) async fn act_guard_for(
     Ok(())
 }
 
-/// Decomposição presa por lote em conferência ou aceito. `proposed` é a
+/// Decomposição presa por lote em conferência ou aceito, também depois da
+/// primeira medição (opção restritiva da decisão 0002). `proposed` é a
 /// decomposição do cronograma a aprovar; sem ela, qualquer nova decomposição.
+/// A mensagem oferece só a saída que existe no estado de cada lote.
 pub(super) async fn plan_guard(
     tx: &mut AuthTransaction,
     tenant: Uuid,
     contract: Uuid,
     proposed: Option<Option<i64>>,
 ) -> Result<(), AuthError> {
-    let bound = tx.implantation_plan_versions(tenant, contract).await?;
-    match proposed {
-        None if !bound.is_empty() => Err(invalid(
-            "A decomposição está presa a uma implantação de obra em conferência ou aceita: os saldos do sistema anterior foram conferidos com estas etapas. Para mudar as etapas, descarte ou reverta a implantação em Implantação de obra existente e carregue o arquivo de novo.",
-        )),
-        Some(plan) if bound.iter().any(|b| *b != plan) => Err(invalid(
-            "Este cronograma usa outra decomposição que a da implantação de obra em conferência ou aceita. Aprove um cronograma com a decomposição da implantação ou descarte ou reverta a implantação antes.",
-        )),
-        _ => Ok(()),
+    let bound: Vec<_> = tx
+        .implantation_plan_bindings(tenant, contract)
+        .await?
+        .into_iter()
+        .filter(|(plan, ..)| proposed.is_none_or(|p| *plan != p))
+        .collect();
+    if bound.is_empty() {
+        return Ok(());
     }
+    let conferring = bound.iter().any(|(_, state, _)| state != "accepted");
+    let revertible = bound.iter().any(|(_, _, revertible)| *revertible);
+    let used = bound
+        .iter()
+        .any(|(_, state, revertible)| state == "accepted" && !revertible);
+    let subject = if proposed.is_none() {
+        "A decomposição está presa a uma implantação de obra: os saldos do sistema anterior foram conferidos com estas etapas."
+    } else {
+        "Este cronograma usa outra decomposição que a da implantação de obra: os saldos do sistema anterior foram conferidos com as etapas atuais."
+    };
+    if used {
+        return Err(invalid(format!(
+            "{subject} A implantação aceita já foi usada por medição, título financeiro, pedido ou aditivo e não pode mais ser revertida. Preserve a referência e use um suplemento formal para futuras alterações."
+        )));
+    }
+    let way = match (conferring, revertible) {
+        (true, true) => "descarte o lote em conferência ou reverta a implantação aceita",
+        (true, false) => "descarte o lote em conferência",
+        _ => "reverta a implantação aceita",
+    };
+    Err(invalid(format!(
+        "{subject} Para mudar as etapas, {way} em Implantação de obra existente e carregue o arquivo de novo."
+    )))
+}
+
+/// Cronograma aprovado com vigência futura que troca a decomposição: o saldo
+/// conferido deixaria de servir nessa data. O banco repete a regra.
+async fn upcoming_guard(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    contract: Uuid,
+    plan: Option<i64>,
+) -> Result<(), AuthError> {
+    let today = today(tx.now().await?)?.as_naive_date();
+    if let Some(on) = tx
+        .implantation_upcoming_plan_change(tenant, contract, plan, today)
+        .await?
+    {
+        return Err(invalid(format!(
+            "Este contrato tem cronograma aprovado que troca a decomposição em {:02}/{:02}/{}. O saldo do sistema anterior seria conferido com etapas que deixam de valer nessa data. Carregue a implantação a partir dessa data, com a decomposição nova.",
+            on.day(),
+            u8::from(on.month()),
+            on.year()
+        )));
+    }
+    Ok(())
 }
 
 /// MED04. Resumo do saldo aceito para as telas que mostram o acumulado.
@@ -423,11 +470,16 @@ impl AuthService {
                 if !manage {
                     return Err(record_denied());
                 }
-                // Quebras de linha CRLF viram LF antes da leitura e do SHA-256:
+                // O lote guarda o arquivo de origem byte a byte. A leitura e a
+                // identificação (SHA-256) usam o texto com CRLF trocado por LF:
                 // o mesmo conteúdo colado ou enviado tem a mesma identificação.
-                let content = &content.replace("\r\n", "\n");
-                let file = parse(content.as_bytes()).map_err(failure)?;
-                let sha256 = format!("{:x}", Sha256::digest(content.as_bytes()));
+                let original = content.as_str();
+                if original.len() > canteiro_domain::implantation::MAX_BYTES {
+                    return Err(failure(canteiro_domain::implantation::FileError::TooLarge));
+                }
+                let normalized = original.replace("\r\n", "\n");
+                let file = parse(normalized.as_bytes()).map_err(failure)?;
+                let sha256 = format!("{:x}", Sha256::digest(normalized.as_bytes()));
                 // Reenviar a mesma carga devolve o lote vivo já registrado. Lote
                 // descartado ou revertido não impede carregar o arquivo de novo.
                 if let Some(row) = tx
@@ -465,6 +517,13 @@ impl AuthService {
                     )));
                 }
                 let reference = basis(&mut tx, a.tenant, s).await?;
+                upcoming_guard(
+                    &mut tx,
+                    a.tenant,
+                    contract,
+                    reference.reference.global_plan_version,
+                )
+                .await?;
                 let origin = file.origin();
                 let id = Uuid::new_v4();
                 let mapping = mapping().to_string();
@@ -497,7 +556,7 @@ impl AuthService {
                         contract_version: reference.reference.contract_version,
                         global_plan_version: reference.reference.global_plan_version,
                         mapping: &mapping,
-                        content,
+                        content: original,
                         actor: a.actor.id,
                         operation,
                         fingerprint: &fingerprint,
@@ -718,6 +777,8 @@ impl AuthService {
                                 "A base do contrato mudou depois da carga. Descarte este lote e carregue o arquivo de novo.",
                             ));
                         }
+                        upcoming_guard(&mut tx, a.tenant, contract, row.global_plan_version)
+                            .await?;
                         reference
                             .opening_position(&balances(&parsed_from(&lines)?))
                             .map_err(failure)?;

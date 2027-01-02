@@ -105,9 +105,60 @@ Script e cópias de segurança no diretório temporário da sessão. Cada arquiv
 
 SHA-256 completos das versões de referência das provas: aplicação `c7d1a5cc3551e7a4023b76126e63eed6521fcec8878e577b1bae64039b9242b9`; 0065 `d0e6670b915c120559006e3f467185af6f1e40877791f1dbb30ccef2756a1e1b`; domínio `c65ed6a22a6761a14aad4b8d142a52319604eb17e092d8b344704745de6e3c17`; persistência `af481882f326938f51b344662d69649aa23e135d3725592f16a5b460206a1d17`. Depois do `cargo fmt`: aplicação `bb73a06d14d47299681ce2476e3626e2995ee264aeb164ddd66903439bc768a7`; domínio `62a4015eaa9b8ecfe472678cab0df367b84ea695234b28e3d3e01fcb37e84b72`.
 
+## Segunda revisão independente e correções
+
+A segunda revisão independente, feita sobre as correções da primeira, apontou nove achados (N1 a N9). Todos foram conferidos no código antes da correção e todos se confirmaram. As mudanças de banco estão na migração nova `0067_segunda_revisao_implantacao.sql`; as migrações 0064, 0065 e 0066, já enviadas, não foram alteradas.
+
+| Achado | Correção | Teste |
+|---|---|---|
+| N1. O teste de M1 não exercitava o gatilho do título: gravava com gatilhos desligados e tomava a trava à mão | Teste novo: título, alocação e vencimento reais gravados com todos os gatilhos ligados, inclusive a conciliação diferida, numa transação que fica aberta. O teste confere em `pg_locks` que essa sessão segura a trava compartilhada do contrato, que a reversão em outra transação fica esperando a trava exclusiva e que, confirmado o título, a reversão é recusada com "título financeiro". A seção antiga, com gatilhos desligados, saiu do teste de I7. | `m1_real_title_insert_takes_the_contract_lock_and_revert_waits_then_refuses` |
+| N2. Ordem de travas invertida entre pedido ou versão de medição (contrato, depois obra) e aceite ou reversão (obra, depois contrato), com risco de deadlock | Gatilho `chain_lock_first`, o primeiro em ordem alfabética em pedidos autorizados e versões de medição, toma a fila das medições da obra antes de qualquer trava do contrato. Pedidos de pagamento não têm obra e não entram. A ordem passou a ser a mesma em todos os caminhos. | `n2_measurement_acts_take_the_work_queue_before_the_contract_lock`: com a fila da obra presa, um pedido de aprovação de medição válido e uma versão de medição esperam a fila sem segurar a trava do contrato, e quem tem a fila consegue a trava exclusiva do contrato em menos de 3 segundos |
+| N3. A mensagem do congelamento oferecia "descarte ou reverta" mesmo quando só uma saída existia, ou nenhuma | Mensagem conforme o estado, igual na aplicação e no banco: lote em conferência, "descarte o lote em conferência"; lote aceito não usado, "reverta a implantação aceita"; lote aceito já usado, explica que não pode mais ser revertida e indica suplemento formal. Função `implantation_revertible` no banco. O congelamento continua depois da primeira medição (opção restritiva, pendente, decisão 0002). | `med04_live_batch_freezes_global_plan_in_application_and_database`, nos três estados, pela aplicação e por inserção direta |
+| N4. O ramo "aprovar cronograma com outra decomposição" não tinha teste | Teste novo em contrato por preço global, com cronograma proposto usando a decomposição 2 e lote carregado com a 1. | `med04_global_schedule_approval_frozen_and_future_plan_change_blocks_load`: aprovação pela aplicação e inserção direta no banco recusadas com a saída "descarte o lote em conferência" |
+| N5. Cronograma aprovado com vigência futura e outra decomposição deixava carregar; na data, pré-aditivo e reprogramação recusariam o saldo | A carga e o aceite são recusados, na aplicação e no gatilho, quando há cronograma aprovado com vigência futura que troca a decomposição. A mensagem dá a data e o caminho. Sem esse estado, as telas de planejamento e de pré-aditivo continuam abrindo. | mesmo teste: carga pela aplicação e carga gravada direto no banco recusadas com "troca a decomposição em DD/MM/AAAA"; planejamento e pré-aditivo abrem |
+| N6. Sem teste de pré-aditivo e reprogramação com saldo implantado, nem da recusa da própria aplicação para aditivo e pré-aditivo com lote aberto | Teste novo | `n6_open_batch_blocks_amendments_in_application_and_consumers_use_the_balance`: com lote carregado, aditivo e pré-aditivo recusados pela aplicação com mensagem própria; aceito, o pré-aditivo recusa reduzir abaixo da quantidade implantada e a reprogramação mostra R$ 10,00 executado; revertido, o saldo sai dos dois |
+| N7. A decisão dizia que o arquivo de origem era guardado, mas o lote guardava o texto já normalizado | O arquivo enviado é guardado byte a byte; a leitura e o SHA-256 usam o texto com LF. O texto colado no campo da página continua guardado com LF, porque o navegador troca as quebras do campo por CRLF. Decisão 0002 ajustada. | `br27_same_file_reloads_after_discard_or_revert_and_resend_keeps_one_live_batch`: conteúdo CRLF guardado igual ao original, SHA-256 igual ao do texto com LF, e o mesmo texto com LF devolve o mesmo lote |
+| N8. Linha recusada por estouro em um total deixava somas parciais nos outros | As três somas são feitas numa cópia e só entram nos totais se todas couberem. | `overflow_in_one_total_keeps_the_refused_line_out_of_every_total` (domínio) |
+| N9. Carga registrada por outra pessoa caía na mensagem de "lote vivo" | Mensagem própria: "A carga do lote precisa ser registrada por quem enviou o arquivo." | `med04_global_schedule_approval_frozen_and_future_plan_change_blocks_load`, por inserção direta |
+
+O teste de persistência confere que `chain_lock_first` é o primeiro gatilho nas duas tabelas e que só o papel de execução tem acesso a `implantation_revertible`.
+
+### Provas com a regra desativada
+
+Script e cópias de segurança no diretório temporário da sessão. Cada arquivo foi copiado antes, a regra foi desligada, o teste rodou e o arquivo foi restaurado por `cp` com caminho completo. A migração 0067 alterada só foi aplicada aos bancos temporários que cada teste cria e descarta. Cada teste falhou na asserção da própria regra.
+
+| Prova | O que foi desligado | Resultado |
+|---|---|---|
+| N1 | Corpo do gatilho `implantation_title_lock` esvaziado por redefinição no fim da 0067 | Falhou na asserção da recusa: a reversão passou (`state: Reverted`) com o título em curso |
+| N2 | Corpo de `chain_lock_first` sem a tomada da fila da obra | Falhou na asserção "a gravação segurava a trava do contrato enquanto esperava a fila da obra" |
+| N3 | Na aplicação e no banco, a mensagem volta a oferecer sempre "descarte ou reverta", sem o estado usado | Falhou na asserção do lote em conferência: a mensagem oferecia reverter |
+| N4 | Guarda da aplicação para cronograma proposto e ramo de aprovação do gatilho | Falhou na asserção da recusa: a aprovação passou (`PlanningReply { version: 1 }`) |
+| N5 | Guarda da aplicação para cronograma futuro e ramo do gatilho de carga e aceite | Falhou na asserção da recusa: a carga passou (`state: Loaded`) |
+| N6 | Saldo implantado como execução reconhecida no pré-aditivo (aplicação) | Falhou na asserção da recusa: o pré-aditivo abaixo da quantidade implantada foi aberto (`state: Review`) |
+| N7 | Aplicação volta a guardar o texto normalizado | Falhou na comparação byte a byte: sem os bytes 13 |
+| N8 | Domínio na versão anterior | Falhou: `left: Money(13.34) right: Money(10)` |
+| N9 | Mensagem do autor volta a ser a de lote vivo | Falhou: a mensagem foi "Esta obra já tem um lote de implantação em conferência ou aceito" |
+
+| Prova | Arquivo | Antes | Desligado | Restaurado |
+|---|---|---|---|---|
+| N1 | `0067_segunda_revisao_implantacao.sql` | `2016a229…0efe82f3` | `ef5387b6…1002de` | `2016a229…0efe82f3` |
+| N2 | 0067 | `2016a229…0efe82f3` | `38a79ca8…b3be88` | `2016a229…0efe82f3` |
+| N3 | aplicação `implantation.rs` | `c7b9ed6b…d4b4701` | `4589201e…32b9efae` | `c7b9ed6b…d4b4701` |
+| N3 | 0067 | `2016a229…0efe82f3` | `adbc3f6c…fe440a704` | `2016a229…0efe82f3` |
+| N4 | aplicação | `c7b9ed6b…d4b4701` | `d2c4ffa7…ee755ec43` | `c7b9ed6b…d4b4701` |
+| N4 | 0067 | `2016a229…0efe82f3` | `6f52d496…1596cf24` | `2016a229…0efe82f3` |
+| N5 | aplicação | `c7b9ed6b…d4b4701` | `d1c142c0…126d2c25` | `c7b9ed6b…d4b4701` |
+| N5 | 0067 | `2016a229…0efe82f3` | `5c3940e8…3de65` | `2016a229…0efe82f3` |
+| N6 | aplicação | `c7b9ed6b…d4b4701` | `1a515052…82ab2b` | `c7b9ed6b…d4b4701` |
+| N7 | aplicação | `c7b9ed6b…d4b4701` | `174b4ebf…e1ed` | `c7b9ed6b…d4b4701` |
+| N8 | domínio `implantation.rs` | `0918190c…ab11ed` | `62a4015e…4b72` (versão anterior) | `0918190c…ab11ed` |
+| N9 | 0067 | `2016a229…0efe82f3` | `1870dce8…302ed47` | `2016a229…0efe82f3` |
+
+SHA-256 completos das versões de referência: aplicação `c7b9ed6b065c8bf27e4f1671da27c69315201de4535716306acbc0d5fd4b4701`; 0067 `2016a2298b4ff580ef00aed6463fd372af0f6a876c38f2aaf3b1328d0efe82f3`; domínio `0918190c1934e1d86c93667e85978f00f7612de822aef1e966839c147fab11ed`. SHA-256 completos dos desligados de N1 e N2: `ef5387b673c1f482dabf3fd583b5da5e9e1c7a5d946589e6e2c1934b6f1002de` e `38a79ca8a2785e8a8a98a4db9ccb76288e80a03cabdaa56fe821329028b3be88`. Nenhum desses arquivos mudou depois das provas.
+
 ## Verificação final
 
-Executada em uma passagem, depois da última alteração de código das correções da revisão, sobre o commit base `64d4157` mais as alterações desta correção.
+Executada em uma passagem, depois da última alteração de código das correções da segunda revisão, sobre o commit base `43ea06c` (#61) mais as alterações desta correção.
 
 | Comando | Resultado |
 |---|---|
@@ -115,16 +166,16 @@ Executada em uma passagem, depois da última alteração de código das correç�
 | `cargo xtask check` | ok |
 | `cargo clippy --locked --workspace --all-targets -- -D warnings` | ok |
 | `cargo clippy` da interface em wasm32 com a feature `hydrate` | ok |
-| `cargo test --locked --workspace` | 551 passaram, 0 falharam, 194 ignorados |
-| Testes de persistência ignorados | 52 passaram, 0 falharam |
-| Testes de aplicação ignorados, `--test-threads=1` | 110 passaram, 0 falharam |
-| Migração do banco de desenvolvimento, com a 0065 | ok |
-| `cargo test --locked -p canteiro-api -- --ignored --test-threads=1` | 11 passaram, 0 falharam |
-| `cargo xtask build` e `cargo xtask budget` | WASM 579.707 de 1.048.576 B em Brotli, JS 9.086 de 81.920 B, CSS 12.740 de 61.440 B |
-| Passo da integração contínua que compila o verificador independente em WASM | ok, antes dos testes de navegador |
-| `cargo test --locked -p canteiro-e2e -- --ignored --nocapture`, sem filtro | 21 passaram, 0 falharam |
+| `cargo test --locked --workspace` | 558 passaram, 0 falharam, 205 ignorados |
+| Testes de persistência ignorados | 53 passaram, 0 falharam |
+| Testes de aplicação ignorados, `--test-threads=1` | 118 passaram, 0 falharam |
+| Migração do banco de desenvolvimento, com a 0067 | ok |
+| `cargo test --locked -p canteiro-api --test auth -- --ignored --test-threads=1` | 12 passaram, 0 falharam |
+| `cargo xtask build` e `cargo xtask budget` | WASM 579.453 de 1.048.576 B em Brotli, JS 9.086 de 81.920 B, CSS 12.740 de 61.440 B |
+| Passo da integração contínua que compila o verificador independente em WASM e roda `wasm-bindgen` | ok, antes dos testes de navegador |
+| `cargo test --locked -p canteiro-e2e -- --ignored --nocapture`, sem filtro | 22 passaram, 0 falharam |
 
-A verificação anterior, sobre o commit base `905f79e`, teve 549 testes no workspace, 106 de aplicação e os mesmos números nos demais grupos.
+As verificações anteriores, sobre os commits base `64d4157` e `905f79e`, estão no histórico deste arquivo. As conexões de integração criadas pela jornada no banco de desenvolvimento local ficaram todas revogadas.
 
 ## Capturas
 
@@ -152,6 +203,8 @@ As capturas foram refeitas na verificação das correções. A tela de cálculo 
 - Em 360 pixels, as tabelas de serviços e de linhas rolam na horizontal.
 - A lista de lotes mostra os 50 mais recentes, com aviso quando há mais. Um lote mais antigo continua acessível pelo endereço com o identificador do lote e pela exportação; esse acesso não tem teste automatizado com mais de 50 lotes.
 - Os testes HTTP não percorrem carga, conferência e aceite com sucesso; esse caminho é coberto pela aplicação e pelo navegador.
-- O congelamento da decomposição foi testado em contrato por preço unitário, pela guarda da aplicação, e por inserção direta no banco. Não houve teste de ponta a ponta com contrato por preço global e cronograma aprovado depois da implantação.
+- O congelamento da decomposição e a recusa por cronograma futuro foram testados em contrato por preço global na aplicação e por inserção direta no banco. Não há teste no navegador nem por HTTP desses dois caminhos.
+- A recusa por cronograma futuro com outra decomposição e a continuação do congelamento depois da primeira medição são opções restritivas pendentes de confirmação (decisão 0002).
+- O SHA-256 do lote é o do texto com LF: para um arquivo com CRLF, ele não coincide com o `sha256sum` do arquivo guardado.
 - Os testes usam dados fictícios. Não houve ensaio com dados reais de cliente.
-- A aprovação comercial continua pendente. A revisão independente foi feita; as correções desta seção foram verificadas pelo mesmo agente que as implementou, e uma nova revisão independente das correções ainda não foi feita.
+- A aprovação comercial continua pendente. Duas revisões independentes foram feitas; as correções da segunda foram verificadas pelo mesmo agente que as implementou, e uma revisão independente dessas correções ainda não foi feita.

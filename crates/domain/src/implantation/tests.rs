@@ -239,3 +239,34 @@ fn control_total_overflow_rejects_the_line_instead_of_hiding_the_value() {
         Err(BatchError::Rejections(1))
     ));
 }
+
+#[test]
+fn overflow_in_one_total_keeps_the_refused_line_out_of_every_total() {
+    let b = basis();
+    let docs = BTreeSet::new();
+    let huge = "999999999999999999,99";
+    let parsed = parse(&file(&[
+        origin(),
+        format!("saldo;{};;;1;;10,00;{huge};;;", b.lines[0].id),
+        format!("saldo;{};;;1;;3,34;{huge};;;", b.lines[1].id),
+    ]))
+    .unwrap();
+    let simulation = simulate(&parsed, &reference(&b, &docs));
+    // Só o reajuste estoura na segunda linha. O informado e o calculado dela
+    // também ficam fora dos totais, que continuam coerentes entre si.
+    let error = simulation.results[2].error.as_ref().unwrap();
+    assert!(error.message.contains("passa do limite aceito"));
+    assert!(simulation.results[1].error.is_none());
+    assert_eq!(
+        simulation.totals.balances_informed,
+        "10.00".parse().unwrap()
+    );
+    assert_eq!(
+        simulation.totals.balances_calculated,
+        "10.00".parse().unwrap()
+    );
+    assert_eq!(
+        simulation.totals.adjustment_informed,
+        "999999999999999999.99".parse().unwrap()
+    );
+}

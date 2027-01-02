@@ -881,6 +881,36 @@ async fn br27_same_file_reloads_after_discard_or_revert_and_resend_keeps_one_liv
     let crlf = o.load(&content.replace('\n', "\r\n")).await;
     assert_eq!(crlf.batch, a.batch);
     assert!(crlf.repeated);
+    // N7: o lote guarda o arquivo de origem byte a byte. A identificação usa o
+    // texto com LF, a mesma do arquivo sem CRLF.
+    o.owner_run(1, ImplantationChange::Discard { batch: a.batch })
+        .await
+        .unwrap();
+    let original = content.replace('\n', "\r\n");
+    let from_crlf = o.load(&original).await;
+    assert!(!from_crlf.repeated);
+    let admin_pool = &f.admin;
+    let stored = |batch: EntityId| async move {
+        sqlx::query_as::<_, (String, String)>(
+            "SELECT content,sha256 FROM canteiro.implantation_batches WHERE id=$1",
+        )
+        .bind(batch.as_uuid())
+        .fetch_one(admin_pool)
+        .await
+        .unwrap()
+    };
+    let (kept, code) = stored(from_crlf.batch).await;
+    assert_eq!(kept.as_bytes(), original.as_bytes());
+    assert_eq!(code, stored(a.batch).await.1);
+    {
+        use sha2::Digest;
+        assert_eq!(
+            code,
+            format!("{:x}", sha2::Sha256::digest(content.as_bytes()))
+        );
+    }
+    let lf = o.load(&content).await;
+    assert!(lf.repeated && lf.batch == from_crlf.batch);
 
     // Lote de outra obra da mesma empresa, com o escopo desta obra: recusa de
     // acesso sem revelar o lote, na ação, na página e na exportação.
@@ -983,10 +1013,15 @@ async fn med04_live_batch_freezes_global_plan_in_application_and_database() {
         assert_eq!(e.kind(), AuthErrorKind::InvalidInput, "{e:?}");
         e.message().contains("presa a uma implantação")
     };
-    // Lote em conferência: recusa própria, com a saída.
+    // Lote em conferência: recusa própria, com a única saída que existe.
     let open = save().await.unwrap_err();
     assert!(bound(&open), "{}", open.message());
-    assert!(open.message().contains("descarte ou reverta a implantação"));
+    assert!(
+        open.message().contains("descarte o lote em conferência")
+            && !open.message().contains("revert"),
+        "{}",
+        open.message()
+    );
     for (version, change) in [
         (
             1,
@@ -1003,22 +1038,33 @@ async fn med04_live_batch_freezes_global_plan_in_application_and_database() {
     ] {
         o.owner_run(version, change).await.unwrap();
     }
-    // Lote aceito e ainda não usado: a decomposição continua presa.
+    // Lote aceito e ainda não usado: a decomposição continua presa e a saída
+    // oferecida é a reversão, que ainda existe.
     let accepted = save().await.unwrap_err();
     assert!(bound(&accepted), "{}", accepted.message());
-    // O banco recusa a nova decomposição inserida sem passar pela aplicação.
-    let direct = sqlx::query(
-        "INSERT INTO canteiro.contract_global_plans(tenant_id,contract_id,version) VALUES($1,$2,1)",
-    )
-    .bind(g.tenant)
-    .bind(g.contract.as_uuid())
-    .execute(&f.admin)
-    .await
-    .unwrap_err();
     assert!(
-        direct
-            .to_string()
-            .contains("A decomposição está presa a uma implantação"),
+        accepted.message().contains("reverta a implantação aceita")
+            && !accepted.message().contains("descarte"),
+        "{}",
+        accepted.message()
+    );
+    // O banco recusa a nova decomposição inserida sem passar pela aplicação,
+    // com a mesma saída.
+    let direct_plan = || async {
+        sqlx::query(
+            "INSERT INTO canteiro.contract_global_plans(tenant_id,contract_id,version) VALUES($1,$2,1)",
+        )
+        .bind(g.tenant)
+        .bind(g.contract.as_uuid())
+        .execute(&f.admin)
+        .await
+        .unwrap_err()
+        .to_string()
+    };
+    let direct = direct_plan().await;
+    assert!(
+        direct.contains("A decomposição está presa a uma implantação")
+            && direct.contains("reverta a implantação aceita"),
         "{direct}"
     );
     // Depois da reversão, a regra da implantação deixa de valer.
@@ -1032,12 +1078,51 @@ async fn med04_live_batch_freezes_global_plan_in_application_and_database() {
     .unwrap();
     let after = save().await.unwrap_err();
     assert!(!bound(&after), "{}", after.message());
+
+    // N3: lote aceito e já usado por um título posterior ao aceite. A reversão
+    // não existe mais; a mensagem explica o motivo e o caminho formal, sem
+    // oferecer reverter nem descartar.
+    let again = o.load(&content).await;
+    for (version, change) in [
+        (1, ImplantationChange::Simulate { batch: again.batch }),
+        (2, ImplantationChange::Accept { batch: again.batch }),
+    ] {
+        o.owner_run(version, change).await.unwrap();
+    }
+    let mut tx = f.admin.begin().await.unwrap();
+    sqlx::query("SET LOCAL session_replication_role=replica")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO canteiro.financial_titles(tenant_id,id,scope_id,contract_id,direction,description,gross,net,actor_id)
+         VALUES($1,gen_random_uuid(),$2,$2,'payable','Título posterior ao aceite',10,10,$3)",
+    )
+    .bind(g.tenant)
+    .bind(g.contract.as_uuid())
+    .bind(g.owner.id)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let used = save().await.unwrap_err();
+    assert!(bound(&used), "{}", used.message());
+    for text in [used.message().to_owned(), direct_plan().await] {
+        assert!(
+            text.contains("não pode mais ser revertida")
+                && text.contains("suplemento formal")
+                && !text.contains("reverta")
+                && !text.contains("descarte"),
+            "{text}"
+        );
+    }
     f.close().await;
 }
 
-/// I7 e M1: com lote aberto, pedido, aditivo e pré-aditivo são recusados com
-/// mensagem própria; depois do aceite, título, pedido ou aditivo impedem a
-/// reversão, inclusive quando o ato está em curso numa transação simultânea.
+/// I7: com lote aberto, o pedido é recusado pela aplicação com mensagem
+/// própria e pedido, aditivo e pré-aditivo pelo banco; depois do aceite,
+/// título, pedido ou aditivo impedem a reversão. A concorrência com um título
+/// em curso está em `m1_real_title_insert_takes_the_contract_lock_and_revert_waits_then_refuses`.
 #[tokio::test]
 #[ignore = "requer PostgreSQL local isolado, com papéis distintos e migrações"]
 #[allow(clippy::too_many_lines)]
@@ -1166,39 +1251,126 @@ async fn br27_open_batch_blocks_acts_and_posterior_acts_stop_revert() {
         tx.rollback().await.unwrap();
     }
 
-    // Duas transações: um título do contrato em curso segura a trava; a
-    // reversão espera e, depois da confirmação, enxerga o título e recusa.
-    let mut pending = f.admin.begin().await.unwrap();
-    for sql in [
-        format!("SET LOCAL canteiro.tenant_id='{}'", g.tenant),
-        "SET LOCAL session_replication_role=replica".to_owned(),
+    f.close().await;
+}
+
+/// Chave da trava de advisory de `contract_closure_lock` quebrada como o
+/// PostgreSQL mostra em `pg_locks` (classid e objid).
+const CONTRACT_KEY: &str = "hashtextextended($2::TEXT||$3::TEXT,54)";
+
+/// Trava de advisory do contrato que a sessão `pid` segura (`granted`) ou
+/// espera (`NOT granted`) no modo dado.
+async fn contract_lock(
+    f: &Fixture,
+    pid: i32,
+    tenant: Uuid,
+    contract: Uuid,
+    mode: &str,
+    granted: bool,
+) -> bool {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM pg_locks l WHERE l.locktype='advisory' AND l.objsubid=1
+           AND ($1=0 OR l.pid=$1) AND ($1<>0 OR l.pid<>pg_backend_pid()) AND l.mode=$4 AND l.granted=$5
+           AND l.classid=((({CONTRACT_KEY})>>32)&4294967295)::TEXT::OID
+           AND l.objid=(({CONTRACT_KEY})&4294967295)::TEXT::OID)"
+    )))
+    .bind(pid)
+    .bind(tenant)
+    .bind(contract)
+    .bind(mode)
+    .bind(granted)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap()
+}
+
+/// N1 (M1 da primeira revisão): um título real do contrato, gravado com os
+/// gatilhos ligados numa transação que fica aberta, toma a trava compartilhada
+/// do contrato pelo gatilho `implantation_title_lock`. A reversão, em outra
+/// transação, espera essa trava e, depois da confirmação do título, recusa.
+#[tokio::test]
+#[ignore = "requer PostgreSQL local isolado, com papéis distintos e migrações"]
+#[allow(clippy::too_many_lines)]
+async fn m1_real_title_insert_takes_the_contract_lock_and_revert_waits_then_refuses() {
+    use super::finance_tests::seed_finance;
+    use canteiro_contracts::finance::ContractAuthorizationKind;
+    use canteiro_domain::finance::OriginKind;
+    let f = Fixture::new(16).await;
+    let x: FinalFixture = seed_final_fixture(&f).await;
+    let g = &x.graph;
+    let o = Opening::new(&f, g).await;
+    let fin = seed_finance(&f, &x).await;
+    // Adiantamento autorizado antes da carga: origem válida para o título.
+    let request = fin
+        .authorize(ContractAuthorizationKind::Advance, "100")
+        .await
+        .unwrap();
+    fin.approve(g.contract, request).await.unwrap();
+    let origin = fin.origin(OriginKind::Advance).await.id.as_uuid();
+    let service = o.service().await;
+    let content = implantation_file(g.day, &[format!("saldo;{service};;;1;;10,00;;;;")]);
+    let loaded = o.load(&content).await;
+    for (version, change) in [
+        (
+            1,
+            ImplantationChange::Simulate {
+                batch: loaded.batch,
+            },
+        ),
+        (
+            2,
+            ImplantationChange::Accept {
+                batch: loaded.batch,
+            },
+        ),
     ] {
-        sqlx::query(sqlx::AssertSqlSafe(sql))
-            .execute(&mut *pending)
-            .await
-            .unwrap();
+        o.owner_run(version, change).await.unwrap();
     }
+
+    // Título, alocação e vencimento gravados com todos os gatilhos ligados,
+    // inclusive a conciliação diferida, que confere tudo na confirmação.
+    let mut pending = f.admin.begin().await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SET LOCAL canteiro.tenant_id='{}'",
+        g.tenant
+    )))
+    .execute(&mut *pending)
+    .await
+    .unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *pending)
+        .await
+        .unwrap();
+    let title = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO canteiro.financial_titles(tenant_id,id,scope_id,contract_id,direction,description,gross,net,actor_id)
-         VALUES($1,gen_random_uuid(),$2,$2,'payable','Título em curso',10,10,$3)",
+        "INSERT INTO canteiro.financial_titles(tenant_id,id,scope_id,contract_id,direction,party_id,description,gross,net,actor_id)
+         SELECT o.tenant_id,$3,o.scope_id,o.contract_id,o.direction,o.party_id,'Título em curso',100,100,$4
+           FROM canteiro.financial_origins o WHERE (o.tenant_id,o.id)=($1,$2)",
     )
     .bind(g.tenant)
-    .bind(g.contract.as_uuid())
+    .bind(origin)
+    .bind(title)
     .bind(g.owner.id)
     .execute(&mut *pending)
     .await
     .unwrap();
-    // A mesma trava compartilhada que o gatilho do título toma.
-    sqlx::query("SET LOCAL session_replication_role=origin")
-        .execute(&mut *pending)
-        .await
-        .unwrap();
-    sqlx::query("SELECT canteiro.contract_closure_lock($1,$2,false)")
-        .bind(g.tenant)
-        .bind(g.contract.as_uuid())
-        .execute(&mut *pending)
-        .await
-        .unwrap();
+    for sql in [
+        "INSERT INTO canteiro.financial_title_allocations(tenant_id,title_id,origin_id,amount,actor_id)
+         VALUES($1,$3,$2,100,$4)",
+        "INSERT INTO canteiro.financial_title_events(tenant_id,title_id,version,kind,due_on,reason,actor_id)
+         VALUES($1,$3,1,'due',CURRENT_DATE+30,'Vencimento do título em curso',$4)",
+    ] {
+        sqlx::query(sql)
+            .bind(g.tenant)
+            .bind(origin)
+            .bind(title)
+            .bind(g.owner.id)
+            .execute(&mut *pending)
+            .await
+            .unwrap();
+    }
+    // O gatilho do título, e não o teste, tomou a trava compartilhada.
+    let held = contract_lock(&f, pid, g.tenant, g.contract.as_uuid(), "ShareLock", true).await;
     let revert = o.owner_run(
         3,
         ImplantationChange::Revert {
@@ -1206,27 +1378,592 @@ async fn br27_open_batch_blocks_acts_and_posterior_acts_stop_revert() {
         },
     );
     let confirm = async {
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        // A reversão fica esperando a trava exclusiva do contrato.
+        let mut waited = false;
+        for _ in 0..50 {
+            if contract_lock(
+                &f,
+                0,
+                g.tenant,
+                g.contract.as_uuid(),
+                "ExclusiveLock",
+                false,
+            )
+            .await
+            {
+                waited = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
         pending.commit().await.unwrap();
+        waited
     };
-    let (outcome, ()) = tokio::join!(revert, confirm);
+    let (outcome, waited) = tokio::join!(revert, confirm);
     let message = refused(outcome, AuthErrorKind::InvalidInput);
     assert!(
         message.contains("Depois do aceite, o contrato recebeu título financeiro."),
         "{message}"
     );
+    assert!(waited, "a reversão não esperou a trava do contrato");
+    assert!(held, "o título em curso não segurava a trava do contrato");
     assert_eq!(
         o.detail(Some(loaded.batch)).await.batch.unwrap().state,
         BatchState::Accepted
     );
-    // O gatilho de título do contrato existe e toma a trava compartilhada.
-    let trigger: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM pg_trigger WHERE tgname='implantation_title_lock'
-           AND tgrelid='canteiro.financial_titles'::regclass",
+    let titles: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM canteiro.financial_titles WHERE id=$1")
+            .bind(title)
+            .fetch_one(&f.admin)
+            .await
+            .unwrap();
+    assert_eq!(titles, 1);
+    f.close().await;
+}
+
+/// N2: pedido de medição e versão de medição tomam a fila da obra antes de
+/// qualquer trava do contrato, a mesma ordem do aceite e da reversão. Uma
+/// gravação que espera a fila da obra não segura a trava do contrato, e quem
+/// tem a fila consegue a trava exclusiva sem deadlock.
+#[tokio::test]
+#[ignore = "requer PostgreSQL local isolado, com papéis distintos e migrações"]
+async fn n2_measurement_acts_take_the_work_queue_before_the_contract_lock() {
+    let f = Fixture::new(8).await;
+    let g = seed_started(&f).await;
+    let (tenant, contract, work) = (g.tenant, g.contract.as_uuid(), g.work.as_uuid());
+    // Alçada válida para o pedido passar da primeira conferência e chegar à
+    // fila da obra, como um pedido real.
+    sqlx::query(
+        "INSERT INTO canteiro.access_policies(tenant_id,scope_id,action,threshold,approvals_above_threshold,segregate_proposer,version)
+         VALUES($1,$2,'approve_measurement',1000,1,true,1)",
     )
+    .bind(tenant)
+    .bind(work)
+    .execute(&f.admin)
+    .await
+    .unwrap();
+    let request = format!(
+        "INSERT INTO canteiro.authorized_requests(tenant_id,contract_id,work_id,scope_id,action,amount,policy_version,threshold,
+            approvals_required,conflicted,actor_id)
+         VALUES($1,$2,$3,$3,'approve_measurement',1,1,1000,1,ARRAY['{0}']::UUID[],'{0}')",
+        g.owner.id
+    );
+    for insert in [
+        request.as_str(),
+        "INSERT INTO canteiro.measurement_versions(tenant_id,contract_id,work_id) VALUES($1,$2,$3)",
+    ] {
+        let tenant_sql = format!("SET LOCAL canteiro.tenant_id='{tenant}'");
+        let mut holder = f.admin.begin().await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(tenant_sql.clone()))
+            .execute(&mut *holder)
+            .await
+            .unwrap();
+        sqlx::query("SELECT canteiro.measurement_chain_lock($1,$2,$3)")
+            .bind(tenant)
+            .bind(contract)
+            .bind(work)
+            .execute(&mut *holder)
+            .await
+            .unwrap();
+        let mut writer = f.admin.begin().await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(tenant_sql))
+            .execute(&mut *writer)
+            .await
+            .unwrap();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *writer)
+            .await
+            .unwrap();
+        let write = async {
+            let out = sqlx::query(sqlx::AssertSqlSafe(insert))
+                .bind(tenant)
+                .bind(contract)
+                .bind(work)
+                .execute(&mut *writer)
+                .await;
+            writer.rollback().await.unwrap();
+            out
+        };
+        let check = async {
+            // A gravação está parada esperando a fila da obra.
+            let mut waiting = false;
+            for _ in 0..50 {
+                waiting = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid=$1 AND locktype='advisory' AND NOT granted)",
+                )
+                .bind(pid)
+                .fetch_one(&f.admin)
+                .await
+                .unwrap();
+                if waiting {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            let shared = contract_lock(&f, pid, tenant, contract, "ShareLock", true).await;
+            sqlx::query("SET LOCAL lock_timeout='3s'")
+                .execute(&mut *holder)
+                .await
+                .unwrap();
+            let exclusive = sqlx::query("SELECT canteiro.contract_closure_lock($1,$2,true)")
+                .bind(tenant)
+                .bind(contract)
+                .execute(&mut *holder)
+                .await;
+            holder.rollback().await.unwrap();
+            (waiting, shared, exclusive)
+        };
+        let (written, (waiting, shared, exclusive)) = tokio::join!(write, check);
+        assert!(waiting, "{insert}: a gravação não esperou a fila da obra");
+        assert!(
+            !shared,
+            "{insert}: a gravação segurava a trava do contrato enquanto esperava a fila da obra"
+        );
+        exclusive.unwrap();
+        // Depois da fila, a gravação segue e é recusada pelas próprias guardas.
+        assert!(written.is_err(), "{insert}");
+    }
+    f.close().await;
+}
+
+/// N4, N5 e N9, em empreitada por preço global. Com lote em conferência, aprovar
+/// cronograma com outra decomposição é recusado pela aplicação e pelo banco.
+/// Cronograma aprovado com vigência futura e outra decomposição impede a carga,
+/// na aplicação e no banco: o saldo deixaria de servir nessa data e o
+/// pré-aditivo e a reprogramação passariam a recusar.
+#[tokio::test]
+#[ignore = "requer PostgreSQL local isolado, com papéis distintos e migrações"]
+#[allow(clippy::too_many_lines)]
+async fn med04_global_schedule_approval_frozen_and_future_plan_change_blocks_load() {
+    use super::contract_start_tests::seed_global_started;
+    use canteiro_contracts::execution_planning::{PlanningChange, PlanningCommand};
+    use canteiro_domain::{
+        calendar::execution_end,
+        execution_planning::{GroupShares, PlanningScheduleInput, StageInput, StageItemInput},
+    };
+    let f = Fixture::new(12).await;
+    let g = seed_global_started(&f).await;
+    let o = Opening::new(&f, &g).await;
+    let owner = &g.owner.token;
+    let view = f
+        .service
+        .execution_planning_view(owner, None, Some(g.contract), Some(0))
+        .await
+        .unwrap();
+    let detail = view.detail.unwrap();
+    let original = detail.selected_schedule.unwrap().schedule;
+    let group = &detail.groups[0];
+    let base = PlanningCommand {
+        context: view.context.unwrap(),
+        contract_id: g.contract,
+        expected_contract_version: detail.contract_version,
+        operation_key: key(),
+        reason: "Reprogramar as etapas da empreitada sintética.".into(),
+        change: PlanningChange::CreateOriginalSchedule,
+    };
+    // Decomposição 2 gravada antes da carga e cronograma 1 proposto com ela,
+    // para vigorar daqui a alguns dias.
+    f.service
+        .execution_planning_execute(
+            owner,
+            PlanningCommand {
+                operation_key: key(),
+                change: PlanningChange::SaveGlobalPlan {
+                    expected_plan_version: Some(1),
+                    stages: vec![StageInput {
+                        group: group.key.clone(),
+                        name: "Fundação".into(),
+                        acceptance: "Medição e vistoria conjunta".into(),
+                        items: group
+                            .services
+                            .iter()
+                            .map(|s| StageItemInput {
+                                service_id: s.id.clone(),
+                                internal_percent: None,
+                            })
+                            .collect(),
+                    }],
+                },
+                ..base.clone()
+            },
+        )
+        .await
+        .unwrap();
+    let future = execution_end(g.day, 6).unwrap();
+    let proposed = f
+        .service
+        .execution_planning_execute(
+            owner,
+            PlanningCommand {
+                operation_key: key(),
+                change: PlanningChange::ProposeSchedule {
+                    expected_schedule_version: 0,
+                    schedule: PlanningScheduleInput {
+                        starts_on: original.starts_on,
+                        ends_on: original.ends_on,
+                        effective_on: future,
+                        calendar: original.calendar,
+                        groups: original
+                            .groups
+                            .iter()
+                            .map(|g| GroupShares {
+                                group: g.key.clone(),
+                                percentages: g.periods.iter().map(|p| p.percentage).collect(),
+                            })
+                            .collect(),
+                        milestones: vec![],
+                        extension: None,
+                    },
+                },
+                ..base.clone()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(proposed.version, 1);
+    let approve = || async {
+        let context = f
+            .service
+            .execution_planning_view(&g.approver.token, None, Some(g.contract), Some(1))
+            .await
+            .unwrap()
+            .context
+            .unwrap();
+        f.service
+            .execution_planning_execute(
+                &g.approver.token,
+                PlanningCommand {
+                    context,
+                    operation_key: key(),
+                    change: PlanningChange::ApproveSchedule {
+                        schedule_version: 1,
+                    },
+                    ..base.clone()
+                },
+            )
+            .await
+    };
+
+    // A carga usa a decomposição do cronograma em vigor hoje, a 1.
+    let service = o.service().await;
+    let content = implantation_file(g.day, &[format!("saldo;{service};;;;20;24,69;;;;")]);
+    let loaded = o.load(&content).await;
+    let bound: Option<i64> = sqlx::query_scalar(
+        "SELECT global_plan_version FROM canteiro.implantation_batches WHERE id=$1",
+    )
+    .bind(loaded.batch.as_uuid())
     .fetch_one(&f.admin)
     .await
     .unwrap();
-    assert_eq!(trigger, 1);
+    assert_eq!(bound, Some(1));
+
+    // N4, aplicação: aprovar o cronograma 1 (decomposição 2) é recusado, com a
+    // única saída que existe para lote em conferência.
+    let refused_approval = approve().await.unwrap_err();
+    assert_eq!(
+        refused_approval.kind(),
+        AuthErrorKind::InvalidInput,
+        "{refused_approval:?}"
+    );
+    let text = refused_approval.message();
+    assert!(
+        text.contains("Este cronograma usa outra decomposição que a da implantação")
+            && text.contains("descarte o lote em conferência")
+            && !text.contains("revert"),
+        "{text}"
+    );
+    // N4, banco: a aprovação inserida direto é recusada pelo gatilho.
+    let direct = sqlx::query(
+        "INSERT INTO canteiro.contract_execution_schedule_approvals(tenant_id,contract_id,version,actor_id,reason)
+         VALUES($1,$2,1,$3,'Aprovação direta de ensaio')",
+    )
+    .bind(g.tenant)
+    .bind(g.contract.as_uuid())
+    .bind(g.approver.id)
+    .execute(&f.admin)
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(
+        direct.contains("Este cronograma usa outra decomposição que a da implantação")
+            && direct.contains("descarte o lote em conferência"),
+        "{direct}"
+    );
+
+    // Sem lote vivo, o cronograma 1 é aprovado e passa a vigorar no futuro.
+    o.owner_run(
+        1,
+        ImplantationChange::Discard {
+            batch: loaded.batch,
+        },
+    )
+    .await
+    .unwrap();
+    approve().await.unwrap();
+    let on = {
+        let d = future.as_naive_date();
+        format!("{:02}/{:02}/{}", d.day(), u8::from(d.month()), d.year())
+    };
+    // N5, aplicação: a carga é recusada com a data e o caminho.
+    let blocked = o
+        .owner_run(
+            0,
+            ImplantationChange::Load {
+                content: content.clone(),
+            },
+        )
+        .await;
+    let text = refused(blocked, AuthErrorKind::InvalidInput);
+    assert!(
+        text.contains(&format!("troca a decomposição em {on}"))
+            && text.contains("Carregue a implantação a partir dessa data"),
+        "{text}"
+    );
+    // N5, banco: uma carga gravada sem passar pela aplicação também é recusada.
+    let mut tx = f.admin.begin().await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SET LOCAL canteiro.tenant_id='{}'",
+        g.tenant
+    )))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let copy = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO canteiro.implantation_batches
+         SELECT (jsonb_populate_record(NULL::canteiro.implantation_batches, to_jsonb(b)
+             || jsonb_build_object('id',$3::UUID,'operation_key',gen_random_uuid(),'recorded_at',clock_timestamp()))).*
+           FROM canteiro.implantation_batches b WHERE (b.tenant_id,b.id)=($1,$2)",
+    )
+    .bind(g.tenant)
+    .bind(loaded.batch.as_uuid())
+    .bind(copy)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    // N9: carga registrada por outra pessoa tem mensagem própria, separada da
+    // de lote vivo.
+    sqlx::query("SAVEPOINT outro_autor")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let other = sqlx::query(
+        "INSERT INTO canteiro.implantation_events(tenant_id,batch_id,version,state,action,actor_id,reason,operation_key,fingerprint,payload)
+         VALUES($1,$2,1,'loaded','load',$3,'Carga direta de ensaio.',gen_random_uuid(),decode(repeat('ef',32),'hex'),'{}'::JSONB)",
+    )
+    .bind(g.tenant)
+    .bind(copy)
+    .bind(g.approver.id)
+    .execute(&mut *tx)
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(
+        other.contains("A carga do lote precisa ser registrada por quem enviou o arquivo.")
+            && !other.contains("já tem um lote"),
+        "{other}"
+    );
+    sqlx::query("ROLLBACK TO SAVEPOINT outro_autor")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let error = sqlx::query(
+        "INSERT INTO canteiro.implantation_events(tenant_id,batch_id,version,state,action,actor_id,reason,operation_key,fingerprint,payload)
+         VALUES($1,$2,1,'loaded','load',$3,'Carga direta de ensaio.',gen_random_uuid(),decode(repeat('ef',32),'hex'),'{}'::JSONB)",
+    )
+    .bind(g.tenant)
+    .bind(copy)
+    .bind(g.owner.id)
+    .execute(&mut *tx)
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains(&format!("troca a decomposição em {on}")),
+        "{error}"
+    );
+    tx.rollback().await.unwrap();
+    // As telas que usam o saldo continuam abrindo.
+    f.service
+        .execution_planning_view(owner, None, Some(g.contract), None)
+        .await
+        .unwrap();
+    f.service
+        .pre_amendment_page(owner, None, Some(g.contract), None)
+        .await
+        .unwrap();
+    f.close().await;
+}
+
+/// N6: com lote em conferência, a aplicação recusa aditivo e pré-aditivo com
+/// mensagem própria. Com lote aceito, o pré-aditivo usa o saldo implantado como
+/// execução reconhecida e a reprogramação o mostra como executado; depois da
+/// reversão, o saldo sai dos dois.
+#[tokio::test]
+#[ignore = "requer PostgreSQL local isolado, com papéis distintos e migrações"]
+#[allow(clippy::too_many_lines)]
+async fn n6_open_batch_blocks_amendments_in_application_and_consumers_use_the_balance() {
+    use super::formal_amendments_tests::{delta, detail, formalize, release, request, seed_change};
+    use canteiro_contracts::pre_amendments::{AmendmentChange, AmendmentCommand};
+    use canteiro_domain::{
+        calendar::execution_end,
+        pre_amendments::{GroupChange, LineChange, ProposalInput, QuantityEntry},
+    };
+    let f = Fixture::new(16).await;
+    let x: FinalFixture = seed_final_fixture(&f).await;
+    let g = &x.graph;
+    let o = Opening::new(&f, g).await;
+    let c = seed_change(&f, &x).await;
+    let pre = {
+        let d = detail(&f, &x).await;
+        let s = &d.works[0].services[0];
+        (s.id.clone(), s.group.clone())
+    };
+    // Pré-aditivo liberado e aditivo conferido na prévia antes da carga.
+    let proposal = release(&f, &x, &c, vec![delta(&pre.0, "50")], None).await;
+    let command = formalize(
+        &f,
+        &x,
+        request(&f, &x, proposal, execution_end(g.day, 1).unwrap()).await,
+    )
+    .await;
+    let service = o.service().await;
+    let content = implantation_file(g.day, &[format!("saldo;{service};;;1;;10,00;;;;")]);
+    let loaded = o.load(&content).await;
+
+    // Aditivo pela aplicação com lote em conferência: recusa própria.
+    let amendment = f
+        .service
+        .formal_amendment_execute(&g.owner.token, command)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        amendment.kind(),
+        AuthErrorKind::InvalidInput,
+        "{amendment:?}"
+    );
+    assert!(
+        amendment.message().contains(
+            "Esta obra está em implantação. Aceite ou descarte o lote em Implantação de obra existente antes de registrar aditivos."
+        ) || amendment.message().contains(
+            "Este contrato tem obra em implantação. Aceite ou descarte o lote em Implantação de obra existente antes de registrar aditivos."
+        ),
+        "{}",
+        amendment.message()
+    );
+    let open = |lines: Vec<LineChange>| async {
+        let d = detail(&f, &x).await;
+        let today = f
+            .service
+            .pre_amendment_page(&g.owner.token, None, None, None)
+            .await
+            .unwrap()
+            .today;
+        f.service
+            .pre_amendment_execute(
+                &g.owner.token,
+                AmendmentCommand {
+                    context: x.owner_context.clone(),
+                    contract: g.contract,
+                    contract_version: d.version,
+                    operation_key: key(),
+                    change: AmendmentChange::Open {
+                        proposal: ProposalInput {
+                            on: today,
+                            title: "Supressão de ensaio".into(),
+                            reason: "Compatibilização de projeto".into(),
+                            declared_delta: "0".parse().unwrap(),
+                            groups: vec![GroupChange {
+                                work: g.work,
+                                group: pre.1.clone(),
+                                location: "Frente única".into(),
+                                reason: "Ajuste técnico".into(),
+                                solution: "Revisar quantidades".into(),
+                                consequences: "Efeito só no saldo".into(),
+                                lines,
+                            }],
+                            time: None,
+                            documents: vec![],
+                        },
+                    },
+                },
+            )
+            .await
+    };
+    let reduce = || {
+        vec![LineChange::Quantity {
+            service: pre.0.clone(),
+            entry: QuantityEntry::Result("0.5".parse().unwrap()),
+        }]
+    };
+    // Pré-aditivo pela aplicação com lote em conferência: recusa própria.
+    let early = open(reduce()).await.unwrap_err();
+    assert_eq!(early.kind(), AuthErrorKind::InvalidInput, "{early:?}");
+    assert!(
+        early
+            .message()
+            .contains("Aceite ou descarte o lote em Implantação de obra existente antes de registrar pré-aditivos."),
+        "{}",
+        early.message()
+    );
+
+    for (version, change) in [
+        (
+            1,
+            ImplantationChange::Simulate {
+                batch: loaded.batch,
+            },
+        ),
+        (
+            2,
+            ImplantationChange::Accept {
+                batch: loaded.batch,
+            },
+        ),
+    ] {
+        o.owner_run(version, change).await.unwrap();
+    }
+    // Pré-aditivo: a quantidade 1 implantada é execução reconhecida.
+    let floor = open(reduce()).await.unwrap_err();
+    assert_eq!(floor.kind(), AuthErrorKind::InvalidInput, "{floor:?}");
+    assert!(
+        floor.message().contains("abaixo da execução reconhecida"),
+        "{}",
+        floor.message()
+    );
+    // Reprogramação: o saldo implantado aparece como executado da obra.
+    let executed = || async {
+        f.service
+            .execution_planning_view(&g.owner.token, None, Some(g.contract), None)
+            .await
+            .unwrap()
+            .detail
+            .unwrap()
+            .memory
+            .executed
+            .into_iter()
+            .filter(|e| e.group.work_id == g.work)
+            .map(|e| e.amount)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(executed().await, vec![money("10.00")]);
+
+    // Depois da reversão, o saldo sai do pré-aditivo e da reprogramação.
+    o.owner_run(
+        3,
+        ImplantationChange::Revert {
+            batch: loaded.batch,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(executed().await.is_empty());
+    if let Err(e) = open(reduce()).await {
+        assert!(
+            !e.message().contains("execução reconhecida"),
+            "{}",
+            e.message()
+        );
+    }
     f.close().await;
 }

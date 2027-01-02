@@ -102,6 +102,33 @@ async fn implantation_tables_force_rls_refuse_rewrite_and_guard_new_acts() {
     .await
     .unwrap();
     assert!(runtime_plan);
+    // 0067: pedidos de medição e versões de medição tomam a fila da obra antes
+    // de qualquer trava do contrato; o gatilho dispara antes dos demais.
+    let first: Vec<String> = sqlx::query_scalar(
+        "SELECT c.relname::TEXT||':'||(SELECT t2.tgname FROM pg_trigger t2 WHERE t2.tgrelid=c.oid
+             AND NOT t2.tgisinternal ORDER BY t2.tgname LIMIT 1)
+           FROM pg_class c WHERE c.oid IN ('canteiro.authorized_requests'::regclass,'canteiro.measurement_versions'::regclass)
+          ORDER BY 1",
+    )
+    .fetch_all(&fixture.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        first,
+        [
+            "authorized_requests:chain_lock_first",
+            "measurement_versions:chain_lock_first"
+        ]
+    );
+    let (runtime_revertible, public_revertible): (bool, bool) = sqlx::query_as(
+        "SELECT has_function_privilege($1,'canteiro.implantation_revertible(uuid,uuid)','EXECUTE'),
+                has_function_privilege('public','canteiro.implantation_revertible(uuid,uuid)','EXECUTE')",
+    )
+    .bind(&fixture.runtime_role)
+    .fetch_one(&fixture.admin)
+    .await
+    .unwrap();
+    assert!(runtime_revertible && !public_revertible);
     // Sem lote, a guarda não bloqueia e a data de corte é vazia.
     let (open, cutoff): (bool, Option<time::Date>) = sqlx::query_as(
         "SELECT canteiro.implantation_open($1,$2,NULL),canteiro.implantation_cutoff($1,$2,$3)",

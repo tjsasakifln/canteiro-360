@@ -880,6 +880,92 @@ pub(super) async fn seed_global_planned(f: &Fixture) -> StartedFixture {
         .into()
 }
 
+/// Empreitada por preço global iniciada: decomposição 1 e cronograma zero
+/// aprovados pelo serviço real, por pessoas distintas, antes da OS.
+pub(super) async fn seed_global_started(f: &Fixture) -> StartedFixture {
+    use canteiro_contracts::execution_planning::{PlanningChange, PlanningCommand};
+    use canteiro_domain::execution_planning::{StageInput, StageItemInput};
+    let graph = StartGraph::seed_instrument(f, ContractRegime::GlobalPrice, false).await;
+    let owner = &graph.owner.token;
+    let view = f
+        .service
+        .execution_planning_view(owner, None, Some(graph.contract), None)
+        .await
+        .unwrap();
+    let detail = view.detail.unwrap();
+    let group = &detail.groups[0];
+    let base = PlanningCommand {
+        context: view.context.unwrap(),
+        contract_id: graph.contract,
+        expected_contract_version: detail.contract_version,
+        operation_key: Uuid::new_v4().to_string(),
+        reason: "Planejar o escopo contratado".into(),
+        change: PlanningChange::SaveGlobalPlan {
+            expected_plan_version: None,
+            stages: vec![StageInput {
+                group: group.key.clone(),
+                name: "Fundação".into(),
+                acceptance: "Medição de campo".into(),
+                items: group
+                    .services
+                    .iter()
+                    .map(|s| StageItemInput {
+                        service_id: s.id.clone(),
+                        internal_percent: None,
+                    })
+                    .collect(),
+            }],
+        },
+    };
+    f.service
+        .execution_planning_execute(owner, base.clone())
+        .await
+        .unwrap();
+    f.service
+        .execution_planning_execute(
+            owner,
+            PlanningCommand {
+                operation_key: Uuid::new_v4().to_string(),
+                change: PlanningChange::CreateOriginalSchedule,
+                ..base.clone()
+            },
+        )
+        .await
+        .unwrap();
+    scoped_grant(
+        f,
+        graph.tenant,
+        &graph.owner,
+        &graph.approver,
+        graph.contract,
+        ("approver", &["view", "approve_change"], 0),
+    )
+    .await;
+    let approver = &graph.approver.token;
+    let context = f
+        .service
+        .execution_planning_view(approver, None, Some(graph.contract), Some(0))
+        .await
+        .unwrap()
+        .context
+        .unwrap();
+    f.service
+        .execution_planning_execute(
+            approver,
+            PlanningCommand {
+                context,
+                operation_key: Uuid::new_v4().to_string(),
+                change: PlanningChange::ApproveSchedule {
+                    schedule_version: 0,
+                },
+                ..base
+            },
+        )
+        .await
+        .unwrap();
+    start_seeded(f, graph).await
+}
+
 pub(super) async fn seed_started(f: &Fixture) -> StartedFixture {
     seed_started_with_adjustment(f, |_| AdjustmentPolicy::None).await
 }
