@@ -193,7 +193,6 @@ async fn validate_runtime(
                        'canteiro.signature_events'::regclass,'canteiro.organization_exports'::regclass, \
                        'canteiro.organization_export_downloads'::regclass) \
                        AND (has_table_privilege(current_user,oid,'UPDATE,DELETE,TRUNCATE') OR has_any_column_privilege(current_user,oid,'UPDATE'))) \
-         AND has_function_privilege(current_user,'canteiro.implantation_plan_versions(uuid,uuid)','EXECUTE') \
          AND has_function_privilege(current_user,'canteiro.implantation_revertible(uuid,uuid)','EXECUTE') \
          AND NOT has_any_column_privilege(current_user,'canteiro.external_attempts','INSERT') \
          AND NOT has_table_privilege(current_user,'canteiro_meta.external_queue','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') \

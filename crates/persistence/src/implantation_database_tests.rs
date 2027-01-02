@@ -94,14 +94,18 @@ async fn implantation_tables_force_rls_refuse_rewrite_and_guard_new_acts() {
     .await
     .unwrap();
     assert_eq!(unique_sha, 0);
-    let runtime_plan: bool = sqlx::query_scalar(
-        "SELECT has_function_privilege($1,'canteiro.implantation_plan_versions(uuid,uuid)','EXECUTE')",
+    // 0069: a função sem uso saiu do banco, e a fila da obra é tomada com as
+    // colunas da linha, sem serializá-la inteira.
+    let (plan_gone, direct_columns): (bool, bool) = sqlx::query_as(
+        "SELECT to_regprocedure('canteiro.implantation_plan_versions(uuid,uuid)') IS NULL,
+                (SELECT prosrc NOT LIKE '%to_jsonb%' AND prosrc LIKE '%NEW.contract_id%'
+                   FROM pg_proc WHERE oid='canteiro.chain_lock_first()'::regprocedure)",
     )
-    .bind(&fixture.runtime_role)
     .fetch_one(&fixture.admin)
     .await
     .unwrap();
-    assert!(runtime_plan);
+    assert!(plan_gone);
+    assert!(direct_columns);
     // 0067: pedidos de medição e versões de medição tomam a fila da obra antes
     // de qualquer trava do contrato; o gatilho dispara antes dos demais.
     let first: Vec<String> = sqlx::query_scalar(

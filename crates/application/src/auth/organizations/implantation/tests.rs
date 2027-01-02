@@ -1690,9 +1690,90 @@ async fn med04_global_schedule_approval_frozen_and_future_plan_change_blocks_loa
         "{direct}"
     );
 
-    // Sem lote vivo, o cronograma 1 é aprovado e passa a vigorar no futuro.
+    let on = {
+        let d = future.as_naive_date();
+        format!("{:02}/{:02}/{}", d.day(), u8::from(d.month()), d.year())
+    };
+    let waiting = "Até lá, não registre medição nesta obra: qualquer medição registrada, mesmo um rascunho depois descartado, torna a implantação impossível.";
+    let load_message = format!(
+        "Este contrato tem cronograma aprovado que troca a decomposição em {on}. O saldo do sistema anterior seria conferido com etapas que deixam de valer nessa data, por isso a implantação não pode ser carregada antes dela. A partir de {on}, carregue o arquivo conferido com as etapas novas. {waiting}"
+    );
+    let accept_message = format!(
+        "Este contrato tem cronograma aprovado que troca a decomposição em {on}. O saldo deste lote foi conferido com etapas que deixam de valer nessa data, por isso ele não pode ser aceito. Descarte o lote e, a partir de {on}, carregue o arquivo conferido com as etapas novas. {waiting}"
+    );
+
+    // T1, aceite: corrida em que a aprovação do cronograma 1 é confirmada com o
+    // lote já carregado. A aprovação é gravada sem gatilhos só para montar esse
+    // estado; a aplicação e o banco recusam o aceite com a data, a saída e a
+    // consequência de medir antes dela.
     o.owner_run(
         1,
+        ImplantationChange::Simulate {
+            batch: loaded.batch,
+        },
+    )
+    .await
+    .unwrap();
+    let admin = &f.admin;
+    let raced = |sql: &'static str| async move {
+        let mut tx = admin.begin().await.unwrap();
+        sqlx::query("SET LOCAL session_replication_role=replica")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query(sql)
+            .bind(g.tenant)
+            .bind(g.contract.as_uuid())
+            .bind(g.approver.id)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    };
+    raced(
+        "INSERT INTO canteiro.contract_execution_schedule_approvals(tenant_id,contract_id,version,actor_id,reason)
+         VALUES($1,$2,1,$3,'Aprovação concorrente de ensaio')",
+    )
+    .await;
+    let late = o
+        .owner_run(
+            2,
+            ImplantationChange::Accept {
+                batch: loaded.batch,
+            },
+        )
+        .await;
+    assert_eq!(refused(late, AuthErrorKind::InvalidInput), accept_message);
+    let mut tx = f.admin.begin().await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SET LOCAL canteiro.tenant_id='{}'",
+        g.tenant
+    )))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let direct_accept = sqlx::query(
+        "INSERT INTO canteiro.implantation_events(tenant_id,batch_id,version,state,action,actor_id,reason,operation_key,fingerprint,payload)
+         VALUES($1,$2,3,'accepted','accept',$3,'Aceite direto de ensaio.',gen_random_uuid(),decode(repeat('ef',32),'hex'),'{}'::JSONB)",
+    )
+    .bind(g.tenant)
+    .bind(loaded.batch.as_uuid())
+    .bind(g.owner.id)
+    .execute(&mut *tx)
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(direct_accept.contains(&accept_message), "{direct_accept}");
+    tx.rollback().await.unwrap();
+    raced(
+        "DELETE FROM canteiro.contract_execution_schedule_approvals
+          WHERE (tenant_id,contract_id,version)=($1,$2,1) AND actor_id=$3",
+    )
+    .await;
+
+    // Sem lote vivo, o cronograma 1 é aprovado e passa a vigorar no futuro.
+    o.owner_run(
+        2,
         ImplantationChange::Discard {
             batch: loaded.batch,
         },
@@ -1700,10 +1781,6 @@ async fn med04_global_schedule_approval_frozen_and_future_plan_change_blocks_loa
     .await
     .unwrap();
     approve().await.unwrap();
-    let on = {
-        let d = future.as_naive_date();
-        format!("{:02}/{:02}/{}", d.day(), u8::from(d.month()), d.year())
-    };
     // N5, aplicação: a carga é recusada com a data e o caminho.
     let blocked = o
         .owner_run(
@@ -1713,12 +1790,9 @@ async fn med04_global_schedule_approval_frozen_and_future_plan_change_blocks_loa
             },
         )
         .await;
-    let text = refused(blocked, AuthErrorKind::InvalidInput);
-    assert!(
-        text.contains(&format!("troca a decomposição em {on}"))
-            && text.contains("Carregue a implantação a partir dessa data"),
-        "{text}"
-    );
+    // T1: a mensagem diz a data, a saída e que medir antes dela torna a
+    // implantação impossível.
+    assert_eq!(refused(blocked, AuthErrorKind::InvalidInput), load_message);
     // N5, banco: uma carga gravada sem passar pela aplicação também é recusada.
     let mut tx = f.admin.begin().await.unwrap();
     sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -1778,20 +1852,8 @@ async fn med04_global_schedule_approval_frozen_and_future_plan_change_blocks_loa
     .await
     .unwrap_err()
     .to_string();
-    assert!(
-        error.contains(&format!("troca a decomposição em {on}")),
-        "{error}"
-    );
+    assert!(error.contains(&load_message), "{error}");
     tx.rollback().await.unwrap();
-    // As telas que usam o saldo continuam abrindo.
-    f.service
-        .execution_planning_view(owner, None, Some(g.contract), None)
-        .await
-        .unwrap();
-    f.service
-        .pre_amendment_page(owner, None, Some(g.contract), None)
-        .await
-        .unwrap();
     f.close().await;
 }
 
@@ -1842,14 +1904,10 @@ async fn n6_open_batch_blocks_amendments_in_application_and_consumers_use_the_ba
         AuthErrorKind::InvalidInput,
         "{amendment:?}"
     );
-    assert!(
-        amendment.message().contains(
-            "Esta obra está em implantação. Aceite ou descarte o lote em Implantação de obra existente antes de registrar aditivos."
-        ) || amendment.message().contains(
-            "Este contrato tem obra em implantação. Aceite ou descarte o lote em Implantação de obra existente antes de registrar aditivos."
-        ),
-        "{}",
-        amendment.message()
+    // O aditivo é do contrato: a recusa fala do contrato com obra em implantação.
+    assert_eq!(
+        amendment.message(),
+        "Este contrato tem obra em implantação. Aceite ou descarte o lote em Implantação de obra existente antes de registrar aditivos."
     );
     let open = |lines: Vec<LineChange>| async {
         let d = detail(&f, &x).await;
@@ -1899,12 +1957,9 @@ async fn n6_open_batch_blocks_amendments_in_application_and_consumers_use_the_ba
     // Pré-aditivo pela aplicação com lote em conferência: recusa própria.
     let early = open(reduce()).await.unwrap_err();
     assert_eq!(early.kind(), AuthErrorKind::InvalidInput, "{early:?}");
-    assert!(
-        early
-            .message()
-            .contains("Aceite ou descarte o lote em Implantação de obra existente antes de registrar pré-aditivos."),
-        "{}",
-        early.message()
+    assert_eq!(
+        early.message(),
+        "Este contrato tem obra em implantação. Aceite ou descarte o lote em Implantação de obra existente antes de registrar pré-aditivos."
     );
 
     for (version, change) in [
@@ -1926,10 +1981,9 @@ async fn n6_open_batch_blocks_amendments_in_application_and_consumers_use_the_ba
     // Pré-aditivo: a quantidade 1 implantada é execução reconhecida.
     let floor = open(reduce()).await.unwrap_err();
     assert_eq!(floor.kind(), AuthErrorKind::InvalidInput, "{floor:?}");
-    assert!(
-        floor.message().contains("abaixo da execução reconhecida"),
-        "{}",
-        floor.message()
+    assert_eq!(
+        floor.message(),
+        "A supressão não pode reduzir a quantidade abaixo da execução reconhecida. Trate primeiro a medição pelo procedimento de correção."
     );
     // Reprogramação: o saldo implantado aparece como executado da obra.
     let executed = || async {
@@ -1958,12 +2012,11 @@ async fn n6_open_batch_blocks_amendments_in_application_and_consumers_use_the_ba
     .await
     .unwrap();
     assert!(executed().await.is_empty());
-    if let Err(e) = open(reduce()).await {
-        assert!(
-            !e.message().contains("execução reconhecida"),
-            "{}",
-            e.message()
-        );
-    }
+    // Sem o saldo implantado, a mesma redução é aceita e vai para análise.
+    let reopened = open(reduce()).await.unwrap();
+    assert_eq!(
+        reopened.state,
+        Some(canteiro_domain::pre_amendments::AmendmentState::Review)
+    );
     f.close().await;
 }

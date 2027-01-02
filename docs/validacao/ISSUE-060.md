@@ -112,10 +112,10 @@ A segunda revisão independente, feita sobre as correções da primeira, apontou
 | Achado | Correção | Teste |
 |---|---|---|
 | N1. O teste de M1 não exercitava o gatilho do título: gravava com gatilhos desligados e tomava a trava à mão | Teste novo: título, alocação e vencimento reais gravados com todos os gatilhos ligados, inclusive a conciliação diferida, numa transação que fica aberta. O teste confere em `pg_locks` que essa sessão segura a trava compartilhada do contrato, que a reversão em outra transação fica esperando a trava exclusiva e que, confirmado o título, a reversão é recusada com "título financeiro". A seção antiga, com gatilhos desligados, saiu do teste de I7. | `m1_real_title_insert_takes_the_contract_lock_and_revert_waits_then_refuses` |
-| N2. Ordem de travas invertida entre pedido ou versão de medição (contrato, depois obra) e aceite ou reversão (obra, depois contrato), com risco de deadlock | Gatilho `chain_lock_first`, o primeiro em ordem alfabética em pedidos autorizados e versões de medição, toma a fila das medições da obra antes de qualquer trava do contrato. Pedidos de pagamento não têm obra e não entram. A ordem passou a ser a mesma em todos os caminhos. | `n2_measurement_acts_take_the_work_queue_before_the_contract_lock`: com a fila da obra presa, um pedido de aprovação de medição válido e uma versão de medição esperam a fila sem segurar a trava do contrato, e quem tem a fila consegue a trava exclusiva do contrato em menos de 3 segundos |
+| N2. Ordem de travas invertida entre pedido ou versão de medição (contrato, depois obra) e aceite ou reversão (obra, depois contrato), com risco de deadlock | Gatilho `chain_lock_first`, o primeiro em ordem alfabética em pedidos autorizados e versões de medição, toma a fila das medições da obra antes de qualquer trava do contrato. Pedidos de pagamento não têm obra e não entram. A ordem é a mesma nos caminhos conferidos; o teste prova só as duas tabelas do gatilho (ajuste da terceira revisão, T4). | `n2_measurement_acts_take_the_work_queue_before_the_contract_lock`: com a fila da obra presa, um pedido de aprovação de medição válido e uma versão de medição esperam a fila sem segurar a trava do contrato, e quem tem a fila consegue a trava exclusiva do contrato em menos de 3 segundos |
 | N3. A mensagem do congelamento oferecia "descarte ou reverta" mesmo quando só uma saída existia, ou nenhuma | Mensagem conforme o estado, igual na aplicação e no banco: lote em conferência, "descarte o lote em conferência"; lote aceito não usado, "reverta a implantação aceita"; lote aceito já usado, explica que não pode mais ser revertida e indica suplemento formal. Função `implantation_revertible` no banco. O congelamento continua depois da primeira medição (opção restritiva, pendente, decisão 0002). | `med04_live_batch_freezes_global_plan_in_application_and_database`, nos três estados, pela aplicação e por inserção direta |
 | N4. O ramo "aprovar cronograma com outra decomposição" não tinha teste | Teste novo em contrato por preço global, com cronograma proposto usando a decomposição 2 e lote carregado com a 1. | `med04_global_schedule_approval_frozen_and_future_plan_change_blocks_load`: aprovação pela aplicação e inserção direta no banco recusadas com a saída "descarte o lote em conferência" |
-| N5. Cronograma aprovado com vigência futura e outra decomposição deixava carregar; na data, pré-aditivo e reprogramação recusariam o saldo | A carga e o aceite são recusados, na aplicação e no gatilho, quando há cronograma aprovado com vigência futura que troca a decomposição. A mensagem dá a data e o caminho. Sem esse estado, as telas de planejamento e de pré-aditivo continuam abrindo. | mesmo teste: carga pela aplicação e carga gravada direto no banco recusadas com "troca a decomposição em DD/MM/AAAA"; planejamento e pré-aditivo abrem |
+| N5. Cronograma aprovado com vigência futura e outra decomposição deixava carregar; na data, pré-aditivo e reprogramação recusariam o saldo | A carga e o aceite são recusados, na aplicação e no gatilho, quando há cronograma aprovado com vigência futura que troca a decomposição. A mensagem dá a data e o caminho. | mesmo teste: carga pela aplicação e carga gravada direto no banco recusadas com "troca a decomposição em DD/MM/AAAA" (a afirmação de que planejamento e pré-aditivo abrem saiu na terceira revisão, T2: a asserção era vazia) |
 | N6. Sem teste de pré-aditivo e reprogramação com saldo implantado, nem da recusa da própria aplicação para aditivo e pré-aditivo com lote aberto | Teste novo | `n6_open_batch_blocks_amendments_in_application_and_consumers_use_the_balance`: com lote carregado, aditivo e pré-aditivo recusados pela aplicação com mensagem própria; aceito, o pré-aditivo recusa reduzir abaixo da quantidade implantada e a reprogramação mostra R$ 10,00 executado; revertido, o saldo sai dos dois |
 | N7. A decisão dizia que o arquivo de origem era guardado, mas o lote guardava o texto já normalizado | O arquivo enviado é guardado byte a byte; a leitura e o SHA-256 usam o texto com LF. O texto colado no campo da página continua guardado com LF, porque o navegador troca as quebras do campo por CRLF. Decisão 0002 ajustada. | `br27_same_file_reloads_after_discard_or_revert_and_resend_keeps_one_live_batch`: conteúdo CRLF guardado igual ao original, SHA-256 igual ao do texto com LF, e o mesmo texto com LF devolve o mesmo lote |
 | N8. Linha recusada por estouro em um total deixava somas parciais nos outros | As três somas são feitas numa cópia e só entram nos totais se todas couberem. | `overflow_in_one_total_keeps_the_refused_line_out_of_every_total` (domínio) |
@@ -156,7 +156,7 @@ Script e cópias de segurança no diretório temporário da sessão. Cada arquiv
 
 SHA-256 completos das versões de referência: aplicação `c7b9ed6b065c8bf27e4f1671da27c69315201de4535716306acbc0d5fd4b4701`; 0067 `2016a2298b4ff580ef00aed6463fd372af0f6a876c38f2aaf3b1328d0efe82f3`; domínio `0918190c1934e1d86c93667e85978f00f7612de822aef1e966839c147fab11ed`. SHA-256 completos dos desligados de N1 e N2: `ef5387b673c1f482dabf3fd583b5da5e9e1c7a5d946589e6e2c1934b6f1002de` e `38a79ca8a2785e8a8a98a4db9ccb76288e80a03cabdaa56fe821329028b3be88`. Nenhum desses arquivos mudou depois das provas.
 
-## Verificação final
+## Verificação das correções da segunda revisão
 
 Executada em uma passagem, depois da última alteração de código das correções da segunda revisão, sobre o commit base `43ea06c` (#61) mais as alterações desta correção.
 
@@ -176,6 +176,60 @@ Executada em uma passagem, depois da última alteração de código das correç�
 | `cargo test --locked -p canteiro-e2e -- --ignored --nocapture`, sem filtro | 22 passaram, 0 falharam |
 
 As verificações anteriores, sobre os commits base `64d4157` e `905f79e`, estão no histórico deste arquivo. As conexões de integração criadas pela jornada no banco de desenvolvimento local ficaram todas revogadas.
+
+## Terceira revisão e correções
+
+A terceira revisão independente, feita só pela leitura do commit `7a153ab` (correções N1 a N9), não encontrou achado bloqueante. Apontou 1 importante (T1) e 5 menores (T2 a T6). Cada achado foi conferido no código antes da correção; todos se confirmaram. As mudanças de banco estão na migração nova `0069_terceira_revisao_implantacao.sql`; as migrações 0064 a 0068 não foram editadas. As linhas N2 e N5 da tabela da segunda revisão foram ajustadas para não afirmar mais do que foi provado (T2 e T4).
+
+| Achado | Correção | Teste |
+|---|---|---|
+| T1. A recusa por cronograma futuro que troca a decomposição não dizia a consequência de medir antes da data | Conferido no código: até a data não há como carregar, porque nenhum cronograma novo pode vigorar antes do aprovado e a aprovação exige a decomposição mais recente; a partir da data, a base do contrato usa a decomposição nova e a recusa deixa de valer. A mensagem, igual na aplicação e no banco, diz a data, por que a carga espera, o que fazer a partir dela e que qualquer medição registrada na obra até lá, mesmo um rascunho depois descartado, torna a implantação impossível. No aceite, orienta descartar o lote e carregar de novo a partir da data. A regra continua a mais restritiva; a questão de permitir a implantação quando a obra precisa medir antes da data ficou registrada na decisão 0002 como pendente de confirmação, com as alternativas. | `med04_global_schedule_approval_frozen_and_future_plan_change_blocks_load`: texto exato da carga recusada pela aplicação e pelo banco; texto exato do aceite recusado pela aplicação e por inserção direta no banco, na corrida em que a aprovação do cronograma é confirmada com o lote já carregado (aprovação gravada sem gatilhos só para montar esse estado e apagada em seguida) |
+| T2. A asserção "planejamento e pré-aditivo abrem" era vazia: não havia lote aceito naquele ponto | Não há forma honesta de tornar a asserção real sem controlar o relógio: a recusa das telas só aconteceria na data de vigência, e o relógio vem do banco. A asserção saiu do teste e a afirmação saiu da linha N5. | não se aplica |
+| T3. `chain_lock_first` serializava a linha inteira em JSONB | A função foi redefinida com as colunas da própria linha (`NEW.tenant_id`, `NEW.contract_id`, `NEW.work_id`, `NEW.action`), que existem nas duas tabelas do gatilho. | `implantation_tables_force_rls_refuse_rewrite_and_guard_new_acts` confere que a função lê as colunas e não usa `to_jsonb`; `n2_measurement_acts_take_the_work_queue_before_the_contract_lock` continua provando a ordem das travas |
+| T4. A documentação dizia "em todos os caminhos" e o teste só prova duas tabelas | Texto alinhado na decisão 0002 e na linha N2: a ordem é a mesma nos caminhos conferidos; o teste prova pedidos de medição e versões de medição, e os demais caminhos foram conferidos por leitura do código, sem teste próprio. | não se aplica |
+| T5. A função `implantation_plan_versions` ficou sem uso e ainda era exigida e concedida | Função removida do banco na 0069, junto com a consulta sem chamador na persistência, a concessão ao papel de execução no migrador e a exigência na conferência do papel de execução. | o teste de persistência confere que a função não existe mais; a migração do banco de desenvolvimento e a conferência do papel de execução passaram |
+| T6. Asserções frouxas no teste N6 | O aditivo, o pré-aditivo com lote em conferência e o pré-aditivo abaixo da execução reconhecida conferem a mensagem exata. Depois da reversão, a mesma redução precisa ser aceita e ir para análise. | `n6_open_batch_blocks_amendments_in_application_and_consumers_use_the_balance` |
+
+### Provas com a regra desativada
+
+Cópias de segurança no diretório temporário da sessão. Cada arquivo foi copiado antes, a regra foi desligada em todas as camadas ao mesmo tempo, o teste rodou e o arquivo foi restaurado por `cp` com caminho completo. A migração 0069 alterada só foi aplicada aos bancos temporários que cada teste cria e descarta.
+
+| Prova | O que foi desligado | Resultado |
+|---|---|---|
+| T1, aplicação e banco | Mensagem da aplicação e do gatilho de carga e aceite de volta ao texto anterior, sem a consequência nem a saída no aceite | Falhou na asserção do texto exato do aceite recusado pela aplicação |
+| T1, só banco | Aplicação restaurada, gatilho com o texto anterior | Falhou na asserção do texto exato do aceite inserido direto no banco |
+| T3 | Corpo de `chain_lock_first` da 0069 sem a tomada da fila da obra | Falhou na asserção "a gravação segurava a trava do contrato enquanto esperava a fila da obra" |
+
+T2, T4 e T5 não criam regra protegida. T6 só aperta asserções de regras já provadas.
+
+| Prova | Arquivo | Antes | Desligado | Restaurado |
+|---|---|---|---|---|
+| T1 | aplicação `implantation.rs` | `8df13964…cfd6114f` | `551892a7…411f08ef` | `8df13964…cfd6114f` |
+| T1 | 0069 | `67237a20…67134be3` | `95bb63bf…71516160` | `67237a20…67134be3` |
+| T3 | 0069 | `67237a20…67134be3` | `ff0eefbb…27d6d5e6` | `67237a20…67134be3` |
+
+SHA-256 completos: aplicação `8df13964da050a894f429559b767e0220f850a81e746e7242d0c8c96cfd6114f`; 0069 `67237a2074ac8f397af4047c7814c9f25fc0f937661b3945116b37ac67134be3`; desligados `551892a7777c627f911df6c0005a674cbcf1ee5ba58fe0a00781fb9c411f08ef` (aplicação, T1), `95bb63bf105626e201c28e974bc2157730911808a87e9b3218edda9471516160` (0069, T1) e `ff0eefbb54b05a961e8adfc952f8742566ded44acefb99e0539f064227d6d5e6` (0069, T3). Nenhum desses arquivos mudou depois das provas.
+
+### Verificação
+
+Executada em uma passagem, depois da última alteração de código destas correções, sobre o commit base `9d29990` (#61) mais as alterações desta correção.
+
+| Comando | Resultado |
+|---|---|
+| `cargo fmt --all -- --check` | ok |
+| `cargo xtask check` | ok |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | ok |
+| `cargo clippy` da interface em wasm32 com a feature `hydrate` | ok |
+| `cargo test --locked --workspace` | 568 passaram, 0 falharam, 209 ignorados |
+| Testes de persistência ignorados | 54 passaram, 0 falharam |
+| Testes de aplicação ignorados, `--test-threads=1` | 121 passaram, 0 falharam |
+| Migração do banco de desenvolvimento, com a 0069 | ok |
+| `cargo test --locked -p canteiro-api --test auth -- --ignored --test-threads=1` | 12 passaram, 0 falharam |
+| `cargo xtask build` e `cargo xtask budget` | WASM 579.453 de 1.048.576 B em Brotli, JS 9.086 de 81.920 B, CSS 12.740 de 61.440 B |
+| Passo da integração contínua que compila o verificador independente em WASM e roda `wasm-bindgen` | ok, antes dos testes de navegador |
+| `cargo test --locked -p canteiro-e2e -- --ignored --nocapture`, sem filtro | 22 passaram, 0 falharam |
+
+Nenhuma tela mudou de estrutura: só o texto da recusa por cronograma futuro, que aparece como mensagem de erro da carga e do aceite. Por isso as capturas não foram refeitas. Esse texto não tem teste no navegador nem por HTTP.
 
 ## Capturas
 
@@ -207,4 +261,6 @@ As capturas foram refeitas na verificação das correções. A tela de cálculo 
 - A recusa por cronograma futuro com outra decomposição e a continuação do congelamento depois da primeira medição são opções restritivas pendentes de confirmação (decisão 0002).
 - O SHA-256 do lote é o do texto com LF: para um arquivo com CRLF, ele não coincide com o `sha256sum` do arquivo guardado.
 - Os testes usam dados fictícios. Não houve ensaio com dados reais de cliente.
-- A aprovação comercial continua pendente. Duas revisões independentes foram feitas; as correções da segunda foram verificadas pelo mesmo agente que as implementou, e uma revisão independente dessas correções ainda não foi feita.
+- A recusa por cronograma futuro deixa sem implantação a obra que precisa medir antes da data de vigência. Essa é a opção mais restritiva, pendente de confirmação, com alternativas registradas na decisão 0002.
+- A ordem das travas é provada por teste só em pedidos de medição e versões de medição; os demais caminhos foram conferidos por leitura.
+- A aprovação comercial continua pendente. Três revisões independentes foram feitas; as correções da terceira foram verificadas pelo mesmo agente que as implementou, e uma revisão independente dessas correções ainda não foi feita.

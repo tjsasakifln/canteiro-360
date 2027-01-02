@@ -398,21 +398,6 @@ impl AuthTransaction {
         .await?)
     }
 
-    /// Decomposição presa por lote em conferência ou aceito no contrato.
-    pub async fn implantation_plan_versions(
-        &mut self,
-        tenant: Uuid,
-        contract: Uuid,
-    ) -> Result<Vec<Option<i64>>, AuthStoreError> {
-        Ok(
-            sqlx::query_scalar("SELECT plan FROM canteiro.implantation_plan_versions($1,$2)")
-                .bind(tenant)
-                .bind(contract)
-                .fetch_all(&mut *self.tx)
-                .await?,
-        )
-    }
-
     /// Lotes vivos do contrato que prendem a decomposição: versão da
     /// decomposição usada na carga, situação e se o lote aceito ainda pode ser
     /// revertido.

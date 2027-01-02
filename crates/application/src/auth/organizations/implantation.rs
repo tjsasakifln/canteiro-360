@@ -328,26 +328,40 @@ pub(super) async fn plan_guard(
 }
 
 /// Cronograma aprovado com vigência futura que troca a decomposição: o saldo
-/// conferido deixaria de servir nessa data. O banco repete a regra.
+/// conferido deixaria de servir nessa data. A mensagem diz até quando esperar,
+/// o que fazer nessa data e que medir antes disso torna a implantação
+/// impossível (decisão 0002, pendente de confirmação). O banco repete a regra.
 async fn upcoming_guard(
     tx: &mut AuthTransaction,
     tenant: Uuid,
     contract: Uuid,
     plan: Option<i64>,
+    accept: bool,
 ) -> Result<(), AuthError> {
     let today = today(tx.now().await?)?.as_naive_date();
     if let Some(on) = tx
         .implantation_upcoming_plan_change(tenant, contract, plan, today)
         .await?
     {
-        return Err(invalid(format!(
-            "Este contrato tem cronograma aprovado que troca a decomposição em {:02}/{:02}/{}. O saldo do sistema anterior seria conferido com etapas que deixam de valer nessa data. Carregue a implantação a partir dessa data, com a decomposição nova.",
-            on.day(),
-            u8::from(on.month()),
-            on.year()
-        )));
+        return Err(invalid(upcoming_message(on, accept)));
     }
     Ok(())
+}
+
+fn upcoming_message(on: time::Date, accept: bool) -> String {
+    let on = format!("{:02}/{:02}/{}", on.day(), u8::from(on.month()), on.year());
+    let way = if accept {
+        format!(
+            "O saldo deste lote foi conferido com etapas que deixam de valer nessa data, por isso ele não pode ser aceito. Descarte o lote e, a partir de {on}, carregue o arquivo conferido com as etapas novas."
+        )
+    } else {
+        format!(
+            "O saldo do sistema anterior seria conferido com etapas que deixam de valer nessa data, por isso a implantação não pode ser carregada antes dela. A partir de {on}, carregue o arquivo conferido com as etapas novas."
+        )
+    };
+    format!(
+        "Este contrato tem cronograma aprovado que troca a decomposição em {on}. {way} Até lá, não registre medição nesta obra: qualquer medição registrada, mesmo um rascunho depois descartado, torna a implantação impossível."
+    )
 }
 
 /// MED04. Resumo do saldo aceito para as telas que mostram o acumulado.
@@ -522,6 +536,7 @@ impl AuthService {
                     a.tenant,
                     contract,
                     reference.reference.global_plan_version,
+                    false,
                 )
                 .await?;
                 let origin = file.origin();
@@ -777,7 +792,7 @@ impl AuthService {
                                 "A base do contrato mudou depois da carga. Descarte este lote e carregue o arquivo de novo.",
                             ));
                         }
-                        upcoming_guard(&mut tx, a.tenant, contract, row.global_plan_version)
+                        upcoming_guard(&mut tx, a.tenant, contract, row.global_plan_version, true)
                             .await?;
                         reference
                             .opening_position(&balances(&parsed_from(&lines)?))
