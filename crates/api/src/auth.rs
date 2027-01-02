@@ -49,9 +49,24 @@ impl AuthHttp {
         let raw_origin = std::env::var("CANTEIRO_PUBLIC_ORIGIN")
             .unwrap_or_else(|_| format!("http://{}", config.bind_addr));
         let origin = validate_origin(&raw_origin, config.environment)?;
+        // O pedido de assinatura só é dito "enviado automaticamente" quando o
+        // mesmo endereço de provedor que o processamento usa está configurado.
+        let signature_delivery = match std::env::var(
+            canteiro_application::auth::organizations::integrations::SIGNATURE_PROVIDER_URL_ENV,
+        ) {
+            Ok(url) => {
+                canteiro_application::auth::organizations::integrations::provider_base_url(
+                    &url,
+                    config.environment == Environment::Development,
+                )?;
+                true
+            }
+            Err(_) => false,
+        };
         let service = AuthService::new(database, key)
             .await
-            .map_err(|_| "Não foi possível preparar a autenticação.".to_owned())?;
+            .map_err(|_| "Não foi possível preparar a autenticação.".to_owned())?
+            .with_signature_delivery(signature_delivery);
         Ok(Self { service, origin })
     }
 
@@ -121,6 +136,10 @@ impl AuthHttp {
                 }
                 let transport = &delivery;
                 crate::work_quality::deliver_queued(&service, |message| async move {
+                    transport.send(&message).await
+                })
+                .await;
+                crate::integrations::deliver_queued_mail(&service, |message| async move {
                     transport.send(&message).await
                 })
                 .await;
@@ -430,7 +449,11 @@ impl MailTransport {
     async fn send(&self, message: &canteiro_application::auth::MailDelivery) -> Option<String> {
         if !matches!(
             message.kind.as_str(),
-            "verify_email" | "reset_password" | "organization_invitation" | "work_quality_warning"
+            "verify_email"
+                | "reset_password"
+                | "organization_invitation"
+                | "work_quality_warning"
+                | "integration_attention"
         ) {
             return None;
         }
@@ -480,6 +503,13 @@ impl MailTransport {
                 message.token, self.access_url,
             );
             return serde_json::json!({ "from": self.sender, "to": [message.email], "subject": "Advertência contratual no Canteiro 360", "text": body });
+        }
+        if message.kind == "integration_attention" {
+            let body = format!(
+                "Uma operação de integração da sua empresa terminou sem sucesso: {}. Nada mais será enviado por ela. Entre em {} e abra Integrações, em Operações externas recentes, para ver o motivo e decidir se pede de novo. Nenhum dado da operação foi enviado por e-mail.\n\nCanteiro 360",
+                message.token, self.access_url,
+            );
+            return serde_json::json!({ "from": self.sender, "to": [message.email], "subject": "Operação de integração não concluída no Canteiro 360", "text": body });
         }
         if message.kind == "organization_invitation" {
             let body = format!(

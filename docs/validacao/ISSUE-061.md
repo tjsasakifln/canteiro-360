@@ -89,8 +89,100 @@ As capturas das integrações foram geradas de novo por uma execução isolada d
 
 ## Limites e o que não foi provado
 
+Registro original, preservado. Os limites atualizados depois da revisão independente estão na seção seguinte.
+
 - Nenhum provedor real de assinatura, e-mail transacional ou serviço financeiro foi conectado. O contrato de adaptador foi exercitado só pelo provedor simulado e pelo receptor local. E-mail transacional e adaptadores financeiros e documentais da lista de entregas não têm implementação nesta etapa.
 - O processo de tarefas em segundo plano não chama o envio nem a reconciliação. As funções existem e são testadas chamadas pelo teste.
 - A API é só de leitura. Nenhuma mutação externa foi implementada.
 - Não houve revisão adversarial independente desta etapa até este registro.
 - Sucesso dos testes não significa aprovação comercial; o aceite da versão publicada pertence à issue 72.
+
+## Revisão independente e correções
+
+Uma revisão adversarial independente desta etapa apontou 1 achado bloqueante (B1), 8 importantes (I1 a I8) e 10 menores (M1 a M10). Cada achado foi conferido no código antes da correção; todos se confirmaram. As mudanças de banco estão na migração nova `0068_revisao_integracoes.sql`; as migrações 0064 a 0067 não foram editadas.
+
+### Achado, correção e teste
+
+| Achado | Correção | Teste |
+|---|---|---|
+| B1. Envio e reconciliação sem chamador; tela prometia "Aguardando envio" e "Novo envio programado" | `canteiro-jobs` passa a executar a fila de operações externas e a reconciliação. Adaptadores HTTP no crate de tarefas seguem um contrato JSON publicado em [integracoes.md](../integracoes.md): provedor de assinatura genérico (envio com o arquivo da revisão, consulta de resultado e situação) e aviso assinado para sistema documental ou financeiro. Provedor configurado só por `CANTEIRO_SIGNATURE_PROVIDER_URL` e `CANTEIRO_SIGNATURE_PROVIDER_TOKEN`, nunca no repositório. Sem provedor, o formulário vira "Registrar pedido de assinatura" e a situação diz "Envio automático não configurado neste servidor..."; com provedor, "Na fila..." ou "Nova tentativa a partir de" com o horário gravado. E-mail ao responsável quando a operação termina sem sucesso, pela fila e transporte de e-mail existentes (tipo `integration_attention`). | Adaptadores contra servidor falso em 127.0.0.1 (7 testes do crate de tarefas: contrato, cabeçalhos e HMAC, arquivo em base64, 409, 4xx, 429, 5xx, sem servidor, servidor lento, consulta, situação, aviso de saída, endereços internos). `op22_superseded_concurrent_workers_repeated_create_and_mail` (tela sem provedor e e-mail), `op22_delivery_configured_shows_queue_and_next_attempt` (tela com provedor), jornada no navegador. |
+| I1. Troca de segredo por outra administradora não reassumia | Responsável passa a ser quem gravou a geração atual do segredo, na aplicação e nas funções do banco (credencial, aviso recebido, fila, reconciliação). A troca de segredo exige papel administrativo também no banco. | `op22_responsible_by_generation_demotion_rotation_reconcile_and_mail`: a segunda administradora rebaixa quem criou; API e aviso recebem 401; ela troca o segredo, a API volta a responder com a credencial nova, a antiga não, e o responsável mostrado é ela. |
+| I2. Aviso recebido e reconciliação ignoravam responsável rebaixado | Conferência do responsável administrador em `webhook_connection`, no recebimento, em `start_external_attempt` (tentativa bloqueada), no registro de pedido novo e em `claim_signature_check`. | Mesmo teste: depois do rebaixamento, pedido na fila fica `blocked`, nada é consultado (`status_calls` 0), pedido novo é recusado com explicação. |
+| I3. Reconciliação consultava conexão suspensa, revogada ou vencida e pedidos encerrados | Só consulta pedido já recebido pelo provedor, de conexão ativa com responsável administrador. Revogada ou vencida encerra a vigilância; suspensa pausa. Operação recusada, bloqueada, substituída ou esgotada encerra a vigilância (gatilho `after_external_attempt`), inclusive as já existentes (bloco da 0068). | Mesmo teste: suspensa não é consultada e recusa aviso; revogada deixa zero vigilâncias abertas. |
+| I4. Limite por prefixo contado antes da conferência | Falhas contam depois da conferência, em balde próprio por identificação; sucessos contam por conexão e por empresa. O mesmo para avisos recebidos (falhas por endereço, aceitos por conexão). | `op22_api_isolates_company_released_scope_id_swap_and_rate_limit`: 65 tentativas inválidas com a identificação de uma credencial nova; a credencial verdadeira continua respondendo. HTTP: 429 para as inválidas e 200 para a verdadeira. |
+| I5. Teste de fora de ordem passava pelo estado final | Caso novo com pedido em andamento: sequência 5 `sent` e depois 4 `sent`. | `op22_webhook_forged_expired_repeated_out_of_order_and_superseded_revision`: a 4 responde `anterior` e só a 5 fica registrada. |
+| I6. Sem espera entre tentativas | Espera gravada com cada tentativa (`retry_after`) e na fila (`available_at`): 30 s, 2 min, 10 min, 30 min, 2 h. A reserva só pega operação pronta. | `op22_timeout_looks_up_before_repeat_reconciles_and_blocks_revoked_destination`: depois de tempo esgotado, a fila não repete de imediato e a espera está gravada; teste de domínio dos intervalos. |
+| I7. Exportação montada toda em memória, fora de um retrato único | Leitura em transação própria `REPEATABLE READ, READ ONLY`; estimativa de tamanho antes de montar; acima de 64 MiB nada é gerado e a mensagem informa o tamanho e orienta a exportação assistida. O limite de 64 MiB em memória continua (ver limites). | Teste de exportação existente e teste de lista de permissão. |
+| I8. Chamada mais longa que a reserva | Cada chamada externa limitada a 30 s na aplicação (20 s no cliente HTTP), reserva de 2 min; resultado tardio é descartado e registrado no log; constante conferida em tempo de compilação. | Dois processos simultâneos com provedor lento: um só envio (`op22_superseded...`). |
+| M1. Documentação diferente do HTTP | Documentação e decisão corrigidas: 413 para corpo grande, 400 para formato ou evento diferente, cabeçalho de evento do aviso de saída igual à chave de idempotência, aviso de saída sem consulta. | Teste HTTP com 413. |
+| M2. `Retry-After` fixo e mensagem do login | Espera igual aos segundos que faltam na janela que estourou; mensagem própria da API. | Aplicação (`retry_after` entre 1 e 60, "Aguarde") e HTTP. |
+| M3. Lista negra deixava passar `token_hash` | Lista de permissão de tabelas e exclusão de colunas de resumo, segredo, senha, conteúdo cifrado e segundo fator, listadas no dicionário. | `every_company_table_has_an_export_decision` (persistência) e varredura de todas as colunas do ZIP no teste de exportação. |
+| M4. Revisão substituída antes do envio era enviada; arquivo não ia ao provedor | O banco e a aplicação conferem a revisão ativa antes do envio; desfecho "Revisão substituída antes do envio; nada foi enviado". O arquivo da revisão vai no envio. | `op22_superseded...`: nenhum envio ao provedor e operação encerrada com esse texto. |
+| M5. Dois "Criar" simultâneos davam 503 | Trava por empresa e chave antes da busca da operação, para todos os comandos da tela. | Dois "Criar" simultâneos: mesmo identificador, um repetido, uma conexão. |
+| M6. "Consultas hoje" no fuso do servidor | Meia-noite em `America/Sao_Paulo`; rótulo "Consultas hoje, horário de Brasília". | Revisado no código e na captura. |
+| M7. Aviso recusado repetido respondia `repetido` | Repetição devolve o desfecho guardado. | Teste de avisos: o segundo envio igual responde `recusado`. |
+| M8. SSRF pelo nome | Resolvedor que descarta endereços não públicos, recusa de IP interno na URL, sem redirecionamento e sem proxy no envio de avisos. | `outbound_notice_never_reaches_internal_addresses` e `only_public_addresses_are_reachable`. |
+| M9. "Sicoplast" recusado | Recusa por palavra inteira na aplicação e nos CHECK do banco. | Teste de domínio `public_system_is_refused_by_whole_word_only`. |
+| M10. Lacunas de teste | Download por membro sem papel administrativo e por administradora sem segundo fator, ambos `integration_manager`; nenhum segredo revelado no ZIP. | Teste de exportação. |
+
+### Provas com a regra desativada
+
+Cópias em `/tmp/claude-0/s/405996446382/scratchpad/s61/proof/`, restauração por `cp` com caminho completo, bancos temporários criados a partir das migrações e descartados por teste. As alterações temporárias da migração valeram só para esses bancos; a base de desenvolvimento não as recebeu.
+
+**I4. Falhas em balde próprio.** A regra existe só na aplicação. Desativada fazendo as falhas contarem no mesmo balde dos sucessos e os sucessos por identificação. O teste falhou na própria asserção da regra: `credencial verdadeira bloqueada por quem só conhece o prefixo: Some("rate_limited")`.
+
+| Arquivo | Antes | Desativado | Restaurado |
+|---|---|---|---|
+| `crates/application/src/auth/organizations/integrations/api.rs` | `ded535dcb1b01d4e45d247813d3dc333f020e6ae9a7aa2211f4d9b85f139b3c2` | `583f5b038af72c019c7e69f50b221d8ca7d87fe9a54cbe49e44e887d94249ae8` | `ded535dcb1b01d4e45d247813d3dc333f020e6ae9a7aa2211f4d9b85f139b3c2` |
+
+**I5. Sequência anterior não aplicada.** Desativadas juntas a comparação de sequência na aplicação e a guarda de sequência do banco (substituída temporariamente, ao fim da 0068, por versão sem a conferência). O teste falhou na asserção do aviso de sequência 4: `left: "aplicado"`, `right: "anterior"`.
+
+| Arquivo | Antes | Desativado | Restaurado |
+|---|---|---|---|
+| `crates/application/src/auth/organizations/integrations/api.rs` | `ded535dcb1b01d4e45d247813d3dc333f020e6ae9a7aa2211f4d9b85f139b3c2` | `be8763d7a839f7742b4155c00a0cc9d50c9c6cdf8773184d1854ecec786b8c93` | `ded535dcb1b01d4e45d247813d3dc333f020e6ae9a7aa2211f4d9b85f139b3c2` |
+| `crates/persistence/migrations/0068_revisao_integracoes.sql` | `ae783301b92f0674aa9bf6b527604077846ea4ab4b9423728b545a506b5ff164` | `523169ceb7c3f2ebe8e981f57d06116612a9340a0f4af9d876e373cd2f8310c5` | `ae783301b92f0674aa9bf6b527604077846ea4ab4b9423728b545a506b5ff164` |
+
+**I6. Espera entre tentativas.** A regra existe só no banco. Desativadas juntas a gravação da espera e o filtro da reserva por operação pronta. O teste falhou na asserção de que a fila não repete de imediato: `assertion failed: !f.service.external_run_next(&sim, &transport).await.unwrap()`.
+
+| Arquivo | Antes | Desativado | Restaurado |
+|---|---|---|---|
+| `crates/persistence/migrations/0068_revisao_integracoes.sql` | `ae783301b92f0674aa9bf6b527604077846ea4ab4b9423728b545a506b5ff164` | `e9d0831f12eee8003a3a96e95cd62acafbf75124ee13a9a14abcdc3f83b25bca` | `ae783301b92f0674aa9bf6b527604077846ea4ab4b9423728b545a506b5ff164` |
+
+SHA-256 finais no commit, iguais aos de antes das provas (nenhum `cargo fmt` mexeu nesses arquivos depois):
+
+- `crates/application/src/auth/organizations/integrations/api.rs`: `ded535dcb1b01d4e45d247813d3dc333f020e6ae9a7aa2211f4d9b85f139b3c2`
+- `crates/persistence/migrations/0068_revisao_integracoes.sql`: `ae783301b92f0674aa9bf6b527604077846ea4ab4b9423728b545a506b5ff164`
+
+### Verificação final da revisão
+
+Executada em uma passagem, depois da última alteração de código, sobre o commit base `7a153ab` mais as alterações desta revisão. Depois dela só mudaram este documento, a decisão 0003, `integracoes.md` e as capturas, copiadas da própria passagem.
+
+| Comando | Resultado |
+|---|---|
+| `cargo fmt --all -- --check` | ok |
+| `cargo xtask check` | ok (repetido sobre os documentos finais: ok) |
+| `cargo clippy --locked --workspace --all-targets -- -D warnings` | ok |
+| `cargo clippy` da interface em wasm32 com a feature `hydrate` | ok |
+| `cargo test --locked --workspace` | 568 passaram, 0 falharam, 209 ignorados |
+| Testes de persistência ignorados | 54 passaram, 0 falharam |
+| Testes de aplicação ignorados, `--test-threads=1` | 121 passaram, 0 falharam |
+| Migração do banco de desenvolvimento, com a 0068 | ok |
+| `cargo test --locked -p canteiro-api --test auth -- --ignored --test-threads=1` | 12 passaram, 0 falharam |
+| `cargo xtask build` e `cargo xtask budget` | WASM 579.453 de 1.048.576 B em Brotli, JS 9.086 de 81.920 B, CSS 12.740 de 61.440 B (a tela de integrações é renderizada no servidor; o WASM não mudou) |
+| Passo da integração contínua que compila o verificador independente em WASM | ok, antes dos testes de navegador |
+| `cargo test --locked -p canteiro-e2e --no-fail-fast -- --ignored --nocapture`, sem filtro | 22 passaram, 0 falharam |
+
+### Capturas
+
+As cinco capturas das integrações foram geradas de novo pela jornada desta passagem, porque a tela mudou (formulário "Registrar pedido de assinatura", situação honesta sem provedor configurado, coluna "Aviso ao responsável" e "Consultas hoje, horário de Brasília"). Os links da seção Capturas acima apontam para os arquivos atualizados. O segredo continua mascarado pelo mesmo procedimento; a identificação visível da credencial e o endereço público de avisos aparecem, porque não autenticam sozinhos. As conexões criadas pela jornada foram revogadas por ela; a base de desenvolvimento foi conferida sem conexão ativa ao fim (7 conexões ativas deixadas por execuções de testes HTTP, todas fictícias, foram revogadas com motivo registrado; 0 ativas depois).
+
+### Limites atualizados
+
+- Nenhum provedor de assinatura nomeado foi contratado, configurado ou testado, e não houve credencial de sandbox. O adaptador segue um contrato genérico publicado e foi testado só contra servidor falso em 127.0.0.1. Escolha do provedor real e verificação contra ele: pendente do responsável pelo produto (decisão 0003).
+- Não há adaptador financeiro dedicado; o aviso HTTP assinado é o meio de integração documental e financeira nesta etapa. Se a issue exigir adaptador específico de banco ou ERP, isso depende de decisão do responsável pelo produto.
+- O e-mail ao responsável usa o transporte de e-mail existente; sem `CANTEIRO_AUTH_MAIL_CREDENTIAL` nada sai, e nenhum envio real de e-mail foi feito nos testes.
+- O processo `canteiro-jobs` com os adaptadores não foi executado ponta a ponta contra o banco; a lógica da fila foi testada pelas funções da aplicação com provedor simulado, e os adaptadores, isoladamente, contra o servidor falso.
+- Chamada mais longa que 30 segundos é cortada; não houve teste com espera real de 30 segundos, só a conferência da constante e o teste com provedor lento.
+- A exportação continua montada na requisição e guardada no banco, com limite de 64 MiB. Acima disso depende do suporte. A recusa com a estimativa de tamanho não tem teste automatizado com volume real acima de 64 MiB.
+- Pedido bloqueado enquanto o responsável não administrava não é reenviado depois da troca de segredo; é preciso pedir de novo.
+- A decisão 0003 segue pendente de confirmação do responsável pelo produto. Sucesso dos testes não significa aprovação comercial; o aceite da versão publicada pertence à issue 72.

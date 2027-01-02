@@ -344,7 +344,8 @@ async fn integration_api_header_only_same_401_404_rate_limit_and_secret_once() {
         assert_eq!(reply.status(), StatusCode::UNAUTHORIZED);
     }
 
-    // Limite por credencial: a espera é de um minuto.
+    // Falhas com o mesmo prefixo: limite próprio, com a espera que falta na
+    // janela que estourou.
     let prefix = key.split('_').nth(1).unwrap();
     let probe = format!("Bearer c360_{prefix}_{}", "A".repeat(43));
     let mut limited = None;
@@ -356,9 +357,25 @@ async fn integration_api_header_only_same_401_404_rate_limit_and_secret_once() {
         }
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
-    assert_eq!(limited.expect("limite aplicado")[header::RETRY_AFTER], "60");
-    // A credencial verdadeira divide o limite do mesmo prefixo.
+    let wait: u32 = limited.expect("limite aplicado")[header::RETRY_AFTER]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((1..=60).contains(&wait), "{wait}");
+    // A credencial verdadeira não é bloqueada por quem só conhece o prefixo.
     let (status, _, _) = api(&f, "/api/v1/escopos", Some(&bearer), None).await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(status, StatusCode::OK);
+    // Aviso acima de 64 KiB é recusado antes de qualquer leitura: 413.
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/webhooks/cx_aaaaaaaaaaaaaaaa")
+        .header("x-canteiro-evento", "ev-1")
+        .header("x-canteiro-tempo", "1")
+        .header("x-canteiro-assinatura", "v1=00")
+        .body(Body::from(vec![b' '; 70 * 1024]))
+        .unwrap();
+    let reply = f.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(reply.status(), StatusCode::PAYLOAD_TOO_LARGE);
     f.database.close().await;
 }

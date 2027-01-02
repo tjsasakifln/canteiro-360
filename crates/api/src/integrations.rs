@@ -18,7 +18,7 @@ use axum::{
     routing::{get, post},
 };
 use canteiro_application::auth::{
-    AuthError, AuthErrorKind,
+    AuthError, AuthErrorKind, AuthService, MailDelivery,
     organizations::integrations::{ApiRequest, WebhookHeaders},
 };
 use canteiro_contracts::integrations::*;
@@ -326,14 +326,39 @@ fn api_failure(error: AuthError) -> Response {
     if error.code() == "api_not_found" {
         return failure(StatusCode::NOT_FOUND, error.code(), error.message());
     }
-    let limited = error.kind() == AuthErrorKind::RateLimited;
+    // A espera vem da janela que estourou: um minuto ou o que falta da hora.
+    let wait =
+        (error.kind() == AuthErrorKind::RateLimited).then(|| error.retry_after().unwrap_or(60));
     let mut response = application_failure(error);
-    if limited {
+    if let Some(wait) = wait {
         response
             .headers_mut()
-            .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+            .insert(header::RETRY_AFTER, HeaderValue::from(wait));
     }
     response
+}
+
+/// Aviso por e-mail ao responsável de uma operação de integração que terminou
+/// sem sucesso. Chamado só quando há transporte de e-mail configurado.
+pub(crate) async fn deliver_queued_mail<F, Fut>(service: &AuthService, send: F)
+where
+    F: FnOnce(MailDelivery) -> Fut,
+    Fut: std::future::Future<Output = Option<String>>,
+{
+    match service.integration_pending_mail().await {
+        Ok(Some((lease, message))) => {
+            let receipt = send(message).await;
+            if service
+                .integration_mail_result(lease, receipt.as_deref())
+                .await
+                .is_err()
+            {
+                tracing::warn!("Não foi possível registrar o aviso de integração por e-mail.");
+            }
+        }
+        Ok(None) => {}
+        Err(_) => tracing::warn!("Não foi possível consultar a fila de avisos de integração."),
+    }
 }
 
 async fn api(

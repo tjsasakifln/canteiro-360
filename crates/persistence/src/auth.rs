@@ -103,6 +103,18 @@ impl AuthStore {
             .bind(bucket).bind(seconds).fetch_one(&self.database.pool).await?;
         Ok(count <= maximum)
     }
+    /// Como `attempt`, e devolve também os segundos até a janela recomeçar,
+    /// para informar a espera certa a quem estourou o limite.
+    pub async fn attempt_window(
+        &self,
+        bucket: &[u8],
+        maximum: i32,
+        seconds: i32,
+    ) -> Result<(bool, i32), AuthStoreError> {
+        let (count, left): (i32, i32) = sqlx::query_as("INSERT INTO canteiro_auth.rate_limits (bucket,window_start,attempts) VALUES ($1,clock_timestamp(),1) ON CONFLICT(bucket) DO UPDATE SET attempts=CASE WHEN canteiro_auth.rate_limits.window_start<=clock_timestamp()-($2::integer * interval '1 second') THEN 1 ELSE LEAST(canteiro_auth.rate_limits.attempts+1,1000000) END, window_start=CASE WHEN canteiro_auth.rate_limits.window_start<=clock_timestamp()-($2::integer * interval '1 second') THEN clock_timestamp() ELSE canteiro_auth.rate_limits.window_start END RETURNING attempts, GREATEST(1,ceil(extract(epoch FROM window_start+($2::integer * interval '1 second')-clock_timestamp())))::INTEGER")
+            .bind(bucket).bind(seconds).fetch_one(&self.database.pool).await?;
+        Ok((count <= maximum, left))
+    }
     pub async fn claim_mail(&self, limit: i64) -> Result<Vec<StoredMail>, AuthStoreError> {
         sqlx::query("UPDATE canteiro_auth.mail_outbox m SET payload='\\x'::bytea,discarded_at=clock_timestamp() FROM canteiro_auth.tokens t WHERE m.token_id=t.id AND m.delivered_at IS NULL AND m.discarded_at IS NULL AND (t.used_at IS NOT NULL OR t.expires_at<=clock_timestamp())")
             .execute(&self.database.pool).await?;

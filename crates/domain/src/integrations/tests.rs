@@ -207,3 +207,63 @@ fn situation_orders_revocation_expiry_and_suspension() {
     assert!(export_excluded("integration_secrets").is_some());
     assert!(export_excluded("documents").is_none());
 }
+
+#[test]
+fn public_system_is_refused_by_whole_word_only() {
+    for text in [
+        "SICOP",
+        "Integração Sicop",
+        "conta-sgpe",
+        "sgpe01",
+        "https://sicop.example.com",
+    ] {
+        assert!(mentions_public_system(text), "{text}");
+    }
+    for text in ["Sicoplast Embalagens", "sgpeixe", "conta-ficticia.01"] {
+        assert!(!mentions_public_system(text), "{text}");
+    }
+    let today = day("2027-01-02");
+    let mut input = api();
+    input.label = "Sicoplast Embalagens".into();
+    input.account_ref = "sicoplast.01".into();
+    assert_eq!(input.validate(today), Ok(()));
+}
+
+#[test]
+fn retry_waits_grow_and_calls_end_before_the_lease() {
+    let waits: Vec<i64> = (1..MAX_ATTEMPTS).map(retry_delay_seconds).collect();
+    assert_eq!(waits, [30, 120, 600, 1_800, 7_200]);
+    assert!(waits.windows(2).all(|w| w[0] < w[1]));
+    const { assert!(EXTERNAL_CALL_TIMEOUT_SECONDS * 3 <= EXTERNAL_LEASE_SECONDS) };
+    assert!(AttemptOutcome::Superseded.terminal());
+    assert!(!AttemptOutcome::Superseded.delivered());
+    assert_eq!(
+        next_step(
+            OperationKind::SignatureRequest,
+            &[(AttemptAction::Submit, AttemptOutcome::Superseded)]
+        ),
+        Step::Done
+    );
+}
+
+#[test]
+fn export_is_an_allow_list_without_secret_columns() {
+    for column in [
+        "token_hash",
+        "access_code_hash",
+        "secret_hash",
+        "sealed_secret",
+        "mfa_secret",
+        "password_hash",
+    ] {
+        assert!(export_column_excluded(column), "{column}");
+    }
+    for column in ["sha256", "document_sha256", "operation_key", "name"] {
+        assert!(!export_column_excluded(column), "{column}");
+    }
+    assert!(export_included("contract_amendments"));
+    for (table, _) in EXPORT_EXCLUDED {
+        assert!(!export_included(table), "{table}");
+    }
+    assert!(!export_included("tabela_nova_sem_conferencia"));
+}

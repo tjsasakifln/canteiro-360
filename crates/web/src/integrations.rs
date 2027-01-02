@@ -133,7 +133,10 @@ fn connection(form: &FormPage<'_>, c: &ConnectionView) -> AnyView {
                 .as_deref()
                 .map_or_else(|| "Nunca usada".into(), display_instant),
         ),
-        ("Consultas hoje", c.calls_today.to_string()),
+        (
+            "Consultas hoje, horário de Brasília",
+            c.calls_today.to_string(),
+        ),
     ];
     if c.kind == ConnectionKind::ApiClient {
         rows.push((
@@ -208,15 +211,28 @@ fn signature(form: &FormPage<'_>, data: &IntegrationsPage, s: &SignatureScope) -
         })
         .collect();
     let f = form.draft("request_signature");
+    let delivery = if data.signature_delivery {
+        "O pedido é enviado ao provedor pelo processamento em segundo plano. A assinatura fica presa à revisão e ao resumo do arquivo enviados; uma nova revisão precisa de novo pedido, e um pedido de revisão substituída antes do envio não é enviado."
+    } else {
+        "Envio automático não configurado neste servidor: o pedido fica registrado e não sai do sistema até que a administração do servidor configure o provedor de assinatura. A assinatura fica presa à revisão e ao resumo do arquivo."
+    };
     let request = if providers.is_empty() {
         view! {<p class="foundation-card">"Crie e mantenha ativa uma conexão com provedor de assinatura para pedir assinaturas."</p>}.into_any()
     } else {
         form.section(
             f,
             "request_signature",
-            "Enviar para assinatura",
-            "A assinatura fica presa à revisão e ao resumo do arquivo enviados. Uma nova revisão precisa de novo pedido.",
-            "Enviar para assinatura",
+            if data.signature_delivery {
+                "Enviar para assinatura"
+            } else {
+                "Registrar pedido de assinatura"
+            },
+            delivery,
+            if data.signature_delivery {
+                "Enviar para assinatura"
+            } else {
+                "Registrar pedido"
+            },
             view! {
                 {hidden_value("scope", s.scope)}
                 {f.select("connection", "Provedor", "", providers, true)}
@@ -234,9 +250,18 @@ fn signature(form: &FormPage<'_>, data: &IntegrationsPage, s: &SignatureScope) -
             vec![
                 format!("{} · revisão {}", r.document_name, r.document_version),
                 r.signer_name.clone(),
-                r.state
-                    .map_or("Aguardando envio", |st| st.label())
-                    .to_owned(),
+                r.state.map_or_else(
+                    || {
+                        data.operations
+                            .iter()
+                            .find(|o| o.id == r.operation)
+                            .map_or_else(
+                                || "Sem resposta do provedor registrada.".to_owned(),
+                                |o| o.status(&display_instant),
+                            )
+                    },
+                    |st| st.label().to_owned(),
+                ),
                 if r.state == Some(SignatureState::Signed) {
                     r.validity.text()
                 } else {
@@ -265,6 +290,7 @@ fn operations(list: &[OperationView]) -> AnyView {
             "Conexão",
             "Situação",
             "Tentativas",
+            "Aviso ao responsável",
             "Registrada em",
         ],
         list.iter()
@@ -272,7 +298,7 @@ fn operations(list: &[OperationView]) -> AnyView {
                 vec![
                     o.kind.label().to_owned(),
                     o.connection.clone(),
-                    o.status(),
+                    o.status(&display_instant),
                     o.attempts
                         .iter()
                         .map(|a| {
@@ -280,6 +306,7 @@ fn operations(list: &[OperationView]) -> AnyView {
                         })
                         .collect::<Vec<_>>()
                         .join("; "),
+                    o.mail.clone().unwrap_or_else(|| "Nenhum".into()),
                     display_instant(&o.recorded_at),
                 ]
             })
@@ -307,7 +334,7 @@ fn export(form: &FormPage<'_>, data: &IntegrationsPage) -> AnyView {
                     ("Tabelas e linhas", format!("{} tabelas, {} linhas", x.table_count, x.row_count)),
                     ("Tamanho", format!("{} bytes", x.size)),
                     ("Resumo SHA-256", x.archive_sha256.clone()),
-                    ("Aviso enviado para", x.destination.clone().unwrap_or_else(|| "Nenhum destino".into())),
+                    ("Aviso para sistema externo", x.destination.clone().map_or_else(|| "Nenhum destino".into(), |d| format!("{d}. A situação do envio aparece em Operações externas recentes."))),
                     ("Downloads", if downloads.is_empty() { "Nenhum".into() } else { downloads }),
                 ])}
                 <a class="secondary-button" href=link>"Baixar arquivo ZIP"</a>

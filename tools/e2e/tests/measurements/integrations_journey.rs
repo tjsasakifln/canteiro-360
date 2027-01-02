@@ -239,9 +239,12 @@ async fn exercise(h: &Harness) -> TestResult<(Vec<Value>, Value)> {
     browser
         .navigate(&format!("{}{PAGE}?registro={work}", h.app_url))
         .await?;
+    // Sem provedor configurado neste servidor, o formulário se chama
+    // "Registrar pedido de assinatura" e a situação diz que nada sai do
+    // sistema, em vez de prometer envio.
     submit(
         &browser,
-        "Enviar para assinatura",
+        "Registrar pedido de assinatura",
         &[
             ("connection", "Assinatura sintética"),
             ("document", "projeto-sintetico.pdf"),
@@ -261,11 +264,13 @@ async fn exercise(h: &Harness) -> TestResult<(Vec<Value>, Value)> {
         &browser,
         &[
             "Pessoa Sintética",
-            "Aguardando envio",
+            "não sai do sistema até que a administração do servidor configure o provedor",
             "Pedido de assinatura",
         ],
     )
     .await?;
+    let main = browser.text("main").await?;
+    assert!(!main.contains("Aguardando envio") && !main.contains("Novo envio programado"));
     capture(h, &browser, "assinatura-pedida", &mut layouts).await?;
 
     // Suspensão com histórico em português e exportação registrada.

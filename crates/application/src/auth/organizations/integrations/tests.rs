@@ -13,7 +13,9 @@ use crate::auth::{
         WebhookHeaders, WebhookTransport, webhook_signature,
     },
 };
-use canteiro_contracts::{integrations::*, reliability::ReliabilityScope};
+use canteiro_contracts::{
+    integrations::*, organizations::OrganizationRole, reliability::ReliabilityScope,
+};
 use canteiro_domain::{
     CivilDate, EntityId, EntityVersion, TenantId, integrations::*,
     measurement_review::EvidenceDocument,
@@ -604,6 +606,36 @@ async fn op22_api_isolates_company_released_scope_id_swap_and_rate_limit() {
     assert!(text.contains("dados/documents.json") && text.contains("dicionario.json"));
     assert!(!text.contains("dados/integration_secrets.json"));
     let parts = zip_parts(&archive.content);
+    // M3: nenhuma coluna de resumo de credencial, segredo ou sessão no ZIP, e
+    // o segredo revelado da API não aparece em lugar nenhum.
+    for (name, content) in &parts {
+        if let Some(table) = name
+            .strip_prefix("dados/")
+            .and_then(|n| n.strip_suffix(".json"))
+        {
+            assert!(export_included(table), "{name}");
+            let rows: Vec<serde_json::Map<String, serde_json::Value>> =
+                serde_json::from_slice(content).unwrap();
+            for row in rows {
+                for column in row.keys() {
+                    assert!(!export_column_excluded(column), "{name}: {column}");
+                }
+            }
+        }
+    }
+    for secret in [&key.value, &key_b.value, &narrow.value] {
+        let body = secret.split('_').nth(2).unwrap();
+        assert!(!text.contains(body));
+    }
+    assert!(!text.contains("token_hash") || text.contains("colunas_fora_da_exportacao"));
+    let dictionary: serde_json::Value = serde_json::from_slice(&parts["dicionario.json"]).unwrap();
+    assert!(
+        dictionary["colunas_fora_da_exportacao"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["coluna"].as_str().is_some_and(|c| c.ends_with("_hash")))
+    );
     let manifest = std::str::from_utf8(&parts["manifesto.json"]).unwrap();
     let signature = std::str::from_utf8(&parts["manifesto.assinatura"]).unwrap();
     assert_eq!(
@@ -619,12 +651,38 @@ async fn op22_api_isolates_company_released_scope_id_swap_and_rate_limit() {
         };
         assert_eq!(part["sha256"], digest.as_str(), "{name}");
     }
-    // Outra empresa e quem não administra não baixam.
+    // Outra empresa e quem não administra não baixam (M10).
     error(
         f.service
             .integration_export_file(&b.admin.token, receipt.id)
             .await,
         "record_unavailable",
+    );
+    let organization = a.context.organization_id.clone();
+    let member = f.person("membro", true).await;
+    f.add(&a.admin, &member, OrganizationRole::Member).await;
+    f.select(&member, &organization).await;
+    error(
+        f.service
+            .integration_export_file(&member.token, receipt.id)
+            .await,
+        "integration_manager",
+    );
+    // Administradora que desativou a verificação em duas etapas depois.
+    let no_mfa = f.person("sem-verificacao", true).await;
+    f.add(&a.admin, &no_mfa, OrganizationRole::Administrator)
+        .await;
+    f.select(&no_mfa, &organization).await;
+    sqlx::query("UPDATE canteiro_auth.users SET mfa_secret=NULL WHERE id=$1")
+        .bind(no_mfa.id)
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    error(
+        f.service
+            .integration_export_file(&no_mfa.token, receipt.id)
+            .await,
+        "integration_manager",
     );
     assert_eq!(
         count(
@@ -635,7 +693,43 @@ async fn op22_api_isolates_company_released_scope_id_swap_and_rate_limit() {
         1
     );
 
-    // Limite por credencial: a 61ª chamada no minuto é recusada.
+    // I4: quem só conhece o prefixo não esgota o limite da credencial
+    // legítima. As falhas contam em balde próprio, depois da conferência.
+    // Credencial nova, sem uso anterior, para que só estas chamadas contem.
+    let (_, fresh) = connection(&f, &a, ConnectionKind::ApiClient, vec![a.work]).await;
+    let prefix = fresh.value.split('_').nth(1).unwrap().to_owned();
+    let guess = format!("Bearer c360_{prefix}_{}", "A".repeat(43));
+    let mut failures = vec![];
+    for _ in 0..65 {
+        failures.push(
+            f.service
+                .api_v1(&guess, ApiRequest::Scopes)
+                .await
+                .err()
+                .unwrap(),
+        );
+    }
+    assert!(
+        failures[..60]
+            .iter()
+            .all(|e| e.code() == "api_unauthorized")
+    );
+    let blocked = failures.last().unwrap();
+    assert_eq!(blocked.code(), "rate_limited");
+    assert!(
+        blocked.message().contains("credencial inválida"),
+        "{}",
+        blocked.message()
+    );
+    let legit = f.service.api_v1(&bearer(&fresh), ApiRequest::Scopes).await;
+    assert!(
+        legit.is_ok(),
+        "credencial verdadeira bloqueada por quem só conhece o prefixo: {:?}",
+        legit.err().map(|e| e.code())
+    );
+
+    // Limite por credencial: a 61ª chamada no minuto é recusada, com a espera
+    // da janela que estourou (M2).
     let mut limited = None;
     for _ in 0..70 {
         if let Err(e) = f.service.api_v1(&auth, ApiRequest::Scopes).await {
@@ -643,7 +737,18 @@ async fn op22_api_isolates_company_released_scope_id_swap_and_rate_limit() {
             break;
         }
     }
-    assert_eq!(limited.unwrap().code(), "rate_limited");
+    let limited = limited.unwrap();
+    assert_eq!(limited.code(), "rate_limited");
+    assert!(
+        matches!(limited.retry_after(), Some(1..=60)),
+        "{:?}",
+        limited.retry_after()
+    );
+    assert!(
+        limited.message().contains("Aguarde"),
+        "{}",
+        limited.message()
+    );
     f.close().await;
 }
 
@@ -808,6 +913,17 @@ async fn op22_webhook_forged_expired_repeated_out_of_order_and_superseded_revisi
         .unwrap(),
         "recusado"
     );
+    // M7: o mesmo aviso recusado, repetido, continua recusado.
+    assert_eq!(
+        hook.send(
+            "ev-2",
+            &notice("ev-2", request, 3, "signed", Some(&"a".repeat(64))),
+            0
+        )
+        .await
+        .unwrap(),
+        "recusado"
+    );
     assert_eq!(count(&f, signatures).await, 0);
     assert_eq!(
         hook.send(
@@ -846,6 +962,33 @@ async fn op22_webhook_forged_expired_repeated_out_of_order_and_superseded_revisi
         .await,
         "api_not_found",
     );
+
+    // I5: fora de ordem com pedido ainda em andamento. A sequência 5 chega
+    // antes da 4; a 4 é anterior e não muda nada, mesmo sem estado final.
+    let pending = signature_request(&f, &a, provider, 1, &a.sha)
+        .await
+        .unwrap()
+        .id;
+    assert_eq!(
+        hook.send("ev-o5", &notice("ev-o5", pending, 5, "sent", None), 0)
+            .await
+            .unwrap(),
+        "aplicado"
+    );
+    assert_eq!(
+        hook.send("ev-o4", &notice("ev-o4", pending, 4, "sent", None), 0)
+            .await
+            .unwrap(),
+        "anterior"
+    );
+    let applied: Vec<i64> = sqlx::query_scalar(
+        "SELECT sequence FROM canteiro.signature_events WHERE request_id=$1 ORDER BY recorded_at",
+    )
+    .bind(pending.as_uuid())
+    .fetch_all(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(applied, [5], "sequência anterior não pode ser aplicada");
 
     // Dois avisos iguais ao mesmo tempo: um aplica, o outro é repetição.
     let second = {
@@ -1014,6 +1157,14 @@ async fn attempts(f: &Fixture, operation: Uuid) -> Vec<(String, String)> {
         .unwrap()
 }
 
+/// Antecipa a espera gravada no banco, como se o intervalo tivesse passado.
+async fn wait_over(f: &Fixture) {
+    sqlx::query("UPDATE canteiro_meta.external_queue SET available_at=clock_timestamp()-interval '1 second' WHERE NOT done")
+        .execute(&f.admin)
+        .await
+        .unwrap();
+}
+
 async fn operation_of(f: &Fixture, request: EntityId) -> Uuid {
     sqlx::query_scalar("SELECT operation_id FROM canteiro.signature_requests WHERE id=$1")
         .bind(request.as_uuid())
@@ -1044,9 +1195,28 @@ async fn op22_timeout_looks_up_before_repeat_reconciles_and_blocks_revoked_desti
         attempts(&f, op1).await,
         [("submit".to_owned(), "timeout".to_owned())]
     );
+    // I6: a próxima ação espera o intervalo gravado com a tentativa; a fila
+    // não repete de imediato.
+    assert!(!f.service.external_run_next(&sim, &transport).await.unwrap());
+    assert_eq!(
+        attempts(&f, op1).await.len(),
+        1,
+        "nova tentativa antes da espera"
+    );
+    let waits: (bool, bool) = sqlx::query_as(
+        "SELECT a.retry_after>clock_timestamp()+interval '25 seconds', q.available_at=a.retry_after
+         FROM canteiro.external_attempts a JOIN canteiro_meta.external_queue q USING (tenant_id,operation_id)
+         WHERE a.operation_id=$1",
+    )
+    .bind(op1)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    assert_eq!(waits, (true, true));
     let (_, key) = connection(&f, &a, ConnectionKind::ApiClient, vec![a.work]).await;
-    let status = f
-        .service
+    // Servidor com provedor configurado: a situação indica o próximo passo.
+    let configured = f.service.clone().with_signature_delivery(true);
+    let status = configured
         .api_v1(
             &bearer(&key),
             ApiRequest::Operation(EntityId::from_uuid(op1).unwrap()),
@@ -1061,6 +1231,7 @@ async fn op22_timeout_looks_up_before_repeat_reconciles_and_blocks_revoked_desti
         "{status}"
     );
     // O banco recusa reenviar sem consultar, mesmo chamado diretamente.
+    wait_over(&f).await;
     let lease: (Uuid, Uuid, Uuid, Uuid) = sqlx::query_as(
         "SELECT * FROM canteiro_meta.claim_external_operation(ARRAY['signature_request'])",
     )
@@ -1117,7 +1288,9 @@ async fn op22_timeout_looks_up_before_repeat_reconciles_and_blocks_revoked_desti
     let op2 = operation_of(&f, second).await;
     f.service.external_run_next(&sim, &transport).await.unwrap();
     sim.set_mode(SimulatedMode::Accept);
+    wait_over(&f).await;
     f.service.external_run_next(&sim, &transport).await.unwrap();
+    wait_over(&f).await;
     f.service.external_run_next(&sim, &transport).await.unwrap();
     let steps: Vec<String> = attempts(&f, op2)
         .await
@@ -1153,6 +1326,14 @@ async fn op22_timeout_looks_up_before_repeat_reconciles_and_blocks_revoked_desti
         .unwrap();
     sqlx::query("UPDATE canteiro_meta.external_queue SET leased_until=clock_timestamp()-interval '1 second' WHERE operation_id=$1")
         .bind(op3).execute(&f.admin).await.unwrap();
+    // A reserva vencida só registra a tentativa sem resposta; a consulta
+    // espera o intervalo.
+    assert!(!f.service.external_run_next(&sim, &transport).await.unwrap());
+    assert_eq!(
+        attempts(&f, op3).await,
+        [("submit".to_owned(), "timeout".to_owned())]
+    );
+    wait_over(&f).await;
     f.service.external_run_next(&sim, &transport).await.unwrap();
     let steps: Vec<String> = attempts(&f, op3)
         .await
@@ -1287,9 +1468,443 @@ async fn op22_timeout_looks_up_before_repeat_reconciles_and_blocks_revoked_desti
         "invalid_input",
     );
     let ops = page(&f, &a, None).await.operations;
-    assert!(
-        ops.iter()
-            .any(|o| o.status().contains("Destino sem autorização"))
+    assert!(ops.iter().any(|o| {
+        o.status(&|at| at.to_owned())
+            .contains("Destino sem autorização")
+    }));
+    f.close().await;
+}
+
+async fn member_version(f: &Fixture, tenant: Uuid, user: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT version FROM canteiro.organization_members WHERE tenant_id=$1 AND user_id=$2",
+    )
+    .bind(tenant)
+    .bind(user)
+    .fetch_one(&f.admin)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn op22_responsible_by_generation_demotion_rotation_reconcile_and_mail() {
+    let f = Fixture::new(6).await;
+    let a = side(&f, "alfa").await;
+    let organization = a.context.organization_id.clone();
+    let second = f.person("segunda", true).await;
+    f.add(&a.admin, &second, OrganizationRole::Administrator)
+        .await;
+    let chosen = f.select(&second, &organization).await;
+    let b = Side {
+        admin: second,
+        tenant: a.tenant,
+        context: ReliabilityScope {
+            organization_id: chosen.organization_id,
+            context_version: chosen.context_version,
+        },
+        work: a.work,
+        document: a.document,
+        sha: a.sha.clone(),
+    };
+    scoped_grant(
+        &f,
+        TenantId::from_uuid(a.tenant).unwrap(),
+        &a.admin,
+        &b.admin,
+        a.work,
+        ("manager", &["view", "manage_portfolio"][..], 0),
+    )
+    .await;
+    let (api, key) = connection(&f, &a, ConnectionKind::ApiClient, vec![a.work]).await;
+    let (provider, secret) = connection(&f, &a, ConnectionKind::SignatureProvider, vec![]).await;
+    let public_id = page(&f, &a, None)
+        .await
+        .connections
+        .iter()
+        .find(|c| c.id == provider)
+        .unwrap()
+        .public_id
+        .clone();
+    let hook = Webhook {
+        f: &f,
+        public_id: public_id.clone(),
+        secret: secret.value.as_bytes().to_vec(),
+    };
+    let transport = local_receiver(vec![]).await;
+    let sim = SimulatedProvider::new(SimulatedMode::Accept);
+
+    // Pedido já recebido pelo provedor antes do rebaixamento.
+    let sent = signature_request(&f, &a, provider, 1, &a.sha)
+        .await
+        .unwrap()
+        .id;
+    assert!(f.service.external_run_next(&sim, &transport).await.unwrap());
+    // Pedido ainda na fila quando o responsável deixa de administrar.
+    let queued = signature_request(&f, &a, provider, 1, &a.sha)
+        .await
+        .unwrap()
+        .id;
+    let sent_key: Uuid = sqlx::query_scalar(
+        "SELECT o.idempotency_key FROM canteiro.external_operations o JOIN canteiro.signature_requests r ON r.operation_id=o.id WHERE r.id=$1",
+    )
+    .bind(sent.as_uuid())
+    .fetch_one(&f.admin)
+    .await
+    .unwrap();
+    sim.set_status(
+        sent_key,
+        ProviderStatus {
+            sequence: 2,
+            state: SignatureState::Signed,
+            sha256: Some(a.sha.clone()),
+        },
     );
+
+    // I1 e I2: a segunda administradora rebaixa quem criou as conexões.
+    f.execute(
+        &b.admin,
+        canteiro_contracts::organizations::OrganizationCommand::ChangeMember {
+            scope: f.current_scope(&b.admin).await,
+            user_id: a.admin.id.to_string(),
+            member_version: member_version(&f, a.tenant, a.admin.id).await,
+            role: OrganizationRole::Member,
+            valid_until: None,
+        },
+    )
+    .await
+    .unwrap();
+    error(
+        f.service.api_v1(&bearer(&key), ApiRequest::Scopes).await,
+        "api_unauthorized",
+    );
+    error(
+        hook.send("ev-d", &notice("ev-d", sent, 2, "signed", Some(&a.sha)), 0)
+            .await,
+        "webhook_unauthorized",
+    );
+    // Nada sai na fila e nada é consultado pela reconciliação.
+    assert!(f.service.external_run_next(&sim, &transport).await.unwrap());
+    let op_queued = operation_of(&f, queued).await;
+    assert_eq!(
+        attempts(&f, op_queued).await,
+        [("submit".to_owned(), "blocked".to_owned())]
+    );
+    while f.service.signature_reconcile_next(&sim, 0).await.unwrap() {}
+    assert_eq!(sim.status_calls(), 0);
+    assert_eq!(
+        count(&f, "SELECT count(*) FROM canteiro.document_signatures").await,
+        0
+    );
+    // Nem pedido novo pela conexão sem responsável administrador.
+    error(
+        signature_request(&f, &b, provider, 1, &a.sha).await,
+        "invalid_input",
+    );
+    // O aviso por e-mail ao responsável rebaixado é cancelado, não enviado.
+    assert!(
+        f.service
+            .integration_pending_mail()
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let ops = page(&f, &b, None).await.operations;
+    let blocked = ops.iter().find(|o| o.id.as_uuid() == op_queued).unwrap();
+    assert!(blocked.mail.as_deref().unwrap().contains("cancelado"));
+
+    // Troca de segredo pela segunda administradora: ela passa a responder.
+    let v = version_of(&f, &b, api).await;
+    let rotated = run(
+        &f,
+        &b.admin,
+        command(
+            &b,
+            IntegrationChange::Rotate {
+                connection: api,
+                expected_version: v,
+            },
+        ),
+    )
+    .await
+    .unwrap()
+    .secret
+    .unwrap();
+    error(
+        f.service.api_v1(&bearer(&key), ApiRequest::Scopes).await,
+        "api_unauthorized",
+    );
+    f.service
+        .api_v1(&bearer(&rotated), ApiRequest::Scopes)
+        .await
+        .unwrap();
+    let view = page(&f, &b, None).await;
+    let c = view.connections.iter().find(|c| c.id == api).unwrap();
+    assert!(c.responsible.contains("segunda"), "{}", c.responsible);
+    let v = version_of(&f, &b, provider).await;
+    let provider_secret = run(
+        &f,
+        &b.admin,
+        command(
+            &b,
+            IntegrationChange::Rotate {
+                connection: provider,
+                expected_version: v,
+            },
+        ),
+    )
+    .await
+    .unwrap()
+    .secret
+    .unwrap();
+    // O pedido bloqueado continua encerrado: nada é reenviado por conta própria.
+    wait_over(&f).await;
+    assert!(!f.service.external_run_next(&sim, &transport).await.unwrap());
+    assert_eq!(sim.submits(), 1);
+    // A reconciliação volta a consultar o pedido já recebido.
+    while f.service.signature_reconcile_next(&sim, 0).await.unwrap() {
+        if sim.status_calls() > 0 {
+            break;
+        }
+    }
+    assert_eq!(
+        count(&f, "SELECT count(*) FROM canteiro.document_signatures").await,
+        1
+    );
+    let hook = Webhook {
+        f: &f,
+        public_id,
+        secret: provider_secret.value.as_bytes().to_vec(),
+    };
+
+    // I3: conexão suspensa não é consultada nem recebe avisos.
+    let pending = signature_request(&f, &b, provider, 1, &a.sha)
+        .await
+        .unwrap()
+        .id;
+    assert!(f.service.external_run_next(&sim, &transport).await.unwrap());
+    let v = version_of(&f, &b, provider).await;
+    run(
+        &f,
+        &b.admin,
+        command(
+            &b,
+            IntegrationChange::Suspend {
+                connection: provider,
+                expected_version: v,
+            },
+        ),
+    )
+    .await
+    .unwrap();
+    let calls = sim.status_calls();
+    sqlx::query(
+        "UPDATE canteiro_meta.signature_watch SET checked_at=clock_timestamp()-interval '1 hour'",
+    )
+    .execute(&f.admin)
+    .await
+    .unwrap();
+    while f.service.signature_reconcile_next(&sim, 0).await.unwrap() {}
+    assert_eq!(sim.status_calls(), calls);
+    error(
+        hook.send("ev-s", &notice("ev-s", pending, 2, "declined", None), 0)
+            .await,
+        "webhook_unauthorized",
+    );
+    // Revogada, a vigilância do pedido termina de vez.
+    let v = version_of(&f, &b, provider).await;
+    run(
+        &f,
+        &b.admin,
+        command(
+            &b,
+            IntegrationChange::Revoke {
+                connection: provider,
+                expected_version: v,
+            },
+        ),
+    )
+    .await
+    .unwrap();
+    while f.service.signature_reconcile_next(&sim, 0).await.unwrap() {}
+    assert_eq!(
+        count(
+            &f,
+            "SELECT count(*) FROM canteiro_meta.signature_watch WHERE NOT done"
+        )
+        .await,
+        0
+    );
+    f.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn op22_superseded_concurrent_workers_repeated_create_and_mail() {
+    let f = Fixture::new(6).await;
+    let a = side(&f, "alfa").await;
+    let (provider, _) = connection(&f, &a, ConnectionKind::SignatureProvider, vec![]).await;
+    let transport = local_receiver(vec![]).await;
+    let sim = SimulatedProvider::new(SimulatedMode::Accept);
+
+    // Sem provedor configurado no servidor, a tela não promete envio.
+    let request = signature_request(&f, &a, provider, 1, &a.sha)
+        .await
+        .unwrap()
+        .id;
+    let op = operation_of(&f, request).await;
+    let data = page(&f, &a, Some(a.work)).await;
+    assert!(!data.signature_delivery);
+    let view = data
+        .operations
+        .iter()
+        .find(|o| o.id.as_uuid() == op)
+        .unwrap();
+    let text = view.status(&|at| at.to_owned());
+    assert!(text.contains("não configurado"), "{text}");
+    assert!(!text.contains("Aguardando envio") && !text.contains("Novo envio programado"));
+
+    // Dois processos ao mesmo tempo com provedor lento: um só envio.
+    sim.set_delay(Some(std::time::Duration::from_millis(300)));
+    let (x, y) = tokio::join!(
+        f.service.external_run_next(&sim, &transport),
+        f.service.external_run_next(&sim, &transport)
+    );
+    x.unwrap();
+    y.unwrap();
+    sim.set_delay(None);
+    assert_eq!(sim.submits(), 1);
+    assert_eq!(
+        attempts(&f, op).await,
+        [("submit".to_owned(), "accepted".to_owned())]
+    );
+
+    // M4: revisão substituída antes do envio não é enviada.
+    let old = signature_request(&f, &a, provider, 1, &a.sha)
+        .await
+        .unwrap()
+        .id;
+    let op_old = operation_of(&f, old).await;
+    new_revision(&f, &a).await;
+    assert!(f.service.external_run_next(&sim, &transport).await.unwrap());
+    assert_eq!(sim.submits(), 1);
+    assert_eq!(
+        attempts(&f, op_old).await,
+        [("submit".to_owned(), "superseded".to_owned())]
+    );
+    let ops = page(&f, &a, None).await.operations;
+    let view = ops.iter().find(|o| o.id.as_uuid() == op_old).unwrap();
+    assert!(view.finished);
+    assert!(
+        view.status(&|at| at.to_owned())
+            .contains("nada foi enviado"),
+        "{}",
+        view.status(&|at| at.to_owned())
+    );
+
+    // E-mail ao responsável pela operação encerrada sem envio.
+    let (lease, mail) = f.service.integration_pending_mail().await.unwrap().unwrap();
+    assert_eq!(mail.email, a.admin.email);
+    assert_eq!(mail.kind, "integration_attention");
+    assert_eq!(mail.token, OperationKind::SignatureRequest.label());
+    assert!(
+        f.service
+            .integration_mail_result(lease, Some("re_ficticio_1"))
+            .await
+            .unwrap()
+    );
+    assert!(
+        f.service
+            .integration_pending_mail()
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let ops = page(&f, &a, None).await.operations;
+    let view = ops.iter().find(|o| o.id.as_uuid() == op_old).unwrap();
+    assert_eq!(
+        view.mail.as_deref(),
+        Some("Responsável avisado por e-mail.")
+    );
+
+    // M5: dois "Criar" simultâneos com a mesma chave: um cria, o outro repete.
+    let expires_on = plus(today(&f).await, 30);
+    let create = IntegrationCommand {
+        context: a.context.clone(),
+        operation_key: Uuid::new_v4().to_string(),
+        reason: "Integração fictícia de teste".into(),
+        change: IntegrationChange::Create {
+            input: ConnectionInput {
+                kind: ConnectionKind::ApiClient,
+                label: "Painel fictício".into(),
+                account_ref: "painel.ficticio".into(),
+                scopes: vec![ApiScope::Context],
+                scope_ids: vec![a.work],
+                destination_url: None,
+                expires_on,
+            },
+        },
+    };
+    let (x, y) = tokio::join!(
+        run(&f, &a.admin, create.clone()),
+        run(&f, &a.admin, create.clone())
+    );
+    let (x, y) = (x.unwrap(), y.unwrap());
+    assert_eq!(x.id, y.id);
+    let mut repeated = [x.repeated, y.repeated];
+    repeated.sort();
+    assert_eq!(repeated, [false, true]);
+    assert_eq!(
+        count(
+            &f,
+            "SELECT count(*) FROM canteiro.integration_connections WHERE label='Painel fictício'"
+        )
+        .await,
+        1
+    );
+    f.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requer PostgreSQL real isolado"]
+async fn op22_delivery_configured_shows_queue_and_next_attempt() {
+    let f = Fixture::new(6).await;
+    let configured = f.service.clone().with_signature_delivery(true);
+    let a = side(&f, "alfa").await;
+    let (provider, _) = connection(&f, &a, ConnectionKind::SignatureProvider, vec![]).await;
+    let request = signature_request(&f, &a, provider, 1, &a.sha)
+        .await
+        .unwrap()
+        .id;
+    let op = operation_of(&f, request).await;
+    let data = configured
+        .integration_page(&a.admin.token, Some(&a.context), Some(a.work))
+        .await
+        .unwrap();
+    assert!(data.signature_delivery);
+    let view = data
+        .operations
+        .iter()
+        .find(|o| o.id.as_uuid() == op)
+        .unwrap();
+    assert!(view.status(&|at| at.to_owned()).contains("Na fila"));
+    let transport = local_receiver(vec![]).await;
+    let sim = SimulatedProvider::new(SimulatedMode::Unavailable);
+    configured
+        .external_run_next(&sim, &transport)
+        .await
+        .unwrap();
+    let data = configured
+        .integration_page(&a.admin.token, Some(&a.context), Some(a.work))
+        .await
+        .unwrap();
+    let view = data
+        .operations
+        .iter()
+        .find(|o| o.id.as_uuid() == op)
+        .unwrap();
+    let at = view.next_attempt_at.clone().unwrap();
+    let text = view.status(&|when| format!("<{when}>"));
+    assert!(text.contains(&format!("a partir de <{at}>")), "{text}");
     f.close().await;
 }

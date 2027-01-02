@@ -45,6 +45,8 @@ pub struct StoredConnection {
     pub situation: String,
     pub version: i64,
     pub generation: i64,
+    /// Quem trocou o segredo por último (ou criou a conexão) responde por ela.
+    pub responsible: Uuid,
 }
 #[derive(Clone, sqlx::FromRow)]
 pub struct StoredCredential {
@@ -73,6 +75,10 @@ pub struct StoredOperation {
     pub actor_id: Uuid,
     pub recorded_at: OffsetDateTime,
     pub finished: bool,
+    /// Próxima tentativa planejada pelo banco, quando a operação continua.
+    pub next_attempt_at: Option<OffsetDateTime>,
+    /// Último registro do aviso por e-mail ao responsável, se houver.
+    pub mail_event: Option<String>,
 }
 #[derive(Clone, sqlx::FromRow)]
 pub struct StoredAttempt {
@@ -80,6 +86,13 @@ pub struct StoredAttempt {
     pub action: String,
     pub outcome: String,
     pub recorded_at: OffsetDateTime,
+}
+#[derive(Clone, Copy, sqlx::FromRow)]
+pub struct IntegrationMailLease {
+    pub job_tenant: Uuid,
+    pub job_operation: Uuid,
+    pub job_lease: Uuid,
+    pub job_recipient: Uuid,
 }
 #[derive(Clone, sqlx::FromRow)]
 pub struct StoredSignatureRequest {
@@ -136,7 +149,8 @@ pub struct ExportWrite<'a> {
 const CONNECTION: &str = "SELECT c.id,c.kind,c.label,c.account_ref,c.scopes,c.scope_ids,c.public_id,c.destination_url,
     c.expires_on,c.actor_id,canteiro.integration_situation(c.tenant_id,c.id) AS situation,
     COALESCE((SELECT max(e.version) FROM canteiro.integration_events e WHERE (e.tenant_id,e.connection_id)=(c.tenant_id,c.id)),0) AS version,
-    COALESCE((SELECT max(s.generation) FROM canteiro.integration_secrets s WHERE (s.tenant_id,s.connection_id)=(c.tenant_id,c.id)),0) AS generation
+    COALESCE((SELECT max(s.generation) FROM canteiro.integration_secrets s WHERE (s.tenant_id,s.connection_id)=(c.tenant_id,c.id)),0) AS generation,
+    COALESCE(canteiro.integration_responsible(c.tenant_id,c.id),c.actor_id) AS responsible
   FROM canteiro.integration_connections c WHERE c.tenant_id=$1";
 
 /// Identificador de tabela lido do catálogo: só minúsculas, dígitos e sublinhado.
@@ -155,6 +169,13 @@ impl AuthTransaction {
         tenant: Uuid,
         operation: Uuid,
     ) -> Result<Option<(Uuid, Vec<u8>, Uuid)>, AuthStoreError> {
+        // Dois envios simultâneos com a mesma chave ficam em série: o segundo
+        // encontra o primeiro e responde como repetição, sem violar a chave.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::TEXT||$2::TEXT,6105))")
+            .bind(tenant)
+            .bind(operation)
+            .execute(&mut *self.tx)
+            .await?;
         Ok(sqlx::query_as(
             "SELECT actor_id,fingerprint,id FROM canteiro.integration_connections WHERE (tenant_id,operation_key)=($1,$2)
              UNION ALL SELECT actor_id,fingerprint,connection_id FROM canteiro.integration_events WHERE (tenant_id,operation_key)=($1,$2)
@@ -216,13 +237,12 @@ impl AuthTransaction {
         Ok(sqlx::query_as(
             "SELECT (SELECT max(k.recorded_at) FROM canteiro.integration_calls k WHERE (k.tenant_id,k.connection_id)=($1,$2)),
                 (SELECT count(*) FROM canteiro.integration_calls k WHERE (k.tenant_id,k.connection_id)=($1,$2)
-                    AND k.recorded_at>=date_trunc('day',clock_timestamp())),
+                    AND k.recorded_at>=(date_trunc('day',clock_timestamp() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo')),
                 (SELECT COALESCE(jsonb_agg(jsonb_build_object('kind',e.kind,'author',u.email,'reason',e.reason,
                     'recorded_at',to_char(e.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) ORDER BY e.version),'[]')::TEXT
                     FROM canteiro.integration_events e JOIN canteiro_auth.users u ON u.id=e.actor_id
                     WHERE (e.tenant_id,e.connection_id)=($1,$2)),
-                (SELECT u.email FROM canteiro.integration_connections c JOIN canteiro_auth.users u ON u.id=c.actor_id
-                    WHERE (c.tenant_id,c.id)=($1,$2))",
+                (SELECT u.email FROM canteiro_auth.users u WHERE u.id=canteiro.integration_responsible($1,$2))",
         )
         .bind(tenant)
         .bind(connection)
@@ -457,7 +477,11 @@ impl AuthTransaction {
         Ok(sqlx::query_as(
             "SELECT o.id,o.connection_id,o.kind,o.idempotency_key,o.request::TEXT AS request,o.actor_id,o.recorded_at,
                 EXISTS (SELECT 1 FROM canteiro.external_attempts a WHERE (a.tenant_id,a.operation_id)=(o.tenant_id,o.id)
-                    AND (a.outcome IN ('accepted','found','rejected','blocked') OR a.attempt>=6)) AS finished
+                    AND (a.outcome IN ('accepted','found','rejected','blocked','superseded') OR a.attempt>=6)) AS finished,
+                (SELECT a.retry_after FROM canteiro.external_attempts a WHERE (a.tenant_id,a.operation_id)=(o.tenant_id,o.id)
+                    ORDER BY a.attempt DESC LIMIT 1) AS next_attempt_at,
+                (SELECT m.event FROM canteiro.integration_mail_attempts m WHERE (m.tenant_id,m.operation_id)=(o.tenant_id,o.id)
+                    ORDER BY m.recorded_at DESC, m.attempt DESC LIMIT 1) AS mail_event
              FROM canteiro.external_operations o WHERE (o.tenant_id,o.id)=($1,$2)",
         )
         .bind(tenant)
@@ -473,7 +497,11 @@ impl AuthTransaction {
         Ok(sqlx::query_as(
             "SELECT o.id,o.connection_id,o.kind,o.idempotency_key,o.request::TEXT AS request,o.actor_id,o.recorded_at,
                 EXISTS (SELECT 1 FROM canteiro.external_attempts a WHERE (a.tenant_id,a.operation_id)=(o.tenant_id,o.id)
-                    AND (a.outcome IN ('accepted','found','rejected','blocked') OR a.attempt>=6)) AS finished
+                    AND (a.outcome IN ('accepted','found','rejected','blocked','superseded') OR a.attempt>=6)) AS finished,
+                (SELECT a.retry_after FROM canteiro.external_attempts a WHERE (a.tenant_id,a.operation_id)=(o.tenant_id,o.id)
+                    ORDER BY a.attempt DESC LIMIT 1) AS next_attempt_at,
+                (SELECT m.event FROM canteiro.integration_mail_attempts m WHERE (m.tenant_id,m.operation_id)=(o.tenant_id,o.id)
+                    ORDER BY m.recorded_at DESC, m.attempt DESC LIMIT 1) AS mail_event
              FROM canteiro.external_operations o WHERE o.tenant_id=$1 ORDER BY o.recorded_at DESC LIMIT 50",
         )
         .bind(tenant)
@@ -711,17 +739,72 @@ impl AuthTransaction {
         .await?)
     }
 
-    /// Linhas de uma tabela da empresa em JSON, uma por linha, sob RLS.
-    pub async fn export_rows(
+    /// Colunas de uma tabela, com o tipo, lidas do catálogo.
+    pub async fn export_columns(
+        &mut self,
+        table: &str,
+    ) -> Result<Vec<(String, String)>, AuthStoreError> {
+        Ok(sqlx::query_as(
+            "SELECT a.attname::TEXT,format_type(a.atttypid,a.atttypmod) FROM pg_attribute a
+             WHERE a.attrelid=('canteiro.'||quote_ident($1))::regclass AND a.attnum>0 AND NOT a.attisdropped
+             ORDER BY a.attnum",
+        )
+        .bind(table)
+        .fetch_all(&mut *self.tx)
+        .await?)
+    }
+
+    /// Estimativa do tamanho dos dados da empresa, em bytes, antes de montar
+    /// o arquivo. Binários contam pelo tamanho em base64.
+    pub async fn export_estimate(
         &mut self,
         table: &str,
         tenant: Uuid,
-    ) -> Result<Vec<String>, AuthStoreError> {
+    ) -> Result<i64, AuthStoreError> {
         let Some(table) = table_name(table) else {
             return Err(AuthStoreError::default());
         };
         Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT row_to_json(t)::TEXT FROM canteiro.\"{table}\" t WHERE t.tenant_id=$1 ORDER BY 1"
+            "SELECT COALESCE(sum(pg_column_size(t.*)),0)::BIGINT*4/3 FROM canteiro.\"{table}\" t WHERE t.tenant_id=$1"
+        )))
+        .bind(tenant)
+        .fetch_one(&mut *self.tx)
+        .await?)
+    }
+
+    /// Linhas de uma tabela da empresa em JSON, uma por linha, sob RLS, só
+    /// com as colunas indicadas. Binários saem em base64.
+    pub async fn export_rows(
+        &mut self,
+        table: &str,
+        tenant: Uuid,
+        columns: &[(String, String)],
+    ) -> Result<Vec<String>, AuthStoreError> {
+        let Some(table) = table_name(table) else {
+            return Err(AuthStoreError::default());
+        };
+        let mut fields = Vec::with_capacity(columns.len());
+        for (name, kind) in columns {
+            let Some(name) = table_name(name) else {
+                return Err(AuthStoreError::default());
+            };
+            fields.push(if kind == "bytea" {
+                format!("'{name}',encode(t.\"{name}\",'base64')")
+            } else {
+                format!("'{name}',t.\"{name}\"")
+            });
+        }
+        if fields.is_empty() {
+            return Ok(vec![]);
+        }
+        // jsonb_build_object aceita até 100 argumentos; junta em blocos.
+        let object = fields
+            .chunks(50)
+            .map(|c| format!("jsonb_build_object({})", c.join(",")))
+            .collect::<Vec<_>>()
+            .join("||");
+        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT ({object})::TEXT FROM canteiro.\"{table}\" t WHERE t.tenant_id=$1 ORDER BY 1"
         )))
         .bind(tenant)
         .fetch_all(&mut *self.tx)
@@ -828,7 +911,70 @@ impl AuthTransaction {
     }
 }
 
+impl AuthTransaction {
+    pub async fn integration_mail_claim(
+        &mut self,
+    ) -> Result<Option<IntegrationMailLease>, AuthStoreError> {
+        Ok(sqlx::query_as(
+            "SELECT job_tenant,job_operation,job_lease,job_recipient FROM canteiro_meta.claim_integration_mail()",
+        )
+        .fetch_optional(&mut *self.tx)
+        .await?)
+    }
+
+    pub async fn integration_mail_ready(
+        &mut self,
+        l: IntegrationMailLease,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT canteiro_meta.integration_mail_ready($1,$2,$3)")
+                .bind(l.job_tenant)
+                .bind(l.job_operation)
+                .bind(l.job_lease)
+                .fetch_one(&mut *self.tx)
+                .await?,
+        )
+    }
+
+    pub async fn integration_mail_finish(
+        &mut self,
+        l: IntegrationMailLease,
+        event: &str,
+        receipt: Option<&str>,
+    ) -> Result<bool, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT canteiro_meta.finish_integration_mail($1,$2,$3,$4,$5)")
+                .bind(l.job_tenant)
+                .bind(l.job_operation)
+                .bind(l.job_lease)
+                .bind(event)
+                .bind(receipt)
+                .fetch_one(&mut *self.tx)
+                .await?,
+        )
+    }
+
+    /// E-mail de uma pessoa, para o aviso ao responsável.
+    pub async fn user_email(&mut self, user: Uuid) -> Result<Option<String>, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT email FROM canteiro_auth.users WHERE id=$1")
+                .bind(user)
+                .fetch_optional(&mut *self.tx)
+                .await?,
+        )
+    }
+}
+
 impl AuthStore {
+    /// Transação de leitura num único retrato, para a exportação completa.
+    pub async fn begin_snapshot(&self) -> Result<AuthTransaction, AuthStoreError> {
+        let mut tx = self.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx.tx)
+            .await?;
+        Ok(tx)
+    }
+
     pub async fn external_claim(
         &self,
         kinds: &[&str],

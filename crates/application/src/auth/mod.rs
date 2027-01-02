@@ -30,6 +30,7 @@ pub struct AuthError {
     kind: AuthErrorKind,
     code: &'static str,
     message: String,
+    retry_after: Option<u32>,
 }
 impl AuthError {
     fn new(kind: AuthErrorKind, code: &'static str, message: impl Into<String>) -> Self {
@@ -37,7 +38,12 @@ impl AuthError {
             kind,
             code,
             message: message.into(),
+            retry_after: None,
         }
+    }
+    /// Segundos de espera informados a quem estourou um limite, quando conhecidos.
+    pub fn retry_after(&self) -> Option<u32> {
+        self.retry_after
     }
     /// Preenchimento recusado antes de chegar ao serviço.
     pub fn refused_input(message: impl Into<String>) -> Self {
@@ -122,6 +128,9 @@ pub struct AuthService {
     key: Arc<Zeroizing<[u8; 32]>>,
     password_slots: Arc<Semaphore>,
     dummy_hash: Arc<String>,
+    /// Há provedor de assinatura configurado no servidor para o envio
+    /// automático dos pedidos. Sem ele, a tela diz que nada sai do sistema.
+    signature_delivery: bool,
 }
 
 const EMAIL_MESSAGE: &str = "Se o endereço puder receber esta solicitação, enviaremos um código válido por 15 minutos. Confira também a pasta de spam.";
@@ -139,7 +148,15 @@ impl AuthService {
             key: Arc::new(Zeroizing::new(key)),
             password_slots: Arc::new(Semaphore::new(2)),
             dummy_hash: Arc::new(dummy),
+            signature_delivery: false,
         })
+    }
+    /// Informa se o servidor tem provedor de assinatura configurado. A mesma
+    /// configuração liga o envio no processamento em segundo plano.
+    #[must_use]
+    pub fn with_signature_delivery(mut self, configured: bool) -> Self {
+        self.signature_delivery = configured;
+        self
     }
     pub fn csrf(&self, token: &str) -> String {
         crypto::mac(self.key.as_ref().as_ref(), "csrf-v1", token)

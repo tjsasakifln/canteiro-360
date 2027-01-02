@@ -1,4 +1,12 @@
-//! Consumidores independentes de notificações e cadernos de medição.
+//! Consumidores independentes de notificações, cadernos de medição,
+//! relatórios e operações externas das integrações.
+mod providers;
+
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use canteiro_application::auth::AuthService;
+use canteiro_application::auth::organizations::integrations::{
+    SIGNATURE_PROVIDER_TOKEN_ENV, SIGNATURE_PROVIDER_URL_ENV, provider_base_url,
+};
 use canteiro_application::{measurement_book, report_queue};
 use canteiro_persistence::{
     Database, DatabaseEnvironment, DatabaseSettings, TransactionLimits,
@@ -32,10 +40,12 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         )
         .init();
     let database = Database::connect(&settings, environment, TransactionLimits::default()).await?;
+    let integrations = integrations(&database, environment).await?;
     tokio::select! {
         _ = run(&database) => {},
         _ = run_measurement_books(&database) => {},
         _ = run_reports(&database) => {},
+        _ = run_integrations(integrations.as_ref()) => {},
         _ = shutdown() => {},
     }
     database.close().await;
@@ -117,6 +127,103 @@ async fn run_reports(database: &Database) {
             Err(_) => {
                 if last_warning.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
                     tracing::warn!("Não foi possível avançar a fila de relatórios.");
+                    last_warning = Some(Instant::now());
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+    }
+}
+
+/// Serviço e adaptadores das integrações. Sem a chave externa não há como
+/// abrir os segredos das conexões: nada é enviado e o motivo vai ao registro.
+struct Integrations {
+    service: AuthService,
+    provider: Option<providers::HttpSignatureProvider>,
+    transport: providers::HttpWebhookTransport,
+}
+
+async fn integrations(
+    database: &Database,
+    environment: DatabaseEnvironment,
+) -> Result<Option<Integrations>, Box<dyn Error + Send + Sync>> {
+    let Ok(encoded) = std::env::var("CANTEIRO_AUTH_KEY") else {
+        tracing::warn!(
+            "Operações externas das integrações desligadas: injete CANTEIRO_AUTH_KEY, a mesma chave do servidor web."
+        );
+        return Ok(None);
+    };
+    let key: [u8; 32] = URL_SAFE_NO_PAD
+        .decode(encoded.trim())
+        .ok()
+        .and_then(|k| k.try_into().ok())
+        .filter(|k| k != &[0; 32])
+        .ok_or("A chave externa de autenticação deve conter 32 bytes aleatórios em base64url.")?;
+    let provider = match std::env::var(SIGNATURE_PROVIDER_URL_ENV) {
+        Ok(url) => {
+            let base = provider_base_url(&url, environment == DatabaseEnvironment::Development)?;
+            let token = std::env::var(SIGNATURE_PROVIDER_TOKEN_ENV).ok();
+            Some(providers::HttpSignatureProvider::new(base, token)?)
+        }
+        Err(_) => {
+            tracing::info!(
+                "Provedor de assinatura não configurado: pedidos de assinatura ficam registrados e não são enviados."
+            );
+            None
+        }
+    };
+    let service = AuthService::new(database.clone(), key)
+        .await
+        .map_err(|_| "Não foi possível preparar o serviço das integrações.")?
+        .with_signature_delivery(provider.is_some());
+    Ok(Some(Integrations {
+        service,
+        provider,
+        transport: providers::HttpWebhookTransport::new()?,
+    }))
+}
+
+/// Envia as operações externas prontas (a espera entre tentativas fica no
+/// banco) e, com provedor configurado, reconcilia pedidos de assinatura.
+async fn run_integrations(integrations: Option<&Integrations>) {
+    let Some(i) = integrations else {
+        return std::future::pending().await;
+    };
+    let kinds = AuthService::external_kinds(i.provider.is_some());
+    let mut last_warning: Option<Instant> = None;
+    let mut last_reconcile: Option<Instant> = None;
+    loop {
+        let step = match &i.provider {
+            Some(p) => i.service.external_run_kinds(p, &i.transport, &kinds).await,
+            None => {
+                i.service
+                    .external_run_kinds(&providers::NoProvider, &i.transport, &kinds)
+                    .await
+            }
+        };
+        let reconcile_due = last_reconcile.is_none_or(|t| t.elapsed() >= Duration::from_secs(30));
+        let reconciled = match (&i.provider, reconcile_due) {
+            (Some(p), true) => {
+                let r = i.service.signature_reconcile_next(p, 10).await;
+                if !matches!(r, Ok(true)) {
+                    last_reconcile = Some(Instant::now());
+                }
+                r
+            }
+            _ => Ok(false),
+        };
+        match (step, reconciled) {
+            (Ok(a), Ok(b)) => {
+                last_warning = None;
+                if a || b {
+                    tokio::task::yield_now().await;
+                } else {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            }
+            _ => {
+                if last_warning.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+                    tracing::warn!("Não foi possível avançar a fila de operações externas.");
                     last_warning = Some(Instant::now());
                 }
                 tokio::time::sleep(Duration::from_secs(1)).await;

@@ -22,8 +22,8 @@ mod api;
 mod worker;
 pub use api::{ApiRequest, WebhookHeaders};
 pub use worker::{
-    DeliveryReply, ExternalProvider, ProviderReply, ProviderStatus, SimulatedMode,
-    SimulatedProvider, WebhookTransport, webhook_signature,
+    DeliveryReply, ExternalProvider, ProviderAccount, ProviderReply, ProviderStatus,
+    SignatureSubmission, SimulatedMode, SimulatedProvider, WebhookTransport, webhook_signature,
 };
 
 const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
@@ -304,6 +304,17 @@ impl AuthService {
                         c.kind == ConnectionKind::SignatureProvider.key() && c.situation == "active"
                     })
                     .ok_or_else(|| invalid("Escolha um provedor de assinatura ativo."))?;
+                // Quem responde pela conexão precisa seguir administrando a
+                // empresa; o banco confere o mesmo ao registrar o pedido.
+                if !tx
+                    .org_member(a.tenant, provider.responsible)
+                    .await?
+                    .is_some_and(|m| m.effective && m.role == "administrator")
+                {
+                    return Err(invalid(
+                        "Quem responde por esta conexão não administra mais a empresa, e nada é enviado por ela. Troque o segredo da conexão para assumir a responsabilidade ou escolha outro provedor.",
+                    ));
+                }
                 let version = tx
                     .document_version(a.tenant, document.id.as_uuid(), document.version.get())
                     .await?
@@ -376,10 +387,10 @@ impl AuthService {
             } => {
                 let purpose = reason(purpose)?;
                 let id = Uuid::new_v4();
-                let built = self.build_export(&mut tx, &a, id, purpose).await?;
                 let destination = match destination {
-                    Some(d) => Some(
-                        tx.integration_connection(a.tenant, d.as_uuid())
+                    Some(d) => {
+                        let c = tx
+                            .integration_connection(a.tenant, d.as_uuid())
                             .await?
                             .filter(|c| {
                                 c.kind == ConnectionKind::OutboundWebhook.key()
@@ -387,10 +398,28 @@ impl AuthService {
                             })
                             .ok_or_else(|| {
                                 invalid("Escolha um aviso para sistema externo ativo.")
-                            })?,
-                    ),
+                            })?;
+                        if !tx
+                            .org_member(a.tenant, c.responsible)
+                            .await?
+                            .is_some_and(|m| m.effective && m.role == "administrator")
+                        {
+                            return Err(invalid(
+                                "Quem responde por este aviso não administra mais a empresa, e nada é enviado por ele. Troque o segredo da conexão para assumir a responsabilidade ou escolha outro destino.",
+                            ));
+                        }
+                        Some(c)
+                    }
                     None => None,
                 };
+                // Leitura num único retrato (REPEATABLE READ, só leitura), em
+                // transação própria, para que todas as tabelas reflitam o
+                // mesmo instante.
+                let mut snapshot = self.store.begin_snapshot().await?;
+                snapshot.org_set_actor(a.actor.id).await?;
+                snapshot.org_set_tenant(a.tenant).await?;
+                let built = self.build_export(&mut snapshot, &a, id, purpose).await?;
+                snapshot.commit().await?;
                 tx.export_insert(
                     &ExportWrite {
                         id,
@@ -462,14 +491,33 @@ impl AuthService {
             .export_tables()
             .await?
             .into_iter()
-            .filter(|t| export_excluded(t).is_none())
+            .filter(|t| export_included(t))
             .collect();
+        // Estimativa antes de montar: recusa cedo, com o tamanho, em vez de
+        // ler tudo para descobrir que não cabe.
+        let mut estimate = 0_i64;
+        for table in &tables {
+            estimate = estimate.saturating_add(tx.export_estimate(table, a.tenant).await?);
+        }
+        let limit = canteiro_domain::budget_xlsx::MAX_ARCHIVE;
+        if usize::try_from(estimate).map_or(true, |e| e > limit) {
+            return Err(too_large(estimate));
+        }
         let mut parts: Vec<(String, Vec<u8>)> = Vec::with_capacity(tables.len() + 3);
         let mut listed = Vec::with_capacity(tables.len());
+        let mut left_out = Vec::new();
         let mut rows_total = 0_i64;
         let mut size = 0_usize;
         for table in &tables {
-            let rows = tx.export_rows(table, a.tenant).await?;
+            let (columns, hidden): (Vec<_>, Vec<_>) = tx
+                .export_columns(table)
+                .await?
+                .into_iter()
+                .partition(|(name, _)| !export_column_excluded(name));
+            left_out.extend(hidden.into_iter().map(|(name, _)| {
+                serde_json::json!({"tabela": table, "coluna": name, "motivo": EXPORT_COLUMN_REASON})
+            }));
+            let rows = tx.export_rows(table, a.tenant, &columns).await?;
             let count = i64::try_from(rows.len()).map_err(|_| AuthError::unavailable())?;
             let mut content =
                 Vec::with_capacity(rows.iter().map(|r| r.len() + 1).sum::<usize>() + 2);
@@ -482,8 +530,8 @@ impl AuthService {
             }
             content.push(b']');
             size += content.len();
-            if size > canteiro_domain::budget_xlsx::MAX_ARCHIVE {
-                return Err(too_large());
+            if size > limit {
+                return Err(too_large(i64::try_from(size).unwrap_or(i64::MAX)));
             }
             rows_total += count;
             let name = format!("dados/{table}.json");
@@ -495,9 +543,11 @@ impl AuthService {
         let dictionary = serde_json::json!({
             "tabelas": serde_json::from_str::<serde_json::Value>(&tx.export_dictionary(&tables).await?)
                 .map_err(|_| AuthError::unavailable())?,
+            "binarios": "Colunas binárias saem em base64.",
             "fora_da_exportacao": EXPORT_EXCLUDED.iter()
                 .map(|(t, why)| serde_json::json!({"tabela": t, "motivo": why}))
                 .collect::<Vec<_>>(),
+            "colunas_fora_da_exportacao": left_out,
         })
         .to_string()
         .into_bytes();
@@ -524,7 +574,8 @@ impl AuthService {
             .iter()
             .map(|(n, c)| (n.as_str(), c.as_slice()))
             .collect();
-        let archive = canteiro_domain::budget_xlsx::store_archive(&view).ok_or_else(too_large)?;
+        let archive = canteiro_domain::budget_xlsx::store_archive(&view)
+            .ok_or_else(|| too_large(i64::try_from(size).unwrap_or(i64::MAX)))?;
         Ok(BuiltExport {
             sha256: sha256_hex(&archive),
             archive,
@@ -552,6 +603,7 @@ impl AuthService {
             operations: vec![],
             exports: vec![],
             signature: None,
+            signature_delivery: self.signature_delivery,
         };
         let Some(a) = access else {
             if selected.is_some() {
@@ -673,9 +725,27 @@ impl AuthService {
         connections: &[StoredConnection],
     ) -> Result<OperationView, AuthError> {
         let attempts = tx.external_attempts(tenant, o.id).await?;
+        let kind = OperationKind::parse(&o.kind).ok_or_else(AuthError::unavailable)?;
         Ok(OperationView {
+            automatic: kind == OperationKind::WebhookDelivery || self.signature_delivery,
+            next_attempt_at: if o.finished {
+                None
+            } else {
+                o.next_attempt_at.map(instant)
+            },
+            mail: o.mail_event.as_deref().map(|e| {
+                match e {
+                    "provider_accepted" => "Responsável avisado por e-mail.",
+                    "cancelled" => {
+                        "Aviso por e-mail cancelado: o responsável não administra mais a empresa."
+                    }
+                    "expired" => "Aviso por e-mail não confirmado pelo provedor de e-mail.",
+                    _ => "Aviso por e-mail ao responsável em andamento.",
+                }
+                .to_owned()
+            }),
             id: entity(o.id)?,
-            kind: OperationKind::parse(&o.kind).ok_or_else(AuthError::unavailable)?,
+            kind,
             connection: connections
                 .iter()
                 .find(|c| c.id == o.connection_id)
@@ -746,10 +816,13 @@ struct BuiltExport {
     rows: i64,
 }
 
-fn too_large() -> AuthError {
-    invalid(
-        "A exportação passou do limite de 64 MiB. Fale com o suporte para uma exportação assistida.",
-    )
+/// Nesta versão a exportação é montada na própria requisição e guardada no
+/// banco, com limite de 64 MiB. Acima disso, a recusa diz o tamanho estimado.
+fn too_large(bytes: i64) -> AuthError {
+    let mib = bytes.max(0) / (1024 * 1024) + 1;
+    invalid(format!(
+        "Os dados desta empresa somam cerca de {mib} MiB e a exportação completa desta versão aceita até 64 MiB. Nada foi gerado. Peça ao suporte uma exportação assistida."
+    ))
 }
 
 /// Pedir assinatura exige gerir o registro, como no compartilhamento.
@@ -798,4 +871,34 @@ fn signature_views(rows: Vec<String>) -> Result<Vec<SignatureRequestView>, AuthE
             })
         })
         .collect()
+}
+
+/// Variável de ambiente com o endereço base do provedor de assinatura que
+/// segue o contrato HTTP de `docs/integracoes.md`. Sem ela, nenhum pedido de
+/// assinatura sai do sistema e a tela diz isso.
+pub const SIGNATURE_PROVIDER_URL_ENV: &str = "CANTEIRO_SIGNATURE_PROVIDER_URL";
+/// Credencial opcional do servidor junto ao provedor, enviada como
+/// `Authorization: Bearer`. Só por variável de ambiente ou segredo da
+/// plataforma; nunca no repositório.
+pub const SIGNATURE_PROVIDER_TOKEN_ENV: &str = "CANTEIRO_SIGNATURE_PROVIDER_TOKEN";
+
+/// Endereço base aceito para o provedor: HTTPS sem usuário, senha, parâmetros
+/// ou fragmento. HTTP só em 127.0.0.1 no ambiente de desenvolvimento.
+pub fn provider_base_url(value: &str, development: bool) -> Result<String, String> {
+    let value = value.trim().trim_end_matches('/');
+    let (scheme, rest) = value
+        .split_once("://")
+        .ok_or_else(|| "Informe o endereço do provedor de assinatura com https.".to_owned())?;
+    let authority = rest.split('/').next().unwrap_or_default();
+    let local = authority == "127.0.0.1" || authority.starts_with("127.0.0.1:");
+    let scheme_ok = scheme == "https" || (development && local && scheme == "http");
+    let clean = !rest.is_empty()
+        && !authority.is_empty()
+        && !rest.contains(['@', '?', '#', ' '])
+        && rest.len() <= 300;
+    if scheme_ok && clean {
+        Ok(value.to_owned())
+    } else {
+        Err("O endereço do provedor de assinatura precisa de https, sem usuário, senha, parâmetros ou fragmento.".into())
+    }
 }

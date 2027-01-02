@@ -119,16 +119,36 @@ pub struct OperationView {
     pub recorded_at: String,
     pub finished: bool,
     pub attempts: Vec<AttemptView>,
+    /// O servidor tem envio automático para este tipo de operação. O pedido
+    /// de assinatura depende do provedor configurado no servidor; o aviso
+    /// para sistema externo usa o endereço da própria conexão.
+    pub automatic: bool,
+    /// Próxima tentativa planejada pelo banco, em RFC 3339 (UTC).
+    pub next_attempt_at: Option<String>,
+    /// Situação do aviso por e-mail ao responsável, quando houve.
+    pub mail: Option<String>,
 }
 
+const NOT_CONFIGURED: &str = "Envio automático não configurado neste servidor. O pedido está registrado e não sai do sistema até que a administração do servidor configure o provedor de assinatura.";
+
 impl OperationView {
-    /// Situação em texto para quem consulta.
-    pub fn status(&self) -> String {
+    /// Situação em texto para quem consulta. `when` formata o horário da
+    /// próxima tentativa para quem lê.
+    pub fn status(&self, when: &dyn Fn(&str) -> String) -> String {
+        let next = || {
+            self.next_attempt_at
+                .as_deref()
+                .map_or_else(String::new, |at| format!(" a partir de {}", when(at)))
+        };
         match self.attempts.last() {
-            None => "Aguardando envio.".into(),
+            None if self.automatic => {
+                "Na fila do processamento em segundo plano. Ainda não houve tentativa de envio."
+                    .into()
+            }
+            None => NOT_CONFIGURED.into(),
             Some(a) if a.outcome.terminal() => a.outcome.label().to_owned(),
             Some(a) if self.finished => format!(
-                "{}. Limite de tentativas atingido; confira com o destino antes de repetir.",
+                "{}. Limite de tentativas atingido; nada mais será enviado. Confira com o destino antes de pedir de novo.",
                 a.outcome.label()
             ),
             Some(a) => match next_step(
@@ -139,11 +159,13 @@ impl OperationView {
                     .map(|a| (a.action, a.outcome))
                     .collect::<Vec<_>>(),
             ) {
+                _ if !self.automatic => format!("{}. {NOT_CONFIGURED}", a.outcome.label()),
                 Step::Lookup => format!(
-                    "{}. O próximo passo é consultar o resultado antes de qualquer reenvio.",
-                    a.outcome.label()
+                    "{}. O próximo passo é consultar o resultado no destino{}, antes de qualquer reenvio.",
+                    a.outcome.label(),
+                    next()
                 ),
-                _ => format!("{}. Novo envio programado.", a.outcome.label()),
+                _ => format!("{}. Nova tentativa{}.", a.outcome.label(), next()),
             },
         }
     }
@@ -213,6 +235,8 @@ pub struct IntegrationsPage {
     pub operations: Vec<OperationView>,
     pub exports: Vec<ExportView>,
     pub signature: Option<SignatureScope>,
+    /// O servidor tem provedor de assinatura configurado para envio automático.
+    pub signature_delivery: bool,
 }
 
 /// Arquivo de exportação entregue a quem pode baixar.

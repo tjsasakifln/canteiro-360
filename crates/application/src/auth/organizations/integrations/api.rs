@@ -69,6 +69,26 @@ fn webhook_unauthorized() -> AuthError {
     )
 }
 
+fn wait_text(seconds: i32) -> String {
+    match seconds {
+        ..=59 => format!("{} segundos", seconds.max(1)),
+        60..=119 => "1 minuto".into(),
+        _ => format!("{} minutos", (seconds + 59) / 60),
+    }
+}
+fn rate_limited(what: &str, seconds: i32) -> AuthError {
+    let mut error = AuthError::new(
+        AuthErrorKind::RateLimited,
+        "rate_limited",
+        format!(
+            "Limite de {what} atingido. Aguarde {} antes de tentar de novo; o cabeçalho Retry-After informa a espera em segundos.",
+            wait_text(seconds)
+        ),
+    );
+    error.retry_after = u32::try_from(seconds.max(1)).ok();
+    error
+}
+
 /// `Bearer c360_<prefixo>_<segredo>`, sem espaços extras.
 fn parse_bearer(header: &str) -> Option<(&str, &str)> {
     let value = header.strip_prefix("Bearer ")?.strip_prefix("c360_")?;
@@ -84,34 +104,80 @@ fn parse_bearer(header: &str) -> Option<(&str, &str)> {
 }
 
 impl AuthService {
+    /// Limite com a espera certa: a janela que estourou diz quanto falta.
+    async fn window_limit(
+        &self,
+        (scope, what): (&str, &str),
+        value: &str,
+        max: i32,
+        seconds: i32,
+    ) -> Result<(), AuthError> {
+        let bucket = crypto::hash(
+            "rate",
+            &crypto::mac(self.key.as_ref().as_ref(), scope, value),
+        );
+        let (ok, left) = self.store.attempt_window(&bucket, max, seconds).await?;
+        if ok {
+            Ok(())
+        } else {
+            Err(rate_limited(what, left))
+        }
+    }
+
+    /// Falhas de autenticação contam em balde próprio, depois da conferência:
+    /// quem não tem o segredo não esgota o limite de quem tem. O segredo tem
+    /// 256 bits; o limite de falhas por identificação só reduz o ruído.
+    async fn api_failure_limit(&self, prefix: &str) -> AuthError {
+        let what = ("api-v1-fail-minute", "tentativas com credencial inválida");
+        if let Err(e) = self.window_limit(what, prefix, 60, 60).await {
+            return e;
+        }
+        let what = ("api-v1-fail-hour", "tentativas com credencial inválida");
+        if let Err(e) = self.window_limit(what, prefix, 1000, 3600).await {
+            return e;
+        }
+        api_unauthorized()
+    }
+
     pub async fn api_v1(
         &self,
         authorization: &str,
         request: ApiRequest,
     ) -> Result<serde_json::Value, AuthError> {
         let (prefix, secret) = parse_bearer(authorization).ok_or_else(api_unauthorized)?;
-        // O limite vem antes da conferência, para não servir de oráculo.
-        self.limit("api-v1-minute", prefix, 60, 60).await?;
-        self.limit("api-v1-hour", prefix, 1000, 3600).await?;
         let hash = self.credential_hash(prefix, secret);
         let mut tx = self.store.begin().await?;
-        let credential = tx
-            .integration_credential(prefix, &hash)
-            .await?
-            .ok_or_else(api_unauthorized)?;
+        let Some(credential) = tx.integration_credential(prefix, &hash).await? else {
+            drop(tx);
+            return Err(self.api_failure_limit(prefix).await);
+        };
         let tenant = credential.tenant;
-        self.limit("api-v1-tenant", &tenant.to_string(), 3000, 3600)
-            .await?;
         tx.org_set_actor(credential.responsible).await?;
         tx.org_set_tenant(tenant).await?;
-        // Quem responde pela conexão precisa seguir administrando a empresa.
+        // Quem responde pela conexão (quem trocou o segredo por último) precisa
+        // seguir administrando a empresa. O banco confere o mesmo (0068).
         let responsible_ok = tx
             .org_member(tenant, credential.responsible)
             .await?
             .is_some_and(|m| m.effective && m.role == "administrator");
         if !responsible_ok {
-            return Err(api_unauthorized());
+            drop(tx);
+            return Err(self.api_failure_limit(prefix).await);
         }
+        // Sucessos contam por conexão e por empresa, depois da conferência.
+        let connection = credential.connection.to_string();
+        let what = "consultas desta credencial";
+        self.window_limit(("api-v1-minute", what), &connection, 60, 60)
+            .await?;
+        self.window_limit(("api-v1-hour", what), &connection, 1000, 3600)
+            .await?;
+        self.window_limit(
+            ("api-v1-tenant", "consultas da empresa pela API"),
+            &tenant.to_string(),
+            3000,
+            3600,
+        )
+        .await?;
         if !credential.scopes.iter().any(|s| s == request.scope().key()) {
             tx.integration_call_insert(tenant, &credential, request.route(), "denied")
                 .await?;
@@ -253,7 +319,7 @@ impl AuthService {
                     tipo: operation.kind.clone(),
                     chave_idempotencia: operation.idempotency_key.to_string(),
                     concluida: operation.finished,
-                    situacao: view.status(),
+                    situacao: view.status(&|at| at.to_owned()),
                     tentativas: attempts
                         .into_iter()
                         .map(|a| v1::Attempt {
@@ -280,31 +346,49 @@ impl AuthService {
         if public_id.len() != 19 || body.len() > WEBHOOK_MAX_BYTES {
             return Err(webhook_unauthorized());
         }
-        self.limit("webhook-in", public_id, 120, 60).await?;
         let mut tx = self.store.begin().await?;
-        let connection = tx
-            .webhook_connection(public_id)
-            .await?
-            .ok_or_else(webhook_unauthorized)?;
-        let secret = self
-            .open_secret(
-                connection.tenant,
-                connection.connection,
-                connection.generation,
-                &connection.sealed_secret,
-            )
-            .map_err(|_| webhook_unauthorized())?;
-        let sent: i64 = headers
-            .timestamp
-            .parse()
-            .map_err(|_| webhook_unauthorized())?;
         let now = tx.now().await?.unix_timestamp();
-        if (now - sent).abs() > WEBHOOK_WINDOW_SECONDS {
+        let verified = match tx.webhook_connection(public_id).await? {
+            Some(connection) => {
+                let fresh = headers
+                    .timestamp
+                    .parse::<i64>()
+                    .is_ok_and(|sent| (now - sent).abs() <= WEBHOOK_WINDOW_SECONDS);
+                let signed = self
+                    .open_secret(
+                        connection.tenant,
+                        connection.connection,
+                        connection.generation,
+                        &connection.sealed_secret,
+                    )
+                    .is_ok_and(|secret| {
+                        worker::verify_webhook(&secret, headers.timestamp, body, headers.signature)
+                    });
+                (fresh && signed).then_some(connection)
+            }
+            None => None,
+        };
+        // Falhas contam por endereço depois da conferência; avisos válidos
+        // contam por conexão. Quem só conhece o endereço não bloqueia o
+        // provedor que tem o segredo.
+        let Some(connection) = verified else {
+            drop(tx);
+            self.window_limit(
+                ("webhook-in-fail", "avisos recusados neste endereço"),
+                public_id,
+                120,
+                60,
+            )
+            .await?;
             return Err(webhook_unauthorized());
-        }
-        if !worker::verify_webhook(&secret, headers.timestamp, body, headers.signature) {
-            return Err(webhook_unauthorized());
-        }
+        };
+        self.window_limit(
+            ("webhook-in", "avisos desta conexão"),
+            &connection.connection.to_string(),
+            600,
+            60,
+        )
+        .await?;
         let notice: SignatureNotice = serde_json::from_slice(body)
             .map_err(|_| invalid("Aviso com formato inválido. Nada foi alterado."))?;
         notice.validate().map_err(failure)?;
@@ -317,17 +401,32 @@ impl AuthService {
         let actor = connection.responsible;
         tx.org_set_actor(actor).await?;
         tx.org_set_tenant(tenant).await?;
+        // O aviso é registrado em nome do responsável atual, que precisa
+        // seguir administrando a empresa (o banco confere o mesmo).
+        if !tx
+            .org_member(tenant, actor)
+            .await?
+            .is_some_and(|m| m.effective && m.role == "administrator")
+        {
+            return Err(webhook_unauthorized());
+        }
         let digest = crypto_sha256(body);
         tx.webhook_lock(tenant, connection.connection, &notice.evento)
             .await?;
-        if let Some((seen, _)) = tx
+        if let Some((seen, outcome)) = tx
             .webhook_receipt(tenant, connection.connection, &notice.evento)
             .await?
         {
             tx.commit().await?;
             if seen == digest {
+                // Um aviso recusado continua recusado quando repetido.
                 return Ok(v1::WebhookResult {
-                    resultado: "repetido".into(),
+                    resultado: if outcome == "rejected" {
+                        "recusado"
+                    } else {
+                        "repetido"
+                    }
+                    .into(),
                 });
             }
             return Err(AuthError::new(

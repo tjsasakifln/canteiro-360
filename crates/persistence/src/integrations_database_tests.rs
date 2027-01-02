@@ -2,7 +2,7 @@
 //! funções protegidas sem execução pública e diretório de chaves fechado.
 use super::*;
 
-const TABLES: [&str; 11] = [
+const TABLES: [&str; 12] = [
     "integration_connections",
     "integration_events",
     "integration_secrets",
@@ -14,6 +14,7 @@ const TABLES: [&str; 11] = [
     "signature_events",
     "organization_exports",
     "organization_export_downloads",
+    "integration_mail_attempts",
 ];
 
 #[tokio::test]
@@ -57,7 +58,12 @@ async fn integration_tables_force_rls_refuse_rewrite_and_hide_directory() {
             .await
             .unwrap();
     assert!(!insert_attempt);
-    for table in ["external_queue", "integration_keys", "signature_watch"] {
+    for table in [
+        "external_queue",
+        "integration_keys",
+        "signature_watch",
+        "integration_mail_queue",
+    ] {
         let any: bool = sqlx::query_scalar(
             "SELECT has_table_privilege($1,('canteiro_meta.'||$2)::regclass,'SELECT,INSERT,UPDATE,DELETE')",
         )
@@ -72,7 +78,8 @@ async fn integration_tables_force_rls_refuse_rewrite_and_hide_directory() {
         "SELECT p.oid::regprocedure::TEXT FROM pg_proc p
          WHERE p.pronamespace IN ('canteiro'::regnamespace,'canteiro_meta'::regnamespace)
            AND (p.proname LIKE 'integration_%' OR p.proname LIKE '%external_%' OR p.proname LIKE '%signature%'
-                OR p.proname LIKE 'webhook_%' OR p.proname LIKE 'organization_export%' OR p.proname='register_integration_key')
+                OR p.proname LIKE 'webhook_%' OR p.proname LIKE 'organization_export%' OR p.proname='register_integration_key'
+                OR p.proname LIKE '%integration_mail%')
            AND has_function_privilege('public',p.oid,'EXECUTE') ORDER BY 1",
     )
     .fetch_all(&fixture.admin)
@@ -119,5 +126,42 @@ async fn integration_tables_force_rls_refuse_rewrite_and_hide_directory() {
             "signature_requests"
         ]
     );
+    fixture.cleanup().await;
+}
+
+/// A exportação é lista de permissão: toda tabela da empresa precisa estar na
+/// lista de incluídas ou na de excluídas com motivo. Tabela nova sem decisão
+/// faz este teste falhar, em vez de entrar ou sumir sem ninguém ver.
+#[tokio::test]
+#[ignore = "requer PostgreSQL real local e CANTEIRO_TEST_DATABASE_URL"]
+async fn every_company_table_has_an_export_decision() {
+    use canteiro_domain::integrations::{EXPORT_INCLUDED, export_excluded, export_included};
+    let fixture = Fixture::ready().await;
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT c.relname::TEXT FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid
+         WHERE c.relnamespace='canteiro'::regnamespace AND c.relkind='r' AND a.attname='tenant_id' AND NOT a.attisdropped
+         ORDER BY 1",
+    )
+    .fetch_all(&fixture.admin)
+    .await
+    .unwrap();
+    let undecided: Vec<&String> = tables
+        .iter()
+        .filter(|t| !export_included(t) && export_excluded(t).is_none())
+        .collect();
+    assert!(
+        undecided.is_empty(),
+        "sem decisão de exportação: {undecided:?}"
+    );
+    let both: Vec<&String> = tables
+        .iter()
+        .filter(|t| export_included(t) && export_excluded(t).is_some())
+        .collect();
+    assert!(both.is_empty(), "incluída e excluída: {both:?}");
+    let missing: Vec<&&str> = EXPORT_INCLUDED
+        .iter()
+        .filter(|t| !tables.iter().any(|x| x == *t))
+        .collect();
+    assert!(missing.is_empty(), "incluída sem tabela: {missing:?}");
     fixture.cleanup().await;
 }

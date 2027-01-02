@@ -49,6 +49,7 @@ keyed!(AttemptOutcome {
     Found => "found", "Resultado encontrado na consulta";
     NotFound => "not_found", "Consulta sem registro do envio";
     Blocked => "blocked", "Destino sem autorização no momento do envio";
+    Superseded => "superseded", "Revisão substituída antes do envio; nada foi enviado";
 });
 
 impl SignatureState {
@@ -62,13 +63,35 @@ impl AttemptOutcome {
     pub const fn terminal(self) -> bool {
         matches!(
             self,
-            Self::Accepted | Self::Found | Self::Rejected | Self::Blocked
+            Self::Accepted | Self::Found | Self::Rejected | Self::Blocked | Self::Superseded
         )
+    }
+    /// Desfecho em que o destino recebeu o pedido.
+    pub const fn delivered(self) -> bool {
+        matches!(self, Self::Accepted | Self::Found)
     }
 }
 
 /// Limite de tentativas por operação, igual ao do banco.
 pub const MAX_ATTEMPTS: usize = 6;
+/// Reserva de uma operação externa no banco, em segundos (0068).
+pub const EXTERNAL_LEASE_SECONDS: u64 = 120;
+/// Tempo máximo de cada chamada ao destino. Bem menor que a reserva, para que
+/// outra reserva nunca comece com a chamada anterior ainda em curso.
+pub const EXTERNAL_CALL_TIMEOUT_SECONDS: u64 = 30;
+const _: () = assert!(EXTERNAL_CALL_TIMEOUT_SECONDS * 3 <= EXTERNAL_LEASE_SECONDS);
+
+/// Espera depois da tentativa `attempt`, igual à função do banco
+/// `canteiro.external_retry_delay`: 30 s, 2 min, 10 min, 30 min e 2 h.
+pub const fn retry_delay_seconds(attempt: usize) -> i64 {
+    match attempt {
+        0 | 1 => 30,
+        2 => 120,
+        3 => 600,
+        4 => 1_800,
+        _ => 7_200,
+    }
+}
 /// Janela aceita entre o horário do aviso e o do servidor, em segundos.
 pub const WEBHOOK_WINDOW_SECONDS: i64 = 300;
 /// Corpo máximo de um aviso recebido.
@@ -207,10 +230,13 @@ pub struct ConnectionInput {
     pub expires_on: CivilDate,
 }
 
-/// Recusa referências a sistemas públicos em qualquer texto de conexão.
+/// Recusa referências a sistemas públicos em qualquer texto de conexão, por
+/// palavra inteira: "SICOP", "conta-sgpe" e "sgpe01" são recusados;
+/// "Sicoplast" é nome privado e passa. Mesma regra do banco (0068).
 pub fn mentions_public_system(value: &str) -> bool {
-    let lower = value.to_ascii_lowercase();
-    ["sicop", "sgpe"].iter().any(|name| lower.contains(name))
+    value
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .any(|word| word.eq_ignore_ascii_case("sicop") || word.eq_ignore_ascii_case("sgpe"))
 }
 
 fn valid_account(value: &str) -> bool {
@@ -404,6 +430,178 @@ pub fn export_excluded(table: &str) -> Option<&'static str> {
         .find(|(name, _)| *name == table)
         .map(|(_, why)| *why)
 }
+
+/// Tabelas que entram na exportação completa. É uma lista de permissão: uma
+/// tabela nova fica fora até ser conferida e incluída aqui ou em
+/// [`EXPORT_EXCLUDED`]; um teste contra o banco falha enquanto isso não for feito.
+pub const EXPORT_INCLUDED: &[&str] = &[
+    "access_approvals",
+    "access_grants",
+    "access_policies",
+    "access_request_versions",
+    "access_requests",
+    "access_requirements",
+    "access_scopes",
+    "authority_history",
+    "authorized_decisions",
+    "authorized_requests",
+    "budget_edit_leases",
+    "budget_import_batches",
+    "budget_records",
+    "budget_versions",
+    "commercial_records",
+    "commercial_versions",
+    "contract_amendment_deadlines",
+    "contract_amendments",
+    "contract_budget_bindings",
+    "contract_closures",
+    "contract_execution_schedule_approvals",
+    "contract_execution_schedules",
+    "contract_global_plans",
+    "contract_history",
+    "contract_notifications",
+    "contract_planning_operations",
+    "contract_start_order_works",
+    "contract_start_orders",
+    "cost_catalog_editions",
+    "cost_catalog_items",
+    "cost_catalogs",
+    "cost_composition_catalog_bindings",
+    "cost_composition_versions",
+    "cost_compositions",
+    "document_history",
+    "document_signatures",
+    "document_uploads",
+    "document_versions",
+    "documents",
+    "execution_pause_events",
+    "execution_pause_facts",
+    "external_attempts",
+    "external_operations",
+    "financial_accounts",
+    "financial_credits",
+    "financial_document_annulments",
+    "financial_document_titles",
+    "financial_documents",
+    "financial_operations",
+    "financial_origins",
+    "financial_reconciliations",
+    "financial_settlements",
+    "financial_statement_entries",
+    "financial_title_allocations",
+    "financial_title_deductions",
+    "financial_title_events",
+    "financial_titles",
+    "implantation_approvals",
+    "implantation_batches",
+    "implantation_events",
+    "implantation_lines",
+    "implantation_results",
+    "integration_calls",
+    "integration_connections",
+    "integration_events",
+    "integration_mail_attempts",
+    "maintenance_catalog_items",
+    "maintenance_catalog_loads",
+    "maintenance_consumptions",
+    "maintenance_link_ends",
+    "maintenance_links",
+    "maintenance_lot_versions",
+    "maintenance_measurement_reports",
+    "maintenance_measurement_versions",
+    "maintenance_order_items",
+    "maintenance_order_versions",
+    "maintenance_report_decisions",
+    "maintenance_report_items",
+    "maintenance_reports",
+    "maintenance_request_versions",
+    "measurement_adjustment_events",
+    "measurement_book_artifacts",
+    "measurement_book_events",
+    "measurement_book_jobs",
+    "measurement_book_operations",
+    "measurement_commission_versions",
+    "measurement_dependents",
+    "measurement_diary_refs",
+    "measurement_final_decisions",
+    "measurement_final_operations",
+    "measurement_final_releases",
+    "measurement_finalizations",
+    "measurement_operations",
+    "measurement_records",
+    "measurement_review_events",
+    "measurement_technical_positions",
+    "measurement_versions",
+    "obligation_replacements",
+    "obligation_versions",
+    "operation_receipts",
+    "organization_access_requests",
+    "organization_audit",
+    "organization_export_downloads",
+    "organization_invites",
+    "organization_members",
+    "organization_units",
+    "organizations",
+    "parties",
+    "party_bank_versions",
+    "party_history",
+    "portal_events",
+    "portal_shares",
+    "portfolio_contract_links",
+    "portfolio_history",
+    "portfolio_works",
+    "pre_amendment_policies",
+    "pre_amendment_versions",
+    "project_party_links",
+    "project_records",
+    "project_revision_links",
+    "project_schedule_baselines",
+    "project_schedule_versions",
+    "project_versions",
+    "project_work_links",
+    "projects",
+    "quote_attachment_privacy",
+    "registry_operations",
+    "signature_events",
+    "signature_requests",
+    "technical_obligations",
+    "user_notice_delivery_history",
+    "user_notice_outbox",
+    "user_notice_preferences",
+    "user_notices",
+    "webhook_receipts",
+    "work_cost_estimates",
+    "work_delivery_events",
+    "work_diaries",
+    "work_diary_photo_links",
+    "work_diary_versions",
+    "work_quality_answers",
+    "work_quality_delivery_attempts",
+    "work_quality_dispatches",
+    "work_quality_operations",
+    "work_quality_versions",
+    "work_receptions",
+    "work_technical_closures",
+];
+
+pub fn export_included(table: &str) -> bool {
+    EXPORT_INCLUDED.contains(&table) && export_excluded(table).is_none()
+}
+
+/// Colunas nunca exportadas, em qualquer tabela: resumos de códigos e
+/// credenciais, segredos cifrados e tokens. Resumos SHA-256 de arquivos
+/// (colunas `sha256`) não são segredo e entram.
+pub fn export_column_excluded(column: &str) -> bool {
+    let c = column.to_ascii_lowercase();
+    c.ends_with("_hash")
+        || ["token", "secret", "password", "sealed", "mfa"]
+            .iter()
+            .any(|w| c.contains(w))
+}
+
+/// Motivo publicado no dicionário para as colunas fora da exportação.
+pub const EXPORT_COLUMN_REASON: &str =
+    "Resumo de código, credencial ou token. Não tem valor fora do sistema e não é exportado.";
 
 #[cfg(test)]
 mod tests;
