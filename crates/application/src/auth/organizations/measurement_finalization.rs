@@ -216,9 +216,16 @@ async fn prepare(
     } else {
         None
     };
-    let expected_base = previous
-        .as_ref()
-        .map_or(super::access::zero(), |p| p.position.accumulated);
+    // MED04: sem medição definitiva, a implantação aceita é o acumulado anterior.
+    let opening = if previous.is_none() {
+        super::implantation::opening_totals(tx, a.tenant, row.contract_id, row.work_id).await?
+    } else {
+        None
+    };
+    let expected_base = previous.as_ref().map_or_else(
+        || opening.map_or(super::access::zero(), |o| o.base),
+        |p| p.position.accumulated,
+    );
     if technical
         .position
         .accumulated
@@ -234,7 +241,7 @@ async fn prepare(
     let totals = totals(
         &technical.position,
         adjustable.amount,
-        previous.as_ref().map(|p| p.totals),
+        previous.as_ref().map(|p| p.totals).or(opening),
     )
     .map_err(|e| invalid(e.to_string()))?;
     let authority = authority(tx, a.tenant, row.work_id).await?;

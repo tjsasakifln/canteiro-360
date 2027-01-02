@@ -352,6 +352,7 @@ tasks! {
     "acordos", "Acordos de manutenção", "/privado/manutencao/acordos", "lote ata catalogo desconto manutencao";
     "entrega", "Entrega e recebimento da obra", "/privado/entrega", "termo provisorio definitivo recebimento conclusao garantia";
     "encerramento", "Encerramento de contrato", "/privado/encerramento", "rescisao encerrar distrato fim";
+    "implantacao", "Implantação de obra existente", "/privado/implantacao", "migracao legado historico saldo importar sistema anterior";
     "pendencias", "Pendências e avisos", "/pendencias", "aviso notificacao tarefa pendencia";
     "compartilhar", "Compartilhar com cliente ou fornecedor", "/privado/compartilhar", "enviar convidar portal externo";
     "recebidos", "Itens recebidos", "/privado/portal", "portal recebido aceite proposta";

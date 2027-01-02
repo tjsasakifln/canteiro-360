@@ -15,10 +15,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod basis;
 mod incidence;
+mod opening;
 
 pub use basis::{
     AmendmentEffect, StageAddition, SupplementalUnit, UnitAddition, physical_percent, unit_input,
 };
+pub use opening::OpeningBalance;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -62,6 +64,18 @@ pub enum MeasurementError {
     Suppression,
     #[error("O valor calculado não concilia com o limite contratado.")]
     Reconciliation,
+    #[error(
+        "Este contrato tem serviço por incidência percentual. A implantação de saldos ainda não cobre esse tipo de serviço."
+    )]
+    OpeningIncidence,
+    #[error(
+        "Confira o saldo de implantação. Cada serviço deve existir na obra, aparecer uma só vez e respeitar o contratado."
+    )]
+    OpeningLine,
+    #[error(
+        "O novo acumulado ainda não alcança o valor informado no sistema anterior para este serviço. Meça a posição quando ela superar esse valor."
+    )]
+    OpeningAbsorption,
     #[error(transparent)]
     Decimal(#[from] DecimalError),
 }
@@ -241,6 +255,10 @@ pub struct MeasurementLine {
     pub current_amount: Money,
     pub period_amount: Money,
     pub remaining_amount: Money,
+    /// MED04. O acumulado veio do sistema anterior, aprovado na implantação,
+    /// e não da truncagem da posição atual. Vale até a linha avançar.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub informed: bool,
     /// Positivo mesmo para execução que ainda não representou um centavo, ou
     /// execução de um item gratuito. Incidências e rateios não são votados.
     pub technically_assessable: bool,
@@ -277,6 +295,10 @@ pub struct IncidenceTitleMeasurement {
     pub current_base: Money,
     pub ordinary_line_count: u32,
     pub included_incidence_ids: Vec<String>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 pub(super) fn zero() -> Money {
@@ -709,6 +731,7 @@ fn primary_amount(
         current_amount: zero(),
         period_amount: zero(),
         remaining_amount: zero(),
+        informed: false,
         technically_assessable: false,
         excluded_current_progress: false,
         stage_allocations: vec![],
@@ -725,6 +748,7 @@ fn calculate_primary(
 ) -> Result<MeasurementLine, MeasurementError> {
     let mut row = primary_amount(line, history);
     let prior = previous_position(history)?;
+    let informed = history.is_some_and(|h| h.informed);
     match &line.terms {
         MeasurementTerms::Unit {
             contracted,
@@ -736,12 +760,19 @@ fn calculate_primary(
             let contracted = basis.available_quantity(&line.id, *contracted)?;
             let candidate =
                 given.map_or(Ok(previous), |input| unit_input(contracted, *unit, input))?;
+            // MED04: o acumulado informado na implantação é o anterior, mesmo
+            // quando difere da truncagem da posição. Não se recalcula.
+            let recognized = if informed {
+                amount(previous, *unit_price)?
+            } else {
+                row.previous_amount
+            };
             let wanted = unit_measurement_with_previous(
                 contracted,
                 previous,
                 candidate,
                 *unit_price,
-                row.previous_amount,
+                recognized,
             )?;
             let current = if glosed { previous } else { candidate };
             row.current = Some(current.value());
@@ -751,11 +782,15 @@ fn calculate_primary(
                 wanted.quantity.value()
             });
             row.remaining = Some(contracted.value().checked_sub(current.value())?);
-            row.current_amount = if glosed {
+            row.current_amount = if glosed || (informed && current == previous) {
+                row.informed = informed;
                 row.previous_amount
             } else {
                 wanted.current_accumulated
             };
+            if informed && row.current_amount < row.previous_amount {
+                return Err(MeasurementError::OpeningAbsorption);
+            }
             row.period_amount = minus(row.current_amount, row.previous_amount)?;
             row.remaining_amount = minus(amount(contracted, *unit_price)?, row.current_amount)?;
             row.excluded_current_progress = glosed && candidate > previous;
@@ -771,18 +806,22 @@ fn calculate_primary(
             checked_percent(candidate)?;
             checked_percent(previous)?;
             let wanted = global_measurement(base, previous, candidate)?;
-            if wanted.previous_accumulated != row.previous_amount {
+            if !informed && wanted.previous_accumulated != row.previous_amount {
                 return Err(MeasurementError::History);
             }
             let current = if glosed { previous } else { candidate };
             row.current = Some(current.value());
             row.difference = Some(current.value().checked_sub(prior)?);
             row.remaining = Some(hundred().checked_sub(current.value())?);
-            row.current_amount = if glosed {
+            row.current_amount = if glosed || (informed && current == previous) {
+                row.informed = informed;
                 row.previous_amount
             } else {
                 wanted.current_accumulated
             };
+            if informed && row.current_amount < row.previous_amount {
+                return Err(MeasurementError::OpeningAbsorption);
+            }
             row.period_amount = minus(row.current_amount, row.previous_amount)?;
             row.remaining_amount = minus(base, row.current_amount)?;
             row.excluded_current_progress = glosed && candidate > previous;

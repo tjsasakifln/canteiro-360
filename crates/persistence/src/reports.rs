@@ -364,7 +364,13 @@ fn source(kind: ReportKind) -> Option<String> {
                 UNION ALL SELECT x.contract_id,x.version,CASE x.kind WHEN 'reinstatement' THEN 'Contrato restabelecido' ELSE 'Contrato encerrado' END,
                     x.actor_id,x.reason,x.recorded_at,'/privado/encerramento?contrato='||x.contract_id FROM canteiro.contract_closures x WHERE x.tenant_id=$1
                 UNION ALL SELECT x.contract_id,x.sequence,'Aditivo formalizado',x.actor_id,x.reason,x.recorded_at,'/privado/aditivos?contrato='||x.contract_id
-                FROM canteiro.contract_amendments x WHERE x.tenant_id=$1) h
+                FROM canteiro.contract_amendments x WHERE x.tenant_id=$1
+                UNION ALL SELECT b.contract_id,x.version,CASE x.action WHEN 'load' THEN 'Implantação carregada' WHEN 'simulate' THEN 'Implantação conferida'
+                    WHEN 'approve_difference' THEN 'Diferença de implantação aprovada' WHEN 'accept' THEN 'Implantação aceita'
+                    WHEN 'revert' THEN 'Implantação revertida' ELSE 'Implantação descartada' END,x.actor_id,x.reason,x.recorded_at,
+                    '/privado/implantacao?contrato='||b.contract_id||'&obra='||b.work_id||'&lote='||b.id
+                FROM canteiro.implantation_events x JOIN canteiro.implantation_batches b ON (b.tenant_id,b.id)=(x.tenant_id,x.batch_id)
+                WHERE x.tenant_id=$1) h
              JOIN n ON n.id=h.scope JOIN canteiro_auth.users u ON u.id=h.actor_id",
             cells(&[
                 ("text", "n.name"),

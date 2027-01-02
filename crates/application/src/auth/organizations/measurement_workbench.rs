@@ -110,7 +110,10 @@ pub(super) async fn sources(
                 decode(&definitive.payload)?;
             Some(snapshot.position)
         }
-        (None, None) => None,
+        // MED04: sem medição anterior, a implantação aceita é o acumulado anterior.
+        (None, None) => {
+            implantation::opening(tx, row.tenant_id, row.contract_id, row.work_id, &basis).await?
+        }
         _ => return Err(AuthError::unavailable()),
     };
     Ok((basis, previous))
@@ -119,6 +122,24 @@ pub(super) async fn sources(
 /// Base vigente em uma data, com a última posição definitiva da obra. Usada
 /// por atos contratuais que ainda não têm uma medição própria.
 pub(super) async fn current_basis(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    contract: Uuid,
+    work: EntityId,
+    acts: &[FormalAmendment],
+    on: CivilDate,
+) -> Result<(MeasurementBasis, Option<MeasurementResult>), AuthError> {
+    let (basis, position) = contract_basis(tx, tenant, contract, work, acts, on).await?;
+    let position = match position {
+        Some(p) => Some(p),
+        None => implantation::opening(tx, tenant, contract, work.as_uuid(), &basis).await?,
+    };
+    Ok((basis, position))
+}
+
+/// Base vigente e última posição definitiva registrada no Canteiro 360,
+/// sem considerar a implantação.
+pub(super) async fn contract_basis(
     tx: &mut AuthTransaction,
     tenant: Uuid,
     contract: Uuid,

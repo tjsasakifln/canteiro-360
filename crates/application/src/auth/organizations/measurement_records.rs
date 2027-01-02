@@ -359,6 +359,7 @@ async fn prepare_header(
     let starts_on = header.starts_on.as_naive_date();
     let ends_on = header.ends_on.as_naive_date();
     validate_measurement_period(tx, tenant, scope, starts_on, ends_on, financial).await?;
+    super::implantation::act_guard(tx, tenant, contract, Some(work), Some(starts_on)).await?;
     let order = window(tx, tenant, scope).await?;
     let schedule = tx
         .execution_schedule_approved(tenant, contract, ends_on)

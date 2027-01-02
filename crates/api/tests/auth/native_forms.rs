@@ -3,7 +3,7 @@ use super::*;
 use canteiro_contracts::organizations::OrganizationCommand;
 use std::collections::BTreeMap;
 
-async fn exchange(
+pub(super) async fn exchange(
     f: &Fixture,
     session: &Reply,
     path: &str,
@@ -78,7 +78,7 @@ fn saved_form(html: &str) -> BTreeMap<String, String> {
     .collect()
 }
 
-fn native_private_headers(headers: &axum::http::HeaderMap) {
+pub(super) fn native_private_headers(headers: &axum::http::HeaderMap) {
     assert_eq!(headers[header::CACHE_CONTROL], "no-store");
     assert_eq!(headers[header::PRAGMA], "no-cache");
     assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");

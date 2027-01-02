@@ -48,6 +48,7 @@ pub mod authorized_requests;
 pub mod execution_pause;
 pub mod finance;
 pub mod formal_amendments;
+pub mod implantation;
 pub mod maintenance;
 pub mod measurement_adjustment;
 pub mod measurement_book;

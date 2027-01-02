@@ -18,6 +18,8 @@ use std::{
 use tokio::time::{Instant, timeout};
 use uuid::Uuid;
 
+#[path = "implantation_database_tests.rs"]
+mod implantation;
 #[path = "organization_database_tests.rs"]
 mod organizations;
 

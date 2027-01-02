@@ -647,3 +647,152 @@ fn formal_extra_scope_changes_relative_percent_without_debit_or_repricing() {
         "22.5"
     );
 }
+
+fn opening(line: &str, position: &str, informed: &str) -> OpeningBalance {
+    OpeningBalance {
+        line: line.into(),
+        position: position.parse().unwrap(),
+        informed: as_money(informed),
+    }
+}
+
+#[test]
+fn med04_opening_keeps_informed_amount_and_first_measurement_charges_only_the_increment() {
+    let basis = unit_basis(
+        vec![
+            line("a", "Obra", "100", "10"),
+            line("b", "Obra", "100", "10"),
+        ],
+        vec![],
+    );
+    let (a, b) = (basis.lines[0].id.clone(), basis.lines[1].id.clone());
+    // Sistema anterior truncou de outra forma: 1 un a R$ 10 aparece como 10,01.
+    let open = basis
+        .opening_position(&[opening(&a, "1", "10.01"), opening(&b, "2", "20")])
+        .unwrap();
+    assert_eq!(open.lines[0].current_amount, as_money("10.01"));
+    assert!(open.lines[0].informed);
+    assert_eq!(open.accumulated, as_money("30.01"));
+    assert_eq!(
+        basis.opening_calculated(&a, "1".parse().unwrap()).unwrap(),
+        as_money("10.00")
+    );
+    // Primeira medição nova: a passa a 3 un; b sem avanço.
+    let first = basis
+        .calculate(&input(vec![quantity(&a, "3")]), Some(&open))
+        .unwrap();
+    let row = &first.lines[0];
+    assert_eq!(row.previous.unwrap().to_string(), "1");
+    assert_eq!(row.previous_amount, as_money("10.01"));
+    assert_eq!(row.current_amount, as_money("30.00"));
+    assert_eq!(row.period_amount, as_money("19.99"));
+    assert!(!row.informed);
+    assert_eq!(first.lines[1].current_amount, as_money("20.00"));
+    assert!(first.lines[1].informed);
+    assert_eq!(first.total, as_money("19.99"));
+    assert_eq!(first.accumulated, as_money("50.00"));
+    // Linha ainda informada continua aceita na medição seguinte.
+    let second = basis
+        .calculate(&input(vec![quantity(&b, "4")]), Some(&first))
+        .unwrap();
+    assert_eq!(second.total, as_money("20.00"));
+    assert_eq!(second.accumulated, as_money("70.00"));
+}
+
+#[test]
+fn med04_without_informed_marker_the_previous_is_rejected_as_inconsistent() {
+    let basis = unit_basis(vec![line("a", "Obra", "100", "10")], vec![]);
+    let a = basis.lines[0].id.clone();
+    let mut open = basis
+        .opening_position(&[opening(&a, "1", "10.01")])
+        .unwrap();
+    open.lines[0].informed = false;
+    assert!(
+        basis
+            .calculate(&input(vec![quantity(&a, "3")]), Some(&open))
+            .is_err()
+    );
+    // A serialização de linhas comuns não muda.
+    let plain = basis
+        .calculate(&input(vec![quantity(&a, "3")]), None)
+        .unwrap();
+    let value = serde_json::to_value(&plain).unwrap();
+    assert!(value["lines"][0].get("informed").is_none());
+    let informed = serde_json::to_value(
+        basis
+            .opening_position(&[opening(&a, "1", "10.01")])
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(informed["lines"][0]["informed"], true);
+}
+
+#[test]
+fn med04_new_position_below_informed_amount_is_refused() {
+    let basis = unit_basis(vec![line("a", "Obra", "100", "10")], vec![]);
+    let a = basis.lines[0].id.clone();
+    let open = basis
+        .opening_position(&[opening(&a, "1", "10.02")])
+        .unwrap();
+    assert_eq!(
+        basis.calculate(&input(vec![quantity(&a, "1.001")]), Some(&open)),
+        Err(MeasurementError::OpeningAbsorption)
+    );
+    assert_eq!(
+        basis.opening_position(&[opening(&a, "1", "1000.01")]),
+        Err(MeasurementError::OpeningLine)
+    );
+    assert_eq!(
+        basis.opening_position(&[opening("inexistente", "1", "10")]),
+        Err(MeasurementError::OpeningLine)
+    );
+    assert_eq!(
+        basis.opening_position(&[opening(&a, "1", "10"), opening(&a, "2", "20")]),
+        Err(MeasurementError::OpeningLine)
+    );
+}
+
+#[test]
+fn med04_global_stage_opening_moves_the_cent_to_one_internal_item() {
+    let contract = contract(
+        ContractRegime::GlobalPrice,
+        vec![
+            line("a", "Estrutura", "4", "10000"),
+            line("b", "Estrutura", "6", "10000"),
+        ],
+        vec![],
+    );
+    let plan = global_plan(&contract);
+    let basis = MeasurementBasis::from_contract(&contract, entity(6), 3, Some((5, &plan))).unwrap();
+    let id = basis.lines[0].id.clone();
+    let open = basis
+        .opening_position(&[opening(&id, "20", "20000.01")])
+        .unwrap();
+    let parts = &open.lines[0].stage_allocations;
+    let total = parts
+        .iter()
+        .try_fold(zero(), |s, p| add(s, p.current_amount))
+        .unwrap();
+    assert_eq!(total, as_money("20000.01"));
+    let next = basis
+        .calculate(&input(vec![percent(&id, "45")]), Some(&open))
+        .unwrap();
+    assert_eq!(next.total, as_money("24999.99"));
+    assert_eq!(next.accumulated, as_money("45000"));
+}
+
+#[test]
+fn med04_opening_refuses_incidence_contracts() {
+    let basis = unit_basis(
+        vec![
+            line("obra", "Obra", "100", "100"),
+            line("supervisao", "Supervisão", "1", "2000"),
+        ],
+        vec![rule("supervisao", "20", &["Obra"], false)],
+    );
+    let a = basis.lines[0].id.clone();
+    assert_eq!(
+        basis.opening_position(&[opening(&a, "1", "10")]),
+        Err(MeasurementError::OpeningIncidence)
+    );
+}
