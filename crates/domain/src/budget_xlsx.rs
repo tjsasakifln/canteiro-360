@@ -214,6 +214,30 @@ fn stored_zip(parts: &[(&str, &[u8])]) -> Vec<u8> {
     zip_package(&entries)
 }
 
+/// Maior arquivo de exportação completa guardado (64 MiB).
+pub const MAX_ARCHIVE: usize = 64 * 1024 * 1024;
+
+/// Contêiner ZIP32 sem compressão para a exportação completa da empresa.
+/// Os nomes vêm do catálogo do banco e da própria aplicação, nunca do usuário.
+pub fn store_archive(parts: &[(&str, &[u8])]) -> Option<Vec<u8>> {
+    let mut names = std::collections::BTreeSet::new();
+    if parts.is_empty()
+        || parts.len() > 1_000
+        || parts.iter().any(|(name, _)| {
+            name.is_empty()
+                || name.len() > 128
+                || !names.insert(*name)
+                || !name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"/_.-".contains(&c))
+        })
+        || parts.iter().map(|(_, data)| data.len()).sum::<usize>() > MAX_ARCHIVE
+    {
+        return None;
+    }
+    Some(stored_zip(parts))
+}
+
 /// Contêiner ZIP32 para exportações próprias de planilha, com partes e limites
 /// aprovados pelo chamador. Nunca usar com nomes fornecidos por usuários.
 pub fn store_worksheet_parts(parts: &[(&str, &[u8])]) -> Option<Vec<u8>> {

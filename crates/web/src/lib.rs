@@ -39,6 +39,8 @@ mod http;
 #[cfg(feature = "ssr")]
 pub mod implantation;
 #[cfg(feature = "ssr")]
+pub mod integrations;
+#[cfg(feature = "ssr")]
 pub mod maintenance;
 #[cfg(feature = "ssr")]
 pub mod measurement_adjustment;

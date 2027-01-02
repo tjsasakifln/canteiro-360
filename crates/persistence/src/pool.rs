@@ -185,9 +185,22 @@ async fn validate_runtime(
                        'canteiro.report_requests'::regclass,'canteiro.report_results'::regclass, \
                        'canteiro.implantation_batches'::regclass,'canteiro.implantation_lines'::regclass, \
                        'canteiro.implantation_results'::regclass,'canteiro.implantation_approvals'::regclass, \
-                       'canteiro.implantation_events'::regclass) \
+                       'canteiro.implantation_events'::regclass, \
+                       'canteiro.integration_connections'::regclass,'canteiro.integration_events'::regclass, \
+                       'canteiro.integration_secrets'::regclass,'canteiro.integration_calls'::regclass, \
+                       'canteiro.external_operations'::regclass,'canteiro.external_attempts'::regclass, \
+                       'canteiro.signature_requests'::regclass,'canteiro.webhook_receipts'::regclass, \
+                       'canteiro.signature_events'::regclass,'canteiro.organization_exports'::regclass, \
+                       'canteiro.organization_export_downloads'::regclass) \
                        AND (has_table_privilege(current_user,oid,'UPDATE,DELETE,TRUNCATE') OR has_any_column_privilege(current_user,oid,'UPDATE'))) \
          AND has_function_privilege(current_user,'canteiro.implantation_plan_versions(uuid,uuid)','EXECUTE') \
+         AND NOT has_any_column_privilege(current_user,'canteiro.external_attempts','INSERT') \
+         AND NOT has_table_privilege(current_user,'canteiro_meta.external_queue','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') \
+         AND NOT has_any_column_privilege(current_user,'canteiro_meta.external_queue','SELECT,INSERT,UPDATE,REFERENCES') \
+         AND NOT has_table_privilege(current_user,'canteiro_meta.integration_keys','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') \
+         AND NOT has_function_privilege(current_user,'canteiro_meta.record_external_attempt(canteiro_meta.external_queue,text,text,text)','EXECUTE') \
+         AND NOT has_function_privilege(current_user,'canteiro_meta.register_integration_key()','EXECUTE') \
+         AND NOT has_table_privilege(current_user,'canteiro_meta.signature_watch','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') \
          AND NOT has_any_column_privilege(current_user,'canteiro.measurement_book_events','INSERT') \
          AND NOT has_any_column_privilege(current_user,'canteiro.measurement_book_artifacts','INSERT') \
          AND NOT has_table_privilege(current_user,'canteiro_meta.measurement_book_queue','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') \

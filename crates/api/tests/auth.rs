@@ -3,6 +3,8 @@
 mod access;
 #[path = "auth/implantation.rs"]
 mod implantation;
+#[path = "auth/integrations.rs"]
+mod integrations;
 #[path = "auth/native_forms.rs"]
 mod native_forms;
 #[path = "auth/organizations.rs"]

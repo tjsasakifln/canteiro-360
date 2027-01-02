@@ -1438,6 +1438,8 @@ mod finance_tests;
 mod formal_amendments_tests;
 #[path = "implantation/tests.rs"]
 mod implantation_tests;
+#[path = "integrations/tests.rs"]
+mod integrations_tests;
 #[path = "maintenance/tests.rs"]
 mod maintenance_tests;
 #[path = "measurement_corrections/tests.rs"]

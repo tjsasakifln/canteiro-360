@@ -20,6 +20,8 @@ use uuid::Uuid;
 
 #[path = "implantation_database_tests.rs"]
 mod implantation;
+#[path = "integrations_database_tests.rs"]
+mod integrations;
 #[path = "organization_database_tests.rs"]
 mod organizations;
 

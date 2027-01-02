@@ -5,6 +5,8 @@ mod closing_journey;
 mod collaboration_journey;
 #[path = "measurements/finance_journey.rs"]
 mod finance_journey;
+#[path = "measurements/integrations_journey.rs"]
+mod integrations_journey;
 #[path = "measurements/opening_journey.rs"]
 mod opening_journey;
 #[allow(dead_code)]
