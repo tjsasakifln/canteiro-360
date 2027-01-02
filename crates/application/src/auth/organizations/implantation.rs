@@ -187,7 +187,7 @@ pub(super) async fn opening(
         || batch.global_plan_version != basis.reference.global_plan_version
     {
         return Err(invalid(
-            "A base do contrato mudou depois da implantação aceita. Reverta a implantação e carregue o lote de novo com a base atual.",
+            "A base do contrato mudou depois da implantação aceita e o saldo do sistema anterior não serve mais de acumulado anterior. Se a obra ainda não tem medição, reverta a implantação e carregue o arquivo de novo.",
         ));
     }
     let lines = tx.implantation_lines(tenant, batch.id).await?;
@@ -261,6 +261,90 @@ pub(super) async fn act_guard(
     Ok(())
 }
 
+/// Pedidos, aditivos e pré-aditivos esperam o fim da conferência do lote,
+/// com a mesma regra do banco e uma explicação do ato recusado.
+pub(super) async fn act_guard_for(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    contract: Uuid,
+    work: Option<Uuid>,
+    what: &str,
+) -> Result<(), AuthError> {
+    if tx.implantation_open(tenant, contract, work).await? {
+        return Err(invalid(format!(
+            "{} Aceite ou descarte o lote em Implantação de obra existente antes de registrar {what}.",
+            if work.is_some() {
+                "Esta obra está em implantação."
+            } else {
+                "Este contrato tem obra em implantação."
+            }
+        )));
+    }
+    Ok(())
+}
+
+/// Decomposição presa por lote em conferência ou aceito. `proposed` é a
+/// decomposição do cronograma a aprovar; sem ela, qualquer nova decomposição.
+pub(super) async fn plan_guard(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    contract: Uuid,
+    proposed: Option<Option<i64>>,
+) -> Result<(), AuthError> {
+    let bound = tx.implantation_plan_versions(tenant, contract).await?;
+    match proposed {
+        None if !bound.is_empty() => Err(invalid(
+            "A decomposição está presa a uma implantação de obra em conferência ou aceita: os saldos do sistema anterior foram conferidos com estas etapas. Para mudar as etapas, descarte ou reverta a implantação em Implantação de obra existente e carregue o arquivo de novo.",
+        )),
+        Some(plan) if bound.iter().any(|b| *b != plan) => Err(invalid(
+            "Este cronograma usa outra decomposição que a da implantação de obra em conferência ou aceita. Aprove um cronograma com a decomposição da implantação ou descarte ou reverta a implantação antes.",
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// MED04. Resumo do saldo aceito para as telas que mostram o acumulado.
+pub(super) async fn accepted_summary(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    contract: Uuid,
+    work: Uuid,
+) -> Result<Option<(CivilDate, String, Money, Money)>, AuthError> {
+    let Some(batch) = tx.implantation_accepted(tenant, contract, work).await? else {
+        return Ok(None);
+    };
+    let (Some(cutoff), Some(source)) = (batch.cutoff, batch.source_system.clone()) else {
+        return Err(AuthError::unavailable());
+    };
+    let lines = tx.implantation_lines(tenant, batch.id).await?;
+    let (base, adjustment) =
+        canteiro_domain::implantation::opening_amounts(&parsed_from(&lines)?).map_err(failure)?;
+    Ok(Some((civil(cutoff)?, source, base, adjustment)))
+}
+
+/// MED04. Posição de abertura com a base vigente hoje, para consumidores do
+/// acumulado fora da medição (pré-aditivo e reprogramação).
+pub(super) async fn opening_now(
+    tx: &mut AuthTransaction,
+    tenant: Uuid,
+    contract: Uuid,
+    work: Uuid,
+) -> Result<Option<MeasurementResult>, AuthError> {
+    if tx
+        .implantation_accepted(tenant, contract, work)
+        .await?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let s = ImplantationScope {
+        contract: entity(contract)?,
+        work: entity(work)?,
+    };
+    let reference = basis(tx, tenant, s).await?;
+    opening(tx, tenant, contract, work, &reference).await
+}
+
 async fn scope_label(
     tx: &mut AuthTransaction,
     a: &RecordAccess,
@@ -313,6 +397,15 @@ impl AuthService {
         // Mesma fila das medições desta obra. Aceites simultâneos esperam.
         tx.measurement_chain_lock(a.tenant, s.contract.as_uuid(), s.work.as_uuid())
             .await?;
+        // Aceite e reversão esperam pedidos, aditivos, planos e títulos do
+        // contrato em curso, e os novos esperam por eles.
+        if matches!(
+            command.change,
+            ImplantationChange::Accept { .. } | ImplantationChange::Revert { .. }
+        ) {
+            tx.contract_closure_lock(a.tenant, s.contract.as_uuid())
+                .await?;
+        }
         let (contract, work) = (s.contract.as_uuid(), s.work.as_uuid());
         let result = match &command.change {
             ImplantationChange::Load { content } => {
@@ -330,9 +423,13 @@ impl AuthService {
                 if !manage {
                     return Err(record_denied());
                 }
+                // Quebras de linha CRLF viram LF antes da leitura e do SHA-256:
+                // o mesmo conteúdo colado ou enviado tem a mesma identificação.
+                let content = &content.replace("\r\n", "\n");
                 let file = parse(content.as_bytes()).map_err(failure)?;
                 let sha256 = format!("{:x}", Sha256::digest(content.as_bytes()));
-                // Reenviar a mesma carga devolve o lote já registrado.
+                // Reenviar a mesma carga devolve o lote vivo já registrado. Lote
+                // descartado ou revertido não impede carregar o arquivo de novo.
                 if let Some(row) = tx
                     .implantation_batch_by_hash(a.tenant, contract, work, &sha256)
                     .await?
@@ -632,8 +729,24 @@ impl AuthService {
                             .await?
                         {
                             return Err(invalid(
-                                "Os saldos implantados já foram usados por medição nova. Corrija por lançamento próprio, sem reverter a implantação.",
+                                "Esta obra já tem medição registrada no Canteiro 360, ainda que em rascunho ou descartada. A implantação não pode mais ser revertida. Corrija por lançamento próprio.",
                             ));
+                        }
+                        let (titles, requests, amendments) =
+                            tx.implantation_posterior_acts(a.tenant, row.id).await?;
+                        let used = [
+                            (titles, "título financeiro"),
+                            (requests, "pedido de autorização"),
+                            (amendments, "aditivo"),
+                        ]
+                        .into_iter()
+                        .filter_map(|(found, label)| found.then_some(label))
+                        .collect::<Vec<_>>();
+                        if !used.is_empty() {
+                            return Err(invalid(format!(
+                                "Depois do aceite, o contrato recebeu {}. A implantação não pode mais ser revertida. Corrija por lançamento próprio.",
+                                used.join(", ")
+                            )));
                         }
                         self.locked(&mut tx, token).await?;
                     }
@@ -770,7 +883,9 @@ impl AuthService {
         let (_, started_on) = scope_label(tx, a, s, now).await?;
         let manage = may_manage(a, contract, now);
         let approve = may_approve(a, s, now);
-        let rows = tx.implantation_batches(a.tenant, contract, work).await?;
+        let mut rows = tx.implantation_batches(a.tenant, contract, work).await?;
+        let older = rows.len() > 50;
+        rows.truncate(50);
         let in_implantation = rows
             .iter()
             .any(|b| matches!(b.state.as_str(), "loaded" | "simulated"));
@@ -830,11 +945,11 @@ impl AuthService {
             .or_else(|| rows.first().map(|b| b.id));
         let batch_view = match chosen {
             Some(id) => {
-                let row = rows
-                    .iter()
-                    .find(|b| b.id == id)
-                    .cloned()
-                    .ok_or_else(record_denied)?;
+                // Lote mais antigo que a lista continua acessível pelo endereço.
+                let row = match rows.iter().find(|b| b.id == id).cloned() {
+                    Some(row) => row,
+                    None => self.batch_in(tx, a.tenant, s, entity(id)?).await?,
+                };
                 Some(self.batch_view(tx, a, &row, manage, approve).await?)
             }
             None => None,
@@ -856,6 +971,7 @@ impl AuthService {
                 })
                 .collect::<Result<_, AuthError>>()?,
             batch: batch_view,
+            older_batches: older,
             in_implantation,
             may_manage: manage,
             may_approve: approve,
@@ -994,9 +1110,22 @@ pub(super) fn event_label(action: &str) -> &'static str {
     }
 }
 
+/// Número decimal simples, como os valores do lote: sinal opcional, dígitos
+/// e no máximo um separador decimal.
+fn plain_number(value: &str) -> bool {
+    let digits = value.strip_prefix(['-', '+']).unwrap_or(value);
+    let mut parts = digits.splitn(2, ['.', ',']);
+    let whole = parts.next().unwrap_or_default();
+    let fraction = parts.next();
+    !whole.is_empty()
+        && whole.bytes().all(|b| b.is_ascii_digit())
+        && fraction.is_none_or(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn cell(value: &str) -> String {
-    // Aspas sempre; fórmula de planilha neutralizada com apóstrofo.
-    let value = if value.starts_with(['=', '+', '-', '@']) && value.parse::<f64>().is_err() {
+    // Aspas sempre; fórmula de planilha neutralizada com apóstrofo, inclusive
+    // quando começa por tabulação ou retorno de carro.
+    let value = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) && !plain_number(value) {
         format!("'{value}")
     } else {
         value.to_owned()
@@ -1183,4 +1312,23 @@ fn export_csv(scope: &ImplantationScope, label: &str, v: &ImplantationBatchView)
         row(&["dicionario", name, meaning]);
     }
     out
+}
+
+#[cfg(test)]
+mod csv_tests {
+    use super::{cell, plain_number};
+
+    #[test]
+    fn spreadsheet_formulas_are_neutralised_but_numbers_stay_numbers() {
+        assert_eq!(cell("=SOMA(A1)"), "\"'=SOMA(A1)\"");
+        assert_eq!(cell("@x"), "\"'@x\"");
+        assert_eq!(cell("\t=1+1"), "\"'\t=1+1\"");
+        assert_eq!(cell("\r=1+1"), "\"'\r=1+1\"");
+        assert_eq!(cell("-10.50"), "\"-10.50\"");
+        assert_eq!(cell("+3"), "\"+3\"");
+        assert_eq!(cell("-1e5"), "\"'-1e5\"");
+        assert_eq!(cell("-inf"), "\"'-inf\"");
+        assert_eq!(cell("a\"b"), "\"a\"\"b\"");
+        assert!(plain_number("12,5") && !plain_number("1.") && !plain_number("-"));
+    }
 }

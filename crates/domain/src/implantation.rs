@@ -698,12 +698,28 @@ pub struct Simulation {
     pub totals: ControlTotals,
 }
 
-fn sum(left: Money, right: Money) -> Money {
-    left.value()
-        .checked_add(right.value())
+/// Soma no total de controle. Um estouro recusa a linha em vez de esconder o
+/// valor: o total mostrado nunca fica menor que o do arquivo.
+#[must_use]
+fn sum(total: &mut Money, value: Money) -> bool {
+    match total
+        .value()
+        .checked_add(value.value())
         .ok()
         .and_then(|v| Money::new(v).ok())
-        .unwrap_or(left)
+    {
+        Some(next) => {
+            *total = next;
+            true
+        }
+        None => false,
+    }
+}
+fn overflow() -> LineError {
+    err(
+        "valor",
+        "A soma dos valores deste lote passa do limite aceito. Divida a carga em lotes menores.",
+    )
 }
 fn difference(left: Money, right: Money) -> Result<Money, MeasurementError> {
     Ok(Money::new(left.value().checked_sub(right.value())?)?)
@@ -824,11 +840,12 @@ pub fn simulate(file: &ParsedFile, reference: &Reference<'_>) -> Simulation {
                         Ok(calculated) => {
                             result.calculated = Some(calculated);
                             result.difference = difference(*informed, calculated).ok();
-                            totals.balances_informed = sum(totals.balances_informed, *informed);
-                            totals.balances_calculated =
-                                sum(totals.balances_calculated, calculated);
-                            if let Some(a) = adjustment {
-                                totals.adjustment_informed = sum(totals.adjustment_informed, *a);
+                            let fits = sum(&mut totals.balances_informed, *informed)
+                                & sum(&mut totals.balances_calculated, calculated)
+                                & adjustment
+                                    .is_none_or(|a| sum(&mut totals.adjustment_informed, a));
+                            if !fits {
+                                result.error = Some(overflow());
                             }
                         }
                         Err(e) => result.error = Some(e),
@@ -843,8 +860,8 @@ pub fn simulate(file: &ParsedFile, reference: &Reference<'_>) -> Simulation {
                             "fim",
                             "A medição histórica precisa terminar até a data de corte.",
                         ));
-                    } else {
-                        totals.measurements_informed = sum(totals.measurements_informed, *informed);
+                    } else if !sum(&mut totals.measurements_informed, *informed) {
+                        result.error = Some(overflow());
                     }
                 }
                 RowData::Index { competence, .. } => {
@@ -860,13 +877,19 @@ pub fn simulate(file: &ParsedFile, reference: &Reference<'_>) -> Simulation {
                     amount, situation, ..
                 } => match situation {
                     TitleSituation::Settled => {
-                        totals.titles_settled = sum(totals.titles_settled, *amount)
+                        if !sum(&mut totals.titles_settled, *amount) {
+                            result.error = Some(overflow());
+                        }
                     }
                     TitleSituation::Open => {
-                        totals.titles_open = sum(totals.titles_open, *amount);
-                        result.note = Some(
-                            "Registrado como histórico. Nenhuma cobrança ou baixa é criada.".into(),
-                        );
+                        if sum(&mut totals.titles_open, *amount) {
+                            result.note = Some(
+                                "Registrado como histórico. Nenhuma cobrança ou baixa é criada."
+                                    .into(),
+                            );
+                        } else {
+                            result.error = Some(overflow());
+                        }
                     }
                 },
                 RowData::Document { sha256, .. } => {

@@ -310,17 +310,17 @@ fn act_form(
         ),
         BatchAction::Accept => (
             "4. Aceitar a implantação",
-            "Os saldos informados passam a ser o acumulado anterior da primeira medição nova, que precisa começar depois da data de corte. Nenhuma mensagem, cobrança, título ou movimento de caixa é criado.",
+            "Os saldos informados passam a ser o acumulado anterior da primeira medição nova, que precisa começar depois da data de corte. Nessa medição, o valor atual segue a regra de cálculo vigente: se ela der valor diferente do informado para a mesma posição, a diferença entra no valor do período. Enquanto a implantação estiver aceita, as etapas do contrato não mudam. Nenhuma mensagem, cobrança, título ou movimento de caixa é criado.",
             "Aceitar a implantação",
         ),
         BatchAction::Revert => (
             "Reverter a implantação",
-            "Desativa os saldos sem apagar o lote nem o histórico. Só é possível antes de a obra receber medição, pedido ou aditivo.",
+            "Desativa os saldos sem apagar o lote nem o histórico, e a obra volta a aceitar uma nova carga, inclusive do mesmo arquivo. Só é possível antes de a obra receber qualquer medição, mesmo em rascunho, e antes de o contrato receber título financeiro, pedido ou aditivo depois do aceite.",
             "Reverter a implantação",
         ),
         _ => (
             "Descartar o lote",
-            "Encerra este lote sem efeito. O arquivo e as recusas continuam disponíveis para consulta, e a obra volta a aceitar uma nova carga.",
+            "Encerra este lote sem efeito. O arquivo e as recusas continuam disponíveis para consulta, e a obra volta a aceitar uma nova carga, inclusive do mesmo arquivo corrigido ou não.",
             "Descartar o lote",
         ),
     };
@@ -364,7 +364,7 @@ fn approvals(form: &FormPage<'_>, d: &ImplantationDetail, b: &ImplantationBatchV
         f,
         "approve_difference",
         "3. Aprovar diferença",
-        "O valor informado no sistema anterior é mantido. A aprovação registra quem aceitou a diferença para o cálculo atual e por quê. Quem carregou o lote não aprova.",
+        "O valor informado no sistema anterior é mantido e será o acumulado anterior da primeira medição nova. A aprovação registra quem aceitou a diferença para o cálculo atual e por quê. Nessa primeira medição, a diferença entra no valor do período, porque o valor atual segue a regra vigente. Quem carregou o lote não aprova.",
         "Aprovar diferença",
         view! {
             {hidden_value("contract", d.scope.contract)}{hidden_value("work", d.scope.work)}
@@ -400,7 +400,7 @@ fn batch(form: &FormPage<'_>, d: &ImplantationDetail, b: &ImplantationBatchView)
                 ("Responsável pela carga", b.responsible.clone().unwrap_or_else(|| "Não informado".into())),
                 ("Data de corte", b.cutoff.map(display_date).unwrap_or_else(|| "Não informada".into())),
                 ("Formato", b.format.clone()),
-                ("SHA-256 do arquivo", b.sha256.clone()),
+                ("Código de conferência do arquivo", format!("{}… (completo na exportação)", &b.sha256[..16])),
                 ("Carregado por", format!("{} em {}", b.author, display_instant(&b.recorded_at))),
             ])}
             {b.blocked.as_ref().map(|m| view! {<p class="record-notice" role="status">{m.clone()}</p>})}
@@ -424,10 +424,13 @@ fn batches(d: &ImplantationDetail) -> AnyView {
         .iter()
         .map(|b| {
             let href = link(d.scope, Some(b.id));
-            view! {<li><a href=href>{format!("{} · {} · SHA-256 {}", display_instant(&b.recorded_at), b.state.label(), &b.sha256[..12])}</a></li>}
+            view! {<li><a href=href>{format!("{} · {} · arquivo {}…", display_instant(&b.recorded_at), b.state.label(), &b.sha256[..12])}</a></li>}
         })
         .collect_view();
-    view! {<section class="foundation-card"><h2>"Lotes desta obra"</h2><ul class="implantation-history">{items}</ul></section>}.into_any()
+    let older = d.older_batches.then(|| view! {
+        <p role="status">"Aparecem os 50 lotes mais recentes. Os mais antigos continuam guardados e abrem pelo endereço do lote ou pela exportação de controle já baixada."</p>
+    });
+    view! {<section class="foundation-card"><h2>"Lotes desta obra"</h2><ul class="implantation-history">{items}</ul>{older}</section>}.into_any()
 }
 
 pub fn page(

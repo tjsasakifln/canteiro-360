@@ -834,7 +834,20 @@ async fn detail(
     } else {
         ExecutionState::InProgress
     };
+    // MED04: o saldo do sistema anterior não é medição. A entrega e o
+    // encerramento técnico partem de medição registrada no Canteiro 360.
+    let implantation_notice = if last.is_none()
+        && tx
+            .implantation_accepted(s.tenant, s.contract, s.work)
+            .await?
+            .is_some()
+    {
+        Some("Esta obra tem saldo do sistema anterior aceito na implantação. Esses valores ainda não aparecem aqui até a primeira medição: o encerramento técnico e a entrega usam a última medição definitiva registrada no Canteiro 360.".to_owned())
+    } else {
+        None
+    };
     Ok(ReceptionDetail {
+        implantation_notice,
         contract: entity(s.contract)?,
         work: entity(s.work)?,
         label,

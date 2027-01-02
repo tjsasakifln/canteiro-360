@@ -213,3 +213,29 @@ fn batch_states_only_move_forward() {
     assert!(S::Accepted.next(A::Discard).is_err());
     assert!(S::Loaded.open() && S::Simulated.open() && !S::Accepted.open());
 }
+
+#[test]
+fn control_total_overflow_rejects_the_line_instead_of_hiding_the_value() {
+    let b = basis();
+    let docs = BTreeSet::new();
+    let big = "titulo;NF-{};;2027-03-01;;;999999999999999999,99;;liquidado;;";
+    let parsed = parse(&file(&[
+        origin(),
+        big.replace("{}", "1"),
+        big.replace("{}", "2"),
+    ]))
+    .unwrap();
+    let simulation = simulate(&parsed, &reference(&b, &docs));
+    // O total não volta ao primeiro valor em silêncio: a segunda linha é recusada.
+    assert_eq!(
+        simulation.totals.titles_settled,
+        "999999999999999999.99".parse().unwrap()
+    );
+    let error = simulation.results[2].error.as_ref().unwrap();
+    assert_eq!(error.field, "valor");
+    assert!(error.message.contains("passa do limite aceito"));
+    assert!(matches!(
+        acceptance(&simulation.results, &BTreeSet::new()),
+        Err(BatchError::Rejections(1))
+    ));
+}

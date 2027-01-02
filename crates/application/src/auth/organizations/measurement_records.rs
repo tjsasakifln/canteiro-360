@@ -685,6 +685,17 @@ impl AuthService {
                 .as_ref()
                 .map(view_summary)
                 .transpose()?;
+            out.implantation_opening =
+                super::implantation::accepted_summary(&mut tx, a.tenant, contract, work)
+                    .await?
+                    .map(|(cutoff, source_system, base, adjustment)| {
+                        canteiro_contracts::measurement_records::ImplantationOpening {
+                            cutoff,
+                            source_system,
+                            base,
+                            adjustment,
+                        }
+                    });
             if let Some(id) = out.query.measurement_id {
                 out.detail = Some(
                     measurement_detail(&mut tx, a.tenant, scope, id, out.query.version).await?,

@@ -49,9 +49,14 @@ fn memory(
     let balance = result.and_then(|v| v.remaining).map(decimal);
     let period = result.map(|v| money(v.period_amount));
     let remaining_amount = result.map(|v| money(v.remaining_amount));
+    // MED04: acumulado anterior vindo da implantação aceita.
+    let informed = previous.is_some_and(|v| v.informed).then(|| {
+        view! {<dt>"Origem do valor anterior"</dt><dd>"Informado no sistema anterior e aprovado na implantação"</dd>}
+    });
     view! {
         <dl class="record-facts" aria-label="Memória do cálculo">
             <dt>"Acumulado anterior"</dt><dd>{previous_qty}</dd>
+            {informed}
             {current_qty.map(|value|view!{<dt>"Acumulado atual"</dt><dd>{value}</dd>})}
             {difference.map(|value|view!{<dt>"Diferença"</dt><dd>{value}</dd>})}
             {balance.map(|value|view!{<dt>"Saldo físico"</dt><dd>{value}</dd>})}
@@ -437,6 +442,15 @@ pub fn page(
             </section>
         }
     });
+    // MED04: a primeira medição nova parte do valor informado no sistema anterior.
+    let opening = prior
+        .is_some_and(|p| p.lines.iter().any(|l| l.informed))
+        .then(|| view! {
+            <section class="foundation-card" aria-label="Acumulado do sistema anterior">
+                <h2>"Acumulado anterior vindo do sistema anterior"</h2>
+                <p>"Esta é a primeira medição depois da implantação. O valor anterior reconhecido de cada serviço é o valor informado no sistema anterior e aprovado na implantação, sem recálculo. O valor atual segue a regra de cálculo vigente. Se, para a mesma posição, o cálculo vigente der um valor diferente do informado, essa diferença entra no valor deste período."</p>
+            </section>
+        });
     let plain = corrected.is_some();
     let body = view! {
             <div id="measurement-workbench">
@@ -453,6 +467,7 @@ pub fn page(
                         <p>{v}</p>
                     </section>
                 })}
+                {opening}
                 {corrected}
                 {group_form}
                 {rows}

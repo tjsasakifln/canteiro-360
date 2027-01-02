@@ -187,6 +187,7 @@ async fn validate_runtime(
                        'canteiro.implantation_results'::regclass,'canteiro.implantation_approvals'::regclass, \
                        'canteiro.implantation_events'::regclass) \
                        AND (has_table_privilege(current_user,oid,'UPDATE,DELETE,TRUNCATE') OR has_any_column_privilege(current_user,oid,'UPDATE'))) \
+         AND has_function_privilege(current_user,'canteiro.implantation_plan_versions(uuid,uuid)','EXECUTE') \
          AND NOT has_any_column_privilege(current_user,'canteiro.measurement_book_events','INSERT') \
          AND NOT has_any_column_privilege(current_user,'canteiro.measurement_book_artifacts','INSERT') \
          AND NOT has_table_privilege(current_user,'canteiro_meta.measurement_book_queue','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') \

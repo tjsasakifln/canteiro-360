@@ -3,6 +3,7 @@ use crate::reliability::ReliabilityScope;
 use canteiro_domain::{
     CivilDate, EntityId,
     contracts::ContractRegime,
+    decimal::Money,
     measurement_records::{
         Competence, DiaryEvidence, HeaderInput, MeasurementKind, MeasurementPurpose,
         MeasurementState,
@@ -119,6 +120,14 @@ pub struct MeasurementDetail {
     pub history: Vec<MeasurementHistory>,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ImplantationOpening {
+    pub cutoff: CivilDate,
+    pub source_system: String,
+    pub base: Money,
+    pub adjustment: Money,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct MeasurementPage {
     pub context: Option<ReliabilityScope>,
@@ -134,6 +143,10 @@ pub struct MeasurementPage {
     pub detail: Option<MeasurementDetail>,
     pub last_valid: Option<MeasurementSummary>,
     pub last_definitive: Option<MeasurementSummary>,
+    /// MED04. Saldo do sistema anterior aceito na implantação, que é o
+    /// acumulado anterior da primeira medição nova.
+    #[serde(default)]
+    pub implantation_opening: Option<ImplantationOpening>,
     pub regime: Option<ContractRegime>,
     pub may_write: bool,
     pub open_draft: bool,

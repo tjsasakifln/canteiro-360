@@ -152,6 +152,8 @@ impl AuthTransaction {
         .await?)
     }
 
+    /// Lotes mais recentes da obra. Traz um além do limite da tela (50) para
+    /// avisar que há lotes mais antigos.
     pub async fn implantation_batches(
         &mut self,
         tenant: Uuid,
@@ -159,7 +161,7 @@ impl AuthTransaction {
         work: Uuid,
     ) -> Result<Vec<StoredBatch>, AuthStoreError> {
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "{BATCH} WHERE (b.tenant_id,b.contract_id,b.work_id)=($1,$2,$3) ORDER BY b.recorded_at DESC LIMIT 50"
+            "{BATCH} WHERE (b.tenant_id,b.contract_id,b.work_id)=($1,$2,$3) ORDER BY b.recorded_at DESC LIMIT 51"
         )))
         .bind(tenant)
         .bind(contract)
@@ -182,6 +184,8 @@ impl AuthTransaction {
         .await?)
     }
 
+    /// Lote vivo (em conferência ou aceito) com o mesmo conteúdo. Lote
+    /// descartado ou revertido não impede carregar o mesmo arquivo de novo.
     pub async fn implantation_batch_by_hash(
         &mut self,
         tenant: Uuid,
@@ -190,7 +194,8 @@ impl AuthTransaction {
         sha256: &str,
     ) -> Result<Option<StoredBatch>, AuthStoreError> {
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "{BATCH} WHERE (b.tenant_id,b.contract_id,b.work_id,b.sha256)=($1,$2,$3,$4)"
+            "{BATCH} WHERE (b.tenant_id,b.contract_id,b.work_id,b.sha256)=($1,$2,$3,$4)
+               AND e.state IN ('loaded','simulated','accepted') ORDER BY b.recorded_at DESC LIMIT 1"
         )))
         .bind(tenant)
         .bind(contract)
@@ -389,6 +394,41 @@ impl AuthTransaction {
         .bind(tenant)
         .bind(contract)
         .bind(work)
+        .fetch_one(&mut *self.tx)
+        .await?)
+    }
+
+    /// Decomposição presa por lote em conferência ou aceito no contrato.
+    pub async fn implantation_plan_versions(
+        &mut self,
+        tenant: Uuid,
+        contract: Uuid,
+    ) -> Result<Vec<Option<i64>>, AuthStoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT plan FROM canteiro.implantation_plan_versions($1,$2)")
+                .bind(tenant)
+                .bind(contract)
+                .fetch_all(&mut *self.tx)
+                .await?,
+        )
+    }
+
+    /// Atos do contrato depois do aceite do lote: títulos, pedidos e aditivos.
+    pub async fn implantation_posterior_acts(
+        &mut self,
+        tenant: Uuid,
+        batch: Uuid,
+    ) -> Result<(bool, bool, bool), AuthStoreError> {
+        Ok(sqlx::query_as(
+            "WITH a AS (SELECT b.contract_id,e.recorded_at FROM canteiro.implantation_batches b
+                 JOIN canteiro.implantation_events e ON (e.tenant_id,e.batch_id,e.state)=(b.tenant_id,b.id,'accepted')
+                 WHERE (b.tenant_id,b.id)=($1,$2))
+             SELECT EXISTS (SELECT 1 FROM canteiro.financial_titles t, a WHERE (t.tenant_id,t.contract_id)=($1,a.contract_id) AND t.recorded_at>a.recorded_at),
+                    EXISTS (SELECT 1 FROM canteiro.authorized_requests q, a WHERE (q.tenant_id,q.contract_id)=($1,a.contract_id) AND q.recorded_at>a.recorded_at),
+                    EXISTS (SELECT 1 FROM canteiro.contract_amendments m, a WHERE (m.tenant_id,m.contract_id)=($1,a.contract_id) AND m.recorded_at>a.recorded_at)",
+        )
+        .bind(tenant)
+        .bind(batch)
         .fetch_one(&mut *self.tx)
         .await?)
     }

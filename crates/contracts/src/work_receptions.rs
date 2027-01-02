@@ -130,6 +130,8 @@ pub struct ReceptionDetail {
     pub financial: Option<FinancialBalance>,
     pub may_accept: bool,
     pub may_release: bool,
+    /// MED04. Aviso de saldo implantado que esta tela ainda não considera.
+    pub implantation_notice: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]

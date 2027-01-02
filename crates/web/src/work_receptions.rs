@@ -78,6 +78,7 @@ fn checklist(d: &ReceptionDetail) -> AnyView {
     });
     view! {
         <section class="foundation-card"><h2>"Situação da entrega"</h2>
+            {d.implantation_notice.clone().map(|m| view! {<p class="record-notice" role="status">{m}</p>})}
             <h3>"Aceite técnico"</h3>
             <ul>
                 {item(completed, d.completion.as_ref().map_or_else(|| "Execução concluída por medição final ou encerramento técnico".into(), completion_text))}

@@ -147,6 +147,16 @@ pub(super) async fn propose_as(
     };
     p.conflicted.insert(a.actor.id);
     let conflicted = p.conflicted.into_iter().collect::<Vec<_>>();
+    if let Some(contract) = p.contract {
+        super::implantation::act_guard_for(
+            tx,
+            a.tenant,
+            contract,
+            p.work,
+            "pedidos de autorização",
+        )
+        .await?;
+    }
     let payload = serde_json::to_string(&p.memory).map_err(|_| AuthError::unavailable())?;
     tx.authorized_request_insert(AuthorizedRequestWrite {
         tenant: a.tenant,

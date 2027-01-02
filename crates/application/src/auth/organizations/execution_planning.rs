@@ -199,16 +199,23 @@ async fn reprogramming_memory(
         let last = tx
             .measurement_previous_definitive(tenant, id, work.as_uuid(), i64::MAX)
             .await?;
-        if let Some(row) = last {
-            let saved = tx
-                .measurement_finalization(tenant, id, work.as_uuid(), row.id, row.version)
-                .await?
-                .ok_or_else(AuthError::unavailable)?;
-            let snapshot: canteiro_contracts::measurement_finalization::FinalizationSnapshot =
-                decode(&saved.payload)?;
+        // MED04: antes da primeira medição nova, o executado é o saldo aceito
+        // na implantação.
+        let position = match last {
+            Some(row) => {
+                let saved = tx
+                    .measurement_finalization(tenant, id, work.as_uuid(), row.id, row.version)
+                    .await?
+                    .ok_or_else(AuthError::unavailable)?;
+                let snapshot: canteiro_contracts::measurement_finalization::FinalizationSnapshot =
+                    decode(&saved.payload)?;
+                Some(snapshot.position)
+            }
+            None => super::implantation::opening_now(tx, tenant, id, work.as_uuid()).await?,
+        };
+        if let Some(position) = position {
             memory.executed.extend(
-                snapshot
-                    .position
+                position
                     .groups
                     .into_iter()
                     .filter(|g| !g.current_amount.value().is_zero())
@@ -556,6 +563,8 @@ impl AuthService {
                         "A decomposição já está vinculada a uma medição ou a um aditivo. Preserve a referência e use um suplemento formal para futuras alterações.",
                     ));
                 }
+                // MED04: o saldo implantado foi conferido com estas etapas.
+                super::implantation::plan_guard(&mut tx, access.tenant, scope, None).await?;
                 let proposal = GlobalPlan::prepare(
                     contract.draft().regime,
                     &groups,
@@ -586,6 +595,13 @@ impl AuthService {
                         "Outra pessoa com permissão de aprovar alterações deve conferir este cronograma.",
                     ));
                 }
+                super::implantation::plan_guard(
+                    &mut tx,
+                    access.tenant,
+                    scope,
+                    Some(candidate.global_plan_version),
+                )
+                .await?;
                 self.revalidate_planning(&mut tx, token, &access, scope, action, &works)
                     .await?;
                 tx.execution_schedule_approve(

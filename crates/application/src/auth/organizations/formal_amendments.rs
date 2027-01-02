@@ -359,6 +359,7 @@ impl AuthService {
             AccessAction::EditContractRecord,
         )
         .await?;
+        super::implantation::act_guard_for(&mut tx, a.tenant, contract, None, "aditivos").await?;
         tx.formal_amendment_insert(FormalAmendmentWrite {
             tenant: a.tenant,
             contract,

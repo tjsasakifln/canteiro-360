@@ -55,6 +55,16 @@ async fn capture(
     stem: &str,
     layouts: &mut Vec<Value>,
 ) -> TestResult {
+    capture_at(h, browser, PAGE, stem, layouts).await
+}
+
+async fn capture_at(
+    h: &Harness,
+    browser: &Browser,
+    route: &str,
+    stem: &str,
+    layouts: &mut Vec<Value>,
+) -> TestResult {
     for width in [360, 1280] {
         browser.viewport(width, 900, width == 360).await?;
         // A emulação móvel recalcula a escala depois do primeiro quadro.
@@ -68,12 +78,12 @@ async fn capture(
             let wide = browser.execute("return {iw:innerWidth,sw:document.documentElement.scrollWidth,items:[...document.querySelectorAll('body *')].filter(e=>!e.closest('.commercial-scroll')&&(e.offsetWidth>360||e.scrollWidth>e.clientWidth+1)).slice(0,12).map(e=>e.tagName+'.'+e.className+':'+e.offsetWidth+'/'+e.scrollWidth+'/'+e.clientWidth+':'+getComputedStyle(e).display)};").await?;
             eprintln!("Largura instável em {stem} {width}: {wide}");
         }
-        let layout = geometry(browser, PAGE, width).await?;
+        let layout = geometry(browser, route, width).await?;
         scroll_for_full_capture(browser).await?;
         browser
             .full_screenshot(&h.evidence.join(format!("implantacao-{stem}-{width}.png")))
             .await?;
-        layouts.push(json!({"route":PAGE,"state":stem,"width":width,"layout":layout}));
+        layouts.push(json!({"route":route,"state":stem,"width":width,"layout":layout}));
     }
     Ok(())
 }
@@ -224,6 +234,28 @@ async fn exercise(h: &Harness) -> TestResult<(Vec<Value>, Value)> {
     )
     .await?;
     expect(&browser, &["Descartado"]).await?;
+    // O mesmo arquivo, byte a byte, volta como lote novo depois do descarte.
+    submit(
+        &browser,
+        "Colar conteúdo de implantação",
+        &[
+            ("reason", "Mesmo arquivo carregado de novo"),
+            ("content", &partial),
+        ],
+    )
+    .await?;
+    expect(
+        &browser,
+        &["Obra em implantação", "Carregado, aguardando conferência"],
+    )
+    .await?;
+    submit(
+        &browser,
+        "Descartar o lote",
+        &[("reason", "Arquivo será corrigido na origem")],
+    )
+    .await?;
+    expect(&browser, &["Descartado"]).await?;
 
     // Lote correto com diferença de truncagem de um centavo.
     let good = file(
@@ -323,6 +355,24 @@ async fn exercise(h: &Harness) -> TestResult<(Vec<Value>, Value)> {
         true
     );
     capture(h, &browser, "aceita", &mut layouts).await?;
+
+    // A página de medições mostra o acumulado vindo do sistema anterior.
+    let measurements = "/privado/medicoes";
+    browser
+        .navigate(&format!(
+            "{}{measurements}?obra={}&contrato={}",
+            h.app_url, g.work, g.contract
+        ))
+        .await?;
+    expect(
+        &browser,
+        &[
+            "O acumulado anterior vem da implantação aceita",
+            "10,01 informados no sistema anterior",
+        ],
+    )
+    .await?;
+    capture_at(h, &browser, measurements, "medicoes-saldo", &mut layouts).await?;
 
     // Exportação de controle com identificadores, e isolamento de quem não tem acesso.
     let export = format!(

@@ -18,7 +18,7 @@ use canteiro_domain::{
     },
     contracts::{Contract, InstrumentState},
     decimal::{ExactDecimal, Money},
-    measurement_calculation::MeasurementTerms,
+    measurement_calculation::{MeasurementResult, MeasurementTerms},
     measurement_review::{Commission, EvidenceDocument, VerifiedDocument, valid_text},
     pre_amendments::*,
 };
@@ -244,10 +244,10 @@ fn observed(
     values: &mut BTreeMap<(EntityId, String), ExactDecimal>,
     work: EntityId,
     contract: &Contract,
-    snapshot: FinalizationSnapshot,
+    position: MeasurementResult,
 ) -> Result<(), AuthError> {
     let known = contract.works().get(&work).ok_or_else(record_denied)?;
-    for line in snapshot.position.lines {
+    for line in position.lines {
         match line.terms {
             MeasurementTerms::Unit { service_key, .. } => {
                 let current = line.current.ok_or_else(AuthError::unavailable)?;
@@ -372,8 +372,22 @@ async fn verified_inputs(
                 },
             );
         }
-        if let Some(previous) = latest_snapshot(tx, a, contract_id, work).await? {
-            observed(&mut quantities, work, contract, previous)?;
+        // MED04: antes da primeira medição nova, o acumulado observado é o
+        // saldo aceito na implantação, o mesmo que a formalização considera.
+        let position = match latest_snapshot(tx, a, contract_id, work).await? {
+            Some(previous) => Some(previous.position),
+            None => {
+                super::implantation::opening_now(
+                    tx,
+                    a.tenant,
+                    contract_id.as_uuid(),
+                    work.as_uuid(),
+                )
+                .await?
+            }
+        };
+        if let Some(position) = position {
+            observed(&mut quantities, work, contract, position)?;
         }
     }
     let calculation =
@@ -727,6 +741,8 @@ async fn append(
             "Reduza o tamanho da proposta ou divida as alterações em variações com escopo explícito.",
         ));
     }
+    super::implantation::act_guard_for(tx, a.tenant, contract.as_uuid(), None, "pré-aditivos")
+        .await?;
     tx.pre_amendment_append(AmendmentWrite {
         tenant: a.tenant,
         contract: contract.as_uuid(),

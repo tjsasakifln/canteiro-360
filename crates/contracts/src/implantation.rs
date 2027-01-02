@@ -132,6 +132,9 @@ pub struct ImplantationDetail {
     pub services: Vec<ImplantationServiceLine>,
     pub batches: Vec<ImplantationSummary>,
     pub batch: Option<ImplantationBatchView>,
+    /// Há lotes mais antigos que os 50 listados.
+    #[serde(default)]
+    pub older_batches: bool,
     pub in_implantation: bool,
     pub may_manage: bool,
     pub may_approve: bool,

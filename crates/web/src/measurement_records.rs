@@ -137,8 +137,18 @@ fn sequence_view(data: &MeasurementPage, scope: MeasurementScope) -> impl IntoVi
             )
         },
     );
+    let opening = data.implantation_opening.as_ref();
     let definitive = data.last_definitive.as_ref().map_or_else(
-        || "Nenhuma medição financeira definitiva para usar como referência de acumulado.".into(),
+        || match opening {
+            Some(o) => format!(
+                "Nenhuma medição definitiva no Canteiro 360. O acumulado anterior vem da implantação aceita: {} informados no sistema anterior ({}) até {}, mais {} de reajuste. A primeira medição nova parte desse valor e precisa começar depois dessa data.",
+                crate::record_form::money(o.base),
+                o.source_system,
+                display_date(o.cutoff),
+                crate::record_form::money(o.adjustment)
+            ),
+            None => "Nenhuma medição financeira definitiva para usar como referência de acumulado.".into(),
+        },
         |row| {
             format!(
                 "Última medição financeira definitiva: nº {}, competência {}.",
